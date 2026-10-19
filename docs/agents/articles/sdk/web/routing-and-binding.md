@@ -76,6 +76,8 @@ Name injected parameters explicitly when the route or public contract depends on
 Path parameters are percent-decoded once as UTF-8 after raw-path route matching and before type conversion.
 Literal `+` stays `+`; `%2F` is part of the parameter value, not a route separator. Do not decode injected values again.
 
+For a selected route, malformed JSON or a value that cannot be read as the body DTO (for example an invalid date) produces HTTP 400 without invoking the endpoint. This also applies when a `UserProvider` is registered: body conversion is not a reason to discard a matching route. The default response contains a safe request-format message; the original deserialization cause remains available internally. Verify raw invalid bodies through routed HTTP tests, including asynchronous tracking, rather than calling the handler directly.
+
 ## Verify runtime and generated paths together
 
 For each static route added or changed:
