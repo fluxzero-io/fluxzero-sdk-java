@@ -2715,22 +2715,21 @@ public class TestFixture implements Given<TestFixture>, When {
             return true;
         }
         synchronized (consumers) {
-            //either all consumer messages have been processed (aka removed), or they're schedules firing in the future
-            if (consumers.values().stream().allMatch(c -> c.runningScheduleBatches == 0 && c.messages().allMatch(
-                    m -> {
-                        if (m instanceof Schedule s && !isLoggedLocally(s)) {
-                            //ensure schedule isn't canceled or expired
-                            var currentSchedule = getSchedule(s.getScheduleId());
-                            return currentSchedule == null || Instant.ofEpochMilli(currentSchedule.getTimestamp())
-                                    .isAfter(getCurrentTime());
-                        }
-                        return false;
-                    }))) {
+            if (consumers.values().stream().noneMatch(c -> c.hasPendingWork(this::isPendingMessage))) {
                 consumers.notifyAll();
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isPendingMessage(Message message) {
+        if (message instanceof Schedule schedule && !isLoggedLocally(schedule)) {
+            var currentSchedule = getSchedule(schedule.getScheduleId());
+            return currentSchedule != null
+                   && !Instant.ofEpochMilli(currentSchedule.getTimestamp()).isAfter(getCurrentTime());
+        }
+        return true;
     }
 
     @AllArgsConstructor
@@ -2987,69 +2986,76 @@ public class TestFixture implements Given<TestFixture>, When {
                                         }).toList()));
                 if (tracker.getMessageType() == SCHEDULE) {
                     pending.registerScheduleWorker(tracker);
-                    return batch -> processScheduleBatch(consumer, key, pending, batch);
                 }
             }
-            return b -> {
-                Map<PendingConsumer, Set<Message>> completedDocuments = key.getMessageType() == DOCUMENT
-                        ? new IdentityHashMap<>() : Collections.emptyMap();
-                if (key.getMessageType() == DOCUMENT) {
-                    synchronized (testFixture.consumers) {
-                        testFixture.consumers.forEach((c, candidate) -> {
-                            if (c.getMessageType() == DOCUMENT && Objects.equals(c.getTopic(), key.getTopic())
-                                && Objects.equals(effectiveNamespace(c.getConfiguration()),
-                                                  effectiveNamespace(key.getConfiguration()))) {
-                                List<SerializedMessage> completed = candidate == pending ? b.getMessages()
-                                        : b.getMessages().stream().filter(m -> isOutsideBounds(
-                                                c.getConfiguration(), m.getIndex())).toList();
-                                completedDocuments.put(candidate, completedDocuments(candidate.messages().toList(), completed));
-                            }
-                        });
-                    }
-                }
-                consumer.accept(b);
-                synchronized (testFixture.consumers) {
-                    if (key.getMessageType() == DOCUMENT) {
-                        completedDocuments.forEach((candidate, completed) -> {
-                            if (candidate == pending) {
-                                candidate.completeDocuments(b, completed);
-                            } else {
-                                candidate.removeIf(completed::contains);
-                            }
-                        });
-                        testFixture.checkConsumers();
-                        return;
-                    }
-                    completeBatch(key, pending, b);
-                    testFixture.checkConsumers();
+            return batch -> {
+                var completedDocuments = startBatch(key, pending, batch);
+                boolean completed = false;
+                try {
+                    consumer.accept(batch);
+                    completed = true;
+                } finally {
+                    finishBatch(key, pending, batch, completedDocuments, completed);
                 }
             };
         }
 
-        private void processScheduleBatch(Consumer<MessageBatch> consumer, ActiveConsumer key,
-                                          PendingConsumer pending, MessageBatch batch) {
-            synchronized (testFixture.consumers) {
-                pending.runningScheduleBatches++;
+        private Map<PendingConsumer, Set<Message>> startBatch(ActiveConsumer key, PendingConsumer pending,
+                                                              MessageBatch batch) {
+            if (key.getMessageType() != SCHEDULE && key.getMessageType() != DOCUMENT) {
+                return Collections.emptyMap();
             }
-            boolean completed = false;
-            try {
-                consumer.accept(batch);
-                completed = true;
-            } finally {
-                synchronized (testFixture.consumers) {
-                    pending.runningScheduleBatches--;
-                    if (pending.isScheduleConsumerStopped()) {
-                        testFixture.consumers.remove(key, pending);
-                    }
-                    if (completed) {
-                        completeBatch(key, pending, batch);
-                    }
-                    testFixture.checkConsumers();
+            synchronized (testFixture.consumers) {
+                if (key.getMessageType() == SCHEDULE) {
+                    pending.startScheduleBatch();
+                    return Collections.emptyMap();
                 }
+                Map<PendingConsumer, Set<Message>> completedDocuments = new IdentityHashMap<>();
+                testFixture.consumers.forEach((c, candidate) -> {
+                    if (c.getMessageType() == DOCUMENT && Objects.equals(c.getTopic(), key.getTopic())
+                        && Objects.equals(effectiveNamespace(c.getConfiguration()),
+                                          effectiveNamespace(key.getConfiguration()))) {
+                        List<SerializedMessage> completed = candidate == pending ? batch.getMessages()
+                                : batch.getMessages().stream().filter(m -> isOutsideBounds(
+                                        c.getConfiguration(), m.getIndex())).toList();
+                        completedDocuments.put(candidate, completedDocuments(candidate.messages().toList(), completed));
+                    }
+                });
+                return completedDocuments;
             }
         }
 
-        private void completeBatch(ActiveConsumer key, PendingConsumer pending, MessageBatch batch) {
+        private void finishBatch(ActiveConsumer key, PendingConsumer pending, MessageBatch batch,
+                                 Map<PendingConsumer, Set<Message>> completedDocuments, boolean completed) {
+            if (!completed && key.getMessageType() != SCHEDULE) {
+                return;
+            }
+            synchronized (testFixture.consumers) {
+                if (key.getMessageType() == SCHEDULE) {
+                    pending.finishScheduleBatch();
+                    if (pending.isScheduleConsumerStopped()) {
+                        testFixture.consumers.remove(key, pending);
+                    }
+                }
+                if (completed) {
+                    completeBatch(key, pending, batch, completedDocuments);
+                }
+                testFixture.checkConsumers();
+            }
+        }
+
+        private void completeBatch(ActiveConsumer key, PendingConsumer pending, MessageBatch batch,
+                                   Map<PendingConsumer, Set<Message>> completedDocuments) {
+            if (key.getMessageType() == DOCUMENT) {
+                completedDocuments.forEach((candidate, completed) -> {
+                    if (candidate == pending) {
+                        candidate.completeDocuments(batch, completed);
+                    } else {
+                        candidate.removeIf(completed::contains);
+                    }
+                });
+                return;
+            }
             batch.getMessages().forEach(m -> testFixture.consumers.entrySet().stream()
                     .filter(e -> e.getKey().getMessageType() == key.getMessageType()
                                  && Objects.equals(e.getKey().getTopic(), key.getTopic())
@@ -3565,6 +3571,18 @@ public class TestFixture implements Given<TestFixture>, When {
 
         boolean isEmpty() {
             return runningScheduleBatches == 0 && messages.isEmpty();
+        }
+
+        boolean hasPendingWork(Predicate<Message> isPendingMessage) {
+            return runningScheduleBatches > 0 || messages().anyMatch(isPendingMessage);
+        }
+
+        private void startScheduleBatch() {
+            runningScheduleBatches++;
+        }
+
+        private void finishScheduleBatch() {
+            runningScheduleBatches--;
         }
 
         Stream<Message> messages() {
