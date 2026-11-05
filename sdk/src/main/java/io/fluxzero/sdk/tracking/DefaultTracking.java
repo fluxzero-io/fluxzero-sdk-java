@@ -75,6 +75,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -866,7 +867,22 @@ public class DefaultTracking implements Tracking {
         if (resultCompletions == null || resultCompletions.isEmpty()) {
             return;
         }
-        CompletableFuture.allOf(resultCompletions.toArray(CompletableFuture[]::new)).join();
+        try {
+            CompletableFuture.allOf(resultCompletions.toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException e) {
+            // The first failed message in batch order decides, as it does for a synchronous handler failure.
+            for (CompletableFuture<Void> completion : resultCompletions) {
+                Throwable failure = completion.handle((ignored, error) -> error).join();
+                if (failure != null) {
+                    if (unwrapException(failure) instanceof BatchProcessingException batchFailure) {
+                        throw batchFailure;
+                    }
+                    throw failure instanceof CompletionException completionFailure
+                            ? completionFailure : new CompletionException(failure);
+                }
+            }
+            throw e;
+        }
     }
 
     protected List<DeserializingMessage> deserializeMessageList(
@@ -1344,7 +1360,7 @@ public class DefaultTracking implements Tracking {
                             h, message, config);
                 } catch (Throwable t) {
                     finishAsyncResult(
-                            resultFuture, completion, e, t);
+                            resultFuture, completion, h, message, e, t);
                     return;
                 }
                 publication.whenComplete(
@@ -1352,6 +1368,8 @@ public class DefaultTracking implements Tracking {
                                              finishAsyncResult(
                                                      resultFuture,
                                                      completion,
+                                                     h,
+                                                     message,
                                                      e,
                                                      failure)));
             }));
@@ -1409,16 +1427,19 @@ public class DefaultTracking implements Tracking {
     private void finishAsyncResult(
             CompletableFuture<?> resultFuture,
             CompletableFuture<Void> completion,
+            HandlerDescriptor h,
+            DeserializingMessage message,
             Throwable resultFailure,
             Throwable publicationFailure) {
         try {
-            if (publicationFailure == null) {
+            if (resultFailure == null && publicationFailure == null) {
                 if (completion != null) {
                     completion.complete(null);
                 }
             } else if (completion != null) {
-                completion.completeExceptionally(
-                        publicationFailure);
+                // The error handler already declined a handler failure: stop at this message like stopTracker does.
+                completion.completeExceptionally(resultFailure == null ? publicationFailure
+                                                         : unhandledResultFailure(h, message, resultFailure));
             } else {
                 closeOnFailure();
             }
@@ -1428,6 +1449,14 @@ public class DefaultTracking implements Tracking {
                 closeOnFailure();
             }
         }
+    }
+
+    private static BatchProcessingException unhandledResultFailure(
+            HandlerDescriptor h, DeserializingMessage message, Throwable resultFailure) {
+        Throwable cause = unwrapException(resultFailure);
+        return cause instanceof BatchProcessingException batchFailure ? batchFailure
+                : new BatchProcessingException(
+                        format("Handler %s failed to handle a %s", h.getMethod(), message), cause, message.getIndex());
     }
 
     private CompletionStage<Void> sendResult(Object result, HandlerDescriptor h, DeserializingMessage message,
