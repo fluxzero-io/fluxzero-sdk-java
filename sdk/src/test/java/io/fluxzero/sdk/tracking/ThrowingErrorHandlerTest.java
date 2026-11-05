@@ -24,6 +24,11 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import lombok.Getter;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -53,6 +58,47 @@ class ThrowingErrorHandlerTest {
                     verify(trackingClient).storePosition(any(), any(), eq((long) eventHandler.getFirstIndex()));
                     verify(trackingClient, never()).storePosition(any(), any(), eq((long) eventHandler.getSecondIndex()));
                 });
+    }
+
+    @Test
+    void asyncFailureStopsTrackingAtFailedEventAndConsultsErrorHandlerOnce() {
+        AsyncThrowingEventHandler asyncHandler = new AsyncThrowingEventHandler();
+        AtomicInteger errorCount = new AtomicInteger();
+        ErrorHandler countingHandler = new ThrowingErrorHandler() {
+            @Override
+            public Object handleError(Throwable error, String errorMessage, Callable<?> retryFunction) {
+                errorCount.incrementAndGet();
+                return super.handleError(error, errorMessage, retryFunction);
+            }
+        };
+        TestFixture.createAsync(
+                        DefaultFluxzero.builder().disableAutomaticAggregateCaching()
+                                .configureDefaultConsumer(MessageType.EVENT, c -> c.toBuilder()
+                                        .awaitAsyncResults(true).errorHandler(countingHandler).build()), asyncHandler)
+                .spy()
+                .whenEventsAreApplied("testAggregate", Object.class, 1, "error")
+                .expectThat(fc -> {
+                    TrackingClient trackingClient = fc.client().getTrackingClient(MessageType.EVENT);
+                    verify(trackingClient).storePosition(any(), any(), eq((long) asyncHandler.getFirstIndex()));
+                    verify(trackingClient, never()).storePosition(any(), any(), eq((long) asyncHandler.getSecondIndex()));
+                    assertEquals(1, errorCount.get());
+                });
+    }
+
+    @Getter
+    private static class AsyncThrowingEventHandler {
+        private volatile Long firstIndex, secondIndex;
+
+        @HandleEvent
+        private void handle(Integer event, DeserializingMessage message) {
+            firstIndex = message.getIndex();
+        }
+
+        @HandleEvent
+        private CompletableFuture<Void> handle(String event, DeserializingMessage message) {
+            secondIndex = message.getIndex();
+            return CompletableFuture.failedFuture(new MockException());
+        }
     }
 
     @Getter

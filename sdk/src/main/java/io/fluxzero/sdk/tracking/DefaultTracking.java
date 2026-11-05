@@ -71,6 +71,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -663,7 +664,22 @@ public class DefaultTracking implements Tracking {
         if (resultCompletions == null || resultCompletions.isEmpty()) {
             return;
         }
-        CompletableFuture.allOf(resultCompletions.toArray(CompletableFuture[]::new)).join();
+        try {
+            CompletableFuture.allOf(resultCompletions.toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException e) {
+            // The first failed message in batch order decides, as it does for a synchronous handler failure.
+            for (CompletableFuture<Void> completion : resultCompletions) {
+                Throwable failure = completion.handle((ignored, error) -> error).join();
+                if (failure != null) {
+                    if (unwrapException(failure) instanceof BatchProcessingException batchFailure) {
+                        throw batchFailure;
+                    }
+                    throw failure instanceof CompletionException completionFailure
+                            ? completionFailure : new CompletionException(failure);
+                }
+            }
+            throw e;
+        }
     }
 
     protected List<DeserializingMessage> deserializeMessageList(
@@ -1080,11 +1096,16 @@ public class DefaultTracking implements Tracking {
                     reportResult(Optional.<Object>ofNullable(e).orElse(r), h, message, config)
                             .toCompletableFuture().join();
                     if (completion != null) {
-                        completion.complete(null);
+                        if (e == null) {
+                            completion.complete(null);
+                        } else {
+                            // The error handler already declined this failure: stop here like stopTracker does.
+                            completion.completeExceptionally(unhandledResultFailure(h, message, e));
+                        }
                     }
                 } catch (Throwable t) {
                     if (completion != null) {
-                        completion.completeExceptionally(t);
+                        completion.completeExceptionally(e == null ? t : unhandledResultFailure(h, message, e));
                     } else {
                         close();
                     }
@@ -1166,6 +1187,14 @@ public class DefaultTracking implements Tracking {
             }
         }
         return request.getSerializedObject().getRequestId() != null;
+    }
+
+    private static BatchProcessingException unhandledResultFailure(
+            HandlerDescriptor h, DeserializingMessage message, Throwable resultFailure) {
+        Throwable cause = unwrapException(resultFailure);
+        return cause instanceof BatchProcessingException batchFailure ? batchFailure
+                : new BatchProcessingException(
+                        format("Handler %s failed to handle a %s", h.getMethod(), message), cause, message.getIndex());
     }
 
     protected void stopTracker(DeserializingMessage message, Handler<DeserializingMessage> handler, Throwable e) {
