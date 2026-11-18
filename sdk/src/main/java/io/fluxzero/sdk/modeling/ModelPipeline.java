@@ -557,6 +557,7 @@ final class ModelPipeline {
             serialized.setIndex(eventIndex);
             DeserializingMessage message = serializer.deserializeMessage(
                     serialized, MessageType.EVENT);
+            message.putContext(MigrationCascade.class, new MigrationCascade(eventStoreClient.supportsModelEventEffects()));
             return execute(new ExecutionRequest(message, null, -1, Mode.MIGRATE), null)
                     .thenApply(ignored -> null);
         } catch (Throwable failure) {
@@ -800,9 +801,12 @@ final class ModelPipeline {
                 yield ModelReducer.assertLegal(attempt, request.message(), loader,
                                                evaluation -> expandCascadeDeletes(evaluation, request.message(), false));
             }
-            case REPLAY, MIGRATE -> ModelReducer.reapply(
-                    attempt, List.of(request.message()),
-                    new CommitLoader(null, true, request.mode() == Mode.MIGRATE));
+            case REPLAY -> ModelReducer.reapply(
+                    attempt, List.of(request.message()), new CommitLoader(null, true, false));
+            // Published history contains the parent event, not the internal cascade substeps. Rebuild those
+            // substeps from the migrated relationships without rerunning command constraints or deadlines.
+            case MIGRATE -> expandMigrationDeletes(request.message(), ModelReducer.reapply(
+                    attempt, List.of(request.message()), new CommitLoader(null, true, true)));
             case LIVE, AUTOMATIC -> {
                 boolean direct = request.mode() == Mode.AUTOMATIC
                         ? !retry || batched
@@ -1243,9 +1247,13 @@ final class ModelPipeline {
         if (existingEvent) {
             // An accepted event remains apply-only after a conflict: live assertions and interceptors
             // must not introduce new decisions, and migrations must retain their source visibility.
-            return reevaluate(entry, message, () -> ModelReducer.reapply(
-                    new CommitAttempt(), List.of(message), new CommitLoader(
-                            retryStateIndex, true, migration, readsDocumentModel(staleEvaluation))));
+            return reevaluate(entry, message, () -> {
+                CommitAttempt reapplied = ModelReducer.reapply(
+                        new CommitAttempt(), List.of(message), new CommitLoader(
+                                retryStateIndex, true, migration, readsDocumentModel(staleEvaluation)));
+                // The conflict can reveal descendants that the first evaluation did not see.
+                return migration ? expandMigrationDeletes(message, reapplied) : reapplied;
+            });
         }
         boolean readsDocument = readsDocumentModel(staleEvaluation);
         return reevaluate(entry, message, () -> {
@@ -1367,15 +1375,18 @@ final class ModelPipeline {
         // ACCEPT reapplies at the runtime's requested boundary while holding its admission session.
         // Keep this existing apply-only path free of waits on speculative producers.
         return ModelBatchScope.withDependency(entry,
-                () -> expandCascadeDeletes(ModelReducer.reapplySteps(
-                        new CommitAttempt(),
-                        steps.stream()
-                                .filter(step -> !(step.message().getPayload()
-                                        instanceof CascadedModelDeletion))
-                                .toList(),
-                        new CommitLoader(
-                                stateIndex, true, migration,
-                                readsDocumentModel(evaluation))), message));
+                () -> {
+                    CommitAttempt reapplied = ModelReducer.reapplySteps(
+                            new CommitAttempt(),
+                            steps.stream()
+                                    .filter(step -> !(step.message().getPayload()
+                                            instanceof CascadedModelDeletion))
+                                    .toList(),
+                            new CommitLoader(
+                                    stateIndex, true, migration,
+                                    readsDocumentModel(evaluation)));
+                    return migration ? expandMigrationDeletes(message, reapplied) : expandCascadeDeletes(reapplied, message);
+                });
     }
 
     private CompletableFuture<CommitAttempt> reevaluate(
@@ -1407,6 +1418,13 @@ final class ModelPipeline {
         } catch (Exception failure) {
             throw repository.preparationFailure(message.getMessageId(), evaluation.readStateIndex(), failure);
         }
+    }
+
+    private record MigrationCascade(boolean enabled) {}
+
+    private CommitAttempt expandMigrationDeletes(DeserializingMessage message, CommitAttempt evaluation) {
+        return message.getContext(MigrationCascade.class).orElseThrow().enabled()
+                ? expandCascadeDeletes(evaluation) : evaluation;
     }
 
     private CommitAttempt expandCascadeDeletes(

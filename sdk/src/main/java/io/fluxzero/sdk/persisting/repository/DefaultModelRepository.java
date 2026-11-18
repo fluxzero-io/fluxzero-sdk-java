@@ -131,6 +131,7 @@ import static io.fluxzero.common.MessageType.NOTIFICATION;
 import static io.fluxzero.common.SearchUtils.parseTimeProperty;
 import static io.fluxzero.common.api.search.ModelGraphComposition.UNBOUNDED;
 import static io.fluxzero.common.api.tracking.SegmentRange.MAX_SEGMENT;
+import static java.util.stream.Collectors.toSet;
 
 /**
  * Default repository for independently stored models.
@@ -3068,7 +3069,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 }
                 boolean direct = step.directMutation();
                 Instant eventTime = message.getMessageType() != EVENT
-                                    || transitions.stream().anyMatch(Change::cascadedDeletion)
+                                    || (!migration && transitions.stream().anyMatch(Change::cascadedDeletion))
                         ? eventCreationTime : message.getTimestamp();
                 List<Change> committedTransitions = direct
                         ? transitions.stream().map(transition -> transition.withEffects(
@@ -3183,7 +3184,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     }
                 }
             }
-            boolean possibleDuplicate = possibleDuplicate(evaluation, preparedChanges.values());
+            // Replay can revisit a source event even when document-only state has no last-event evidence.
+            // Always consult durable receipts for migration commits, including document-only Models.
+            boolean possibleDuplicate = migration || possibleDuplicate(evaluation, preparedChanges.values());
             if (protocolSteps.isEmpty()) {
                 if (rebase != null) { throw changedRebaseShape(); }
                 return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause);
@@ -3876,6 +3879,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     throw new IllegalArgumentException(
                             "A repository commit outcome requires an accepted result");
                 }
+                if (repeatsOtherCommit(accepted)) {
+                    return new Outcome(commit, changes, accepted, List.of(), existingEvent, eventCreationTime, eventCause);
+                }
                 if (commit.getSubsteps().size() != accepted.getUpdates().size()) {
                     throw new IllegalStateException(
                             "Model commit returned a different number of substeps than requested");
@@ -3906,6 +3912,28 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
 
             /**
+             * Whether this repeats a commit that changed other Models, so that nothing of this one was stored. When a
+             * migration reads the deletion of a parent again, that parent can have other children than it had then. Any
+             * other Model that is missing was never migrated: that is not a repetition.
+             */
+            private boolean repeatsOtherCommit(CommitModelsResult accepted) {
+                if (!accepted.isDuplicate()) { return false; }
+                var requested = commit.getSubsteps().stream().map(step -> step.getTargets().stream()
+                        .map(ModelCommitTarget::getModelId).toList()).toList();
+                var stored = accepted.getUpdates().stream().map(update -> update.getTargets().stream()
+                        .map(ModelCommitTargetResult::getModelId).toList()).toList();
+                if (requested.equals(stored)) { return false; }
+                if (requested.stream().map(List::size).toList().equals(stored.stream().map(List::size).toList())) {
+                    return true;
+                }
+                Set<String> storedIds = stored.stream().flatMap(List::stream).collect(toSet());
+                return commit.isMigration() && commit.getSubsteps().stream().flatMap(step -> step.getTargets().stream())
+                        .filter(target -> !changes.get(target).cascadedDeletion()).map(ModelCommitTarget::getModelId)
+                        // An erased Model has no ID in the stored result.
+                        .allMatch(id -> storedIds.contains(id) || storedIds.contains(""));
+            }
+
+            /**
              * Fails the caller of this commit when storage accepted a creation of an event-sourced Model over state
              * that no stored event produced. A Model created from stored events has a complete history; an incomplete
              * one means storage held state for this identifier that the commit has now replaced.
@@ -3914,6 +3942,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
              * not the other commits or requests whose results arrived together with this one.
              */
             void requireCreatedHistories(CommitModelsResult accepted) {
+                if (repeatsOtherCommit(accepted)) { return; }
                 int substeps = Math.min(commit.getSubsteps().size(), accepted.getUpdates().size());
                 for (int substep = 0; substep < substeps; substep++) {
                     ModelCommitStep requestStep = commit.getSubsteps().get(substep);

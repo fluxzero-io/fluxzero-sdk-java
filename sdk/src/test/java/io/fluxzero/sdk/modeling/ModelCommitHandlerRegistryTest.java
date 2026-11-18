@@ -26,6 +26,7 @@ import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.ModelCommitTargetResult;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
@@ -797,6 +798,30 @@ class ModelCommitHandlerRegistryTest {
             assertEquals(null,
                          commit.getSubsteps().getFirst().getTargets().getFirst().getDocument());
             verify(eventStoreClient, times(1)).commitModels(any());
+        } finally {
+            subject.close();
+        }
+    }
+
+    /** The event was migrated before this Model was added, so its value would be missing without anyone noticing. */
+    @Test
+    void repeatedPublishedEventMigrationFailsForAModelThatWasNotMigrated() {
+        DefaultModelRepository repository = mockRepository();
+        stubModelLoads(repository);
+        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
+        when(eventStoreClient.commitModels(any())).thenAnswer(invocation -> {
+            CommitModels commit = invocation.getArgument(0);
+            return CompletableFuture.completedFuture(CommitModelsResult.accepted(
+                    commit.getRequestId(), commit.getCommitId(), List.of(new ModelUpdate(
+                            ModelUpdateKind.COMMIT, commit.getCommitId(), 0, 91L, 42L, List.of(
+                                    new ModelCommitTargetResult("other", 0L, true),
+                                    new ModelCommitTargetResult("another", 0L, true)))))
+                    .asDuplicateForRequest(commit.getRequestId()));
+        });
+        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
+        try {
+            var migration = subject.migratePublishedEvent(new Message(new TimingCreateCommand("added")), 42L);
+            assertThrows(CompletionException.class, migration::join);
         } finally {
             subject.close();
         }
