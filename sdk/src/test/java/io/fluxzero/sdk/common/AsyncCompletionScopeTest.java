@@ -33,6 +33,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AsyncCompletionScopeTest {
 
     @Test
+    void lifecycleObservationDoesNotPretendToAwaitOrRunCompletionCallbacks() {
+        var observed = new java.util.ArrayList<CompletableFuture<?>>();
+        var pending = new CompletableFuture<Void>();
+        var callback = new AtomicBoolean();
+        AsyncCompletionScope.observe(observed::add, () -> {
+            assertFalse(AsyncCompletionScope.isActive());
+            assertTrue(AsyncCompletionScope.isObserved());
+            AsyncCompletionScope.register(pending, () -> callback.set(true));
+            return null;
+        });
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(pending), observed);
+        assertFalse(callback.get());
+        assertFalse(pending.isDone());
+        assertFalse(AsyncCompletionScope.isObserved());
+    }
+
+    @Test
+    void ownershipKeepsRetryableAttemptsOutOfObservationWhileRetainingOtherWork() {
+        var observed = new java.util.ArrayList<CompletableFuture<?>>();
+        var sideEffect = new CompletableFuture<Void>();
+        AsyncCompletionScope.observe(observed::add, () -> {
+            AsyncCompletionScope.takeOwnership(() -> {
+                assertFalse(AsyncCompletionScope.isActive());
+                AsyncCompletionScope.register(sideEffect);
+                return AsyncCompletionScope.register(CompletableFuture.failedFuture(new IllegalStateException()));
+            });
+            return null;
+        });
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(sideEffect), observed);
+    }
+
+    @Test
     void ownedWaitRemainsInterruptible() {
         try {
             Thread.currentThread().interrupt();

@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -63,8 +65,8 @@ public final class AsyncCompletionScope {
     }
 
     private static void runAndAwait(Runnable task, boolean beforeCommit) {
-        Scope scope = new Scope();
         ScopeStack previous = scopes.get();
+        Scope scope = previous == null ? new Scope() : previous.scope().nested();
         scopes.set(new ScopeStack(scope, previous));
         Throwable taskFailure = null;
         try {
@@ -169,7 +171,7 @@ public final class AsyncCompletionScope {
         if (previous == null) {
             return operation.get();
         }
-        Scope child = new Scope();
+        Scope child = previous.scope().waitsForCompletion() ? new Scope() : new OwnershipObservationScope();
         scopes.set(new ScopeStack(child, previous));
         CompletableFuture<T> owned = null;
         try {
@@ -186,7 +188,44 @@ public final class AsyncCompletionScope {
      * @return {@code true} when futures registered by this thread will be awaited by a surrounding scope
      */
     public static boolean isActive() {
+        ScopeStack stack = scopes.get();
+        return stack != null && stack.scope().waitsForCompletion();
+    }
+
+    /** Whether lifecycle observation is present, independently of synchronous batch waiting. */
+    public static boolean isObserved() {
+        ScopeStack stack = scopes.get();
+        return stack != null && stack.scope().isObserved();
+    }
+
+    /** Whether registered futures are owned by a completion scope or observed by the application lifecycle. */
+    public static boolean isPresent() {
         return scopes.get() != null;
+    }
+
+    /** Checks lifecycle observers on the current logical scope stack, including enclosing application scopes. */
+    public static boolean isObservedBy(Predicate<Consumer<CompletableFuture<?>>> predicate) {
+        for (ScopeStack stack = scopes.get(); stack != null; stack = stack.parent()) {
+            if (stack.scope().matchesObserver(predicate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Observes registered work without adding a batch wait or changing an existing completion scope.
+     * Used by application shutdown to retain the lifecycle of accepted asynchronous work.
+     * The observer is captured by the ordinary SDK context propagation.
+     */
+    public static <T> T observe(Consumer<CompletableFuture<?>> observer, Supplier<T> task) {
+        ScopeStack previous = scopes.get();
+        scopes.set(new ScopeStack(new ObservationScope(observer, previous == null ? null : previous.scope()), previous));
+        try {
+            return task.get();
+        } finally {
+            scopes.set(previous);
+        }
     }
 
     /**
@@ -202,6 +241,14 @@ public final class AsyncCompletionScope {
     public static <T> Supplier<T> captureContext(Supplier<T> supplier) {
         ScopeStack captured = scopes.get();
         return captured == null ? supplier : () -> runWithScope(captured, supplier);
+    }
+
+    /** Observes a completion without adding it to a batch's configured wait policy. */
+    public static void observeFuture(CompletableFuture<?> future) {
+        ScopeStack stack = scopes.get();
+        if (stack != null) {
+            stack.scope().observe(future);
+        }
     }
 
     private static <T> T runWithScope(ScopeStack captured, Supplier<T> supplier) {
@@ -223,11 +270,32 @@ public final class AsyncCompletionScope {
         throw (E) error;
     }
 
-    private static final class Scope {
-        private final List<Completion> completions = new ArrayList<>();
+    private static class Scope {
+        private final List<Completion> completions;
 
         private Scope forwardingTarget;
         private CompletableFuture<?> ownedCompletion;
+
+        Scope() {
+            this(true);
+        }
+
+        Scope(boolean collect) {
+            completions = collect ? new ArrayList<>() : null;
+        }
+
+        Scope nested() {
+            return new Scope();
+        }
+
+        void observe(CompletableFuture<?> future) {
+        }
+
+        boolean waitsForCompletion() { return true; }
+
+        boolean isObserved() { return false; }
+
+        boolean matchesObserver(Predicate<Consumer<CompletableFuture<?>>> predicate) { return false; }
 
         synchronized void forwardTo(Scope target, CompletableFuture<?> owned) {
             forwardingTarget = target;
@@ -320,6 +388,82 @@ public final class AsyncCompletionScope {
             }
             return failure;
         }
+    }
+
+    private static final class ObservationScope extends Scope {
+        private final Consumer<CompletableFuture<?>> observer;
+        private final Scope delegate;
+
+        private ObservationScope(Consumer<CompletableFuture<?>> observer, Scope delegate) {
+            super(false);
+            this.observer = observer;
+            this.delegate = delegate;
+        }
+
+        @Override
+        synchronized void add(CompletableFuture<?> future, Runnable afterCompletion) {
+            observer.accept(future);
+            if (delegate != null) {
+                delegate.add(future, afterCompletion);
+            }
+        }
+
+        @Override
+        Scope nested() {
+            return new ObservedScope(observer);
+        }
+
+        @Override
+        void observe(CompletableFuture<?> future) { observer.accept(future); }
+
+        @Override
+        boolean waitsForCompletion() { return delegate != null && delegate.waitsForCompletion(); }
+
+        @Override
+        boolean isObserved() { return true; }
+
+        @Override
+        boolean matchesObserver(Predicate<Consumer<CompletableFuture<?>>> predicate) {
+            return predicate.test(observer);
+        }
+    }
+
+    private static final class ObservedScope extends Scope {
+        private final Consumer<CompletableFuture<?>> observer;
+
+        private ObservedScope(Consumer<CompletableFuture<?>> observer) {
+            this.observer = observer;
+        }
+
+        @Override
+        synchronized void add(CompletableFuture<?> future, Runnable afterCompletion) {
+            observer.accept(future);
+            super.add(future, afterCompletion);
+        }
+
+        @Override
+        Scope nested() {
+            return new ObservedScope(observer);
+        }
+
+        @Override
+        void observe(CompletableFuture<?> future) { observer.accept(future); }
+
+        @Override
+        boolean isObserved() { return true; }
+
+        @Override
+        boolean matchesObserver(Predicate<Consumer<CompletableFuture<?>>> predicate) {
+            return predicate.test(observer);
+        }
+    }
+
+    private static final class OwnershipObservationScope extends Scope {
+        @Override
+        boolean waitsForCompletion() { return false; }
+
+        @Override
+        boolean isObserved() { return true; }
     }
 
     private record Completion(CompletableFuture<?> future, Runnable afterCompletion) {
