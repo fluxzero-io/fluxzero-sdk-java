@@ -48,7 +48,27 @@ class GracefulSpringShutdownTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void managedSpringInstanceDrainsBeforeBeanDestructionAndClosesAfterIt(boolean proxied) throws Exception {
+        assertManagedLifecycle(proxied, false);
+    }
+
+    @Test
+    void asynchronousEventMulticasterCannotMoveDrainPastBeanDestruction() throws Exception {
+        assertManagedLifecycle(false, true);
+    }
+
+    private void assertManagedLifecycle(boolean proxied, boolean asynchronousCloseEvents) throws Exception {
         var context = context();
+        var asynchronous = new java.util.concurrent.atomic.AtomicBoolean();
+        if (asynchronousCloseEvents) {
+            context.registerBean("applicationEventMulticaster",
+                    org.springframework.context.event.SimpleApplicationEventMulticaster.class, () -> {
+                        var multicaster = new org.springframework.context.event.SimpleApplicationEventMulticaster();
+                        multicaster.setTaskExecutor(task -> {
+                            if (asynchronous.get()) { Thread.ofVirtual().start(task); } else { task.run(); }
+                        });
+                        return multicaster;
+                    });
+        }
         if (proxied) {
             context.registerBean(org.springframework.beans.factory.config.BeanPostProcessor.class, () ->
                     new org.springframework.beans.factory.config.BeanPostProcessor() {
@@ -71,6 +91,7 @@ class GracefulSpringShutdownTest {
             }
         });
         context.refresh();
+        asynchronous.set(true);
         Fluxzero app = context.getBean(Fluxzero.class);
         Dependency dependency = context.getBean(Dependency.class);
         dependency.app = app;

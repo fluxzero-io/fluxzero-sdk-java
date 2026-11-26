@@ -44,6 +44,7 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.ContextClosedEvent;
@@ -186,7 +187,22 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
      * Stops handler tracking as soon as the owning application context starts closing, while Fluxzero and the
      * Spring-managed handlers are still available.
      */
-    @EventListener
+    @Bean
+    ApplicationListener<ContextClosedEvent> fluxzeroShutdownListener() {
+        return new ApplicationListener<>() {
+            @Override
+            public void onApplicationEvent(ContextClosedEvent event) {
+                handle(event);
+            }
+
+            @Override
+            public boolean supportsAsyncExecution() {
+                // Drain must finish on the closing thread before Spring starts destroying dependencies.
+                return !(managedFluxzero.get() instanceof DefaultFluxzero app && app.shutdownCoordinator() != null);
+            }
+        };
+    }
+
     public void handle(ContextClosedEvent event) {
         if (event.getApplicationContext() == context) {
             if (managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero
