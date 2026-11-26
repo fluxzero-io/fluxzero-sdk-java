@@ -279,4 +279,14 @@ public class SpyingFluxzero implements Fluxzero {
     public void close(boolean silently) {
         delegate.close(silently);
     }
+
+    @Override
+    public java.util.concurrent.CompletionStage<io.fluxzero.sdk.configuration.ShutdownOutcome> shutdown() {
+        return delegate.shutdown();
+    }
+
+    @Override
+    public io.fluxzero.sdk.configuration.ShutdownStatus shutdownStatus() {
+        return delegate.shutdownStatus();
+    }
 }

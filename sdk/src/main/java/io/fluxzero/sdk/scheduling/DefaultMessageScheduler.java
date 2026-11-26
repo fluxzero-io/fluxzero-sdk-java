@@ -28,19 +28,13 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.scheduling.client.SchedulingClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.NonNull;
-import lombok.SneakyThrows;
-import lombok.With;
-import lombok.experimental.Delegate;
-
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -50,6 +44,12 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NonNull;
+import lombok.SneakyThrows;
+import lombok.With;
+import lombok.experimental.Delegate;
 
 import static io.fluxzero.common.MessageType.COMMAND;
 import static io.fluxzero.common.MessageType.SCHEDULE;
@@ -84,6 +84,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
     @With
     private final Client client;
     private Guarantee defaultGuarantee = Guarantee.STORED;
+    private ShutdownCoordinator shutdownCoordinator;
     private final Serializer serializer;
     private final DispatchInterceptor dispatchInterceptor;
     private final DispatchInterceptor deferredCommandDispatchInterceptor;
@@ -525,8 +526,16 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
                 }
             }
         };
-        if (fluxzero == null) { localHandling.run(); }
-        else { fluxzero.execute(fc -> localHandling.run()); }
+        if (shutdownCoordinator == null) {
+            if (fluxzero == null) {
+                localHandling.run();
+            } else {
+                fluxzero.execute(fc -> localHandling.run());
+            }
+        } else {
+            shutdownCoordinator.handleScheduled(fluxzero == null ? localHandling
+                    : () -> fluxzero.execute(fc -> localHandling.run()));
+        }
     }
 
     private static class DeliveryLock { int users; }
@@ -587,6 +596,13 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             throw new IllegalArgumentException("The default delivery guarantee must be concrete");
         }
         defaultGuarantee = guarantee;
+        return this;
+    }
+
+    /** Configures the owning application's opt-in admission before local schedule cancellation. */
+    public DefaultMessageScheduler withShutdownCoordinator(
+            ShutdownCoordinator shutdown) {
+        this.shutdownCoordinator = shutdown;
         return this;
     }
 

@@ -138,6 +138,12 @@ those files in its own packaging configuration.
 
 The selected scheduler is owned by the built Fluxzero instance and closes with it.
 
+### Application shutdown
+
+Set `fluxzero.shutdown.timeout` (`FLUXZERO_SHUTDOWN_TIMEOUT`) to finish accepted work within one total shutdown budget
+before closing dependencies. See [Stop an application gracefully](/docs/guides/configuration/stopping-an-application)
+for lifecycle ownership, Spring and deployment grace periods.
+
 ---
 
 ## Optional behavior toggles

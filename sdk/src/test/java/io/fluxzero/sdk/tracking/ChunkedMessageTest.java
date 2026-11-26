@@ -64,6 +64,74 @@ import static org.mockito.Mockito.when;
 class ChunkedMessageTest {
 
     @Test
+    void boundedApplicationShutdownExplicitlyFailsIncompleteInput() throws Exception {
+        var started = new CompletableFuture<ChunkedDeserializingMessage>();
+        var failed = new CompletableFuture<IOException>();
+        var fixture = TestFixture.createAsync(DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)),
+                new Object() {
+                    @HandleEvent void handle(DeserializingMessage message) {
+                        var stream = message.<InputStream>getPayloadAs(InputStream.class);
+                        started.complete((ChunkedDeserializingMessage) message);
+                        failed.complete(assertThrows(IOException.class, stream::readAllBytes));
+                    }
+                });
+        Fluxzero app = fixture.getFluxzero();
+        try {
+            app.client().getGatewayClient(MessageType.EVENT)
+                    .append(Guarantee.SENT, chunk(app, "first", null, true, false, 0)).get();
+            var body = started.get(5, TimeUnit.SECONDS);
+            var outcome = app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED, outcome.result());
+            assertTrue(body.completion().isCompletedExceptionally());
+            failed.get(5, TimeUnit.SECONDS);
+        } finally {
+            app.close(true);
+        }
+    }
+
+    @Test
+    void aBodyCompletedBeforeTheDrainFailureLockIsAcquiredRemainsSuccessful() throws Exception {
+        var fixture = TestFixture.create();
+        Fluxzero app = fixture.getFluxzero();
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(() -> {}, () -> {}, () -> {});
+        var tracking = new DefaultTracking(MessageType.EVENT, mock(ResultGateway.class), List.of(), List.of(),
+                                           app.serializer(), mock(HandlerFactory.class));
+        tracking.withShutdownCoordinator(shutdown);
+        var first = chunk(app, "first ", null, true, false, 0);
+        var last = chunk(app, "last", first.getMessageId(), false, true, 1);
+        var body = (ChunkedDeserializingMessage) tracking.deserializeMessageList(List.of(first), null,
+                mock(TrackingClient.class), new ConcurrentHashMap<>(), 10).getFirst();
+        var pending = new CompletableFuture<Void>();
+        shutdown.handleLocal(() -> pending, value -> value);
+        var stopping = shutdown.shutdown().toCompletableFuture();
+        var startFailure = new java.util.concurrent.CountDownLatch(1);
+        try (var failure = new TestTask(() -> {
+            try { startFailure.await(); } catch (InterruptedException e) { throw new AssertionError(e); }
+            tracking.failIncompleteBodies();
+        }, () -> {
+            startFailure.countDown();
+            body.appendObservedContinuation(last);
+        })) {
+            synchronized (body) {
+                startFailure.countDown();
+                failure.awaitBlockedIn(DefaultTracking.class, "failIncompleteMessageDuringDrain", Duration.ofSeconds(5));
+                body.appendObservedContinuation(last);
+            }
+            failure.awaitCompletion(Duration.ofSeconds(5));
+            assertFalse(body.completion().isCompletedExceptionally());
+            assertEquals("first last", new String(body.getAggregatedPayloadBytes(), StandardCharsets.UTF_8));
+            pending.complete(null);
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            pending.complete(null);
+            tracking.close();
+            app.close(true);
+        }
+    }
+
+    @Test
     void startsHandlingChunkedEventOnFirstChunkAndReadsContinuationFromTrackingStream() throws Exception {
         CompletableFuture<String> firstBytesRead = new CompletableFuture<>();
         CompletableFuture<String> completed = new CompletableFuture<>();

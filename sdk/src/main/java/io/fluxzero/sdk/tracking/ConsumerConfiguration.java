@@ -343,6 +343,14 @@ public class ConsumerConfiguration implements Substitutable<ConsumerConfiguratio
     boolean singleTracker = false;
 
     /**
+     * Keeps this dedicated continuation consumer available while accepted application work drains. It must not
+     * also serve new business intake. Has no effect unless application shutdown has an explicit budget.
+     */
+    @Default
+    @Accessors(fluent = true)
+    boolean shutdownContinuation = false;
+
+    /**
      * If true, the consumer's position in the log will be controlled by the client (not automatically). Allows handling
      * messages manually or out of order.
      */
@@ -609,6 +617,7 @@ public class ConsumerConfiguration implements Substitutable<ConsumerConfiguratio
                 .awaitOutgoingWrites(consumer.awaitOutgoingWrites())
                 .handlingMode(consumer.handlingMode())
                 .singleTracker(consumer.singleTracker())
+                .shutdownContinuation(consumer.shutdownContinuation())
                 .minIndex(consumer.minIndex() < 0 ? null : consumer.minIndex())
                 .maxIndexExclusive(consumer.maxIndexExclusive() < 0 ? null : consumer.maxIndexExclusive())
                 .exclusiveBeforeMinIndex(consumer.exclusiveBeforeMinIndex())

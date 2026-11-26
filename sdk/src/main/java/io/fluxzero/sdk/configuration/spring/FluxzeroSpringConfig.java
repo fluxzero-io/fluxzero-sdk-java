@@ -165,6 +165,10 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     public void handle(ContextRefreshedEvent event) {
         Fluxzero fluxzero = context.getBean(Fluxzero.class);
         Optional<SpringHandlerRegistry> handlerRegistry = getBean(SpringHandlerRegistry.class);
+        if (handlerRegistry.isPresent() && managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero
+            && defaultFluxzero.shutdownCoordinator() != null) {
+            throw new IllegalStateException("A custom SpringHandlerRegistry does not expose bounded shutdown completion");
+        }
         List<Object> potentialHandlers = springBeans.stream()
                 .map(bean -> bean instanceof FluxzeroPrototype prototype ? prototype.getType() : bean).toList();
         handlerRegistration.updateAndGet(r -> r == null ?
@@ -185,7 +189,12 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     @EventListener
     public void handle(ContextClosedEvent event) {
         if (event.getApplicationContext() == context) {
-            cancelHandlerRegistration();
+            if (managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero
+                && defaultFluxzero.shutdownCoordinator() != null) {
+                defaultFluxzero.prepareShutdown().toCompletableFuture().join();
+            } else {
+                cancelHandlerRegistration();
+            }
         }
     }
 

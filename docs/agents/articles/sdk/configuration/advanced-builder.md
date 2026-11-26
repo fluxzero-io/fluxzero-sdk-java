@@ -110,6 +110,9 @@ Read WebSocket recovery for client/task identity and bounded diagnostics.
 
 ## Request shutdown grace period
 
+For one application-wide intake/drain/cleanup budget use [bounded application shutdown](shutdown.md).
+The request grace below remains component-specific and never extends an explicitly configured total budget.
+
 `fluxzero.shutdown.requestTimeoutMillis` (`FLUXZERO_SHUTDOWN_REQUEST_TIMEOUT_MILLIS`) controls how long each
 request gateway and response handler waits for outstanding results during shutdown. The application default is
 `2000` milliseconds per component; `0` skips that grace period. This is not a deadline for the entire application
