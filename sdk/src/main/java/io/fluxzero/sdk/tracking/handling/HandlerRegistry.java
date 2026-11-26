@@ -284,7 +284,13 @@ public interface HandlerRegistry extends HasLocalHandlers {
 
         @Override
         public Registration registerHandler(Object target) {
-            return first.registerHandler(target).merge(second.registerHandler(target));
+            Registration acquired = first.registerHandler(target);
+            try {
+                return acquired.merge(second.registerHandler(target));
+            } catch (RuntimeException | Error failure) {
+                rollback(acquired, failure);
+                throw failure;
+            }
         }
 
         @Override
@@ -300,7 +306,23 @@ public interface HandlerRegistry extends HasLocalHandlers {
 
         @Override
         public Registration registerHandler(Object target, HandlerFilter handlerFilter) {
-            return first.registerHandler(target, handlerFilter).merge(second.registerHandler(target, handlerFilter));
+            Registration acquired = first.registerHandler(target, handlerFilter);
+            try {
+                return acquired.merge(second.registerHandler(target, handlerFilter));
+            } catch (RuntimeException | Error failure) {
+                rollback(acquired, failure);
+                throw failure;
+            }
+        }
+
+        private static void rollback(Registration acquired, Throwable failure) {
+            try {
+                acquired.cancel();
+            } catch (Throwable cleanupFailure) {
+                if (cleanupFailure != failure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
         }
     }
 
