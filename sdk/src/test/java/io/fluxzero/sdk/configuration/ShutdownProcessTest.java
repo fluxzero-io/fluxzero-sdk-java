@@ -134,10 +134,15 @@ class ShutdownProcessTest {
             };
             app.registerHandlers(handlers);
             if (event) {
-                app.registerHandlers(new Object() {
+                @io.fluxzero.sdk.tracking.Consumer(name = "shutdown-process-event")
+                class EventHandler {
                     @io.fluxzero.sdk.tracking.handling.HandleEvent
                     CompletableFuture<String> handle(DeserializingMessage message) { return handlers.handle(message); }
-                });
+                }
+                // Persist the fixture's start boundary before publishing; a new consumer can otherwise start later.
+                client.getTrackingClient(io.fluxzero.common.MessageType.EVENT)
+                        .resetPosition("shutdown-process-event", 0L).join();
+                app.registerHandlers(new EventHandler());
             }
             app.beforeShutdown(() -> {
                 if (!exhaustBudget && !committed.get()) { System.out.println("CLOSED_EARLY"); }
