@@ -164,7 +164,7 @@ public class DefaultResultGateway extends AbstractNamespaced<ResultGateway> impl
     private CompletableFuture<Void> enqueueBatched(Object response, String target, Integer requestId,
                                                    ResultPreparationErrorHandler errorHandler,
                                                    boolean trackCompletion) {
-        trackCompletion |= AsyncCompletionScope.isActive();
+        trackCompletion |= AsyncCompletionScope.isPresent();
         ThreadLocalContext.Snapshot context = ThreadLocalContext.capture();
         BatchResponse batchResponse = BatchResponse.of(response, target, requestId);
         if (!(getGatewayClient() instanceof WebsocketGatewayClient)) {

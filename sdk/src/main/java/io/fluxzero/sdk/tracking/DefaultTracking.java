@@ -34,10 +34,12 @@ import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.exception.FunctionalException;
 import io.fluxzero.sdk.common.exception.TechnicalException;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
-import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
+import io.fluxzero.sdk.configuration.ShutdownStatus;
 import io.fluxzero.sdk.persisting.search.DocumentMessageReader;
 import io.fluxzero.sdk.publishing.DefaultResultGateway;
 import io.fluxzero.sdk.publishing.ResultGateway;
@@ -166,6 +168,24 @@ public class DefaultTracking implements Tracking {
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
     private final AtomicReference<Registration> shutdownFunction = new AtomicReference<>(Registration.noOp());
+    private ShutdownCoordinator shutdownCoordinator;
+
+    /** Installs application-owned draining before handler registration. */
+    public void withShutdownCoordinator(ShutdownCoordinator shutdown) {
+        this.shutdownCoordinator = shutdown;
+    }
+
+    /** SDK lifecycle ownership, also used when a Fluxzero decorator starts a tracker directly. */
+    public ShutdownCoordinator shutdownCoordinator() {
+        return shutdownCoordinator;
+    }
+
+    /** Releases incomplete input without closing handlers or transports required by accepted complete messages. */
+    public void failIncompleteBodies() {
+        List<ChunkedDeserializingMessage> abandoned = List.copyOf(incompleteMessages);
+        incompleteMessages.removeAll(abandoned);
+        abandoned.forEach(this::failIncompleteMessageDuringDrain);
+    }
     private final ConcurrentHashMap<Class<?>, Integer> registeredHandlerTypes = new ConcurrentHashMap<>();
 
     public DefaultTracking(MessageType messageType, ResultGateway resultGateway,
@@ -206,9 +226,10 @@ public class DefaultTracking implements Tracking {
     @Override
     @Synchronized
     public Registration start(Fluxzero fluxzero, List<?> handlers) {
-        return register(fluxzero, handlers, (configuration, prepared) ->
+        Supplier<Registration> registration = () -> register(fluxzero, handlers, (configuration, prepared) ->
                 registerConsumerHandlers(configuration, prepared.stream().map(PreparedHandler::handler).toList(),
                                          fluxzero), true);
+        return shutdownCoordinator == null ? registration.get() : shutdownCoordinator.register(registration);
     }
 
     /** A prepared handler and its effective tracking target after expansion, preserving instance-specific assignment. */
@@ -228,7 +249,7 @@ public class DefaultTracking implements Tracking {
     private Registration register(Fluxzero fluxzero, List<?> handlers,
                                   BiFunction<ConsumerConfiguration, List<PreparedHandler>, Registration> activation,
                                   boolean initialize) {
-        if (closing.get()) {
+        if (closing.get() || shutdownCoordinator != null && !shutdownCoordinator.registrationAllowed()) {
             throw new IllegalStateException("Tracking is closed");
         }
         return fluxzero.apply(fc -> {
@@ -324,9 +345,27 @@ public class DefaultTracking implements Tracking {
                             Stream.of(new SimpleEntry<>(e.getKey(), converted));
                 }).collect(toMap(Entry::getKey, Entry::getValue));
 
-        Registration handlerRegistration = consumers.entrySet().stream()
-                .map(e -> activation.apply(e.getKey(), e.getValue()))
-                .reduce(Registration::merge).orElse(Registration.noOp());
+        Registration handlerRegistration;
+        if (shutdownCoordinator == null) {
+            handlerRegistration = consumers.entrySet().stream()
+                    .map(e -> activation.apply(e.getKey(), e.getValue()))
+                    .reduce(Registration::merge).orElse(Registration.noOp());
+        } else {
+            List<Registration> registrations = new ArrayList<>();
+            try {
+                for (var entry : consumers.entrySet()) {
+                    registrations.add(activation.apply(entry.getKey(), entry.getValue()));
+                }
+                handlerRegistration = registrations.stream().reduce(Registration::merge).orElse(Registration.noOp());
+            } catch (RuntimeException | Error failure) {
+                for (Registration registration : registrations.reversed()) {
+                    try { registration.cancel(); } catch (Throwable cleanupFailure) {
+                        if (cleanupFailure != failure) { failure.addSuppressed(cleanupFailure); }
+                    }
+                }
+                throw failure;
+            }
+        }
         Registration registration = registrationWithHandlerTypes(handlerRegistration, handlerTypes);
         return registration;
     }
@@ -377,6 +416,12 @@ public class DefaultTracking implements Tracking {
 
     private Registration registerConsumerHandlers(ConsumerConfiguration configuration,
                                                   List<Handler<DeserializingMessage>> handlers, Fluxzero fluxzero) {
+        if (shutdownCoordinator != null && startedHandlers.keySet().stream().anyMatch(existing ->
+                existing.getName().equals(configuration.getName())
+                && java.util.Objects.equals(existing.getNamespace(), configuration.getNamespace())
+                && existing.shutdownContinuation() != configuration.shutdownContinuation())) {
+            throw new IllegalArgumentException("A consumer cannot mix shutdown intake and continuation roles");
+        }
         var addedHandlers = List.copyOf(handlers);
         List<Handler<DeserializingMessage>> activeHandlers =
                 startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
@@ -397,7 +442,15 @@ public class DefaultTracking implements Tracking {
             }
             trackingConfiguration = configuration.toBuilder().consumerBlueprint(blueprint).build();
         }
-        List<String> retainedTopics = retainTrackingTopics(trackingConfiguration, activeHandlers, addedHandlers, fluxzero);
+        List<String> retainedTopics;
+        try {
+            retainedTopics = retainTrackingTopics(trackingConfiguration, activeHandlers, addedHandlers, fluxzero);
+        } catch (RuntimeException | Error failure) {
+            if (shutdownCoordinator != null) {
+                unregisterConsumerHandlers(configuration, addedHandlers, List.of());
+            }
+            throw failure;
+        }
         AtomicBoolean cancelled = new AtomicBoolean();
         return () -> {
             if (cancelled.compareAndSet(false, true)) {
@@ -708,10 +761,17 @@ public class DefaultTracking implements Tracking {
         Map<String, TopicTracker> activeTopics =
                 startedTopics.computeIfAbsent(configuration, ignored -> new LinkedHashMap<>());
         List<String> retainedTopics = new ArrayList<>();
-        for (String topic : topics) {
-            activeTopics.computeIfAbsent(topic,
-                    t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
-            retainedTopics.add(topic);
+        try {
+            for (String topic : topics) {
+                activeTopics.computeIfAbsent(topic,
+                        t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
+                retainedTopics.add(topic);
+            }
+        } catch (RuntimeException | Error failure) {
+            if (shutdownCoordinator != null) {
+                releaseTrackingTopics(configuration, retainedTopics);
+            }
+            throw failure;
         }
         return retainedTopics;
     }
@@ -841,6 +901,9 @@ public class DefaultTracking implements Tracking {
                 }
                 try {
                     CompletionStage<Void> completion = tryHandle(m, handlers, config, reportResult);
+                    if (shutdownCoordinator != null && !config.awaitAsyncResults() && completion != completedReport) {
+                        AsyncCompletionScope.observeFuture(completion.toCompletableFuture());
+                    }
                     if (resultCompletions != null && completion != completedReport) {
                         resultCompletions.add(completion.toCompletableFuture());
                     }
@@ -956,14 +1019,29 @@ public class DefaultTracking implements Tracking {
             incompleteMessages.add(message);
             message.completion().whenComplete((ignored, error) -> incompleteMessages.remove(message));
             // Pair add/check with close's flag/snapshot so a concurrently arriving body cannot escape cleanup.
-            if (closing.get() && incompleteMessages.remove(message)) {
-                failIncompleteMessage(message);
+            if ((closing.get() || shutdownCoordinator != null && shutdownCoordinator.status().phase()
+                    != ShutdownStatus.Phase.ACTIVE)
+                && incompleteMessages.remove(message)) {
+                if (shutdownCoordinator != null) {
+                    failIncompleteMessageDuringDrain(message);
+                } else {
+                    failIncompleteMessage(message);
+                }
             }
         }
     }
 
     private static void failIncompleteMessage(ChunkedDeserializingMessage message) {
         message.fail(new IllegalStateException("Tracking closed before the final payload chunk was received"));
+    }
+
+    private void failIncompleteMessageDuringDrain(ChunkedDeserializingMessage message) {
+        synchronized (message) {
+            if (!message.completion().isDone()) {
+                shutdownCoordinator.recordFailure(new IllegalStateException("Incomplete input during drain"));
+                failIncompleteMessage(message);
+            }
+        }
     }
 
     private String chunkKey(String topic, SerializedMessage message) {
@@ -1035,7 +1113,7 @@ public class DefaultTracking implements Tracking {
             } catch (Throwable e) {
                 try {
                     if (reportResult) {
-                        reportResult(e, method, message, config);
+                        observeErrorPublication(reportResult(e, method, message, config));
                     }
                 } finally {
                     stopTracker(message, handler, e);
@@ -1062,7 +1140,7 @@ public class DefaultTracking implements Tracking {
         } catch (Throwable e) {
             try {
                 if (reportResult) {
-                    reportResult(e, h, message, config);
+                    observeErrorPublication(reportResult(e, h, message, config));
                 }
             } finally {
                 stopTracker(message, handler, e);
@@ -1079,7 +1157,16 @@ public class DefaultTracking implements Tracking {
         return awaitResultIfConfigured(result, config);
     }
 
+    private void observeErrorPublication(CompletionStage<Void> publication) {
+        if (shutdownCoordinator != null && publication != completedReport) {
+            AsyncCompletionScope.observeFuture(publication.toCompletableFuture());
+        }
+    }
+
     private CompletionStage<Void> awaitResultIfConfigured(Object result, ConsumerConfiguration config) {
+        if (shutdownCoordinator != null && result instanceof CompletionStage<?> stage) {
+            AsyncCompletionScope.observeFuture(SegmentedBatchHandlerQueue.handlingCompletion(stage));
+        }
         if (!config.awaitAsyncResults() || !(result instanceof CompletionStage<?> stage)) {
             return completedReport;
         }
@@ -1331,8 +1418,19 @@ public class DefaultTracking implements Tracking {
 
     protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
                                                  ConsumerConfiguration config) {
+        if (shutdownCoordinator != null) {
+            CompletionStage<Void> completion = reportDrainResult(result, h, message, config);
+            AsyncCompletionScope.observeFuture(completion.toCompletableFuture());
+            return config.awaitAsyncResults() ? completion : completedReport;
+        }
+        return reportDrainResult(result, h, message, config);
+    }
+
+    private CompletionStage<Void> reportDrainResult(Object result, HandlerDescriptor h, DeserializingMessage message,
+                                                    ConsumerConfiguration config) {
         if (result instanceof CompletionStage<?> s) {
-            CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
+            CompletableFuture<Void> completion = config.awaitAsyncResults() || shutdownCoordinator != null
+                    ? new CompletableFuture<>() : null;
             CompletableFuture<?> resultFuture = s.toCompletableFuture();
             outstandingRequests.add(resultFuture);
             var context = message.captureContext();
@@ -1366,6 +1464,9 @@ public class DefaultTracking implements Tracking {
                     CompletionStage<Void> publication = sendResult(result, h, message, config);
                     return resultPublicationCompletion(publication, config);
                 } catch (Throwable e) {
+                    if (shutdownCoordinator != null) {
+                        shutdownCoordinator.recordFailure(e);
+                    }
                     if (!barrierRecorded) {
                     }
                     CompletionStage<Void> publication =
@@ -1373,10 +1474,14 @@ public class DefaultTracking implements Tracking {
                     return resultPublicationCompletion(publication, config);
                 }
             }
-            CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
+            CompletableFuture<Void> completion = config.awaitAsyncResults() || shutdownCoordinator != null
+                    ? new CompletableFuture<>() : null;
             Object response = result;
             var context = message.captureContext();
             postHandlerCompletion.whenComplete(context.wrap((ignored, error) -> {
+                if (error != null && shutdownCoordinator != null) {
+                    shutdownCoordinator.recordFailure(error);
+                }
                 try {
                     CompletionStage<Void> publication = sendResult(
                             error == null ? response : unwrapException(error), h, message, config);
@@ -1401,9 +1506,9 @@ public class DefaultTracking implements Tracking {
         }
     }
 
-    private static CompletionStage<Void> resultPublicationCompletion(
+    private CompletionStage<Void> resultPublicationCompletion(
             CompletionStage<Void> publication, ConsumerConfiguration config) {
-        return config.awaitAsyncResults() ? publication : completedReport;
+        return config.awaitAsyncResults() || shutdownCoordinator != null ? publication : completedReport;
     }
 
     private void finishAsyncResult(
@@ -1447,7 +1552,7 @@ public class DefaultTracking implements Tracking {
         ResultGateway resultGateway = this.resultGateway.forNamespace(config.getNamespace());
         try {
             if (resultGateway instanceof DefaultResultGateway defaultResultGateway) {
-                if (!config.awaitAsyncResults()) {
+                if (!config.awaitAsyncResults() && shutdownCoordinator == null) {
                     defaultResultGateway.respondBatchedAndForget(
                             result, request.getSource(), request.getRequestId(),
                             (failure, retry) -> handleResultPublicationFailure(
@@ -1529,6 +1634,10 @@ public class DefaultTracking implements Tracking {
     }
 
     private void closeOnFailure() {
+        if (shutdownCoordinator != null && shutdownCoordinator.status().phase()
+                != ShutdownStatus.Phase.ACTIVE) {
+            return;
+        }
         // A tracker/error callback must not wait for another closer that may itself be joining that tracker.
         if (closing.compareAndSet(false, true)) {
             doClose();

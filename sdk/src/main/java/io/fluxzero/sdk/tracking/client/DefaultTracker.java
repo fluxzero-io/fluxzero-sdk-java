@@ -20,12 +20,15 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
-import io.fluxzero.common.jfr.FluxzeroJfr;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.SegmentRange;
+import io.fluxzero.common.jfr.FluxzeroJfr;
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
@@ -33,6 +36,7 @@ import io.fluxzero.sdk.publishing.MetricsGateway;
 import io.fluxzero.sdk.tracking.BatchInterceptor;
 import io.fluxzero.sdk.tracking.BatchProcessingException;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.DefaultTracking;
 import io.fluxzero.sdk.tracking.FlowRegulator;
 import io.fluxzero.sdk.tracking.FluxzeroInterceptor;
 import io.fluxzero.sdk.tracking.IndexUtils;
@@ -40,10 +44,8 @@ import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.TrackingException;
 import io.fluxzero.sdk.tracking.metrics.PauseTrackerEvent;
 import jakarta.annotation.Nullable;
-import lombok.SneakyThrows;
-import lombok.extern.slf4j.Slf4j;
-
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -53,6 +55,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
+import lombok.SneakyThrows;
+import lombok.extern.slf4j.Slf4j;
 
 import static io.fluxzero.common.TimingUtils.retryOnFailure;
 import static io.fluxzero.sdk.tracking.BatchInterceptor.join;
@@ -94,7 +98,9 @@ public class DefaultTracker implements Runnable, Registration {
 
     private final Consumer<List<SerializedMessage>> consumer;
     private final Tracker tracker;
-    private final Consumer<MessageBatch> processor;
+    private Consumer<MessageBatch> processor;
+    private ShutdownCoordinator.TrackerHandle shutdownHandle;
+    private CompletableFuture<Void> shutdownDisconnect;
 
     private final TrackingClient trackingClient;
 
@@ -145,8 +151,14 @@ public class DefaultTracker implements Runnable, Registration {
         ConsumerConfiguration trackerConfig = withFluxzeroBatchInterceptors(
                 config.resolveTrackingDefaults(fluxzero.propertySource()), messageType, fluxzero);
         fluxzero.execute(fc -> trackerConfig.effectiveMaxFetchBytes());
-        return start(consumer, messageType, topic, trackerConfig, fluxzero.client(),
-                     ApplicationProperties.getDefaultDeliveryGuarantee(fluxzero.propertySource()));
+        ShutdownCoordinator shutdown = fluxzero instanceof DefaultFluxzero defaultFluxzero
+                ? defaultFluxzero.shutdownCoordinator()
+                : fluxzero.tracking(messageType) instanceof DefaultTracking tracking
+                        ? tracking.shutdownCoordinator() : null;
+        Guarantee guarantee = ApplicationProperties.getDefaultDeliveryGuarantee(fluxzero.propertySource());
+        return shutdown == null ? start(consumer, messageType, topic, trackerConfig, fluxzero.client(), guarantee)
+                : shutdown.register(() -> start(consumer, messageType, topic, trackerConfig,
+                                                fluxzero.client(), guarantee, shutdown));
     }
 
     /**
@@ -176,19 +188,44 @@ public class DefaultTracker implements Runnable, Registration {
     private static Registration start(Consumer<List<SerializedMessage>> consumer, MessageType messageType,
                                       String topic, ConsumerConfiguration config, Client client,
                                       Guarantee disconnectGuarantee) {
-        List<DefaultTracker> trackers = IntStream.range(0, config.getThreads())
-                .mapToObj(i -> new DefaultTracker(consumer, config, new Tracker(
+        return start(consumer, messageType, topic, config, client, disconnectGuarantee, null);
+    }
+
+    private static Registration start(Consumer<List<SerializedMessage>> consumer, MessageType messageType,
+                                      String topic, ConsumerConfiguration config, Client client,
+                                      Guarantee disconnectGuarantee,
+                                      ShutdownCoordinator shutdown) {
+        List<DefaultTracker> trackers = new ArrayList<>();
+        List<Thread> workers = new ArrayList<>();
+        try {
+            for (int i = 0; i < config.getThreads(); i++) {
+                DefaultTracker tracker = new DefaultTracker(consumer, config, new Tracker(
                         config.getTrackerIdFactory().apply(client), messageType, topic, config, null),
-                                                  client.forNamespace(config.getNamespace())
-                                                          .getTrackingClient(messageType, topic), disconnectGuarantee)).toList();
-        for (int i = 0; i < trackers.size(); i++) {
-            new Thread(threadGroup, trackers.get(i),
-                       format("%s%s-%d", config.getName(),
-                              config.getName().contains(messageType.name()) ? "" : "-" + messageType, i)).start();
+                        client.forNamespace(config.getNamespace()).getTrackingClient(messageType, topic),
+                        disconnectGuarantee).withShutdown(shutdown);
+                trackers.add(tracker);
+            }
+            for (int i = 0; i < trackers.size(); i++) {
+                Thread worker = new Thread(threadGroup, trackers.get(i), format("%s%s-%d", config.getName(),
+                        config.getName().contains(messageType.name()) ? "" : "-" + messageType, i));
+                worker.start();
+                workers.add(worker);
+            }
+            Registration registration = new WorkerGroup(trackers);
+            client.beforeShutdown(registration::cancel);
+            return registration;
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < trackers.size(); i++) {
+                DefaultTracker tracker = trackers.get(i);
+                tracker.requestCancellation();
+                if (i >= workers.size() && tracker.shutdownHandle != null) {
+                    tracker.completeCancellation(true);
+                    tracker.termination.complete(null);
+                    tracker.shutdownHandle.terminated(null);
+                }
+            }
+            throw failure;
         }
-        Registration registration = new WorkerGroup(trackers);
-        client.beforeShutdown(registration::cancel);
-        return registration;
     }
 
     /**
@@ -259,6 +296,17 @@ public class DefaultTracker implements Runnable, Registration {
         this.metricsGateway = Fluxzero.getOptionally().map(Fluxzero::metricsGateway).orElse(null);
     }
 
+    private DefaultTracker withShutdown(ShutdownCoordinator shutdown) {
+        if (shutdown != null) {
+            shutdownDisconnect = new CompletableFuture<>();
+            shutdownHandle = shutdown.registerTracker(tracker.getConfiguration().shutdownContinuation(),
+                                                     this::requestCancellation);
+            Consumer<MessageBatch> original = processor;
+            processor = batch -> shutdownHandle.handleBatch(() -> original.accept(batch));
+        }
+        return this;
+    }
+
     private static ConsumerConfiguration withFluxzeroBatchInterceptors(ConsumerConfiguration config,
                                                                        MessageType messageType,
                                                                        Fluxzero fluxzero) {
@@ -273,6 +321,11 @@ public class DefaultTracker implements Runnable, Registration {
         if (running.compareAndSet(false, true)) {
             if (cancellationRequested.get()) {
                 running.set(false);
+                if (shutdownHandle != null) {
+                    completeCancellation(true);
+                    termination.complete(null);
+                    shutdownHandle.terminated(null);
+                }
                 return;
             }
             Tracker.current.set(tracker);
@@ -303,6 +356,21 @@ public class DefaultTracker implements Runnable, Registration {
                 throw e;
             } finally {
                 exiting = true;
+                if (shutdownHandle != null) {
+                    thread.set(null);
+                    Tracker.current.remove();
+                    shutdownHandle.workFinished().whenComplete((ignored, workFailure) -> {
+                        disconnect(Guarantee.STORED);
+                        shutdownDisconnect.whenComplete((released, releaseFailure) -> {
+                            try {
+                                completeCancellation(true);
+                            } finally {
+                                termination.complete(null);
+                                shutdownHandle.terminated(releaseFailure);
+                            }
+                        });
+                    });
+                } else {
                 // A canceled consumer may leave the rest of its client connected. Release its reservation only
                 // after the entire processing/interceptor stack has unwound, using reconnect-safe delivery.
                 try {
@@ -311,6 +379,7 @@ public class DefaultTracker implements Runnable, Registration {
                     thread.set(null);
                     Tracker.current.remove();
                     termination.complete(null);
+                }
                 }
             }
         }
@@ -340,6 +409,10 @@ public class DefaultTracker implements Runnable, Registration {
     protected void suspendUntilReset(Long suspendedIndex) {
         try {
             processing = false;
+            if (shutdownHandle != null && shutdownHandle.awaitStopOrDrain(Duration.ZERO)) {
+                requestCancellation();
+                return;
+            }
             trackingClient.disconnectTracker(tracker.getName(), tracker.getTrackerId(), false, disconnectGuarantee);
             while (running.get()) {
                 Long storedLowestIndex = currentStoredLowestIndex();
@@ -354,7 +427,12 @@ public class DefaultTracker implements Runnable, Registration {
                     return;
                 }
                 try {
-                    Thread.sleep(suspendedPollDelay.toMillis());
+                    if (shutdownHandle == null) {
+                        Thread.sleep(suspendedPollDelay.toMillis());
+                    } else if (shutdownHandle.awaitStopOrDrain(suspendedPollDelay)) {
+                        requestCancellation();
+                        return;
+                    }
                 } catch (InterruptedException e) {
                     currentThread().interrupt();
                     return;
@@ -484,6 +562,9 @@ public class DefaultTracker implements Runnable, Registration {
             try {
                 consumer.accept(messages);
             } catch (BatchProcessingException e) {
+                if (shutdownHandle != null) {
+                    shutdownHandle.failed(e);
+                }
                 diagnosticFailure = e;
                 log.error(
                         "Consumer {} failed to handle batch of {} messages at index {} and did not handle exception. "
@@ -496,6 +577,9 @@ public class DefaultTracker implements Runnable, Registration {
                 cancelAndDisconnect();
                 return;
             } catch (Exception e) {
+                if (shutdownHandle != null) {
+                    shutdownHandle.failed(e);
+                }
                 diagnosticFailure = e;
                 log.error("Consumer {} failed to handle batch of {} messages and did not handle exception. "
                           + "Tracker will be stopped.", tracker.getName(), messages.size(), e);
@@ -566,13 +650,22 @@ public class DefaultTracker implements Runnable, Registration {
 
     private void storeClientControlledPosition(Long index, int[] segment) {
         try {
-            trackingClient.storePosition(tracker.getName(), segment, index, Guarantee.SENT)
-                    .whenComplete((ignored, error) -> {
+            CompletableFuture<Void> stored = trackingClient.storePosition(tracker.getName(), segment, index,
+                                                                          Guarantee.SENT);
+            if (shutdownHandle != null) {
+                AsyncCompletionScope.observeFuture(stored);
+            }
+            stored.whenComplete((ignored, error) -> {
                         if (error != null) {
                             logFailedClientControlledStorePosition(index, segment, error);
                         }
                     });
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            if (shutdownHandle != null) {
+                shutdownHandle.failed(e);
+            } else if (e instanceof Error error) {
+                throw error;
+            }
             logFailedClientControlledStorePosition(index, segment, e);
         }
     }
@@ -585,6 +678,11 @@ public class DefaultTracker implements Runnable, Registration {
     }
 
     protected void cancelAndDisconnect() {
+        if (shutdownHandle != null && shutdownHandle.isDraining()) {
+            processing = false;
+            requestCancellation();
+            return;
+        }
         try {
             processing = false;
             cancel();
@@ -597,8 +695,23 @@ public class DefaultTracker implements Runnable, Registration {
         if (disconnectRequested.compareAndSet(false, true)) {
             boolean interrupted = Thread.interrupted();
             try {
-                trackingClient.disconnectTerminatedTracker(tracker.getName(), tracker.getTrackerId(), guarantee);
-            } catch (Exception e) {
+                CompletableFuture<Void> release = trackingClient.disconnectTerminatedTracker(
+                        tracker.getName(), tracker.getTrackerId(), guarantee);
+                if (shutdownDisconnect != null) {
+                    release.whenComplete((ignored, error) -> {
+                        if (error == null) {
+                            shutdownDisconnect.complete(null);
+                        } else {
+                            shutdownDisconnect.completeExceptionally(error);
+                        }
+                    });
+                }
+            } catch (Throwable e) {
+                if (shutdownDisconnect != null) {
+                    shutdownDisconnect.completeExceptionally(e);
+                } else if (e instanceof Error error) {
+                    throw error;
+                }
                 disconnectRequested.set(false);
                 log.warn("Failed to release tracker {}, consumer {}", tracker.getTrackerId(), tracker.getName(), e);
             } finally {
@@ -661,12 +774,32 @@ public class DefaultTracker implements Runnable, Registration {
     }
 
     private void completeCancellation() {
+        completeCancellation(false);
+    }
+
+    private void completeCancellation(boolean terminal) {
+        if (!terminal && shutdownHandle != null && shutdownHandle.isDraining()) {
+            return;
+        }
+        if (shutdownHandle == null) {
+            runCancellation();
+        } else {
+            shutdownHandle.runCleanup(this::runCancellation);
+        }
+    }
+
+    private void runCancellation() {
         if (cancellationCompleted.compareAndSet(false, true)) {
             //signal batch interceptors that this tracker goes away
             tracker.getConfiguration().getBatchInterceptors().forEach(i -> {
                 try {
                     i.shutdown(tracker);
-                } catch (Exception e) {
+                } catch (Throwable e) {
+                    if (shutdownHandle != null) {
+                        shutdownHandle.failed(e);
+                    } else if (e instanceof Error error) {
+                        throw error;
+                    }
                     log.warn("Failed to stop batch interceptor {}", i, e);
                 }
             });

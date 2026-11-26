@@ -1,0 +1,109 @@
+---
+title: Stop an application gracefully
+slug: docs/guides/configuration/stopping-an-application
+description: Finish accepted work within one application shutdown budget before closing dependencies.
+sidebar:
+   order: 271
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import Jdoclink from '~/components/jdoclink.astro';
+
+A planned application stop can leave asynchronous handlers working after their tracker thread has stopped.
+Configure `fluxzero.shutdown.timeout` so the SDK stops accepting new business work, finishes accepted work and
+then closes its resources. Choose a budget that fits inside the host's remaining stop grace, with room for other
+application cleanup.
+
+For example, with sufficient platform grace, put this in `application.properties`:
+
+```properties
+fluxzero.shutdown.timeout=PT20S
+```
+
+The environment variable is `FLUXZERO_SHUTDOWN_TIMEOUT`. The property uses an ISO-8601 duration. The programmatic
+override is `builder.shutdownTimeout(Duration.ofSeconds(20))`. An absent property retains the existing close behavior;
+there is no default budget or defaults-version opt-in. Zero requests immediate forced cleanup.
+
+## Close through the lifecycle owner
+
+In Spring and Spring Boot, let the application context close normally. `FluxzeroSpringConfig` drains before bean
+destruction and closes the Fluxzero instance it created after destruction callbacks. It leaves an externally supplied
+Fluxzero instance under its original owner's control. Dependencies remain available during drain; new local business
+dispatch is also fenced during bean destruction.
+
+For an externally owned `DefaultFluxzero`, its owner can await `prepareShutdown()` before closing the Spring context,
+then call `close()` after bean destruction. `shutdown()` combines drain and resource closure, so use the separate
+preparation step when destruction callbacks still need SDK resources. The same total deadline includes context cleanup.
+Keep combined handler registrations alive through drain: `Registration.cancel()` retains its existing bounded stop behavior and can remove
+local handlers while asynchronous work still needs them.
+
+Outside Spring, `close()` and the SDK's JVM shutdown hook use the configured budget. When your application owns other
+dependencies, use one lifecycle owner to close Fluxzero before destroying those dependencies. Separate JVM hooks run
+concurrently and do not establish this ordering.
+
+An explicit stop can inspect the outcome:
+
+<Tabs>
+  <TabItem label="Java">
+
+  ```java
+  ShutdownOutcome outcome = app.shutdown().toCompletableFuture().join();
+  if (outcome.result() != ShutdownOutcome.Result.COMPLETED) {
+      logger.warn("Shutdown ended with {}", outcome.result());
+  }
+  ```
+  </TabItem>
+  <TabItem label="Kotlin">
+
+  ```kotlin
+  val outcome = app.shutdown().toCompletableFuture().join()
+  if (outcome.result() != ShutdownOutcome.Result.COMPLETED) {
+      logger.warn("Shutdown ended with {}", outcome.result())
+  }
+  ```
+  </TabItem>
+</Tabs>
+
+`COMPLETED` confirms accepted processing and SDK cleanup. `TIMED_OUT` means the total budget expired; forced SDK
+cleanup has started and host termination may still be needed for blocked application code. `FAILED` reports a
+lifecycle or completion failure. Repeated calls share the same logical outcome and never restart the budget.
+Calling `shutdown()` without a configured budget fails before changing application state.
+
+From a handler, request shutdown without joining its completion: the handler itself belongs to the work being drained.
+`close()` detects this and returns without waiting for itself. For Spring, ask the context's lifecycle owner to close
+the context asynchronously **outside the accepted request context**, allowing the initiating handler to return first.
+Synchronous `context.close()` inside accepted work cannot drain itself and produces `FAILED`.
+
+## Accepted work and continuation consumers
+
+The drain completes accepted whole batches, queued handler work, returned async results, registered SDK writes and
+result publication. It includes earlier batches whose async results are still pending. Local follow-up calls need
+the existing captured message context when they move to another thread. Detached background work is outside this
+completion contract. Incomplete streamed input is explicitly failed; a fully received body remains usable.
+
+If accepted work needs another Runtime consumer in the same application, give that consumer a dedicated configuration
+with `shutdownContinuation(true)` or `@Consumer(shutdownContinuation = true)`. Such a consumer stays available while
+accepted work remains. Keep business intake in separate consumer names and handler filters. Conflicting intake and
+continuation roles for the same consumer are rejected; the SDK cannot infer a handler's business purpose.
+
+Normal `awaitAsyncResults`, `awaitOutgoingWrites`, handling mode and position policies keep their meaning. Shutdown
+does not acknowledge individual messages, rewind positions or introduce stronger crash-redelivery guarantees.
+A tracker releases its own reservation after its accepted work and final disconnect complete. There is no new Runtime
+handshake that another instance must await.
+
+## Readiness and stop signals
+
+`app.shutdownStatus()` exposes local `ACTIVE`, `DRAINING`, `CLOSING` and `CLOSED` phases and pending counts. A readiness
+check may stop routing HTTP requests at `DRAINING`. Readiness alone does not stop Fluxzero Runtime tracking, and a
+healthy draining process need not fail liveness checks. This status is not a full application-health assessment.
+
+Ensure the platform's stop signal reaches Java, for example with `CMD ["java", "-jar", "/app.jar"]`. SIGKILL and abrupt
+process loss cannot run a shutdown hook. Kubernetes `preStop` executes before the normal stop signal and consumes the
+same `terminationGracePeriodSeconds`; its time, SDK drain and remaining cleanup must all fit. On ECS/Fargate, fit the
+SDK budget within the container's configured `stopTimeout`, accounting separately for load-balancer deregistration.
+Use the actual deployment settings rather than copying a universal timeout. See the
+[Kubernetes termination lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow)
+and [ECS container timeouts](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html#container_definition_timeouts).
+
+See <Jdoclink name="Fluxzero" /> and <Jdoclink name="ConsumerConfiguration" /> for the API contracts, and
+[WebSocket recovery](/docs/guides/configuration/configuring-websocket-client) for transport settings.

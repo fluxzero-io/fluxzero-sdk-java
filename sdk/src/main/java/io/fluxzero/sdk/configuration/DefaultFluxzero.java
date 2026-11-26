@@ -67,9 +67,9 @@ import io.fluxzero.sdk.persisting.repository.DefaultAggregateRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.search.DefaultDocumentStore;
-import io.fluxzero.sdk.persisting.search.MaterializedGraphParameterResolver;
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.persisting.search.DocumentStore;
+import io.fluxzero.sdk.persisting.search.MaterializedGraphParameterResolver;
 import io.fluxzero.sdk.persisting.search.client.InMemorySearchStore;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
 import io.fluxzero.sdk.publishing.*;
@@ -98,6 +98,7 @@ import io.fluxzero.sdk.tracking.handling.DocumentHandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
+import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
 import io.fluxzero.sdk.tracking.handling.JsonPayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.MessageParameterResolver;
@@ -106,6 +107,7 @@ import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.RepositoryProvider;
 import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
+import io.fluxzero.sdk.tracking.handling.ShutdownHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.TimestampParameterResolver;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
@@ -132,13 +134,6 @@ import io.fluxzero.sdk.web.WebResponseGateway;
 import io.fluxzero.sdk.web.WebResponseMapper;
 import io.fluxzero.sdk.web.WebsocketHandlerDecorator;
 import io.fluxzero.sdk.web.WebsocketResponseInterceptor;
-import lombok.AccessLevel;
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.NonNull;
-import lombok.experimental.Accessors;
-import lombok.extern.slf4j.Slf4j;
-
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -150,12 +145,13 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -163,6 +159,12 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NonNull;
+import lombok.experimental.Accessors;
+import lombok.extern.slf4j.Slf4j;
 
 import static io.fluxzero.common.MessageType.COMMAND;
 import static io.fluxzero.common.MessageType.CUSTOM;
@@ -222,6 +224,12 @@ public class DefaultFluxzero implements Fluxzero {
     private final ThrowingRunnable shutdownHandler;
 
     private final AtomicBoolean closed = new AtomicBoolean();
+    @Getter(AccessLevel.NONE)
+    private final AtomicReference<ShutdownCoordinator> shutdownCoordinator = new AtomicReference<>();
+    @Getter(AccessLevel.NONE)
+    private final AtomicReference<Boolean> shutdownSilently = new AtomicReference<>();
+    @Getter(AccessLevel.NONE)
+    private final AtomicBoolean cleanupCompleted = new AtomicBoolean();
     private final AtomicReference<ModelCommitHandlerRegistry> modelCommitExecutor =
             new AtomicReference<>();
     private final Collection<Runnable> cleanupTasks = new CopyOnWriteArrayList<>();
@@ -270,7 +278,9 @@ public class DefaultFluxzero implements Fluxzero {
         if (executor == null) {
             return Fluxzero.super.executeModelCommit(update);
         }
-        return executor.assertAndApply(update);
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        return shutdown == null ? executor.assertAndApply(update)
+                : shutdown.handleLocal(() -> executor.assertAndApply(update), result -> result);
     }
 
     @Override
@@ -280,7 +290,9 @@ public class DefaultFluxzero implements Fluxzero {
         if (executor == null) {
             return Fluxzero.super.executeModelCommit(update, modelId, modelType);
         }
-        return executor.assertAndApply(update, modelId, modelType);
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        return shutdown == null ? executor.assertAndApply(update, modelId, modelType)
+                : shutdown.handleLocal(() -> executor.assertAndApply(update, modelId, modelType), result -> result);
     }
 
     @Override
@@ -289,7 +301,9 @@ public class DefaultFluxzero implements Fluxzero {
         if (executor == null) {
             return Fluxzero.super.executeModelCommits(updates);
         }
-        return executor.assertAndApplyAll(updates);
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        return shutdown == null ? executor.assertAndApplyAll(updates)
+                : shutdown.handleLocal(() -> executor.assertAndApplyAll(updates), result -> result);
     }
 
     @Override
@@ -298,7 +312,9 @@ public class DefaultFluxzero implements Fluxzero {
         if (executor == null) {
             return Fluxzero.super.executeStoredModelEvent(event);
         }
-        return executor.applyStoredEvent(event);
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        return shutdown == null ? executor.applyStoredEvent(event)
+                : shutdown.handleLocal(() -> executor.applyStoredEvent(event), result -> result);
     }
 
     CompletableFuture<Void> migratePublishedEvent(
@@ -331,7 +347,9 @@ public class DefaultFluxzero implements Fluxzero {
         if (executor == null) {
             return Fluxzero.super.executeModelAssertions(update);
         }
-        return executor.assertLegal(update);
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        return shutdown == null ? executor.assertLegal(update)
+                : shutdown.handleLocal(() -> executor.assertLegal(update), result -> result);
     }
 
     @Override
@@ -341,26 +359,148 @@ public class DefaultFluxzero implements Fluxzero {
     }
 
     @Override
+    public Registration registerHandlers(List<?> handlers) {
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        if (shutdown == null) {
+            return Fluxzero.super.registerHandlers(handlers);
+        }
+        return shutdown.register(() -> apply(fc -> {
+            List<Registration> local = new ArrayList<>();
+            List<Registration> tracking = new ArrayList<>();
+            try {
+                for (Object handler : handlers) {
+                    local.add(commandGateway.registerHandler(handler));
+                    local.add(queryGateway.registerHandler(handler));
+                    local.add(eventGateway.registerHandler(handler));
+                    local.add(eventStore.registerHandler(handler));
+                    local.add(errorGateway.registerHandler(handler));
+                    local.add(webRequestGateway.registerHandler(handler));
+                    for (String topic : ClientUtils.getTopics(CUSTOM, handler)) {
+                        local.add(customGateway(topic).registerHandler(handler));
+                    }
+                }
+                if (messageScheduler instanceof HasLocalHandlers registry) {
+                    for (Object handler : handlers) {
+                        local.add(registry.registerHandler(handler));
+                    }
+                }
+                for (MessageType type : MessageType.values()) {
+                    tracking.add(tracking(type).start(this, handlers));
+                }
+                return Stream.concat(tracking.stream(), local.stream()).reduce(Registration::merge)
+                        .orElseGet(Registration::noOp);
+            } catch (RuntimeException | Error failure) {
+                List<Registration> created = new ArrayList<>(local);
+                created.addAll(tracking);
+                for (Registration registration : created.reversed()) {
+                    try {
+                        registration.cancel();
+                    } catch (Throwable cleanupFailure) {
+                        if (cleanupFailure != failure) { failure.addSuppressed(cleanupFailure); }
+                    }
+                }
+                throw failure;
+            }
+        }));
+    }
+
+    @Override
     public void close(boolean silently) {
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        if (shutdown != null) {
+            shutdownSilently.compareAndSet(null, silently);
+            var completion = shutdown.shutdown();
+            if (!shutdown.isHandling()) {
+                completion.toCompletableFuture().join();
+            }
+            return;
+        }
+        closeResources(silently);
+    }
+
+    /** SDK infrastructure access to this application's explicitly configured shutdown coordinator. */
+    public ShutdownCoordinator shutdownCoordinator() {
+        return shutdownCoordinator.get();
+    }
+
+    @Override
+    public CompletionStage<ShutdownOutcome> shutdown() {
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        if (shutdown == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "Configure " + FluxzeroBuilder.SHUTDOWN_TIMEOUT_PROPERTY + " before building the application"));
+        }
+        shutdownSilently.compareAndSet(null, false);
+        return shutdown.shutdown();
+    }
+
+    @Override
+    public ShutdownStatus shutdownStatus() {
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        return shutdown == null ? new ShutdownStatus(!closed.get() ? ShutdownStatus.Phase.ACTIVE
+                : cleanupCompleted.get() ? ShutdownStatus.Phase.CLOSED : ShutdownStatus.Phase.CLOSING, 0, 0)
+                : shutdown.status();
+    }
+
+    /**
+     * Drains accepted work before a framework destroys dependent beans, retaining the original total deadline.
+     * An external lifecycle owner should await this preparation, destroy its context, then call {@link #close()}.
+     * Unlike {@link #shutdown()}, preparation retains resources until final close or budget exhaustion.
+     *
+     * @return preparation completion; inspect {@link #shutdown()} for the final outcome, including budget exhaustion
+     */
+    public CompletionStage<Void> prepareShutdown() {
+        ShutdownCoordinator shutdown = shutdownCoordinator.get();
+        if (shutdown == null) {
+            throw new IllegalStateException("Bounded application shutdown is not configured");
+        }
+        if (shutdown.isHandling()) {
+            shutdown.abort(new IllegalStateException(
+                    "Cannot synchronously close the Spring context from accepted work; close it through its "
+                    + "lifecycle owner outside the accepted request context"));
+        }
+        return shutdown.prepare();
+    }
+
+    private void closeResources(boolean silently) {
         if (closed.compareAndSet(false, true)) {
             if (!silently) {
                 log.info("Initiating controlled shutdown");
             }
             try {
-                ObjectUtils.tryRun(client::prepareShutdown);
-                cleanupTasks.forEach(ObjectUtils::tryRun);
-                taskScheduler.shutdown();
-                shutdownHandler.run();
+                if (shutdownCoordinator.get() == null) {
+                    ObjectUtils.tryRun(client::prepareShutdown);
+                    cleanupTasks.forEach(ObjectUtils::tryRun);
+                    taskScheduler.shutdown();
+                    shutdownHandler.run();
+                } else {
+                    runShutdownTask(client::prepareShutdown);
+                    cleanupTasks.forEach(task -> runShutdownTask(task::run));
+                    runShutdownTask(taskScheduler::shutdown);
+                    runShutdownTask(shutdownHandler);
+                }
             } catch (Exception e) {
+                if (shutdownCoordinator.get() != null) {
+                    shutdownCoordinator.get().recordFailure(e);
+                }
                 log.error("Encountered an error during shutdown", e);
             } finally {
                 if (Fluxzero.applicationInstance.get() == this) {
                     Fluxzero.applicationInstance.set(null);
                 }
+                cleanupCompleted.set(true);
             }
             if (!silently) {
                 log.info("Completed shutdown");
             }
+        }
+    }
+
+    private void runShutdownTask(ThrowingRunnable task) {
+        try {
+            task.run();
+        } catch (Throwable failure) {
+            shutdownCoordinator.get().recordFailure(failure);
         }
     }
 
@@ -440,6 +580,7 @@ public class DefaultFluxzero implements Fluxzero {
         private boolean disableAutomaticModelCaching;
         private boolean disableScheduledCommandHandler;
         private boolean disableShutdownHook;
+        private Duration shutdownTimeout;
         private boolean disableTrackingMetrics;
         private boolean disableCacheEvictionMetrics;
         private boolean disableApplicationLifecycleMetrics;
@@ -791,6 +932,17 @@ public class DefaultFluxzero implements Fluxzero {
         }
 
         @Override
+        public Builder shutdownTimeout(Duration timeout) {
+            Objects.requireNonNull(timeout, "Shutdown timeout");
+            if (timeout.isNegative()) {
+                throw new IllegalArgumentException("Shutdown timeout must not be negative");
+            }
+            timeout.toNanos(); // Reject overflow before allocating application resources.
+            this.shutdownTimeout = timeout;
+            return this;
+        }
+
+        @Override
         public Builder disableMessageCorrelation() {
             disableMessageCorrelation = true;
             return this;
@@ -909,16 +1061,61 @@ public class DefaultFluxzero implements Fluxzero {
 
         @Override
         public Fluxzero build(@NonNull Client client) {
+            Duration configuredShutdownTimeout = shutdownTimeout;
+            if (configuredShutdownTimeout == null) {
+                String configured = propertySource.get(FluxzeroBuilder.SHUTDOWN_TIMEOUT_PROPERTY);
+                if (configured != null) {
+                    configuredShutdownTimeout = Duration.parse(configured.trim());
+                }
+            }
+            ShutdownCoordinator shutdown = configuredShutdownTimeout == null ? null
+                    : new ShutdownCoordinator(configuredShutdownTimeout);
             var deliveryGuarantee = ApplicationProperties.getDefaultDeliveryGuarantee(propertySource);
             PropertySource shutdownProperties = propertySource;
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.
             configureTypeAliases();
+            List<ThrowingRunnable> startupResources = shutdown == null ? null : new ArrayList<>();
+            AtomicReference<DefaultFluxzero> application = new AtomicReference<>();
+            AtomicBoolean clientClosed = new AtomicBoolean();
+            Runnable closeClient = () -> {
+                if (clientClosed.compareAndSet(false, true)) { client.shutDown(); }
+            };
+            try {
+                return buildApplication(client, shutdown, deliveryGuarantee, shutdownProperties,
+                                        startupResources, application, closeClient);
+            } catch (RuntimeException | Error failure) {
+                if (shutdown != null) {
+                    if (application.get() == null) {
+                        shutdown.configure(() -> {
+                            for (ThrowingRunnable resource : startupResources.reversed()) {
+                                try {
+                                    resource.run();
+                                } catch (Throwable cleanupFailure) {
+                                    shutdown.recordFailure(cleanupFailure);
+                                }
+                            }
+                        }, closeClient, () -> {});
+                    }
+                    shutdown.prepare();
+                    shutdown.recordFailure(failure);
+                    shutdown.shutdown().toCompletableFuture().join();
+                }
+                throw failure;
+            }
+        }
+
+        private Fluxzero buildApplication(Client client, ShutdownCoordinator shutdown, Guarantee deliveryGuarantee,
+                                          PropertySource shutdownProperties, List<ThrowingRunnable> startupResources,
+                                          AtomicReference<DefaultFluxzero> application, Runnable closeClient) {
+            ownStartupResource(startupResources, closeClient::run);
             TaskScheduler taskScheduler = taskScheduler();
+            ownStartupResource(startupResources, taskScheduler::shutdown);
             if (client.unwrap() instanceof LocalClient localClient) {
                 localClient.setClock(clock);
             }
             Cache configuredCache = resolveCache();
             Cache cache = configuredCache.isEmpty() ? configuredCache : configuredCache.rebuild();
+            ownStartupResource(startupResources, cache::close);
             Cache configuredModelCache =
                     disableAutomaticModelCaching
                             ? NoOpCache.INSTANCE
@@ -932,9 +1129,13 @@ public class DefaultFluxzero implements Fluxzero {
                                     == configuredCache
                                     ? cache
                                     : configuredModelCache.rebuild();
+            if (modelCache != cache) {
+                ownStartupResource(startupResources, modelCache::close);
+            }
             Cache configuredRelationshipsCache = initialRelationshipsCache();
             Cache relationshipsCache = configuredRelationshipsCache.isEmpty()
                     ? configuredRelationshipsCache : configuredRelationshipsCache.rebuild();
+            ownStartupResource(startupResources, relationshipsCache::close);
             Map<MessageType, DispatchInterceptor> dispatchChains =
                     Arrays.stream(MessageType.values()).collect(toMap(identity(), m -> DispatchInterceptor.noOp));
             Map<MessageType, HandlerDecorator> handlerChains =
@@ -1165,13 +1366,15 @@ public class DefaultFluxzero implements Fluxzero {
             var handlerRepositorySupplier = DefaultHandlerRepository.handlerRepositorySupplier(documentStoreSupplier,
                                                                                                documentSerializer);
 
+            UnaryOperator<HandlerRegistry> configureLocalLifecycle = registry -> shutdown == null ? registry
+                    : new ShutdownHandlerRegistry(registry, shutdown);
             documentStore.set(new DefaultDocumentStore(
                     client, documentSerializer,
                     client.getSearchClient() instanceof InMemorySearchStore
-                            ? new LocalDocumentHandlerRegistry(client, localHandlerRegistry(
+                            ? new LocalDocumentHandlerRegistry(client, configureLocalLifecycle.apply(localHandlerRegistry(
                             DOCUMENT, handlerChains, runtimeParameterResolvers, dispatchChains,
                             handlerRepositorySupplier,
-                            repositorySupplier), dispatchChains.get(DOCUMENT), serializer)
+                            repositorySupplier)), dispatchChains.get(DOCUMENT), serializer)
                             : HandlerRegistry.noOp(),
                     propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY))
                     .withDefaultGuarantee(deliveryGuarantee));
@@ -1182,11 +1385,11 @@ public class DefaultFluxzero implements Fluxzero {
             var entityMatcher = new DefaultEntityHelper(runtimeParameterResolvers, disablePayloadValidation,
                                                        assertCurrentDefault);
             EventStore eventStore = new DefaultEventStore(client, serializer, dispatchChains.get(EVENT),
-                                                          localHandlerRegistry(EVENT, handlerChains,
+                                                          configureLocalLifecycle.apply(localHandlerRegistry(EVENT, handlerChains,
                                                                                runtimeParameterResolvers,
                                                                                dispatchChains,
                                                                                handlerRepositorySupplier,
-                                                                               repositorySupplier));
+                                                                               repositorySupplier)));
             var snapshotStore = new DefaultSnapshotStore(documentStore.get(), snapshotSerializer, eventStore);
 
             AggregateRepository aggregateRepository = new DefaultAggregateRepository(
@@ -1222,6 +1425,7 @@ public class DefaultFluxzero implements Fluxzero {
                     configuredMaxModelConflictRetries(),
                     configuredAutomaticModelHandling(),
                     configuredGraphProjectionCompletion());
+            ownStartupResource(startupResources, modelCommitHandlerRegistry::close);
             commandModelRepository.configureModelTypes(
                     modelCommitHandlerRegistry::knownModelTypes);
             commandModelRepository.configureAutomaticModelRouting(automaticModelRouting);
@@ -1238,11 +1442,15 @@ public class DefaultFluxzero implements Fluxzero {
             UnaryOperator<GenericGateway> configureDelivery = gateway -> {
                 if (gateway instanceof DefaultGenericGateway defaultGateway) {
                     defaultGateway.withDefaultGuarantee(deliveryGuarantee);
+                    return shutdown == null ? defaultGateway : defaultGateway.withShutdownCoordinator(shutdown);
+                } else if (shutdown != null) {
+                    throw new IllegalStateException("Custom gateways must support bounded application shutdown");
                 }
                 return gateway;
             };
             RequestHandler defaultRequestHandler = new DefaultRequestHandler(client, RESULT)
                     .withShutdownTimeout(() -> requestShutdownTimeout(shutdownProperties));
+            ownStartupResource(startupResources, defaultRequestHandler::close);
 
             //enable error reporter as the outermost handler interceptor
             ErrorGateway errorGateway =
@@ -1289,6 +1497,7 @@ public class DefaultFluxzero implements Fluxzero {
 
             RequestHandler webRequestHandler = new DefaultRequestHandler(client, WEBRESPONSE)
                     .withShutdownTimeout(() -> requestShutdownTimeout(shutdownProperties));
+            ownStartupResource(startupResources, webRequestHandler::close);
             WebRequestGateway webRequestGateway =
                     new DefaultWebRequestGateway(configureDelivery.apply(createRequestGateway(
                             client, WEBREQUEST, null, webRequestHandler,
@@ -1348,13 +1557,14 @@ public class DefaultFluxzero implements Fluxzero {
                                                                             deferredCommandDispatchInterceptor,
                                                                             scheduleParentRestoration,
                                                                             taskScheduler,
-                                                                            localHandlerRegistry(SCHEDULE,
+                                                                            configureLocalLifecycle.apply(localHandlerRegistry(SCHEDULE,
                                                                                                  handlerChains,
                                                                                                  runtimeParameterResolvers,
                                                                                                  dispatchChains,
                                                                                                  handlerRepositorySupplier,
-                                                                                                 repositorySupplier))
-                    .withDefaultGuarantee(deliveryGuarantee);
+                                                                                                 repositorySupplier)))
+                    .withDefaultGuarantee(deliveryGuarantee)
+                    .withShutdownCoordinator(shutdown);
 
             if (!disableCacheEvictionMetrics) {
                 new CacheEvictionsLogger(metricsGateway).register(cache);
@@ -1364,6 +1574,30 @@ public class DefaultFluxzero implements Fluxzero {
             }
 
             ThrowingRunnable shutdownHandler = () -> {
+                if (shutdown != null) {
+                    closeShutdownResources(shutdown, trackingMap.values().stream()
+                            .map(t -> (ThrowingRunnable) t::close).toList());
+                    closeShutdownResources(shutdown, List.of(modelCommitHandlerRegistry::close));
+                    closeShutdownResources(shutdown, List.of(commandGateway::close, queryGateway::close,
+                                                            webRequestGateway::close));
+                    List<ThrowingRunnable> resources = new ArrayList<>();
+                    if (forwardingWebConsumer != null) {
+                        resources.add(forwardingWebConsumer::close);
+                    }
+                    resources.add(defaultRequestHandler::close);
+                    resources.add(webRequestHandler::close);
+                    if (resultGateway instanceof AutoCloseable closeable) {
+                        resources.add(closeable::close);
+                    }
+                    resources.add(cache::close);
+                    if (modelCache != cache) {
+                        resources.add(modelCache::close);
+                    }
+                    resources.add(relationshipsCache::close);
+                    closeShutdownResources(shutdown, resources);
+                    closeShutdownResources(shutdown, List.of(closeClient::run));
+                    return;
+                }
                 var shutdownPool = newWorkerPool("fluxzero-shutdown-pool", 8);
                 Optional.ofNullable(forwardingWebConsumer).ifPresent(ForwardingWebConsumer::close);
                 shutdownPool.invokeAll(
@@ -1408,6 +1642,26 @@ public class DefaultFluxzero implements Fluxzero {
             commandModelRepository.configureOwningApplication(fluxzero);
             if (fluxzero instanceof DefaultFluxzero defaultFluxzero) {
                 defaultFluxzero.modelCommitExecutor.set(modelCommitHandlerRegistry);
+                defaultFluxzero.shutdownCoordinator.set(shutdown);
+                if (shutdown != null) {
+                    shutdown.configure(() -> defaultFluxzero.closeResources(
+                            Boolean.TRUE.equals(defaultFluxzero.shutdownSilently.get())), closeClient,
+                                       () -> trackingMap.values().forEach(t -> {
+                                           if (t instanceof DefaultTracking tracking) {
+                                               tracking.failIncompleteBodies();
+                                           }
+                                       }));
+                    application.set(defaultFluxzero);
+                    trackingMap.values().forEach(t -> {
+                        if (t instanceof DefaultTracking tracking) {
+                            tracking.withShutdownCoordinator(shutdown);
+                        } else {
+                            throw new IllegalStateException("Custom tracking must support bounded application shutdown");
+                        }
+                    });
+                }
+            } else if (shutdown != null) {
+                throw new IllegalStateException("Custom Fluxzero must support bounded application shutdown");
             }
 
             if (makeApplicationInstance) {
@@ -1450,6 +1704,28 @@ public class DefaultFluxzero implements Fluxzero {
             }
 
             return fluxzero;
+        }
+
+        private static void closeShutdownResources(ShutdownCoordinator shutdown, List<ThrowingRunnable> resources)
+                throws InterruptedException {
+            try (var pool = newWorkerPool("fluxzero-shutdown-pool", 8)) {
+                pool.invokeAll(resources.stream().map(task -> (Callable<Void>) () -> {
+                    try {
+                        shutdown.runCleanup(() -> {
+                            try { task.run(); } catch (Throwable failure) { shutdown.recordFailure(failure); }
+                        });
+                    } catch (Throwable failure) {
+                        shutdown.recordFailure(failure);
+                    }
+                    return null;
+                }).toList());
+            }
+        }
+
+        private static void ownStartupResource(List<ThrowingRunnable> resources, ThrowingRunnable cleanup) {
+            if (resources != null) {
+                resources.add(cleanup);
+            }
         }
 
         private void configureTypeAliases() {

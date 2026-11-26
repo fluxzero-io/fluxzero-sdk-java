@@ -96,8 +96,13 @@ GZIP and NONE WebSocket configurations remain available. These compression defau
 
 ## Controlled shutdown
 
-`Fluxzero.close()` calls `Client.prepareShutdown()` before application cleanup and consumer drain. WebSocket clients
+Without a configured application shutdown budget, `Fluxzero.close()` calls `Client.prepareShutdown()` before cleanup.
+WebSocket clients
 then suppress ingress-stall/recovery monitoring and stall-triggered closure, including existing and new namespace
 clients, while preserving transport, pending results and other diagnostics. Direct lifecycle owners can call
 `prepareShutdown()` before their own drain and `shutDown()` afterwards. Custom clients inherit a no-op preparation
 hook and must keep resources usable until shutdown. This lifecycle is the same for Java and Kotlin.
+
+Set `fluxzero.shutdown.timeout` (`FLUXZERO_SHUTDOWN_TIMEOUT`) to fence business intake and finish accepted work before
+preparation and dependency cleanup, within one total budget. Use [bounded application shutdown](configuration/shutdown.md)
+for completion outcomes, Spring ownership, continuation consumers and platform grace requirements.
