@@ -47,6 +47,44 @@ class ThreadLocalContextTest {
     private static final ThreadLocal<Integer> second = ThreadLocalContext.create();
 
     @Test
+    void valueOnlySnapshotsRemainIsolatedAcrossNestedWorkerActivation() throws Exception {
+        first.set("first");
+        second.set(1);
+        var original = ThreadLocalContext.capture();
+        first.set("second");
+        second.set(2);
+        var changed = ThreadLocalContext.capture();
+        second.remove();
+        var removed = ThreadLocalContext.capture();
+        second.set(3);
+        var restored = ThreadLocalContext.capture();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            worker.submit(() -> {
+                first.set("worker");
+                second.set(99);
+                try {
+                    original.run(() -> {
+                        assertEquals("first", first.get());
+                        assertEquals(1, second.get());
+                        changed.run(() -> {
+                            assertEquals("second", first.get());
+                            assertEquals(2, second.get());
+                            removed.run(() -> assertNull(second.get()));
+                            assertEquals(2, second.get());
+                            restored.run(() -> assertEquals(3, second.get()));
+                            assertEquals(2, second.get());
+                        });
+                        assertEquals("first", first.get());
+                        assertEquals(1, second.get());
+                    });
+                    assertEquals("worker", first.get());
+                    assertEquals(99, second.get());
+                } finally { first.remove(); second.remove(); }
+            }).get();
+        } finally { first.remove(); second.remove(); }
+    }
+
+    @Test
     void reusesSnapshotAfterValuesAndTemporaryParticipantsAreRestored() {
         ThreadLocal<Object> temporary = ThreadLocalContext.create();
         String value = new String("request");
