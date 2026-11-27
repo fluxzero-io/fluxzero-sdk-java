@@ -412,11 +412,36 @@ public class DefaultTracker implements Runnable, Registration {
         if (shutdown != null) {
             shutdownDisconnect = new CompletableFuture<>();
             shutdownHandle = shutdown.registerTracker(tracker.getConfiguration().shutdownContinuation(),
-                                                     this::requestCancellation, () -> autoStorePosition = false);
+                                                     this::requestCancellation, () -> forceAbandon(shutdown));
             Consumer<MessageBatch> original = processor;
             processor = batch -> shutdownHandle.handleBatch(() -> original.accept(batch));
         }
         return this;
+    }
+
+    private void forceAbandon(ShutdownCoordinator shutdown) {
+        autoStorePosition = false;
+        // Fence a concurrently starting run() before making running false; run() can otherwise set it true again.
+        cancellationRequested.set(true);
+        running.set(false);
+        // Do not wait for application code or hold the coordinator lock while calling a custom transport. Keep the
+        // ordinary final release separate: a read admitted before this fence may register after the early release.
+        Thread.ofVirtual().name("fluxzero-tracker-force-release").start(() -> {
+            interruptFetching();
+            try {
+                trackingClient.disconnectTerminatedTracker(tracker.getName(), tracker.getTrackerId(), Guarantee.STORED)
+                        .whenComplete((ignored, failure) -> {
+                            if (failure != null) { recordForceReleaseFailure(shutdown, failure); }
+                        });
+            } catch (Throwable failure) {
+                recordForceReleaseFailure(shutdown, failure);
+            }
+        });
+    }
+
+    private void recordForceReleaseFailure(ShutdownCoordinator shutdown, Throwable failure) {
+        shutdown.recordFailure(failure);
+        log.warn("Failed to force release tracker {}, consumer {}", tracker.getTrackerId(), tracker.getName(), failure);
     }
 
     private static ConsumerConfiguration withFluxzeroBatchInterceptors(ConsumerConfiguration config,
@@ -791,7 +816,8 @@ public class DefaultTracker implements Runnable, Registration {
     }
 
     protected void cancelAndDisconnect() {
-        if (shutdownHandle != null && shutdownHandle.isDraining()) {
+        if (shutdownHandle != null) {
+            // The owned STORED acknowledgement belongs to run-finally, after the full processing stack exits.
             processing = false;
             requestCancellation();
             return;
@@ -851,14 +877,18 @@ public class DefaultTracker implements Runnable, Registration {
     private void requestCancellation() {
         if (cancellationRequested.compareAndSet(false, true)) {
             running.set(false);
-            Thread trackerThread = thread.get();
-            if (!currentThread().equals(trackerThread) && !processing) {
-                // Interrupt message fetching. A batch that is already processing remains uninterrupted and can finish.
-                try {
-                    ofNullable(trackerThread).ifPresent(Thread::interrupt);
-                } catch (Throwable e) {
-                    log.warn("Not allowed to cancel tracker {}", tracker.getName(), e);
-                }
+            interruptFetching();
+        }
+    }
+
+    private void interruptFetching() {
+        Thread trackerThread = thread.get();
+        if (!currentThread().equals(trackerThread) && !processing) {
+            // Interrupt fetching without interrupting the protected processing section.
+            try {
+                ofNullable(trackerThread).ifPresent(Thread::interrupt);
+            } catch (Throwable e) {
+                log.warn("Not allowed to cancel tracker {}", tracker.getName(), e);
             }
         }
     }

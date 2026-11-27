@@ -45,7 +45,8 @@ does not automatically register them with the drain.
 Do not enable `awaitAsyncResults` or `awaitOutgoingWrites` merely to get shutdown completion. Their normal batching,
 position and throughput semantics remain unchanged. Manual positions stay application-owned. Client-controlled
 positions keep their existing guarantee/cursor behavior. There are no per-message shutdown acknowledgements,
-position rewinds or automatic retries of external side effects. Each tracker releases after its own completion,
+position rewinds or automatic retries of external side effects. Owned terminal disconnects await `STORED` independently of the application's publishing default, including error
+exit and forced abandonment. Each tracker releases after its own completion,
 without waiting for the slowest unrelated tracker. Crash recovery still depends on existing positions and retention. Cancellation or max-index suspension initiated
 before drain retains its existing policy; starting drain does not retroactively reserve already released work.
 
@@ -53,7 +54,11 @@ Full consumer detachment removes registry ownership without clearing the handler
 batch. Partial handler deregistration on a continuing consumer keeps its existing policy. If SDK handler cancellation
 returns before processing ends (bounded wait, interruption or self-cancel), automatic checkpoints are permanently
 fenced for that tracker; interceptor cleanup follows actual termination. Forced timeout/abort fences owned tracker
-checkpoints before publishing the outcome, including on an external transport that stays open. Timely completed
+checkpoints before publishing the outcome, including on an external transport that stays open. It also stops new
+read cycles and independently requests terminal tracker release without waiting for abandoned callbacks. Final release
+still runs at actual worker exit to settle reads admitted before the fence but registered after the early release.
+This preserves an honest pending-work status and does not imply termination of user code or external I/O. Redelivery
+can overlap abandoned effects; network/Runtime availability still determines remote takeover timing. Timely completed
 batches keep normal checkpoints. Already initiated stores may finish; manual updates remain caller-owned. This does
 not undo earlier acknowledgement allowed by `awaitAsyncResults=false`, promise async drain without a budget, or keep
 all local dependencies alive after manual combined registration cancellation.

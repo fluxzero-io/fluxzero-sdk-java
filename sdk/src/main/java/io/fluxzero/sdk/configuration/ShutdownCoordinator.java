@@ -387,7 +387,10 @@ public final class ShutdownCoordinator {
         return registerTracker(continuation, stop, () -> {});
     }
 
-    /** Registers a checkpoint owner. Abandonment must only fence future automatic stores, without blocking. */
+    /**
+     * Registers a checkpoint owner. Abandonment must fence automatic stores and new read cycles without waiting;
+     * transport release must run independently of this coordinator's monitor and unfinished application code.
+     */
     public synchronized TrackerHandle registerTracker(boolean continuation, Runnable stop, Runnable abandon) {
         if (!registrationAllowed()) {
             throw new IllegalStateException("Cannot start tracking during shutdown");
