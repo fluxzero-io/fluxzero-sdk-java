@@ -302,7 +302,9 @@ public final class AsyncCompletionScope {
 
     private static <T> T runWithScope(ScopeStack captured, Supplier<T> supplier) {
         ScopeStack previous = scopes.get();
-        scopes.set(new ScopeStack(captured.scope(), captured.parent(), contextBinding(previous)));
+        CompletionObserver binding = contextBinding(previous);
+        scopes.set(captured.contextBinding() == binding ? captured
+                : new ScopeStack(captured.scope(), captured.parent(), binding));
         try {
             return supplier.get();
         } finally {
