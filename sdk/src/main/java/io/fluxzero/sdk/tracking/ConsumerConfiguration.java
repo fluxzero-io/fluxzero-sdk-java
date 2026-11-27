@@ -471,7 +471,10 @@ public class ConsumerConfiguration implements Substitutable<ConsumerConfiguratio
     Function<Client, String> trackerIdFactory = client -> String.format("%s_%s", client.id(), UUID.randomUUID());
 
     /**
-     * Optional delay after which previously consumed segments should be purged from memory.
+     * Optional Runtime processing timeout after which a tracker can lose its segment reservation. A null value
+     * disables this processing-age purge. Application shutdown does not renew this timeout: already elapsed
+     * processing time and the remaining drain budget must fit if ownership is to be retained until explicit release.
+     * Expiration can permit another tracker to process the segment while the old application's work still runs.
      */
     @Default
     Duration purgeDelay = null;

@@ -99,6 +99,10 @@ does not acknowledge individual messages, rewind positions or introduce stronger
 A tracker releases its own reservation after its accepted work and final disconnect complete. There is no new Runtime
 handshake that another instance must await.
 
+An explicitly configured consumer `purgeDelay` still lets the Runtime reclaim a tracker that exceeds its processing
+timeout. Shutdown does not extend that timeout. Allow for processing time already spent as well as the remaining
+drain budget; otherwise another instance can take over while local work is still finishing.
+
 ## Readiness and stop signals
 
 `app.shutdownStatus()` exposes local `ACTIVE`, `DRAINING`, `CLOSING` and `CLOSED` phases and pending counts. A readiness

@@ -139,6 +139,9 @@ public class DefaultTracker implements Runnable, Registration {
     /**
      * Starts one or more trackers. Messages will be passed to the given consumer. Once the consumer is done the
      * position of the tracker is automatically updated.
+     * With an application shutdown budget, this Fluxzero-owned overload also retains its batches and registered
+     * asynchronous work for drain. A custom consumer must register its asynchronous completion; returning from its
+     * void callback does not identify detached work or change its ordinary position policy.
      * <p>
      * {@link FluxzeroInterceptor} will be added to the list of batch interceptors in the given configuration. This
      * ensures that a thread local {@link Fluxzero} instance will always be available during tracking.
@@ -164,6 +167,8 @@ public class DefaultTracker implements Runnable, Registration {
     /**
      * Starts one or more trackers. Messages will be passed to the given consumer. Once the consumer is done the
      * position of the tracker is automatically updated.
+     * This client-only overload does not enroll the tracker in an application's bounded shutdown. Use a
+     * Fluxzero-owned overload when that application should own intake, drain and disconnect completion.
      * <p>
      * Each tracker started is using a single thread. To track in parallel configure the number of trackers using
      * {@link ConsumerConfiguration}.
@@ -176,6 +181,7 @@ public class DefaultTracker implements Runnable, Registration {
     /**
      * Starts one or more trackers. Messages will be passed to the given consumer. Once the consumer is done the
      * position of the tracker is automatically updated.
+     * This client-only overload leaves application shutdown ownership with the caller.
      * <p>
      * Each tracker started is using a single thread. To track in parallel configure the number of trackers using
      * {@link ConsumerConfiguration}.
@@ -232,6 +238,7 @@ public class DefaultTracker implements Runnable, Registration {
      * Starts one or more trackers that consume messages using the provided trackingClient and process them using the
      * provided consumer. Each tracker operates in its own thread, and their positions are managed automatically upon
      * processing the messages.
+     * The caller owns cancellation and application lifecycle; no application shutdown coordinator is inferred.
      */
     public static Registration start(Consumer<List<SerializedMessage>> consumer, ConsumerConfiguration config,
                                      TrackingClient trackingClient) {
