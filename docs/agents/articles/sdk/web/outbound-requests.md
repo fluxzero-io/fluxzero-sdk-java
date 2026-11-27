@@ -164,6 +164,10 @@ reconciliation separate from these transport retries.
 
 ## Choose native transport only deliberately
 
+With an explicit application shutdown budget, both proxy and native gateway requests participate in
+[bounded shutdown](../configuration/shutdown.md). New standalone requests are fenced during drain; follow-up
+requests from accepted work can finish. This does not make detached external I/O part of the handler's completion.
+
 Buffered request bodies retain their serialized byte length in both the proxy and native transports. For HTTP/1.1,
 the client supplies `Content-Length` automatically; do not add it manually. An endpoint that requires a known body
 length can use the ordinary proxy route, including its WebRequest/WebResponse audit trail.

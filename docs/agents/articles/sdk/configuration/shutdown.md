@@ -34,6 +34,14 @@ Local dispatch includes dispatch interceptors and response mapping. SDK lifecycl
 during cleanup. Use existing `message.captureContext()` for asynchronous local continuations; stale completed
 contexts do not authorize new roots. Unregistered detached background work is outside the contract.
 
+Incoming business intake and outgoing completion are different boundaries. Outgoing command/query/custom-topic
+requests retain their request futures and reply correlation; fire-and-forget sends retain their selected dispatch
+guarantee without awaiting remote business processing. Native HTTP has the same admission/completion boundary as
+proxy-routed HTTP, including when an interrupted synchronous caller leaves its request pending. Local-server web
+forwarding retains HTTP handling and the returned response-publication completion without changing normal batch waits.
+Return or compose arbitrary external I/O and asynchronous SDK reads into the handler result; merely starting them
+does not automatically register them with the drain.
+
 Do not enable `awaitAsyncResults` or `awaitOutgoingWrites` merely to get shutdown completion. Their normal batching,
 position and throughput semantics remain unchanged. Manual positions stay application-owned. Client-controlled
 positions keep their existing guarantee/cursor behavior. There are no per-message shutdown acknowledgements,

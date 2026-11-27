@@ -81,6 +81,14 @@ result publication. It includes earlier batches whose async results are still pe
 the existing captured message context when they move to another thread. Detached background work is outside this
 completion contract. Incomplete streamed input is explicitly failed; a fully received body remains usable.
 
+New incoming business work stops, while outgoing SDK gateway requests from accepted work can finish, including
+their reply correlation. This covers custom topics and both proxy-routed and native HTTP requests. Forwarding incoming
+web requests to a local HTTP server also retains HTTP processing and response publication. Fire-and-forget sends keep
+their configured dispatch guarantee; they do not wait for the receiving application's business processing.
+
+Return or compose asynchronous work from your handler. Arbitrary external I/O and ignored asynchronous SDK reads
+are not automatically part of the drain merely because a handler started them.
+
 If accepted work needs another Runtime consumer in the same application, give that consumer a dedicated configuration
 with `shutdownContinuation(true)` or `@Consumer(shutdownContinuation = true)`. Such a consumer stays available while
 accepted work remains. Keep business intake in separate consumer names and handler filters. Conflicting intake and
