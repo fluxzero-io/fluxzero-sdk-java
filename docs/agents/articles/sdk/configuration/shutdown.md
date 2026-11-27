@@ -49,6 +49,19 @@ position rewinds or automatic retries of external side effects. Each tracker rel
 without waiting for the slowest unrelated tracker. Crash recovery still depends on existing positions and retention. Cancellation or max-index suspension initiated
 before drain retains its existing policy; starting drain does not retroactively reserve already released work.
 
+The SDK defers its own final disconnect; it does not renew the Runtime's optional `purgeDelay`. That timeout uses
+processing age, including time already elapsed before drain. If it expires first, the Runtime can reclaim ownership
+while local work still runs. An explicit disconnect updates the consumer cluster directly; periodic timeout checks
+are a fallback rather than a required step or a guaranteed takeover deadline.
+
+Low-level consumers can use `DefaultTracker.start(..., fluxzero)` without `DefaultTracking`. That overload enrolls
+the tracker and observes work explicitly registered by its callback, for example through `AsyncCompletionScope`.
+The custom consumer remains responsible for what happens before its void callback returns and which futures it
+registers; DefaultTracking's handler-result and normal wait policies are not inferred from arbitrary custom code.
+Client-only/TrackingClient-only overloads and hand-written read loops do not automatically join application drain.
+Their owner must coordinate intake, completion and final disconnect. Internal request-correlation trackers use this
+separation deliberately so replies remain available during business drain.
+
 For a necessary in-process Runtime consumer, declare a **dedicated** consumer with
 `ConsumerConfiguration.builder().shutdownContinuation(true)` or `@Consumer(shutdownContinuation = true)`; default is false.
 It stays active while accepted work remains, then closes with the other trackers. Separate business intake by consumer
