@@ -26,6 +26,8 @@ import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
+import io.fluxzero.sdk.publishing.DefaultGenericGateway;
 import io.fluxzero.sdk.publishing.GatewayException;
 import io.fluxzero.sdk.publishing.GenericGateway;
 import io.fluxzero.sdk.publishing.MetricsGateway;
@@ -38,6 +40,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
@@ -234,6 +237,7 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
 
     /**
      * Returns a gateway backed by the given proxy delegate and an independently owned native HTTP client.
+     * A bounded gateway requires a standard delegate that can participate in the same shutdown coordination.
      *
      * @param delegate gateway used for proxy-routed requests
      * @return this gateway if the delegate is unchanged, otherwise a gateway with an independent lifecycle
@@ -242,6 +246,87 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
         return this.delegate == delegate ? this
                 : new DefaultWebRequestGateway(
                         delegate, nativeHttpClientFactory, defaultRedirectPolicy, metricsGateway);
+    }
+
+    /**
+     * Installs SDK-owned native dispatch coordination before this gateway is used. Internal SDK infrastructure,
+     * not an application extension point. Proxy dispatch retains its generic gateway's coordination.
+     */
+    public DefaultWebRequestGateway withShutdownCoordinator(ShutdownCoordinator shutdown) {
+        if (getClass() != DefaultWebRequestGateway.class) {
+            throw new IllegalStateException("Custom web gateways must provide bounded shutdown support");
+        }
+        return ShutdownGateway.create(this, Objects.requireNonNull(shutdown));
+    }
+
+    private static final class ShutdownGateway extends DefaultWebRequestGateway {
+        private final ShutdownCoordinator shutdown;
+        private final GenericGateway sourceDelegate;
+
+        // The base return type keeps the opt-in subclass out of ordinary gateway verification/class loading.
+        private static DefaultWebRequestGateway create(DefaultWebRequestGateway original, ShutdownCoordinator shutdown) {
+            return new ShutdownGateway(original, shutdown);
+        }
+
+        private ShutdownGateway(DefaultWebRequestGateway original, ShutdownCoordinator shutdown) {
+            this(original, shutdown, original.delegate);
+        }
+
+        private ShutdownGateway(DefaultWebRequestGateway original, ShutdownCoordinator shutdown,
+                                GenericGateway sourceDelegate) {
+            super(original.delegate, original.nativeHttpClientFactory, original.nativeHttpClient,
+                  original.nativeHttpClientOwner, original.defaultRedirectPolicy, original.metricsGateway);
+            this.shutdown = shutdown;
+            this.sourceDelegate = sourceDelegate;
+        }
+
+        @Override
+        public DefaultWebRequestGateway withShutdownCoordinator(ShutdownCoordinator shutdown) {
+            if (this.shutdown != shutdown) {
+                throw new IllegalStateException("Web gateway already belongs to another shutdown coordinator");
+            }
+            return this;
+        }
+
+        @Override
+        protected WebRequestGateway createForNamespace(String namespace) {
+            WebRequestGateway gateway = super.createForNamespace(namespace);
+            return gateway == this ? this : new ShutdownGateway(
+                    (DefaultWebRequestGateway) gateway, shutdown, sourceDelegate.forNamespace(namespace));
+        }
+
+        @Override
+        public DefaultWebRequestGateway withDelegate(GenericGateway delegate) {
+            if (delegate == sourceDelegate) {
+                return this;
+            }
+            if (!(delegate instanceof DefaultGenericGateway defaultGateway)) {
+                throw new IllegalStateException("Custom web delegates must provide bounded shutdown support");
+            }
+            DefaultWebRequestGateway gateway = super.withDelegate(defaultGateway.withShutdownCoordinator(shutdown));
+            return gateway == this ? this : new ShutdownGateway(gateway, shutdown, delegate);
+        }
+
+        @Override
+        public CompletableFuture<WebResponse> send(WebRequest request, WebRequestSettings settings) {
+            return settings.isUseNativeHttpClient()
+                    ? shutdown.handleLocal(() -> super.send(request, settings), result -> result)
+                    : super.send(request, settings);
+        }
+
+        @Override
+        public WebResponse sendAndWait(WebRequest request, WebRequestSettings settings) {
+            return settings.isUseNativeHttpClient()
+                    ? shutdown.handleLocal(() -> super.sendAndWait(request, settings), ignored -> null)
+                    : super.sendAndWait(request, settings);
+        }
+
+        @Override
+        CompletableFuture<WebResponse> sendRequest(WebRequest request, WebRequestSettings settings) {
+            return settings.isUseNativeHttpClient()
+                    ? shutdown.handleLocal(() -> super.sendRequest(request, settings), result -> result)
+                    : super.sendRequest(request, settings);
+        }
     }
 
     private WebResponse stripHeadPayload(WebRequest request, WebResponse response) {
@@ -256,7 +341,8 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private CompletableFuture<WebResponse> sendRequest(WebRequest request, WebRequestSettings settings) {
+    // Internal lifecycle boundary: a synchronous caller can leave before the actual request completes.
+    CompletableFuture<WebResponse> sendRequest(WebRequest request, WebRequestSettings settings) {
         if (settings.isUseNativeHttpClient()) {
             return nativeHttpClient.get().send(
                     request, settings, defaultRedirectPolicy,

@@ -195,6 +195,10 @@ This enables request-response flows across distributed services without coupling
 
 ## Timeouts, retries and an explicit native alternative
 
+An explicit [application shutdown budget](/docs/guides/configuration/stopping-an-application) retains accepted
+gateway requests through their replies for both proxy and native transport. Follow-up requests from accepted work
+can finish during drain; new standalone requests are rejected.
+
 Waiting for the response is independent of transport: `sendAndWait` blocks the caller, while `send` returns a future.
 In the local command/query handler, pass `WebRequestSettings` to either method (or to
 `Fluxzero.sendWebRequestAndWait`) to configure the request:

@@ -1498,7 +1498,7 @@ public class DefaultFluxzero implements Fluxzero {
             RequestHandler webRequestHandler = new DefaultRequestHandler(client, WEBRESPONSE)
                     .withShutdownTimeout(() -> requestShutdownTimeout(shutdownProperties));
             ownStartupResource(startupResources, webRequestHandler::close);
-            WebRequestGateway webRequestGateway =
+            DefaultWebRequestGateway defaultWebRequestGateway =
                     new DefaultWebRequestGateway(configureDelivery.apply(createRequestGateway(
                             client, WEBREQUEST, null, webRequestHandler,
                             dispatchChains, handlerChains,
@@ -1506,6 +1506,8 @@ public class DefaultFluxzero implements Fluxzero {
                             repositorySupplier, webResponseMapper)), serializer,
                                                  propertySource,
                                                  clientMetricsEnabled(client) ? metricsGateway : null);
+            WebRequestGateway webRequestGateway = shutdown == null ? defaultWebRequestGateway
+                    : defaultWebRequestGateway.withShutdownCoordinator(shutdown);
             Function<String, GenericGateway> customGateways = memoize(topic -> configureDelivery.apply(createRequestGateway(
                     client, CUSTOM, topic, defaultRequestHandler, dispatchChains, handlerChains,
                     runtimeParameterResolvers, handlerRepositorySupplier, repositorySupplier, defaultResponseMapper)));
