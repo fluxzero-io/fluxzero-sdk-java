@@ -1307,6 +1307,94 @@ class DefaultTrackingAsyncResultTest {
     }
 
 
+    @ParameterizedTest
+    @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+    void foreignPublicationRegistrationFailureSettlesExactlyOnce(boolean completedInput, boolean invokesFirst)
+            throws Exception {
+        var serializer = new JacksonSerializer();
+        var publication = new CompletableFuture<Void>() {
+            @Override
+            public CompletableFuture<Void> whenComplete(java.util.function.BiConsumer<? super Void, ? super Throwable> action) {
+                if (invokesFirst) { action.accept(null, null); }
+                throw new IllegalArgumentException("callback registration failed");
+            }
+            @Override
+            public CompletableFuture<Void> toCompletableFuture() { throw new UnsupportedOperationException(); }
+        };
+        var tracking = new TestTracking(MessageType.WEBREQUEST, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                return result instanceof CompletionStage<?> ? super.reportResult(result, handler, message, config)
+                        : publication;
+            }
+        };
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var anchor = new CompletableFuture<Void>();
+        var result = new CompletableFuture<String>();
+        if (completedInput) { result.complete("ok"); }
+        try {
+            shutdown.handleLocal(() -> {
+                AsyncCompletionScope.register(anchor);
+                tracking.handleBatch(List.of(message(serializer)), List.of(handler(result)),
+                                     ConsumerConfiguration.builder().name("custom").awaitAsyncResults(false).build(), true);
+                return null;
+            }, ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            result.complete("ok");
+            anchor.complete(null);
+            assertEquals(invokesFirst ? io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED
+                                       : io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, shutdown.status().pendingActivities());
+        } finally {
+            anchor.complete(null);
+            result.complete("ok");
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+    void nestedCustomPublicationRetainsAcceptedWork(boolean completedInput, boolean fails) throws Exception {
+        var serializer = new JacksonSerializer();
+        var publication = new CompletableFuture<Void>();
+        var tracking = new TestTracking(MessageType.WEBREQUEST, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                return result instanceof CompletionStage<?> ? super.reportResult(result, handler, message, config)
+                        : publication;
+            }
+        };
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var result = new CompletableFuture<String>();
+        if (completedInput) { result.complete("ok"); }
+        try {
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message(serializer)), List.of(handler(result)),
+                                     ConsumerConfiguration.builder().name("custom").awaitAsyncResults(false).build(), true);
+                return null;
+            }, ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            result.complete("ok");
+            assertFalse(stopping.isDone());
+            if (fails) { publication.completeExceptionally(new IllegalStateException("publication")); }
+            else { publication.complete(null); }
+            assertEquals(fails ? io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED
+                                 : io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            result.complete("ok");
+            publication.complete(null);
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
     @Test
     void drainRetainsANestedEventResultAfterItsBatchHasReturned() throws Exception {
         var serializer = new JacksonSerializer();

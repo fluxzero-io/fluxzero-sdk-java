@@ -466,14 +466,16 @@ public class DefaultTracking implements Tracking {
                                             List<String> topics) {
         releaseTrackingTopics(configuration, topics);
         Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
-            activeHandlers.removeAll(handlers);
-            if (activeHandlers.isEmpty()) {
+            // A detached consumer can still be finishing an accepted batch after bounded cancellation returns.
+            // Remove registry ownership without mutating the list captured by that processing stack.
+            if (closing.get() || activeHandlers.stream().allMatch(handlers::contains)) {
                 startedHandlers.remove(configuration);
                 var blueprint = consumerBlueprints.remove(configuration);
                 if (blueprint != null) {
                     blueprint.close();
                 }
             } else {
+                activeHandlers.removeAll(handlers);
                 var blueprint = consumerBlueprints.get(configuration);
                 if (blueprint != null) {
                     blueprint.refresh();
@@ -808,15 +810,20 @@ public class DefaultTracking implements Tracking {
     protected Registration startTracking(ConsumerConfiguration configuration,
                                          List<Handler<DeserializingMessage>> handlers, String topic,
                                          Fluxzero fluxzero) {
+        Consumer<List<SerializedMessage>> consumer = createConsumer(configuration, handlers);
+        // Preserve protected factory overrides while identifying SDK-owned handler completion at the start boundary.
+        if (!(consumer instanceof DefaultTracker.HandlerConsumer)) {
+            consumer = (DefaultTracker.HandlerConsumer) consumer::accept;
+        }
         return topic == null
-                ? DefaultTracker.start(createConsumer(configuration, handlers), messageType, configuration, fluxzero)
-                : DefaultTracker.start(createConsumer(configuration, handlers), messageType, topic, configuration,
-                                       fluxzero);
+                ? DefaultTracker.start(consumer, messageType, configuration, fluxzero)
+                : DefaultTracker.start(consumer, messageType, topic, configuration, fluxzero);
     }
 
     private static class TopicTracker {
         private final Registration registration;
         private int references;
+        private volatile boolean stopped;
 
         private TopicTracker(Registration registration) {
             this.registration = registration;
@@ -831,15 +838,22 @@ public class DefaultTracking implements Tracking {
             if (references > 0) {
                 return false;
             }
-            registration.cancel();
+            stop();
             return true;
+        }
+
+        void stop() {
+            if (!stopped) {
+                registration.cancel();
+                stopped = true;
+            }
         }
     }
 
     protected Consumer<List<SerializedMessage>> createConsumer(ConsumerConfiguration config,
                                                                List<Handler<DeserializingMessage>> handlers) {
         Map<String, ChunkedDeserializingMessage> activeChunkedMessages = new ConcurrentHashMap<>();
-        return serializedMessages -> {
+        return (DefaultTracker.HandlerConsumer) serializedMessages -> {
             String topic = Tracker.current().orElseThrow().getTopic();
             TrackingClient trackingClient = Fluxzero.get().client().forNamespace(config.getNamespace())
                     .getTrackingClient(messageType, topic);
@@ -1419,20 +1433,21 @@ public class DefaultTracking implements Tracking {
 
     protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
                                                  ConsumerConfiguration config) {
-        if (shutdownCoordinator != null) {
-            CompletionStage<Void> completion = reportDrainResult(result, h, message, config);
-            AsyncCompletionScope.observeFuture(completion.toCompletableFuture());
-            return config.awaitAsyncResults() ? completion : completedReport;
-        }
-        return reportDrainResult(result, h, message, config);
+        CompletionStage<Void> completion = reportDrainResult(result, h, message, config);
+        if (shutdownCoordinator != null) { AsyncCompletionScope.observeFuture(completion.toCompletableFuture()); }
+        return shutdownCoordinator != null && !config.awaitAsyncResults() ? completedReport : completion;
     }
 
     private CompletionStage<Void> reportDrainResult(Object result, HandlerDescriptor h, DeserializingMessage message,
-                                                    ConsumerConfiguration config) {
+                                                 ConsumerConfiguration config) {
         if (result instanceof CompletionStage<?> s) {
-            CompletableFuture<Void> completion = config.awaitAsyncResults() || shutdownCoordinator != null
-                    ? new CompletableFuture<>() : null;
             CompletableFuture<?> resultFuture = s.toCompletableFuture();
+            // Reuse the callback's existing completion slot. Awaiting still uses a future; lifecycle-only work
+            // retains the current activity directly. A completed standard future runs inline on the accepted stack.
+            AsyncCompletionScope.Completion completion = config.awaitAsyncResults()
+                    || shutdownCoordinator != null && s.getClass() != CompletableFuture.class
+                    ? new ResultCompletion() : shutdownCoordinator != null && !resultFuture.isDone()
+                    ? AsyncCompletionScope.reserveCompletion() : null;
             outstandingRequests.add(resultFuture);
             var context = message.captureContext();
             s.whenComplete(context.wrap((r, e) -> {
@@ -1446,64 +1461,55 @@ public class DefaultTracking implements Tracking {
                             resultFuture, completion, e, t);
                     return;
                 }
-                publication.whenComplete(
-                        context.wrap((ignored, failure) ->
-                                             finishAsyncResult(
-                                                     resultFuture,
-                                                     completion,
-                                                     e,
-                                                     failure)));
+                if (shutdownCoordinator == null) {
+                    publication.whenComplete(context.wrap((ignored, failure) ->
+                            finishAsyncResult(resultFuture, completion, e, failure)));
+                } else {
+                    // A protected override can supply a publication without going through the base observer.
+                    var retained = completion == null && !(publication.getClass() == CompletableFuture.class
+                                    && publication.toCompletableFuture().isDone())
+                            ? AsyncCompletionScope.reserveCompletion() : completion;
+                    finishPublication(publication, context.wrap((ignored, failure) ->
+                            finishAsyncResult(resultFuture, retained, e, failure)));
+                }
             }));
-            return completion == null ? completedReport : completion;
+            return completion instanceof ResultCompletion future ? future : completedReport;
         } else {
             CompletableFuture<Void> postHandlerCompletion = Invocation.resultPublicationBarrier(message);
             if (postHandlerCompletion.isDone()) {
-                boolean barrierRecorded = false;
                 try {
                     postHandlerCompletion.join();
-                    barrierRecorded = true;
                     CompletionStage<Void> publication = sendResult(result, h, message, config);
                     return resultPublicationCompletion(publication, config);
                 } catch (Throwable e) {
-                    if (shutdownCoordinator != null) {
-                        shutdownCoordinator.recordFailure(e);
-                    }
-                    if (!barrierRecorded) {
-                    }
+                    if (shutdownCoordinator != null) { shutdownCoordinator.recordFailure(e); }
                     CompletionStage<Void> publication =
                             sendResult(unwrapException(e), h, message, config);
                     return resultPublicationCompletion(publication, config);
                 }
             }
-            CompletableFuture<Void> completion = config.awaitAsyncResults() || shutdownCoordinator != null
-                    ? new CompletableFuture<>() : null;
+            AsyncCompletionScope.Completion completion = config.awaitAsyncResults() ? new ResultCompletion()
+                    : shutdownCoordinator == null ? null : AsyncCompletionScope.reserveCompletion();
             Object response = result;
             var context = message.captureContext();
             postHandlerCompletion.whenComplete(context.wrap((ignored, error) -> {
-                if (error != null && shutdownCoordinator != null) {
-                    shutdownCoordinator.recordFailure(error);
-                }
+                if (error != null && shutdownCoordinator != null) { shutdownCoordinator.recordFailure(error); }
                 try {
                     CompletionStage<Void> publication = sendResult(
                             error == null ? response : unwrapException(error), h, message, config);
                     if (completion != null) {
-                        publication.whenComplete((published, publicationError) -> {
-                            if (publicationError == null) {
-                                completion.complete(null);
-                            } else {
-                                completion.completeExceptionally(unwrapException(publicationError));
-                            }
-                        });
+                        finishPublication(publication, (published, publicationError) -> completion.complete(
+                                publicationError == null ? null : unwrapException(publicationError)));
                     }
                 } catch (Throwable t) {
                     if (completion != null) {
-                        completion.completeExceptionally(t);
+                        completion.complete(t);
                     } else {
                         closeOnFailure();
                     }
                 }
             }));
-            return completion == null ? completedReport : completion;
+            return completion instanceof ResultCompletion future ? future : completedReport;
         }
     }
 
@@ -1514,25 +1520,44 @@ public class DefaultTracking implements Tracking {
 
     private void finishAsyncResult(
             CompletableFuture<?> resultFuture,
-            CompletableFuture<Void> completion,
+            AsyncCompletionScope.Completion completion,
             Throwable resultFailure,
             Throwable publicationFailure) {
         try {
-            if (publicationFailure == null) {
-                if (completion != null) {
-                    completion.complete(null);
-                }
-            } else if (completion != null) {
-                completion.completeExceptionally(
-                        publicationFailure);
-            } else {
-                closeOnFailure();
+            if (completion != null) {
+                completion.complete(publicationFailure);
+            } else if (publicationFailure != null) {
+                if (shutdownCoordinator == null) { closeOnFailure(); }
+                else { AsyncCompletionScope.observeFuture(CompletableFuture.failedFuture(publicationFailure)); }
             }
         } finally {
             outstandingRequests.remove(resultFuture);
             if (resultFailure != null) {
                 closeOnFailure();
             }
+        }
+    }
+
+    private static void finishPublication(CompletionStage<Void> publication, BiConsumer<Void, Throwable> finish) {
+        if (publication.getClass() == CompletableFuture.class) {
+            publication.whenComplete(finish);
+        } else {
+            // Foreign stages may throw after invoking their callback inline. Settle a reservation exactly once.
+            var finished = new AtomicBoolean();
+            BiConsumer<Void, Throwable> once = (ignored, failure) -> {
+                if (finished.compareAndSet(false, true)) { finish.accept(null, failure); }
+            };
+            try { publication.whenComplete(once); }
+            catch (Throwable failure) { once.accept(null, failure); }
+        }
+    }
+
+    private static final class ResultCompletion extends CompletableFuture<Void>
+            implements AsyncCompletionScope.Completion {
+        @Override
+        public void complete(Throwable failure) {
+            if (failure == null) { super.complete(null); }
+            else { completeExceptionally(failure); }
         }
     }
 
@@ -1667,6 +1692,9 @@ public class DefaultTracking implements Tracking {
 
     @Synchronized
     private Registration takeShutdownRegistration() {
-        return shutdownFunction.getAndSet(Registration.noOp());
+        Registration registrations = shutdownFunction.getAndSet(Registration.noOp());
+        // A shared topic must stop before any of its handler registrations are detached.
+        var topics = startedTopics.values().stream().flatMap(active -> active.values().stream()).toList();
+        return ((Registration) () -> topics.forEach(TopicTracker::stop)).merge(registrations);
     }
 }

@@ -38,6 +38,46 @@ class ShutdownCoordinatorTest {
         subject.configure(cleanup::incrementAndGet, () -> forced.complete(null), () -> {});
     }
 
+    @Test
+    void scopeOnlyReentryKeepsTheLiveActivityBindingDuringDrain() throws Exception {
+        var captured = subject.handleLocal(() -> AsyncCompletionScope.captureContext(() -> {
+            subject.handleLocal(() -> null, ignored -> null);
+            return null;
+        }), ignored -> null);
+        subject.handleLocal(() -> {
+            var stopping = subject.shutdown().toCompletableFuture();
+            captured.get();
+            assertFalse(stopping.isDone());
+            return null;
+        }, ignored -> null);
+        assertEquals(ShutdownOutcome.Result.COMPLETED,
+                     subject.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+    }
+
+    @Test
+    void concurrentReservationsRetainOneActivityUntilItsLastCompletion() throws Exception {
+        int count = 100;
+        var reservations = new java.util.ArrayList<AsyncCompletionScope.Completion>();
+        subject.handleLocal(() -> {
+            for (int i = 0; i < count; i++) { reservations.add(AsyncCompletionScope.reserveCompletion()); }
+            return null;
+        }, ignored -> null);
+        var stopping = subject.shutdown().toCompletableFuture();
+        assertEquals(1, subject.status().pendingActivities());
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var completed = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = count - 1; i > 0; i--) {
+                int index = i;
+                completed.add(workers.submit(() -> reservations.get(index).complete(null)));
+            }
+            for (var future : completed) { future.get(5, TimeUnit.SECONDS); }
+            assertFalse(stopping.isDone());
+            reservations.getFirst().complete(new IllegalStateException("publication failed"));
+            assertEquals(ShutdownOutcome.Result.FAILED, stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, subject.status().pendingActivities());
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void completedCapturedContextCanStartNewAcceptedWorkWhileActive(boolean anotherApplication) throws Exception {

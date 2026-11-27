@@ -94,6 +94,10 @@ public class DefaultTracker implements Runnable, Registration {
     static final Duration TRACKER_THREAD_STOP_TIMEOUT = Duration.ofSeconds(1);
 
 
+    /** Internal marker for batch callbacks whose handler processing and automatic checkpoint are owned by the SDK. */
+    @FunctionalInterface
+    public interface HandlerConsumer extends Consumer<List<SerializedMessage>> {}
+
     private static final ThreadGroup threadGroup = new ThreadGroup("DefaultTracker");
     private static final int[] FULL_SEGMENT = new int[]{0, SegmentRange.MAX_SEGMENT};
     private static final Duration suspendedPollDelay = Duration.ofSeconds(10);
@@ -111,7 +115,7 @@ public class DefaultTracker implements Runnable, Registration {
     private final Duration retryDelay;
     private final Long minIndex;
     private final Long maxIndexExclusive;
-    private final boolean autoStorePosition;
+    private volatile boolean autoStorePosition;
     private final Guarantee disconnectGuarantee;
     private final FlowRegulator flowRegulator;
     private final MetricsGateway metricsGateway;
@@ -325,7 +329,7 @@ public class DefaultTracker implements Runnable, Registration {
 
     private static Consumer<List<SerializedMessage>> awaitCompletion(
             Function<List<SerializedMessage>, ? extends CompletionStage<?>> consumer) {
-        return batch -> AsyncCompletionScope.await(() -> consumer.apply(batch).toCompletableFuture());
+        return (HandlerConsumer) batch -> AsyncCompletionScope.await(() -> consumer.apply(batch).toCompletableFuture());
     }
 
     private static ShutdownCoordinator shutdownCoordinator(Fluxzero fluxzero, MessageType messageType) {
@@ -408,7 +412,7 @@ public class DefaultTracker implements Runnable, Registration {
         if (shutdown != null) {
             shutdownDisconnect = new CompletableFuture<>();
             shutdownHandle = shutdown.registerTracker(tracker.getConfiguration().shutdownContinuation(),
-                                                     this::requestCancellation);
+                                                     this::requestCancellation, () -> autoStorePosition = false);
             Consumer<MessageBatch> original = processor;
             processor = batch -> shutdownHandle.handleBatch(() -> original.accept(batch));
         }
@@ -831,6 +835,12 @@ public class DefaultTracker implements Runnable, Registration {
         }
     }
 
+    /**
+     * Requests cancellation and waits up to the existing tracker stop bound. SDK handler processing or an async
+     * callback that outlives that wait may finish, but cannot subsequently store an automatic checkpoint. This also
+     * applies to interruption and self-cancellation; cleanup follows actual termination. A store already initiated
+     * may finish. Manual stores and an earlier checkpoint permitted by consumer wait settings are not undone.
+     */
     @SuppressWarnings("BusyWait")
     @Override
     public void cancel() {
@@ -856,8 +866,10 @@ public class DefaultTracker implements Runnable, Registration {
     @SuppressWarnings("BusyWait")
     private void awaitCancellation(long threadStopDeadline) {
         Thread trackerThread = thread.get();
-        if (!cancellationRequested.get() || currentThread().equals(trackerThread)) {
-            completeCancellation();
+        if (!cancellationRequested.get()) { return; }
+        if (currentThread().equals(trackerThread)) {
+            abandonUnfinishedProcessing();
+            termination.thenRun(this::completeCancellation);
             return;
         }
         if (trackerThread != null) {
@@ -870,16 +882,26 @@ public class DefaultTracker implements Runnable, Registration {
                     log.warn("Tracker thread {} did not stop within {} after cancellation. Continuing shutdown so "
                              + "the client can release its resources", trackerThread.getName(),
                              TRACKER_THREAD_STOP_TIMEOUT);
+                    abandonUnfinishedProcessing();
                     // Keep interceptor resources alive until the processing stack has actually unwound.
                     termination.thenRun(this::completeCancellation);
                     return;
                 }
             } catch (InterruptedException e) {
+                abandonUnfinishedProcessing();
+                termination.thenRun(this::completeCancellation);
                 currentThread().interrupt();
                 return;
             }
         }
         completeCancellation();
+    }
+
+    private void abandonUnfinishedProcessing() {
+        if (consumer instanceof HandlerConsumer) {
+            // A late callback may finish, but cannot acknowledge work after its owner has stopped waiting for it.
+            autoStorePosition = false;
+        }
     }
 
     private void completeCancellation() {
