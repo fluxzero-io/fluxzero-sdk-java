@@ -719,6 +719,28 @@ class DefaultTrackerTest {
         }
     }
 
+    @Test
+    void cancellationBeforeWorkerRunStillSignalsTerminationAndClosesInterceptorsOnce() throws Exception {
+        var released = new AtomicInteger();
+        var config = ConsumerConfiguration.builder().name("never-started").batchInterceptor(
+                new io.fluxzero.sdk.tracking.BatchInterceptor() {
+                    @Override
+                    public java.util.function.Consumer<MessageBatch> intercept(
+                            java.util.function.Consumer<MessageBatch> consumer, Tracker tracker) { return consumer; }
+                    @Override
+                    public void shutdown(Tracker tracker) { released.incrementAndGet(); }
+                }).build();
+        var tracker = createTracker(trackingClient(), config,
+                                    new Tracker("tracker", MessageType.EVENT, null, config, null));
+        Field terminal = DefaultTracker.class.getDeclaredField("termination");
+        terminal.setAccessible(true);
+        var termination = (CompletableFuture<?>) terminal.get(tracker);
+        tracker.cancel();
+        tracker.run();
+        assertTrue(termination.isDone());
+        assertEquals(1, released.get());
+    }
+
     private static TrackingClient trackingClient() {
         var result = mock(TrackingClient.class);
         org.mockito.Mockito.doCallRealMethod().when(result)

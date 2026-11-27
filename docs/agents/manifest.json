@@ -3175,6 +3175,8 @@
         "FLUXZERO_SHUTDOWN_TIMEOUT",
         "Fluxzero.shutdown()",
         "Fluxzero.shutdownStatus()",
+        "DefaultTracker.startAsync",
+        "DefaultTracker.start",
         "FluxzeroBuilder.shutdownTimeout(Duration)",
         "ShutdownOutcome",
         "ShutdownStatus",
