@@ -171,7 +171,8 @@ public final class AsyncCompletionScope {
         if (previous == null) {
             return operation.get();
         }
-        Scope child = previous.scope().waitsForCompletion() ? new Scope() : new OwnershipObservationScope();
+        Scope child = previous.scope().isObserved()
+                ? new OwnershipScope(previous.scope().waitsForCompletion()) : new Scope();
         scopes.set(new ScopeStack(child, previous));
         CompletableFuture<T> owned = null;
         try {
@@ -458,9 +459,42 @@ public final class AsyncCompletionScope {
         }
     }
 
-    private static final class OwnershipObservationScope extends Scope {
+    private static final class OwnershipScope extends Scope {
+        private final boolean waiting;
+        private List<CompletableFuture<?>> observations;
+        private Scope target;
+        private CompletableFuture<?> owned;
+
+        private OwnershipScope(boolean waiting) {
+            this.waiting = waiting;
+        }
+
         @Override
-        boolean waitsForCompletion() { return false; }
+        synchronized void observe(CompletableFuture<?> future) {
+            if (target != null) {
+                if (future != owned) { target.observe(future); }
+            } else {
+                if (observations == null) { observations = new ArrayList<>(); }
+                observations.add(future);
+            }
+        }
+
+        @Override
+        synchronized void forwardTo(Scope target, CompletableFuture<?> owned) {
+            this.target = target;
+            this.owned = owned;
+            super.forwardTo(target, owned);
+            if (observations != null) {
+                observations.forEach(this::observe);
+                observations = null;
+            }
+        }
+
+        @Override
+        Scope nested() { return new ObservedScope(this::observe); }
+
+        @Override
+        boolean waitsForCompletion() { return waiting; }
 
         @Override
         boolean isObserved() { return true; }

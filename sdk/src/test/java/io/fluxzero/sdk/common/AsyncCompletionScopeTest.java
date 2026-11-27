@@ -64,6 +64,31 @@ class AsyncCompletionScopeTest {
         org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(sideEffect), observed);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void ownershipRetainsLifecycleObservationWithoutAddingBatchWaits(boolean waitingParent) {
+        var observed = new java.util.ArrayList<CompletableFuture<?>>();
+        var pending = new CompletableFuture<Void>();
+        var owned = CompletableFuture.failedFuture(new IllegalStateException("retryable"));
+        Runnable operation = () -> AsyncCompletionScope.takeOwnership(() -> {
+            assertTrue(AsyncCompletionScope.isObserved());
+            org.junit.jupiter.api.Assertions.assertEquals(waitingParent, AsyncCompletionScope.isActive());
+            AsyncCompletionScope.observeFuture(pending);
+            AsyncCompletionScope.observeFuture(owned);
+            return owned;
+        });
+        AsyncCompletionScope.observe(observed::add, () -> {
+            if (waitingParent) {
+                AsyncCompletionScope.runAndAwait(operation);
+            } else {
+                operation.run();
+            }
+            return null;
+        });
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(pending), observed);
+        assertFalse(pending.isDone(), "Lifecycle observation must not add an ordinary batch wait");
+    }
+
     @Test
     void ownedWaitRemainsInterruptible() {
         try {

@@ -38,6 +38,128 @@ class ShutdownCoordinatorTest {
         subject.configure(cleanup::incrementAndGet, () -> forced.complete(null), () -> {});
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void completedCapturedContextCanStartNewAcceptedWorkWhileActive(boolean anotherApplication) throws Exception {
+        var captured = subject.handleLocal(ThreadLocalContext::capture, ignored -> null);
+        var owner = anotherApplication ? new ShutdownCoordinator(Duration.ofHours(1), clock::get) : subject;
+        if (anotherApplication) { owner.configure(() -> {}, () -> {}, () -> {}); }
+        var write = new CompletableFuture<Void>();
+        captured.supply(() -> owner.handleLocal(() -> AsyncCompletionScope.register(write),
+                                                java.util.function.Function.identity()));
+        var stopping = owner.shutdown().toCompletableFuture();
+        try {
+            assertFalse(stopping.isDone());
+            if (anotherApplication) {
+                assertEquals(0, subject.status().pendingActivities());
+            }
+            write.complete(null);
+            assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            write.complete(null);
+            subject.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void completedAncestorDoesNotReportAnotherApplicationsFailureDuringItsOwnDrain() throws Exception {
+        var captured = subject.handleLocal(ThreadLocalContext::capture, ignored -> null);
+        var firstWork = new CompletableFuture<Void>();
+        subject.handleLocal(() -> firstWork, Function.identity());
+        var stopping = subject.shutdown().toCompletableFuture();
+        var other = new ShutdownCoordinator(Duration.ofHours(1), clock::get);
+        other.configure(() -> {}, () -> {}, () -> {});
+        var otherWork = new CompletableFuture<Void>();
+        try {
+            captured.supply(() -> other.handleLocal(() -> {
+                AsyncCompletionScope.register(CompletableFuture.failedFuture(new IllegalArgumentException()));
+                return otherWork;
+            }, Function.identity()));
+            var otherStopping = other.shutdown().toCompletableFuture();
+            otherWork.complete(null);
+            assertEquals(ShutdownOutcome.Result.FAILED, otherStopping.get(5, TimeUnit.SECONDS).result());
+            firstWork.complete(null);
+            assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            firstWork.complete(null);
+            otherWork.complete(null);
+            other.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void detachedStaleContextStillRejectsUnownedPendingWork(boolean failed) {
+        var captured = subject.handleLocal(ThreadLocalContext::capture, ignored -> null);
+        var write = failed ? CompletableFuture.<Void>failedFuture(new IllegalStateException())
+                : new CompletableFuture<Void>();
+        try {
+            assertThrows(IllegalStateException.class, () -> captured.supply(() -> AsyncCompletionScope.register(write)));
+        } finally {
+            write.complete(null);
+            subject.shutdown().toCompletableFuture().join();
+        }
+    }
+
+    @Test
+    void ownershipObservesWorkWithoutAnOrdinaryBatchWait() throws Exception {
+        var write = new CompletableFuture<Void>();
+        subject.handleLocal(() -> {
+            AsyncCompletionScope.takeOwnership(() -> {
+                AsyncCompletionScope.observeFuture(write);
+                return CompletableFuture.completedFuture(null);
+            });
+            return null;
+        }, ignored -> null);
+        var stopping = subject.shutdown().toCompletableFuture();
+        assertFalse(stopping.isDone());
+        write.complete(null);
+        assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+    }
+
+    @Test
+    void blockedExceptionInspectionCannotHoldTheShutdownDeadline() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var work = new CompletableFuture<Void>();
+        subject.handleLocal(() -> AsyncCompletionScope.register(work), Function.identity());
+        var failure = new java.util.concurrent.CompletionException(new IllegalStateException()) {
+            @Override
+            public Throwable getCause() {
+                entered.countDown();
+                try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+                return super.getCause();
+            }
+        };
+        try (var completing = new io.fluxzero.common.TestTask(() -> work.completeExceptionally(failure),
+                                                            release::countDown)) {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            // A separate caller must not wait for application-controlled Throwable code under a lifecycle lock.
+            var stopping = CompletableFuture.supplyAsync(() -> subject.shutdown().toCompletableFuture())
+                    .get(1, TimeUnit.SECONDS);
+            clock.set(Duration.ofHours(1).toNanos());
+            subject.expire();
+            assertEquals(ShutdownOutcome.Result.TIMED_OUT, stopping.get(1, TimeUnit.SECONDS).result());
+            forced.get(1, TimeUnit.SECONDS);
+            release.countDown();
+            completing.awaitCompletion(Duration.ofSeconds(5));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void nestedCleanupKeepsBothOwnersVisible() {
+        var other = new ShutdownCoordinator(Duration.ofHours(1), clock::get);
+        subject.runCleanup(() -> other.runCleanup(() -> {
+            assertTrue(subject.isHandling());
+            assertTrue(other.isHandling());
+        }));
+        assertFalse(subject.isHandling());
+        assertFalse(other.isHandling());
+    }
+
     @Test
     void concurrentShutdownDoesNotRestartCleanupOrExtendItsBudget() throws Exception {
         var work = new CompletableFuture<Void>();

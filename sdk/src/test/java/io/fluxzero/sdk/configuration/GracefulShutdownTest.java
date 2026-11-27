@@ -49,6 +49,32 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class GracefulShutdownTest {
+    @Test
+    void recursiveApplicationCleanupRetainsAncestorOwnershipAcrossCleanupThreads() throws Exception {
+        Fluxzero first = quietApplication();
+        Fluxzero second = quietApplication();
+        first.beforeShutdown(second::close);
+        second.beforeShutdown(first::close);
+        try {
+            assertEquals(ShutdownOutcome.Result.COMPLETED,
+                         first.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+            assertEquals(ShutdownOutcome.Result.COMPLETED,
+                         second.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+        } finally {
+            ((DefaultFluxzero) first).shutdownCoordinator().abort(new IllegalStateException("test cleanup"));
+            ((DefaultFluxzero) second).shutdownCoordinator().abort(new IllegalStateException("test cleanup"));
+            first.close(true);
+            second.close(true);
+        }
+    }
+
+    private Fluxzero quietApplication() {
+        return DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)).disableShutdownHook()
+                .makeApplicationInstance(false).disableKeepalive().disableScheduledCommandHandler()
+                .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
+                .build(LocalClient.newInstance(null));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"perHandler", "perPackage", "defaultAppConsumer"})
     void customTopicsAndDefaultConsumerModesRetainAcceptedContinuations(String mode) throws Exception {

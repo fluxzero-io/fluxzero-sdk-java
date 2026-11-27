@@ -484,6 +484,7 @@ public class FluxzeroSpringConfigTest {
                 return null;
             }).when(fluxzero).close();
             FluxzeroBuilder builder = mock(FluxzeroBuilder.class);
+            when(builder.disableShutdownHook()).thenReturn(builder);
             when(builder.build(any(Client.class))).thenReturn(fluxzero);
             return builder;
         }
