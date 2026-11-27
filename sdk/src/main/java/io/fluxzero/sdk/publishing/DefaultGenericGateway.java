@@ -978,6 +978,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         private final ShutdownCoordinator shutdown;
         private final ResponseMapper mapper;
 
+        // The base return type keeps the opt-in subclass out of ordinary gateway verification/class loading.
         private static DefaultGenericGateway create(DefaultGenericGateway original, ShutdownCoordinator shutdown) {
             return new ShutdownGateway(original, shutdown);
         }
