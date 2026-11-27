@@ -54,6 +54,58 @@ class ShutdownCoordinatorTest {
                      subject.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void scopeOnlyBindingSurvivesNestedCompletionScopes(boolean ownership) throws Exception {
+        var write = new CompletableFuture<Void>();
+        Runnable nested = () -> subject.handleLocal(() -> write, Function.identity());
+        var captured = subject.handleLocal(() -> AsyncCompletionScope.captureContext(() -> {
+            if (ownership) {
+                AsyncCompletionScope.takeOwnership(() -> {
+                    nested.run();
+                    return CompletableFuture.completedFuture(null);
+                });
+            } else {
+                AsyncCompletionScope.runAndAwait(nested);
+            }
+            return null;
+        }), ignored -> null);
+        var stopping = subject.handleLocal(() -> {
+            var result = subject.shutdown().toCompletableFuture();
+            captured.get();
+            return result;
+        }, ignored -> null);
+        assertFalse(stopping.isDone());
+        write.complete(null);
+        assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+    }
+
+    @Test
+    void scopeOnlyCaptureDoesNotAdoptItsObserverOutsideARequest() throws Exception {
+        var work = new CompletableFuture<Void>();
+        var captured = subject.handleLocal(() -> AsyncCompletionScope.captureContext(() ->
+                subject.handleLocal(() -> null, ignored -> null)), ignored -> work);
+        var stopping = subject.shutdown().toCompletableFuture();
+        assertThrows(IllegalStateException.class, captured::get);
+        work.complete(null);
+        assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+    }
+
+    @Test
+    void fullSnapshotOfScopeAliasRetainsItsActualExecutionBinding() throws Exception {
+        var capturedScope = subject.handleLocal(() -> AsyncCompletionScope.captureContext(ThreadLocalContext::capture),
+                                                ignored -> null);
+        var anchor = new CompletableFuture<Void>();
+        var snapshot = subject.handleLocal(capturedScope, ignored -> anchor);
+        var write = new CompletableFuture<Void>();
+        var stopping = subject.shutdown().toCompletableFuture();
+        snapshot.supply(() -> subject.handleLocal(() -> write, Function.identity()));
+        anchor.complete(null);
+        assertFalse(stopping.isDone());
+        write.complete(null);
+        assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+    }
+
     @Test
     void concurrentReservationsRetainOneActivityUntilItsLastCompletion() throws Exception {
         int count = 100;

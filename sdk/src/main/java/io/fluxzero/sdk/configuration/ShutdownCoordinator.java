@@ -487,7 +487,7 @@ public final class ShutdownCoordinator {
         Activity previousExecution = executing.get();
         executing.set(activity);
         try {
-            return previous == activity ? operation.get() : AsyncCompletionScope.observe(activity, operation);
+            return previous == activity ? operation.get() : AsyncCompletionScope.observeContext(activity, operation);
         } finally {
             executing.set(previousExecution);
             activity.release();
