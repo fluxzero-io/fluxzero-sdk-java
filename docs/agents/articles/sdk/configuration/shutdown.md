@@ -49,6 +49,15 @@ position rewinds or automatic retries of external side effects. Each tracker rel
 without waiting for the slowest unrelated tracker. Crash recovery still depends on existing positions and retention. Cancellation or max-index suspension initiated
 before drain retains its existing policy; starting drain does not retroactively reserve already released work.
 
+Full consumer detachment removes registry ownership without clearing the handler list retained by an accepted
+batch. Partial handler deregistration on a continuing consumer keeps its existing policy. If SDK handler cancellation
+returns before processing ends (bounded wait, interruption or self-cancel), automatic checkpoints are permanently
+fenced for that tracker; interceptor cleanup follows actual termination. Forced timeout/abort fences owned tracker
+checkpoints before publishing the outcome, including on an external transport that stays open. Timely completed
+batches keep normal checkpoints. Already initiated stores may finish; manual updates remain caller-owned. This does
+not undo earlier acknowledgement allowed by `awaitAsyncResults=false`, promise async drain without a budget, or keep
+all local dependencies alive after manual combined registration cancellation.
+
 The SDK defers its own final disconnect; it does not renew the Runtime's optional `purgeDelay`. That timeout uses
 processing age, including time already elapsed before drain. If it expires first, the Runtime can reclaim ownership
 while local work still runs. An explicit disconnect updates the consumer cluster directly; periodic timeout checks

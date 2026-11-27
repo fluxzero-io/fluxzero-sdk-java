@@ -33,6 +33,49 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AsyncCompletionScopeTest {
 
     @Test
+    void directReservationsObserveOnlyTheirOwnScopeAndDoNotAddAWait() {
+        var reservations = new java.util.ArrayList<Throwable>();
+        var outer = new java.util.ArrayList<CompletableFuture<?>>();
+        var direct = new AsyncCompletionScope.CompletionObserver() {
+            public void accept(CompletableFuture<?> future) { throw new AssertionError("No future bridge expected"); }
+            public AsyncCompletionScope.Completion reserveCompletion() { return reservations::add; }
+        };
+        AsyncCompletionScope.observe(outer::add, () -> AsyncCompletionScope.observe(direct, () -> {
+            AsyncCompletionScope.runAndAwait(() -> {
+                var completion = AsyncCompletionScope.reserveCompletion();
+                completion.complete(null);
+                assertTrue(AsyncCompletionScope.isActive());
+            });
+            return null;
+        }));
+        org.junit.jupiter.api.Assertions.assertEquals(1, reservations.size());
+        assertTrue(outer.isEmpty());
+        org.junit.jupiter.api.Assertions.assertNull(AsyncCompletionScope.reserveCompletion());
+    }
+
+    @Test
+    void ownershipForwardsReservedSideEffectsWithoutWaitingForThem() {
+        var observed = new java.util.ArrayList<CompletableFuture<?>>();
+        var owned = new CompletableFuture<Void>();
+        var completion = new java.util.concurrent.atomic.AtomicReference<AsyncCompletionScope.Completion>();
+        AsyncCompletionScope.observe(observed::add, () -> {
+            assertSame(owned, AsyncCompletionScope.takeOwnership(() -> {
+                completion.set(AsyncCompletionScope.reserveCompletion());
+                AsyncCompletionScope.observeFuture(owned);
+                return owned;
+            }));
+            return null;
+        });
+        org.junit.jupiter.api.Assertions.assertEquals(1, observed.size());
+        assertFalse(observed.getFirst().isDone());
+        var failure = new IllegalStateException("publication failed");
+        completion.get().complete(failure);
+        assertSame(failure, assertThrows(java.util.concurrent.CompletionException.class,
+                                        () -> observed.getFirst().join()).getCause());
+        assertFalse(owned.isDone());
+    }
+
+    @Test
     void lifecycleObservationDoesNotPretendToAwaitOrRunCompletionCallbacks() {
         var observed = new java.util.ArrayList<CompletableFuture<?>>();
         var pending = new CompletableFuture<Void>();

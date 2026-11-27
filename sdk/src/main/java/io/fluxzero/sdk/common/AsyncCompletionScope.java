@@ -67,7 +67,7 @@ public final class AsyncCompletionScope {
     private static void runAndAwait(Runnable task, boolean beforeCommit) {
         ScopeStack previous = scopes.get();
         Scope scope = previous == null ? new Scope() : previous.scope().nested();
-        scopes.set(new ScopeStack(scope, previous));
+        scopes.set(new ScopeStack(scope, previous, contextObservers(previous)));
         Throwable taskFailure = null;
         try {
             task.run();
@@ -173,7 +173,7 @@ public final class AsyncCompletionScope {
         }
         Scope child = previous.scope().isObserved()
                 ? new OwnershipScope(previous.scope().waitsForCompletion()) : new Scope();
-        scopes.set(new ScopeStack(child, previous));
+        scopes.set(new ScopeStack(child, previous, contextObservers(previous)));
         CompletableFuture<T> owned = null;
         try {
             return owned = operation.get();
@@ -215,13 +215,30 @@ public final class AsyncCompletionScope {
     }
 
     /**
+     * Returns a lifecycle observer from the executing request context. Scope-only {@link #captureContext(Supplier)}
+     * reentry changes completion observation but preserves this binding; a full request-context snapshot carries both.
+     * Internal SDK infrastructure.
+     */
+    public static <T> T findContextObserver(Class<T> type) {
+        for (ObserverContext context = contextObservers(scopes.get()); context != null; context = context.parent()) {
+            if (type.isInstance(context.observer())) { return type.cast(context.observer()); }
+        }
+        return null;
+    }
+
+    private static ObserverContext contextObservers(ScopeStack stack) {
+        return stack == null ? null : stack.contextObservers();
+    }
+
+    /**
      * Observes registered work without adding a batch wait or changing an existing completion scope.
      * Used by application shutdown to retain the lifecycle of accepted asynchronous work.
      * The observer is captured by the ordinary SDK context propagation.
      */
     public static <T> T observe(Consumer<CompletableFuture<?>> observer, Supplier<T> task) {
         ScopeStack previous = scopes.get();
-        scopes.set(new ScopeStack(new ObservationScope(observer, previous == null ? null : previous.scope()), previous));
+        scopes.set(new ScopeStack(new ObservationScope(observer, previous == null ? null : previous.scope()), previous,
+                                  new ObserverContext(observer, contextObservers(previous))));
         try {
             return task.get();
         } finally {
@@ -252,9 +269,29 @@ public final class AsyncCompletionScope {
         }
     }
 
+    /**
+     * Reserves lifecycle completion for an operation that already owns a completion callback. This does not add a
+     * synchronous batch wait. Each non-null reservation must be completed exactly once by that callback.
+     * Internal SDK infrastructure; callers with an existing future should use {@link #observeFuture} instead.
+     */
+    public static Completion reserveCompletion() {
+        ScopeStack stack = scopes.get();
+        return stack == null ? null : stack.scope().reserveCompletion();
+    }
+
+    /** Completion callback for one lifecycle reservation; a null failure denotes successful publication. */
+    public interface Completion {
+        void complete(Throwable failure);
+    }
+
+    /** Internal observer that can reuse its existing accounting instead of allocating a future for each operation. */
+    public interface CompletionObserver extends Consumer<CompletableFuture<?>> {
+        Completion reserveCompletion();
+    }
+
     private static <T> T runWithScope(ScopeStack captured, Supplier<T> supplier) {
         ScopeStack previous = scopes.get();
-        scopes.set(captured);
+        scopes.set(new ScopeStack(captured.scope(), captured.parent(), contextObservers(previous)));
         try {
             return supplier.get();
         } finally {
@@ -272,7 +309,7 @@ public final class AsyncCompletionScope {
     }
 
     private static class Scope {
-        private final List<Completion> completions;
+        private final List<RegisteredCompletion> completions;
 
         private Scope forwardingTarget;
         private CompletableFuture<?> ownedCompletion;
@@ -292,6 +329,16 @@ public final class AsyncCompletionScope {
         void observe(CompletableFuture<?> future) {
         }
 
+        Completion reserveCompletion() {
+            if (!isObserved()) { return null; }
+            CompletableFuture<Void> completion = new CompletableFuture<>();
+            observe(completion);
+            return failure -> {
+                if (failure == null) { completion.complete(null); }
+                else { completion.completeExceptionally(failure); }
+            };
+        }
+
         boolean waitsForCompletion() { return true; }
 
         boolean isObserved() { return false; }
@@ -301,7 +348,7 @@ public final class AsyncCompletionScope {
         synchronized void forwardTo(Scope target, CompletableFuture<?> owned) {
             forwardingTarget = target;
             ownedCompletion = owned;
-            for (Completion completion : completions) {
+            for (RegisteredCompletion completion : completions) {
                 forward(completion.future(), completion.afterCompletion());
             }
             completions.clear();
@@ -324,14 +371,14 @@ public final class AsyncCompletionScope {
                     || !completions.isEmpty() && completions.getLast().future() == future)) {
                 return;
             }
-            completions.add(new Completion(future, afterCompletion));
+            completions.add(new RegisteredCompletion(future, afterCompletion));
         }
 
         Throwable await() {
             List<Runnable> callbacks = null;
             Throwable waitFailure = null;
             while (true) {
-                List<Completion> snapshot;
+                List<RegisteredCompletion> snapshot;
                 synchronized (this) {
                     if (completions.isEmpty()) {
                         break;
@@ -339,7 +386,7 @@ public final class AsyncCompletionScope {
                     snapshot = List.copyOf(completions);
                     completions.clear();
                 }
-                for (Completion completion : snapshot) {
+                for (RegisteredCompletion completion : snapshot) {
                     if (completion.afterCompletion() != null) {
                         if (callbacks == null) {
                             callbacks = new ArrayList<>();
@@ -349,7 +396,7 @@ public final class AsyncCompletionScope {
                 }
                 try {
                     CompletableFuture.allOf(snapshot.stream()
-                                                    .map(Completion::future)
+                                                    .map(RegisteredCompletion::future)
                                                     .toArray(CompletableFuture[]::new)).join();
                 } catch (Throwable e) {
                     if (waitFailure == null) {
@@ -418,6 +465,11 @@ public final class AsyncCompletionScope {
         void observe(CompletableFuture<?> future) { observer.accept(future); }
 
         @Override
+        Completion reserveCompletion() {
+            return observer instanceof CompletionObserver direct ? direct.reserveCompletion() : super.reserveCompletion();
+        }
+
+        @Override
         boolean waitsForCompletion() { return delegate != null && delegate.waitsForCompletion(); }
 
         @Override
@@ -449,6 +501,11 @@ public final class AsyncCompletionScope {
 
         @Override
         void observe(CompletableFuture<?> future) { observer.accept(future); }
+
+        @Override
+        Completion reserveCompletion() {
+            return observer instanceof CompletionObserver direct ? direct.reserveCompletion() : super.reserveCompletion();
+        }
 
         @Override
         boolean isObserved() { return true; }
@@ -500,9 +557,11 @@ public final class AsyncCompletionScope {
         boolean isObserved() { return true; }
     }
 
-    private record Completion(CompletableFuture<?> future, Runnable afterCompletion) {
+    private record RegisteredCompletion(CompletableFuture<?> future, Runnable afterCompletion) {
     }
 
-    private record ScopeStack(Scope scope, ScopeStack parent) {
+    private record ObserverContext(Consumer<CompletableFuture<?>> observer, ObserverContext parent) {}
+
+    private record ScopeStack(Scope scope, ScopeStack parent, ObserverContext contextObservers) {
     }
 }

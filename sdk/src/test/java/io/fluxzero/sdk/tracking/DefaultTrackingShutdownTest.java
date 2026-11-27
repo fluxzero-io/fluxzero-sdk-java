@@ -38,6 +38,58 @@ class DefaultTrackingShutdownTest {
     record EventRoot() {}
 
     @Test
+    void interruptedCancelRetainsTheAcceptedBatchAndLeavesItsPositionForReplay() throws Exception {
+        var handler = new SlowEventHandler();
+        var cleaned = new CountDownLatch(1);
+        var batchExited = new CountDownLatch(1);
+        var fixture = TestFixture.createAsync(DefaultFluxzero.builder().configureDefaultConsumer(MessageType.EVENT,
+                c -> c.toBuilder().name("cancel-safety").threads(1)
+                        .batchInterceptor(StallingBatchInterceptor.builder().desiredBatchSize(2)
+                                .maximumStallingDuration(Duration.ofSeconds(5))
+                                .retryFrequency(Duration.ofMillis(10)).build())
+                        .batchInterceptor(new BatchInterceptor() {
+                            public java.util.function.Consumer<io.fluxzero.common.api.tracking.MessageBatch> intercept(
+                                    java.util.function.Consumer<io.fluxzero.common.api.tracking.MessageBatch> consumer,
+                                    Tracker tracker) {
+                                return batch -> {
+                                    try { consumer.accept(batch); }
+                                    finally { if (!batch.getMessages().isEmpty()) { batchExited.countDown(); } }
+                                };
+                            }
+                            public void shutdown(Tracker tracker) { cleaned.countDown(); }
+                        }).build()));
+        var app = fixture.getFluxzero();
+        var registration = app.registerHandlers(handler);
+        try {
+            app.eventGateway().publish(io.fluxzero.common.Guarantee.STORED, 1, 2).join();
+            handler.awaitFirstEventStarted();
+            try {
+                Thread.currentThread().interrupt();
+                registration.cancel();
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally { Thread.interrupted(); }
+            assertEquals(1L, cleaned.getCount(), "Processing still owns its interceptor resources");
+            handler.releaseFirstEvent();
+            assertTrue(batchExited.await(5, TimeUnit.SECONDS));
+            assertEquals(List.of(1, 2), handler.handledEvents);
+            assertTrue(cleaned.await(5, TimeUnit.SECONDS));
+            assertEquals(io.fluxzero.common.api.tracking.Position.newPosition(),
+                         app.client().getTrackingClient(MessageType.EVENT).getPosition("cancel-safety"));
+            var replay = new SlowEventHandler();
+            replay.releaseFirstEvent();
+            var replayRegistration = app.registerHandlers(replay);
+            try {
+                assertTrue(replay.completed.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of(1, 2), replay.handledEvents);
+            } finally { replayRegistration.cancel(); }
+        } finally {
+            handler.releaseFirstEvent();
+            registration.cancel();
+            app.close(true);
+        }
+    }
+
+    @Test
     void unregisteringHandlersDoesNotSkipRemainingMessagesInCurrentBatch() throws Exception {
         SlowEventHandler handler = new SlowEventHandler();
         TestFixture testFixture = TestFixture.createAsync(
@@ -110,6 +162,7 @@ class DefaultTrackingShutdownTest {
         private final CountDownLatch firstEventStarted = new CountDownLatch(1);
         private final CountDownLatch releaseFirstEvent = new CountDownLatch(1);
         private final List<Integer> handledEvents = new CopyOnWriteArrayList<>();
+        private final CountDownLatch completed = new CountDownLatch(2);
 
         private void awaitFirstEventStarted() throws InterruptedException {
             assertTrue(firstEventStarted.await(1, TimeUnit.SECONDS));
@@ -126,6 +179,7 @@ class DefaultTrackingShutdownTest {
                 firstEventStarted.countDown();
                 assertTrue(releaseFirstEvent.await(5, TimeUnit.SECONDS));
             }
+            completed.countDown();
         }
     }
 }

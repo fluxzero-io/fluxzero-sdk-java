@@ -41,6 +41,79 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class OwnedTrackerShutdownTest {
+    @org.junit.jupiter.api.Test
+    void forcedTimeoutFencesLateAutomaticPositionOnAnExternalTransport() throws Exception {
+        try (var scenario = new Scenario(true, false, Duration.ZERO)) {
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var disconnected = new CountDownLatch(1);
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), any())).thenAnswer(inv -> {
+                disconnected.countDown();
+                return CompletableFuture.completedFuture(null);
+            });
+            var registration = DefaultTracker.startAsync(messages -> {
+                entered.countDown();
+                try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+                return CompletableFuture.completedFuture(null);
+            }, scenario.config, scenario.tracking, scenario.app);
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                assertEquals(ShutdownOutcome.Result.TIMED_OUT,
+                             scenario.app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+                verify(scenario.tracking, never()).close();
+                release.countDown();
+                assertTrue(disconnected.await(5, TimeUnit.SECONDS));
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong());
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong(), any());
+            } finally {
+                release.countDown();
+                registration.cancel();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void selfCancellationDefersCleanupAndDoesNotAcknowledgeTheAbandonedBatch(boolean bounded) throws Exception {
+        try (var scenario = new Scenario(bounded, false)) {
+            var ready = new CountDownLatch(1);
+            var exited = new CountDownLatch(1);
+            var disconnected = new CountDownLatch(1);
+            var cleaned = new java.util.concurrent.atomic.AtomicBoolean();
+            var prematureCleanup = new java.util.concurrent.atomic.AtomicBoolean();
+            var registrationRef = new java.util.concurrent.atomic.AtomicReference<Registration>();
+            var config = scenario.config.toBuilder().batchInterceptor(new io.fluxzero.sdk.tracking.BatchInterceptor() {
+                public java.util.function.Consumer<MessageBatch> intercept(java.util.function.Consumer<MessageBatch> next,
+                                                                           io.fluxzero.sdk.tracking.Tracker tracker) {
+                    return batch -> { try { next.accept(batch); } finally { exited.countDown(); } };
+                }
+                public void shutdown(io.fluxzero.sdk.tracking.Tracker tracker) { cleaned.set(true); }
+            }).build();
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), any())).thenAnswer(inv -> {
+                disconnected.countDown();
+                return CompletableFuture.completedFuture(null);
+            });
+            Registration registration = DefaultTracker.startAsync(messages -> {
+                try { assertTrue(ready.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+                registrationRef.get().cancel();
+                prematureCleanup.set(cleaned.get());
+                return CompletableFuture.completedFuture(null);
+            }, config, scenario.tracking, scenario.app);
+            registrationRef.set(registration);
+            ready.countDown();
+            try {
+                assertTrue(exited.await(5, TimeUnit.SECONDS));
+                assertFalse(prematureCleanup.get(), "Self-cancel must retain resources until processing exits");
+                assertTrue(disconnected.await(5, TimeUnit.SECONDS));
+                registration.cancel();
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong());
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong(), any());
+            } finally { ready.countDown(); registration.cancel(); }
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"type,false", "type,true", "topic,false", "topic,true", "transport,false", "transport,true"})
     void asyncCallbackCompletesBeforePositionAndOwnedDrain(String route, boolean bounded) throws Exception {
@@ -191,10 +264,14 @@ class OwnedTrackerShutdownTest {
         final CountDownLatch stored = new CountDownLatch(1);
 
         Scenario(boolean bounded, boolean topic) {
+            this(bounded, topic, Duration.ofSeconds(10));
+        }
+
+        Scenario(boolean bounded, boolean topic, Duration budget) {
             var builder = DefaultFluxzero.builder().disableShutdownHook().makeApplicationInstance(false)
                     .disableKeepalive().disableScheduledCommandHandler().disableApplicationLifecycleMetrics()
                     .disableCacheEvictionMetrics().disableTrackingMetrics();
-            if (bounded) { builder.shutdownTimeout(Duration.ofSeconds(10)); }
+            if (bounded) { builder.shutdownTimeout(budget); }
             app = builder.build(client);
             var type = topic ? MessageType.CUSTOM : MessageType.EVENT;
             when(tracking.getMessageType()).thenReturn(type);
