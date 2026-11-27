@@ -67,7 +67,7 @@ public final class AsyncCompletionScope {
     private static void runAndAwait(Runnable task, boolean beforeCommit) {
         ScopeStack previous = scopes.get();
         Scope scope = previous == null ? new Scope() : previous.scope().nested();
-        scopes.set(new ScopeStack(scope, previous, contextObservers(previous)));
+        scopes.set(new ScopeStack(scope, previous, contextBinding(previous)));
         Throwable taskFailure = null;
         try {
             task.run();
@@ -173,7 +173,7 @@ public final class AsyncCompletionScope {
         }
         Scope child = previous.scope().isObserved()
                 ? new OwnershipScope(previous.scope().waitsForCompletion()) : new Scope();
-        scopes.set(new ScopeStack(child, previous, contextObservers(previous)));
+        scopes.set(new ScopeStack(child, previous, contextBinding(previous)));
         CompletableFuture<T> owned = null;
         try {
             return owned = operation.get();
@@ -220,14 +220,12 @@ public final class AsyncCompletionScope {
      * Internal SDK infrastructure.
      */
     public static <T> T findContextObserver(Class<T> type) {
-        for (ObserverContext context = contextObservers(scopes.get()); context != null; context = context.parent()) {
-            if (type.isInstance(context.observer())) { return type.cast(context.observer()); }
-        }
-        return null;
+        CompletionObserver observer = contextBinding(scopes.get());
+        return type.isInstance(observer) ? type.cast(observer) : null;
     }
 
-    private static ObserverContext contextObservers(ScopeStack stack) {
-        return stack == null ? null : stack.contextObservers();
+    private static CompletionObserver contextBinding(ScopeStack stack) {
+        return stack == null ? null : stack.contextBinding();
     }
 
     /**
@@ -236,9 +234,22 @@ public final class AsyncCompletionScope {
      * The observer is captured by the ordinary SDK context propagation.
      */
     public static <T> T observe(Consumer<CompletableFuture<?>> observer, Supplier<T> task) {
+        return observe(observer, task, contextBinding(scopes.get()));
+    }
+
+    /**
+     * Observes work and installs its lifecycle execution binding in the existing scope stack. Internal SDK
+     * infrastructure: ordinary observers and scope-only captures must preserve their caller's binding.
+     */
+    public static <T> T observeContext(CompletionObserver observer, Supplier<T> task) {
+        return observe(observer, task, observer);
+    }
+
+    private static <T> T observe(Consumer<CompletableFuture<?>> observer, Supplier<T> task,
+                                 CompletionObserver contextBinding) {
         ScopeStack previous = scopes.get();
-        scopes.set(new ScopeStack(new ObservationScope(observer, previous == null ? null : previous.scope()), previous,
-                                  new ObserverContext(observer, contextObservers(previous))));
+        scopes.set(new ScopeStack(new ObservationScope(observer, previous == null ? null : previous.scope()),
+                                  previous, contextBinding));
         try {
             return task.get();
         } finally {
@@ -291,7 +302,7 @@ public final class AsyncCompletionScope {
 
     private static <T> T runWithScope(ScopeStack captured, Supplier<T> supplier) {
         ScopeStack previous = scopes.get();
-        scopes.set(new ScopeStack(captured.scope(), captured.parent(), contextObservers(previous)));
+        scopes.set(new ScopeStack(captured.scope(), captured.parent(), contextBinding(previous)));
         try {
             return supplier.get();
         } finally {
@@ -560,8 +571,7 @@ public final class AsyncCompletionScope {
     private record RegisteredCompletion(CompletableFuture<?> future, Runnable afterCompletion) {
     }
 
-    private record ObserverContext(Consumer<CompletableFuture<?>> observer, ObserverContext parent) {}
-
-    private record ScopeStack(Scope scope, ScopeStack parent, ObserverContext contextObservers) {
+    // Keep execution ownership separate from observation, without another participating thread local or object.
+    private record ScopeStack(Scope scope, ScopeStack parent, CompletionObserver contextBinding) {
     }
 }
