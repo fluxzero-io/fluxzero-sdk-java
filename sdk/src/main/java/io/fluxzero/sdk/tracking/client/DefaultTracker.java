@@ -49,12 +49,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.stream.IntStream;
+import java.util.function.Supplier;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 
@@ -154,10 +156,7 @@ public class DefaultTracker implements Runnable, Registration {
         ConsumerConfiguration trackerConfig = withFluxzeroBatchInterceptors(
                 config.resolveTrackingDefaults(fluxzero.propertySource()), messageType, fluxzero);
         fluxzero.execute(fc -> trackerConfig.effectiveMaxFetchBytes());
-        ShutdownCoordinator shutdown = fluxzero instanceof DefaultFluxzero defaultFluxzero
-                ? defaultFluxzero.shutdownCoordinator()
-                : fluxzero.tracking(messageType) instanceof DefaultTracking tracking
-                        ? tracking.shutdownCoordinator() : null;
+        ShutdownCoordinator shutdown = shutdownCoordinator(fluxzero, messageType);
         Guarantee guarantee = ApplicationProperties.getDefaultDeliveryGuarantee(fluxzero.propertySource());
         return shutdown == null ? start(consumer, messageType, topic, trackerConfig, fluxzero.client(), guarantee)
                 : shutdown.register(() -> start(consumer, messageType, topic, trackerConfig,
@@ -201,15 +200,22 @@ public class DefaultTracker implements Runnable, Registration {
                                       String topic, ConsumerConfiguration config, Client client,
                                       Guarantee disconnectGuarantee,
                                       ShutdownCoordinator shutdown) {
+        return startWorkers(config, messageType, () -> new DefaultTracker(consumer, config, new Tracker(
+                config.getTrackerIdFactory().apply(client), messageType, topic, config, null),
+                client.forNamespace(config.getNamespace()).getTrackingClient(messageType, topic),
+                disconnectGuarantee), client, shutdown);
+    }
+
+    private static Registration startWorkers(ConsumerConfiguration config, MessageType messageType,
+                                             Supplier<DefaultTracker> factory, Client lifecycleClient,
+                                             ShutdownCoordinator shutdown) {
         List<DefaultTracker> trackers = new ArrayList<>();
         List<Thread> workers = new ArrayList<>();
         try {
             for (int i = 0; i < config.getThreads(); i++) {
-                DefaultTracker tracker = new DefaultTracker(consumer, config, new Tracker(
-                        config.getTrackerIdFactory().apply(client), messageType, topic, config, null),
-                        client.forNamespace(config.getNamespace()).getTrackingClient(messageType, topic),
-                        disconnectGuarantee).withShutdown(shutdown);
+                DefaultTracker tracker = factory.get();
                 trackers.add(tracker);
+                tracker.withShutdown(shutdown);
             }
             for (int i = 0; i < trackers.size(); i++) {
                 Thread worker = new Thread(threadGroup, trackers.get(i), format("%s%s-%d", config.getName(),
@@ -218,16 +224,27 @@ public class DefaultTracker implements Runnable, Registration {
                 workers.add(worker);
             }
             Registration registration = new WorkerGroup(trackers);
-            client.beforeShutdown(registration::cancel);
+            if (lifecycleClient != null) {
+                lifecycleClient.beforeShutdown(registration::cancel);
+            }
             return registration;
         } catch (RuntimeException | Error failure) {
+            trackers.forEach(DefaultTracker::requestCancellation);
             for (int i = 0; i < trackers.size(); i++) {
                 DefaultTracker tracker = trackers.get(i);
-                tracker.requestCancellation();
-                if (i >= workers.size() && tracker.shutdownHandle != null) {
-                    tracker.completeCancellation(true);
-                    tracker.termination.complete(null);
-                    tracker.shutdownHandle.terminated(null);
+                if (i < workers.size()) {
+                    // A started worker must unwind before its interceptors can be destroyed. No registration will
+                    // be returned to finish this failed startup, so attach cleanup directly to its termination.
+                    tracker.termination.thenRun(tracker::completeCancellation);
+                } else {
+                    try {
+                        tracker.completeCancellation(true);
+                    } catch (Throwable cleanupFailure) {
+                        if (cleanupFailure != failure) { failure.addSuppressed(cleanupFailure); }
+                    } finally {
+                        tracker.termination.complete(null);
+                        if (tracker.shutdownHandle != null) { tracker.shutdownHandle.terminated(null); }
+                    }
                 }
             }
             throw failure;
@@ -242,17 +259,101 @@ public class DefaultTracker implements Runnable, Registration {
      */
     public static Registration start(Consumer<List<SerializedMessage>> consumer, ConsumerConfiguration config,
                                      TrackingClient trackingClient) {
-        List<DefaultTracker> trackers = IntStream.range(0, config.getThreads())
-                .mapToObj(i -> new DefaultTracker(consumer, config, new Tracker(
-                        UUID.randomUUID().toString(), trackingClient.getMessageType(), trackingClient.getTopic(),
-                        config, null), trackingClient, Guarantee.DEFAULT)).toList();
-        for (int i = 0; i < trackers.size(); i++) {
-            new Thread(threadGroup, trackers.get(i),
-                       format("%s%s-%d", config.getName(),
-                              config.getName().contains(trackingClient.getMessageType().name()) ? "" :
-                                      "-" + trackingClient.getMessageType(), i)).start();
-        }
-        return new WorkerGroup(trackers);
+        return start(consumer, config, trackingClient, null, Guarantee.DEFAULT, null);
+    }
+
+    /**
+     * Starts application-owned trackers on an explicitly supplied transport. The application's property source,
+     * batch interceptors and tracker identity factory apply. With a shutdown budget, accepted batches, observed
+     * asynchronous work and final disconnect participate in that application's drain. Without a budget, application
+     * client shutdown still cancels these trackers. The supplied transport itself remains owned by its caller.
+     * <p>
+     * The transport's message type and topic are authoritative; its namespace must already match the configuration.
+     * A void callback completes when it returns. Use {@link #startAsync(Function, ConsumerConfiguration,
+     * TrackingClient, Fluxzero)} when a stage represents the complete batch callback.
+     */
+    public static Registration start(Consumer<List<SerializedMessage>> consumer, ConsumerConfiguration config,
+                                     TrackingClient trackingClient, Fluxzero fluxzero) {
+        MessageType type = trackingClient.getMessageType();
+        ConsumerConfiguration trackerConfig = withFluxzeroBatchInterceptors(
+                config.resolveTrackingDefaults(fluxzero.propertySource()), type, fluxzero);
+        fluxzero.execute(fc -> trackerConfig.effectiveMaxFetchBytes());
+        ShutdownCoordinator shutdown = shutdownCoordinator(fluxzero, type);
+        Guarantee guarantee = ApplicationProperties.getDefaultDeliveryGuarantee(fluxzero.propertySource());
+        Supplier<Registration> start = () -> start(consumer, trackerConfig, trackingClient, fluxzero.client(),
+                                                   guarantee, shutdown);
+        return shutdown == null ? start.get() : shutdown.register(start);
+    }
+
+    /**
+     * Starts application-owned asynchronous batch processing for the given message type.
+     * See {@link #startAsync(Function, MessageType, String, ConsumerConfiguration, Fluxzero)}.
+     */
+    public static Registration startAsync(
+            Function<List<SerializedMessage>, ? extends CompletionStage<?>> consumer, MessageType messageType,
+            ConsumerConfiguration config, Fluxzero fluxzero) {
+        return startAsync(consumer, messageType, null, config, fluxzero);
+    }
+
+    /**
+     * Starts application-owned trackers whose callback returns the completion of the whole batch. The returned stage
+     * is awaited before position storage and the next batch, independently of
+     * {@code awaitAsyncResults}. A failed stage stops the tracker without committing that
+     * batch's position. This applies with or without an application shutdown budget. A configured budget additionally
+     * retains accepted work through application drain. Existing manual position and batch-interceptor policies apply.
+     * <p>
+     * The callback must return a non-null stage representing all of its processing. Compose asynchronous side effects
+     * into that stage; detached work cannot be inferred. Moving work to another thread still requires explicit
+     * message-context propagation. Waiting is interruptible; cancellation does not imply that external work stopped.
+     */
+    public static Registration startAsync(
+            Function<List<SerializedMessage>, ? extends CompletionStage<?>> consumer, MessageType messageType,
+            @Nullable String topic, ConsumerConfiguration config, Fluxzero fluxzero) {
+        return start(awaitCompletion(consumer), messageType, topic, config, fluxzero);
+    }
+
+    /**
+     * Starts asynchronous batch processing on an explicitly supplied transport with an application lifecycle owner.
+     * Transport ownership follows {@link #start(Consumer, ConsumerConfiguration, TrackingClient, Fluxzero)}; stage and
+     * position semantics follow {@link #startAsync(Function, MessageType, String, ConsumerConfiguration, Fluxzero)}.
+     */
+    public static Registration startAsync(
+            Function<List<SerializedMessage>, ? extends CompletionStage<?>> consumer, ConsumerConfiguration config,
+            TrackingClient trackingClient, Fluxzero fluxzero) {
+        return start(awaitCompletion(consumer), config, trackingClient, fluxzero);
+    }
+
+    private static Consumer<List<SerializedMessage>> awaitCompletion(
+            Function<List<SerializedMessage>, ? extends CompletionStage<?>> consumer) {
+        return batch -> AsyncCompletionScope.await(() -> consumer.apply(batch).toCompletableFuture());
+    }
+
+    private static ShutdownCoordinator shutdownCoordinator(Fluxzero fluxzero, MessageType messageType) {
+        return fluxzero instanceof DefaultFluxzero defaultFluxzero ? defaultFluxzero.shutdownCoordinator()
+                : fluxzero.tracking(messageType) instanceof DefaultTracking tracking
+                        ? tracking.shutdownCoordinator() : null;
+    }
+
+    // A cache filler belongs to its transport, not to business intake. Retain application context/interceptors
+    // while using the actual delegate; an ambient application need not own that delegate or its namespace.
+    static Registration startInfrastructure(Consumer<List<SerializedMessage>> consumer, ConsumerConfiguration config,
+                                            TrackingClient trackingClient, Fluxzero context) {
+        ConsumerConfiguration trackerConfig = withFluxzeroBatchInterceptors(
+                config.resolveTrackingDefaults(context.propertySource()), trackingClient.getMessageType(), context);
+        context.execute(fc -> trackerConfig.effectiveMaxFetchBytes());
+        return start(consumer, trackerConfig, trackingClient, null,
+                     ApplicationProperties.getDefaultDeliveryGuarantee(context.propertySource()), null);
+    }
+
+    private static Registration start(Consumer<List<SerializedMessage>> consumer, ConsumerConfiguration config,
+                                      TrackingClient trackingClient, Client lifecycleClient,
+                                      Guarantee disconnectGuarantee, ShutdownCoordinator shutdown) {
+        MessageType type = trackingClient.getMessageType();
+        return startWorkers(config, type, () -> new DefaultTracker(consumer, config, new Tracker(
+                lifecycleClient == null ? UUID.randomUUID().toString()
+                        : config.getTrackerIdFactory().apply(lifecycleClient),
+                type, trackingClient.getTopic(), config, null), trackingClient, disconnectGuarantee),
+                lifecycleClient, shutdown);
     }
 
     /** A tracker registration with a local lifecycle query that performs no Runtime I/O. */
@@ -328,10 +429,11 @@ public class DefaultTracker implements Runnable, Registration {
         if (running.compareAndSet(false, true)) {
             if (cancellationRequested.get()) {
                 running.set(false);
-                if (shutdownHandle != null) {
+                try {
                     completeCancellation(true);
+                } finally {
                     termination.complete(null);
-                    shutdownHandle.terminated(null);
+                    if (shutdownHandle != null) { shutdownHandle.terminated(null); }
                 }
                 return;
             }

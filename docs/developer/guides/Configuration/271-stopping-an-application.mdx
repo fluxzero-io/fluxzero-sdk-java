@@ -103,6 +103,39 @@ An explicitly configured consumer `purgeDelay` still lets the Runtime reclaim a 
 timeout. Shutdown does not extend that timeout. Allow for processing time already spent as well as the remaining
 drain budget; otherwise another instance can take over while local work is still finishing.
 
+## Custom batch processing
+
+A custom consumer can join the same shutdown through `DefaultTracker` without using SDK handler dispatch. Pass the
+owning application explicitly, including when supplying your own `TrackingClient`. For an asynchronous batch callback,
+return its complete processing stage:
+
+<Tabs>
+  <TabItem label="Java">
+
+  ```java
+  Registration registration = DefaultTracker.startAsync(
+          messages -> processBatch(messages), configuration, trackingClient, app);
+  ```
+  </TabItem>
+  <TabItem label="Kotlin">
+
+  ```kotlin
+  val registration = DefaultTracker.startAsync(
+      { messages -> processBatch(messages) }, configuration, trackingClient, app)
+  ```
+  </TabItem>
+</Tabs>
+
+Here `processBatch` returns a non-null `CompletionStage` covering all processing of that batch. The tracker waits
+for it before storing the position and fetching another batch; failure stops the tracker without committing that
+batch. This callback contract applies even without a shutdown budget. Existing void callbacks keep their ordinary
+position behavior. Consumer wait settings and manual positions keep their existing meaning.
+
+The supplied tracking client must already address the intended topic and namespace; its caller still owns closing
+that transport. With a configured budget the application owns intake, drain and final tracker disconnect. Raw client
+starts and hand-written read loops have no implicit application owner. Use an application-owned overload when you
+want to participate; fetching messages alone does not tell the SDK when your processing is complete.
+
 ## Readiness and stop signals
 
 `app.shutdownStatus()` exposes local `ACTIVE`, `DRAINING`, `CLOSING` and `CLOSED` phases and pending counts. A readiness

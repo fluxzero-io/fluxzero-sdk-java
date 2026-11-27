@@ -54,13 +54,24 @@ processing age, including time already elapsed before drain. If it expires first
 while local work still runs. An explicit disconnect updates the consumer cluster directly; periodic timeout checks
 are a fallback rather than a required step or a guaranteed takeover deadline.
 
-Low-level consumers can use `DefaultTracker.start(..., fluxzero)` without `DefaultTracking`. That overload enrolls
-the tracker and observes work explicitly registered by its callback, for example through `AsyncCompletionScope`.
-The custom consumer remains responsible for what happens before its void callback returns and which futures it
-registers; DefaultTracking's handler-result and normal wait policies are not inferred from arbitrary custom code.
-Client-only/TrackingClient-only overloads and hand-written read loops do not automatically join application drain.
-Their owner must coordinate intake, completion and final disconnect. Internal request-correlation trackers use this
-separation deliberately so replies remain available during business drain.
+Low-level consumers can use `DefaultTracker.start(..., fluxzero)` without `DefaultTracking`. Pass both a custom
+`TrackingClient` and the owning `Fluxzero` when using a custom transport. Its exact message type, topic and namespace
+remain authoritative; the SDK does not replace or close that supplied transport. Application properties, context,
+batch interceptors and tracker identities still apply. With a shutdown budget, the tracker joins intake fencing,
+accepted-work drain and final disconnect. Without a budget, the application's client shutdown cancels it.
+
+For an asynchronous batch callback, use `DefaultTracker.startAsync(batch -> completionStage, config, trackingClient,
+fluxzero)`, or its message-type/topic overloads. The non-null returned stage represents the complete callback: the
+tracker awaits it before position storage and the next batch, even with `awaitAsyncResults=false`. Failure stops the
+tracker without storing that batch's position. Manual position and interceptor policies still apply. Compose all
+processing into that stage and propagate message context explicitly when moving work to other threads.
+
+Existing void callbacks retain their position policy. Register additional asynchronous completion through
+`AsyncCompletionScope` when needed; the SDK cannot infer detached work. Client-only/TrackingClient-only overloads and
+hand-written read loops do not automatically join application drain: a fetched batch does not prove processing or
+position completion. Choose an explicit owner rather than relying on an ambient application or shared client. Internal
+request-correlation trackers and cache fillers deliberately remain transport-owned so replies and cached continuation
+traffic remain available, including lazy startup during business drain.
 
 For a necessary in-process Runtime consumer, declare a **dedicated** consumer with
 `ConsumerConfiguration.builder().shutdownContinuation(true)` or `@Consumer(shutdownContinuation = true)`; default is false.
