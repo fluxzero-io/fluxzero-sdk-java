@@ -287,7 +287,8 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
                     .reduce((first, second) -> b -> second.customize(first.customize(b)))
                     .orElse(b -> b);
 
-            Fluxzero result = customizer.customize(builder).build(client);
+            // The Spring context owns this instance, including builders supplied or replaced by the application.
+            Fluxzero result = customizer.customize(builder).disableShutdownHook().build(client);
             managedFluxzero.set(result);
             return result;
         });

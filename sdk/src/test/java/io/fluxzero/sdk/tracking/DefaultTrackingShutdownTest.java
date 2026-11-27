@@ -72,6 +72,40 @@ class DefaultTrackingShutdownTest {
         }
     }
 
+    @Test
+    void acceptedConsumerObservationFinishesBeforeDependencyCleanup() throws Exception {
+        var app = DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)).disableShutdownHook()
+                .makeApplicationInstance(false).disableKeepalive().disableScheduledCommandHandler()
+                .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
+                .build(io.fluxzero.sdk.configuration.client.LocalClient.newInstance(null));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var cleaned = new java.util.concurrent.atomic.AtomicBoolean();
+        app.beforeShutdown(() -> cleaned.set(true));
+        try (var observation = new TestTask(() -> ((DefaultTracking) app.tracking(MessageType.EVENT)).observeConsumers(
+                app, List.of(new SlowEventHandler()), (config, prepared) -> {
+                    entered.countDown();
+                    try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+                    catch (InterruptedException e) { throw new AssertionError(e); }
+                    return () -> cancelled.set(true);
+                }), release::countDown)) {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            var stopping = app.shutdown().toCompletableFuture();
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownStatus.Phase.DRAINING, app.shutdownStatus().phase());
+            org.junit.jupiter.api.Assertions.assertFalse(cleaned.get());
+            release.countDown();
+            observation.awaitCompletion(Duration.ofSeconds(5));
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+            assertTrue(cancelled.get());
+            assertTrue(cleaned.get());
+        } finally {
+            release.countDown();
+            app.close(true);
+        }
+    }
+
     private static class SlowEventHandler {
         private final CountDownLatch firstEventStarted = new CountDownLatch(1);
         private final CountDownLatch releaseFirstEvent = new CountDownLatch(1);

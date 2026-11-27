@@ -47,6 +47,27 @@ class GracefulSpringShutdownTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void springOwnsTheFinalCustomBuilderShutdownHookPolicy(boolean replaceInCustomizer) {
+        var context = new AnnotationConfigApplicationContext();
+        var builder = org.mockito.Mockito.spy(DefaultFluxzero.builder());
+        context.register(FluxzeroSpringConfig.class);
+        if (!replaceInCustomizer) {
+            context.registerBean(io.fluxzero.sdk.configuration.FluxzeroBuilder.class, () -> builder);
+        }
+        context.registerBean(FluxzeroCustomizer.class, () -> original ->
+                (replaceInCustomizer ? builder : original).makeApplicationInstance(false).disableKeepalive()
+                        .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
+                        .disableScheduledCommandHandler());
+        try (context) {
+            context.refresh();
+            var order = org.mockito.Mockito.inOrder(builder);
+            order.verify(builder).disableShutdownHook();
+            order.verify(builder).build(org.mockito.ArgumentMatchers.any(io.fluxzero.sdk.configuration.client.Client.class));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void managedSpringInstanceDrainsBeforeBeanDestructionAndClosesAfterIt(boolean proxied) throws Exception {
         assertManagedLifecycle(proxied, false);
     }

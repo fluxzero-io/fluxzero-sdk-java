@@ -243,7 +243,8 @@ public class DefaultTracking implements Tracking {
      */
     public Registration observeConsumers(Fluxzero fluxzero, List<?> handlers,
                                          BiFunction<ConsumerConfiguration, List<PreparedHandler>, Registration> observer) {
-        return register(fluxzero, handlers, observer, false);
+        Supplier<Registration> registration = () -> register(fluxzero, handlers, observer, false);
+        return shutdownCoordinator == null ? registration.get() : shutdownCoordinator.register(registration);
     }
 
     @Synchronized

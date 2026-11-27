@@ -45,7 +45,7 @@ import static io.fluxzero.sdk.configuration.ShutdownStatus.Phase.*;
 public final class ShutdownCoordinator {
     private static final ThreadLocal<Activity> current = ThreadLocalContext.create();
     private static final ThreadLocal<Activity> executing = new ThreadLocal<>();
-    private static final ThreadLocal<ShutdownCoordinator> lifecycle = ThreadLocalContext.create();
+    private static final ThreadLocal<LifecycleScope> lifecycle = ThreadLocalContext.create();
 
     private final long budgetNanos;
     private final LongSupplier nanoTime;
@@ -60,6 +60,7 @@ public final class ShutdownCoordinator {
     private long startedAt;
     private boolean continuationsClosed;
     private boolean finishRequested;
+    private LifecycleScope cleanupAncestors;
     private boolean cleanupStarted;
     private boolean timedOut;
     private boolean preparing;
@@ -99,7 +100,7 @@ public final class ShutdownCoordinator {
     public boolean isHandling() {
         Activity activity = current.get();
         synchronized (this) {
-            return lifecycle.get() == this
+            return ownsLifecycleStack()
                     || activity != null && activity.owner() == this && activity.references > 0
                     || AsyncCompletionScope.isObservedBy(observer -> observer instanceof Activity ancestor
                             && ancestor.owner() == this && ancestor.references > 0);
@@ -115,14 +116,27 @@ public final class ShutdownCoordinator {
 
     /** Executes owned cleanup so a callback can request close without waiting for itself. */
     public void runCleanup(Runnable task) {
-        ShutdownCoordinator previous = lifecycle.get();
-        lifecycle.set(this);
+        runCleanup(task, lifecycle.get());
+    }
+
+    private void runCleanup(Runnable task, LifecycleScope ancestors) {
+        LifecycleScope previous = lifecycle.get();
+        lifecycle.set(new LifecycleScope(this, ancestors));
         try {
             task.run();
         } finally {
             if (previous == null) { lifecycle.remove(); } else { lifecycle.set(previous); }
         }
     }
+
+    private boolean ownsLifecycleStack() {
+        for (LifecycleScope scope = lifecycle.get(); scope != null; scope = scope.parent()) {
+            if (scope.owner() == this) { return true; }
+        }
+        return false;
+    }
+
+    private record LifecycleScope(ShutdownCoordinator owner, LifecycleScope parent) {}
 
     /** Starts draining without closing application resources, for framework-managed bean destruction. */
     public CompletionStage<Void> prepare() {
@@ -154,6 +168,7 @@ public final class ShutdownCoordinator {
             if (cleanup == null) {
                 throw new IllegalStateException("Shutdown cleanup has not been configured");
             }
+            if (finish && !finishRequested) { cleanupAncestors = lifecycle.get(); }
             finishRequested |= finish;
             if (phase == ACTIVE) {
                 phase = DRAINING;
@@ -243,7 +258,8 @@ public final class ShutdownCoordinator {
                 promoteActiveFailures();
             }
             phase = CLOSING;
-            recordFailure(failure);
+            // Abort must select an outcome without invoking application-controlled Throwable accessors.
+            recordFailureType(null, failure.getClass().getName());
             continuationsClosed = true;
             trackers.forEach(TrackerHandle::requestStop);
             signalDrained();
@@ -273,23 +289,36 @@ public final class ShutdownCoordinator {
     }
 
     /** Records lifecycle failures without storing exception messages or application data. */
-    public synchronized void recordFailure(Throwable failure) {
-        Activity activity = phase == ACTIVE ? current.get() : null;
+    public void recordFailure(Throwable failure) {
+        Activity activity = current.get();
         recordFailure(activity != null && activity.owner() == this ? activity : null, failure);
     }
 
-    private synchronized void recordFailure(Activity activity, Throwable failure) {
-        while ((failure instanceof CompletionException
-                || failure instanceof ExecutionException) && failure.getCause() != null) {
-            failure = failure.getCause();
+    private void recordFailure(Activity activity, Throwable failure) {
+        // Throwable.getCause() can be overridden or wait on an application-held monitor. Never inspect it while
+        // holding a lifecycle lock: the timer must still expire while completion/failure handling is blocked.
+        var seen = new IdentityHashMap<Throwable, Boolean>();
+        while ((failure instanceof CompletionException || failure instanceof ExecutionException)
+               && seen.put(failure, Boolean.TRUE) == null) {
+            Throwable cause;
+            try { cause = failure.getCause(); }
+            catch (Throwable inspectionFailure) { break; }
+            if (cause == null) { break; }
+            failure = cause;
         }
+        synchronized (this) {
+            recordFailureType(activity, failure.getClass().getName());
+        }
+    }
+
+    private void recordFailureType(Activity activity, String type) {
         if (phase != ACTIVE) {
-            failures.add(failure.getClass().getName());
+            failures.add(type);
         } else if (activity != null && activity.references > 0) {
             // Retain errors only while their operation can still be accepted at the drain fence. Successful
             // operations allocate no entries, and fully settled historical work cannot poison a later shutdown.
             if (activeFailures == null) { activeFailures = new IdentityHashMap<>(); }
-            activeFailures.computeIfAbsent(activity, ignored -> new TreeSet<>()).add(failure.getClass().getName());
+            activeFailures.computeIfAbsent(activity, ignored -> new TreeSet<>()).add(type);
         }
     }
 
@@ -327,9 +356,11 @@ public final class ShutdownCoordinator {
             return;
         }
         cleanupStarted = true;
+        LifecycleScope ancestors = cleanupAncestors;
+        cleanupAncestors = null;
         Thread.ofVirtual().name("fluxzero-shutdown").start(() -> {
             try {
-                runCleanup(cleanup);
+                runCleanup(cleanup, ancestors);
             } catch (Throwable e) {
                 recordFailure(e);
             } finally {
@@ -552,10 +583,10 @@ public final class ShutdownCoordinator {
 
         /** Completes only after the final disconnect and interceptor shutdown have settled. */
         public void terminated(Throwable error) {
+            if (error != null) {
+                recordFailure(error);
+            }
             synchronized (ShutdownCoordinator.this) {
-                if (error != null) {
-                    recordFailure(error);
-                }
                 trackers.remove(this);
                 advance();
             }
@@ -592,12 +623,22 @@ public final class ShutdownCoordinator {
         private void track(CompletableFuture<?> future, boolean reportFailure) {
             if (future.isDone()) {
                 if (reportFailure && future.isCompletedExceptionally()) {
+                    synchronized (ShutdownCoordinator.this) {
+                        if (isSupersededObserver()) { return; }
+                        if (references == 0) {
+                            throw new IllegalStateException("Accepted activity has already completed");
+                        }
+                    }
                     future.whenComplete((ignored, error) -> recordFailure(this, error));
                 }
                 return;
             }
             synchronized (ShutdownCoordinator.this) {
                 if (references == 0) {
+                    // A reused captured context can surround a newly admitted root. Its completed ancestor must
+                    // not observe that root again. An executing stack owns a live reference, including across apps;
+                    // do not inspect another coordinator under this monitor. Detached stale work has no such stack.
+                    if (reportFailure && isSupersededObserver()) { return; }
                     throw new IllegalStateException("Accepted activity has already completed");
                 }
                 references++;
@@ -608,6 +649,12 @@ public final class ShutdownCoordinator {
                 }
                 release();
             });
+        }
+
+        // Called only under this activity owner's monitor. An executing stack retains its own live reference.
+        private boolean isSupersededObserver() {
+            Activity active = executing.get();
+            return references == 0 && active != null && active != this && current.get() == active;
         }
 
         private void release() {
