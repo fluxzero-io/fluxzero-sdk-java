@@ -15,12 +15,20 @@
 package io.fluxzero.sdk.configuration;
 
 import io.fluxzero.common.TestTask;
+import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleCustom;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.tracking.ConsumerHandlingMode;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
@@ -28,6 +36,7 @@ import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +49,51 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class GracefulShutdownTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"perHandler", "perPackage", "defaultAppConsumer"})
+    void customTopicsAndDefaultConsumerModesRetainAcceptedContinuations(String mode) throws Exception {
+        var client = LocalClient.newInstance(null);
+        var app = DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)).disableShutdownHook()
+                .makeApplicationInstance(false).disableKeepalive().disableScheduledCommandHandler()
+                .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
+                .configureDefaultConsumer(MessageType.CUSTOM, consumer -> consumer.toBuilder().namespace("business").build())
+                .replacePropertySource(ignored -> new SimplePropertySource(Map.of(
+                        ConsumerConfiguration.UNCONFIGURED_HANDLER_CONSUMER_MODE_PROPERTY, mode)))
+                .build(client);
+        var release = new CompletableFuture<Void>();
+        var entered = new CountDownLatch(1);
+        var followedUp = new CompletableFuture<String>();
+        app.registerHandlers(new Object() {
+            @HandleCustom("accepted")
+            CompletableFuture<String> handle(String ignored, DeserializingMessage message) {
+                entered.countDown();
+                return release.thenApply(message.captureContext().wrap(value -> {
+                    String result = app.queryGateway().sendAndWait(1L);
+                    app.customGateway("lazy-followup").forNamespace("business")
+                            .sendAndForget(Guarantee.STORED, new Message("complete")).join();
+                    followedUp.complete(result);
+                    return result;
+                }));
+            }
+            @LocalHandler @HandleQuery String handle(Long ignored) { return "dependency"; }
+        });
+        try {
+            client.forNamespace("business").getGatewayClient(MessageType.CUSTOM, "accepted").append(
+                    Guarantee.STORED, new Message("accepted").serialize(new JacksonSerializer())).join();
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            var stopping = app.shutdown().toCompletableFuture();
+            assertThrows(IllegalStateException.class, () -> app.customGateway("new-root").forNamespace("business")
+                    .sendAndForget("rejected"));
+            assertFalse(stopping.isDone());
+            release.complete(null);
+            assertEquals("dependency", followedUp.get(5, TimeUnit.SECONDS));
+            assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            release.complete(null);
+            app.close(true);
+        }
+    }
+
     @Test
     void configuredCloseKeepsDependenciesUntilAcceptedAsyncWorkFinishes() throws Exception {
         var entered = new CountDownLatch(1);

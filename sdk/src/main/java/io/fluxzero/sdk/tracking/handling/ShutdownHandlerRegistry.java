@@ -24,7 +24,10 @@ import io.fluxzero.sdk.configuration.ShutdownCoordinator;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-/** SDK-owned local registry decorator installed only for explicitly bounded application shutdown. */
+/**
+ * SDK-owned local registry decorator installed only for explicitly bounded application shutdown.
+ * Internal SDK infrastructure, not an application extension point.
+ */
 public final class ShutdownHandlerRegistry implements HandlerRegistry {
     private final HandlerRegistry delegate;
     private final ShutdownCoordinator shutdown;

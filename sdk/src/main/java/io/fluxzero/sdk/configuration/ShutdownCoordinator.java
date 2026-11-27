@@ -40,6 +40,7 @@ import static io.fluxzero.sdk.configuration.ShutdownStatus.Phase.*;
  * Application-owned shutdown coordination used by the SDK's trackers and local dispatch. Created only when an
  * application explicitly configures a shutdown budget. This infrastructure type is not a replacement for a host's
  * final process termination policy.
+ * This is internal SDK infrastructure, not an application extension point.
  */
 public final class ShutdownCoordinator {
     private static final ThreadLocal<Activity> current = ThreadLocalContext.create();

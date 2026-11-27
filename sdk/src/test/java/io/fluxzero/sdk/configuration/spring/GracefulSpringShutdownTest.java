@@ -133,6 +133,49 @@ class GracefulSpringShutdownTest {
     }
 
     @Test
+    void externalOwnerPreparesThenDestroysBeansThenClosesTheSdk() throws Exception {
+        var app = (DefaultFluxzero) DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10))
+                .disableShutdownHook().makeApplicationInstance(false).disableKeepalive()
+                .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
+                .disableScheduledCommandHandler().build(io.fluxzero.sdk.configuration.client.LocalClient.newInstance(null));
+        var release = new CompletableFuture<String>();
+        var entered = new CountDownLatch(1);
+        try (var context = context()) {
+            context.registerBean("externalFluxzero", Fluxzero.class, () -> app,
+                                 definition -> definition.setDestroyMethodName(""));
+            context.registerBean(Dependency.class);
+            context.registerBean("handler", Object.class, () -> new Object() {
+                @HandleCommand CompletableFuture<String> handle(String ignored, DeserializingMessage message) {
+                    entered.countDown();
+                    return release.thenApply(message.captureContext().wrap(value ->
+                            value + ":" + app.queryGateway().sendAndWait(1L)));
+                }
+            });
+            context.refresh();
+            var dependency = context.getBean(Dependency.class);
+            dependency.app = app;
+            var result = app.commandGateway().send("accepted");
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            var prepared = app.prepareShutdown().toCompletableFuture();
+            assertFalse(prepared.isDone());
+            assertFalse(dependency.destroyed);
+            release.complete("finished");
+            assertEquals("finished:dependency", result.get(5, TimeUnit.SECONDS));
+            prepared.get(5, TimeUnit.SECONDS);
+            assertFalse(dependency.destroyed);
+            context.close();
+            assertTrue(dependency.destroyed);
+            assertEquals(ShutdownStatus.Phase.DRAINING, dependency.destructionPhase);
+            app.close();
+            assertEquals(ShutdownOutcome.Result.COMPLETED,
+                         app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+        } finally {
+            release.complete("finished");
+            app.close(true);
+        }
+    }
+
+    @Test
     void managedBoundedShutdownRejectsAnUnobservableCustomHandlerRegistry() {
         try (var context = context()) {
             context.registerBean(SpringHandlerRegistry.class,
