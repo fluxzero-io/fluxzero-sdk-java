@@ -142,7 +142,9 @@ want to participate; fetching messages alone does not tell the SDK when your pro
 remain available for all accepted work. A fully detached consumer keeps its handlers for the batch already running.
 If cancellation stops waiting because of interruption, its bounded wait or self-cancellation, SDK handler processing
 can still finish but no longer automatically stores that unfinished batch's position. That work remains eligible for
-redelivery. The same fence applies before a configured shutdown reports forced timeout.
+redelivery. The same fence applies before a configured shutdown reports forced timeout. At that deadline the SDK
+requests release of its trackers while abandoned callback work unwinds, including on an externally owned transport.
+Redelivery can overlap effects from that abandoned work; the external transport remains owned by its caller.
 
 This does not undo an earlier checkpoint or change `awaitAsyncResults=false`: that setting may already have allowed
 a checkpoint before an async handler result finishes. Manual position updates remain owned by the application.

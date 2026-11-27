@@ -42,13 +42,141 @@ import static org.mockito.Mockito.*;
 
 class OwnedTrackerShutdownTest {
     @org.junit.jupiter.api.Test
+    void forcedTimeoutReleasesExternalOwnershipBeforePendingProcessingFinishes() throws Exception {
+        verifyForcedRelease(false);
+    }
+
+    @org.junit.jupiter.api.Test
+    void failedForcedCallbackPreservesStoredFinalAckWithNonePublishing() throws Exception {
+        verifyForcedRelease(true);
+    }
+
+    private void verifyForcedRelease(boolean failedCallback) throws Exception {
+        try (var scenario = new Scenario(true, false, Duration.ZERO, failedCallback ? Guarantee.NONE : null)) {
+            if (failedCallback) {
+                assertEquals(Guarantee.NONE, io.fluxzero.sdk.configuration.ApplicationProperties
+                        .getDefaultDeliveryGuarantee(scenario.app.propertySource()));
+            }
+            var entered = new CountDownLatch(1);
+            var processing = new CompletableFuture<Void>();
+            var forceStarted = new CountDownLatch(1);
+            var finalStarted = new CountDownLatch(1);
+            var cleaned = new CountDownLatch(1);
+            var forceAck = new CompletableFuture<Void>();
+            var finalAck = new CompletableFuture<Void>();
+            var releases = new AtomicInteger();
+            var config = scenario.config.toBuilder().batchInterceptor(new io.fluxzero.sdk.tracking.BatchInterceptor() {
+                public java.util.function.Consumer<MessageBatch> intercept(java.util.function.Consumer<MessageBatch> next,
+                                                                           io.fluxzero.sdk.tracking.Tracker tracker) {
+                    return next;
+                }
+                public void shutdown(io.fluxzero.sdk.tracking.Tracker tracker) { cleaned.countDown(); }
+            }).build();
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), eq(Guarantee.STORED)))
+                    .thenAnswer(inv -> {
+                        if (releases.incrementAndGet() == 1) { forceStarted.countDown(); return forceAck; }
+                        finalStarted.countDown();
+                        return finalAck;
+                    });
+            var registration = DefaultTracker.startAsync(messages -> {
+                entered.countDown();
+                return processing;
+            }, config, scenario.tracking, scenario.app);
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                assertEquals(ShutdownOutcome.Result.TIMED_OUT,
+                             scenario.app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+                assertTrue(forceStarted.await(5, TimeUnit.SECONDS));
+                assertFalse(processing.isDone());
+                assertEquals(1L, cleaned.getCount());
+                verify(scenario.tracking, never()).close();
+                forceAck.complete(null);
+                if (failedCallback) { processing.completeExceptionally(new IllegalStateException("abandoned callback")); }
+                else { processing.complete(null); }
+                assertTrue(finalStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(1, scenario.app.shutdownStatus().pendingTrackers(), "Final release is still pending");
+                verify(scenario.tracking, never()).disconnectTerminatedTracker(anyString(), anyString(), eq(Guarantee.NONE));
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong());
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong(), any());
+                finalAck.complete(null);
+                assertTrue(cleaned.await(5, TimeUnit.SECONDS));
+            } finally {
+                processing.complete(null); forceAck.complete(null); finalAck.complete(null);
+                registration.cancel();
+            }
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void finalReleaseSettlesAReadAdmittedAfterForcedRelease() throws Exception {
+        try (var scenario = new Scenario(true, false, Duration.ZERO)) {
+            var enteredRead = new CountDownLatch(1);
+            var lateRead = new CompletableFuture<Void>();
+            var firstRelease = new CountDownLatch(1);
+            var finalRelease = new CountDownLatch(1);
+            var finalAck = new CompletableFuture<Void>();
+            var cleanup = new CountDownLatch(1);
+            var calls = new AtomicInteger();
+            var handled = new AtomicInteger();
+            var admittedReads = new AtomicInteger();
+            when(scenario.tracking.readAndWait(anyString(), any(), any())).thenAnswer(inv -> {
+                enteredRead.countDown();
+                lateRead.join(); // Model read registration already admitted before cancellation, immune to interruption.
+                admittedReads.incrementAndGet();
+                var message = mock(SerializedMessage.class);
+                when(message.getIndex()).thenReturn(42L);
+                return new MessageBatch(new int[]{0, 128}, List.of(message), 42L, Position.newPosition(), true);
+            });
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), eq(Guarantee.STORED)))
+                    .thenAnswer(inv -> {
+                        if (calls.incrementAndGet() == 1) {
+                            firstRelease.countDown(); return CompletableFuture.completedFuture(null);
+                        }
+                        finalRelease.countDown(); return finalAck;
+                    });
+            var config = scenario.config.toBuilder().batchInterceptor(new io.fluxzero.sdk.tracking.BatchInterceptor() {
+                public java.util.function.Consumer<MessageBatch> intercept(java.util.function.Consumer<MessageBatch> next,
+                                                                           io.fluxzero.sdk.tracking.Tracker tracker) {
+                    return next;
+                }
+                public void shutdown(io.fluxzero.sdk.tracking.Tracker tracker) { cleanup.countDown(); }
+            }).build();
+            var registration = DefaultTracker.start(messages -> handled.incrementAndGet(), config,
+                                                     scenario.tracking, scenario.app);
+            try {
+                assertTrue(enteredRead.await(5, TimeUnit.SECONDS));
+                assertEquals(ShutdownOutcome.Result.TIMED_OUT,
+                             scenario.app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+                assertTrue(firstRelease.await(5, TimeUnit.SECONDS));
+                assertEquals(1L, cleanup.getCount());
+                lateRead.complete(null);
+                assertTrue(finalRelease.await(5, TimeUnit.SECONDS));
+                assertEquals(1, admittedReads.get());
+                assertEquals(0, handled.get(), "The late read must not become new business processing");
+                assertEquals(1, scenario.app.shutdownStatus().pendingTrackers());
+                verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong());
+                verify(scenario.tracking, never()).close();
+                finalAck.complete(null);
+                assertTrue(cleanup.await(5, TimeUnit.SECONDS));
+            } finally { lateRead.complete(null); finalAck.complete(null); registration.cancel(); }
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void forcedTimeoutFencesLateAutomaticPositionOnAnExternalTransport() throws Exception {
         try (var scenario = new Scenario(true, false, Duration.ZERO)) {
             var entered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
             var disconnected = new CountDownLatch(1);
+            var batchExited = new CountDownLatch(1);
+            var config = scenario.config.toBuilder().batchInterceptor(new io.fluxzero.sdk.tracking.BatchInterceptor() {
+                public java.util.function.Consumer<MessageBatch> intercept(java.util.function.Consumer<MessageBatch> next,
+                                                                           io.fluxzero.sdk.tracking.Tracker tracker) {
+                    return batch -> { try { next.accept(batch); } finally { batchExited.countDown(); } };
+                }
+            }).build();
             when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), any())).thenAnswer(inv -> {
-                disconnected.countDown();
+                if (batchExited.getCount() == 0) { disconnected.countDown(); }
                 return CompletableFuture.completedFuture(null);
             });
             var registration = DefaultTracker.startAsync(messages -> {
@@ -56,13 +184,14 @@ class OwnedTrackerShutdownTest {
                 try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
                 catch (InterruptedException e) { throw new AssertionError(e); }
                 return CompletableFuture.completedFuture(null);
-            }, scenario.config, scenario.tracking, scenario.app);
+            }, config, scenario.tracking, scenario.app);
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
                 assertEquals(ShutdownOutcome.Result.TIMED_OUT,
                              scenario.app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
                 verify(scenario.tracking, never()).close();
                 release.countDown();
+                assertTrue(batchExited.await(5, TimeUnit.SECONDS));
                 assertTrue(disconnected.await(5, TimeUnit.SECONDS));
                 verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong());
                 verify(scenario.tracking, never()).storePosition(anyString(), any(), anyLong(), any());
@@ -235,6 +364,32 @@ class OwnedTrackerShutdownTest {
     }
 
     @org.junit.jupiter.api.Test
+    void forcedConstructionReleasesAnEnrolledTrackerWithoutStartingReads() throws Exception {
+        try (var scenario = new Scenario(true, false)) {
+            var identities = new AtomicInteger();
+            var released = new CompletableFuture<Void>();
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), eq(Guarantee.STORED)))
+                    .thenAnswer(inv -> { released.complete(null); return CompletableFuture.completedFuture(null); });
+            var config = scenario.config.toBuilder().threads(2).trackerIdFactory(client -> {
+                int id = identities.incrementAndGet();
+                if (id == 2) {
+                    ((DefaultFluxzero) scenario.app).shutdownCoordinator().abort(new IllegalStateException("startup stop"));
+                }
+                return "constructed-" + id;
+            }).build();
+            assertThrows(IllegalStateException.class, () -> DefaultTracker.start(
+                    messages -> fail("No worker should start after construction was abandoned"),
+                    config, scenario.tracking, scenario.app));
+            released.get(5, TimeUnit.SECONDS);
+            assertEquals(ShutdownOutcome.Result.FAILED,
+                         scenario.app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+            verify(scenario.tracking, never()).readAndWait(anyString(), any(), any());
+            verify(scenario.tracking, never()).close();
+            assertEquals(0, scenario.app.shutdownStatus().pendingTrackers());
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void closingDuringTrackerConstructionAlsoRollsBackBeforeOwnershipEnrollment() {
         try (var scenario = new Scenario(true, false)) {
             var released = new AtomicInteger();
@@ -268,10 +423,19 @@ class OwnedTrackerShutdownTest {
         }
 
         Scenario(boolean bounded, boolean topic, Duration budget) {
+            this(bounded, topic, budget, null);
+        }
+
+        Scenario(boolean bounded, boolean topic, Duration budget, Guarantee deliveryGuarantee) {
             var builder = DefaultFluxzero.builder().disableShutdownHook().makeApplicationInstance(false)
                     .disableKeepalive().disableScheduledCommandHandler().disableApplicationLifecycleMetrics()
                     .disableCacheEvictionMetrics().disableTrackingMetrics();
             if (bounded) { builder.shutdownTimeout(budget); }
+            if (deliveryGuarantee != null) {
+                builder.replacePropertySource(existing -> key ->
+                        io.fluxzero.sdk.configuration.ApplicationProperties.DEFAULT_DELIVERY_GUARANTEE_PROPERTY.equals(key)
+                                ? deliveryGuarantee.name() : existing.get(key));
+            }
             app = builder.build(client);
             var type = topic ? MessageType.CUSTOM : MessageType.EVENT;
             when(tracking.getMessageType()).thenReturn(type);
