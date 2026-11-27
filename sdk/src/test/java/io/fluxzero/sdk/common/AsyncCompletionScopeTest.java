@@ -33,6 +33,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AsyncCompletionScopeTest {
 
     @Test
+    void scopeOnlyCaptureReusesAnUnchangedRequestSnapshot() {
+        AsyncCompletionScope.observe(ignored -> {}, () -> {
+            var captured = AsyncCompletionScope.captureContext(ThreadLocalContext::capture);
+            var snapshot = ThreadLocalContext.capture();
+            assertSame(snapshot, captured.get());
+            assertSame(snapshot, ThreadLocalContext.capture());
+            return null;
+        });
+    }
+
+    @Test
     void directReservationsObserveOnlyTheirOwnScopeAndDoNotAddAWait() {
         var reservations = new java.util.ArrayList<Throwable>();
         var outer = new java.util.ArrayList<CompletableFuture<?>>();
