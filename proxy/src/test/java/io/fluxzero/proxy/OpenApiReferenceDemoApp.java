@@ -117,7 +117,7 @@ public class OpenApiReferenceDemoApp {
     }
 
     private static int proxyPort() {
-        int configuredPort = getIntegerProperty("FLUXZERO_PROXY_PORT", getIntegerProperty("PROXY_PORT", 8080));
+        int configuredPort = ProxyServerConfig.getConfiguredPort();
         if (containsProperty("FLUXZERO_PROXY_PORT") || containsProperty("PROXY_PORT")
             || availablePort(configuredPort)) {
             return configuredPort;

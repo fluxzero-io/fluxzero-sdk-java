@@ -56,6 +56,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.fluxzero.common.ObjectUtils.supportsVirtualThreadWorkers;
+import static io.fluxzero.proxy.ProxyServerConfig.getConfiguredPort;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getBooleanProperty;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getFirstAvailableProperty;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getIntegerProperty;
@@ -603,10 +604,6 @@ public class ProxyServer implements Registration {
             throw new IllegalArgumentException(COMPRESSION_ALGORITHMS_PROPERTY + " must not be empty when configured");
         }
         return Optional.of(parsedAlgorithms);
-    }
-
-    private static int getConfiguredPort() {
-        return getIntegerProperty("FLUXZERO_PROXY_PORT", getIntegerProperty("PROXY_PORT", 8080));
     }
 
     private static Duration configuredDrainDelay() {

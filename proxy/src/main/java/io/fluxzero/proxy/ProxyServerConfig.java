@@ -24,6 +24,7 @@ import static io.fluxzero.sdk.configuration.ApplicationProperties.getBooleanProp
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getFirstAvailableProperty;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getIntegerProperty;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getProperty;
+import static io.fluxzero.sdk.configuration.ApplicationProperties.mapProperty;
 
 /**
  * Configuration for embedding the Fluxzero proxy without relying on process-global properties.
@@ -61,13 +62,18 @@ public record ProxyServerConfig(
                 ? null : List.copyOf(supportedCompressionAlgorithms);
     }
 
+    /**
+     * Loads proxy settings through application properties. The port is selected from
+     * {@code FLUXZERO_PROXY_PORT}, then {@code PROXY_PORT}, then {@code 8080}.
+     * Only the selected port value is parsed; malformed selected values are rejected.
+     */
     public static ProxyServerConfig fromProperties() {
         String runtimeBaseUrl = getFirstAvailableProperty("FLUXZERO_BASE_URL", "FLUX_BASE_URL", "FLUX_URL");
         if (runtimeBaseUrl == null) {
             throw new IllegalStateException("FLUXZERO_BASE_URL, FLUX_BASE_URL or FLUX_URL property is not set");
         }
         return new ProxyServerConfig(
-                getIntegerProperty("FLUXZERO_PROXY_PORT", getIntegerProperty("PROXY_PORT", 8080)),
+                getConfiguredPort(),
                 runtimeBaseUrl,
                 getProperty("FLUXZERO_APPLICATION_NAME", DEFAULT_APPLICATION_NAME),
                 getFirstAvailableProperty("FLUXZERO_NAMESPACE", "FLUXZERO_PROJECT_ID", "FLUX_PROJECT_ID", "PROJECT_ID"),
@@ -75,6 +81,10 @@ public record ProxyServerConfig(
                 ProxyServer.getConfiguredCompressionAlgorithms().orElse(null),
                 getProperty("PROXY_HEALTH_ENDPOINT", DEFAULT_HEALTH_ENDPOINT),
                 true);
+    }
+
+    static int getConfiguredPort() {
+        return mapProperty("FLUXZERO_PROXY_PORT", Integer::valueOf, () -> getIntegerProperty("PROXY_PORT", 8080));
     }
 
     public static ProxyServerConfig forRuntime(String runtimeBaseUrl) {
