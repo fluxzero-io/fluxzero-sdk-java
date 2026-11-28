@@ -42,6 +42,26 @@ Override it for one deployment with the environment variable `PAGE_SIZE=50`. Use
 environment; it resolves the appropriate source. Other typed helpers include `getProperty` for text and
 `getBooleanProperty` for flags.
 
+## SDK connection settings
+
+Use property-style names in `application.properties` or JVM options:
+
+```properties
+fluxzero.base-url=wss://your-runtime
+fluxzero.application.name=orders
+fluxzero.namespace=development
+```
+
+The corresponding environment variables are `FLUXZERO_BASE_URL`, `FLUXZERO_APPLICATION_NAME` and
+`FLUXZERO_NAMESPACE`. Existing uppercase file and JVM keys remain supported. These names work for the WebSocket
+client, its builder defaults, Spring client selection and the proxy. Explicit builder values override property defaults.
+Other identity settings are `fluxzero.application.id`, `fluxzero.task.id` and `fluxzero.client.id`.
+
+A preferred setting name still wins over a legacy setting name, even when the legacy name comes from a higher-priority
+source. For example, `FLUXZERO_NAMESPACE` in a file wins over `FLUXZERO_PROJECT_ID` in the environment. Within each
+accepted name, the source order below applies. Property-style lookups also recognize environment spellings in the
+built-in environment and file sources; exact custom sources retain their own lookup behavior.
+
 ## Property resolution order
 
 Properties are resolved in the following order of precedence:
