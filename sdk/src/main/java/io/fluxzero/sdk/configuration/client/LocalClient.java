@@ -38,6 +38,7 @@ import java.lang.management.ManagementFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Optional;
 
 import static io.fluxzero.common.tracking.DefaultTrackingStrategy.DEFAULT_INITIAL_POSITION_LAG;
 
@@ -89,13 +90,13 @@ public class LocalClient extends AbstractClient {
 
     @Getter(lazy = true)
     @Accessors(fluent = true)
-    private final String id = DefaultPropertySource.getInstance().get("FLUXZERO_TASK_ID",
-                    DefaultPropertySource.getInstance().get("FLUX_TASK_ID",
-                            ManagementFactory.getRuntimeMXBean().getName()));
+    private final String id = Optional.ofNullable(firstProperty(
+            "fluxzero.task.id", "FLUXZERO_TASK_ID", "flux.task.id", "FLUX_TASK_ID"))
+            .orElseGet(() -> ManagementFactory.getRuntimeMXBean().getName());
 
     public static LocalClient newInstance() {
-        return new LocalClient(ApplicationProperties.mapProperty(
-                "FLUXZERO_LOG_RETENTION", Duration::parse, () -> Duration.ofMinutes(2)));
+        return new LocalClient(ApplicationProperties.mapProperty("fluxzero.log.retention", Duration::parse,
+                () -> Duration.ofMinutes(2), "FLUXZERO_LOG_RETENTION"));
     }
 
     public static LocalClient newInstance(Duration messageExpiration) {
@@ -153,14 +154,26 @@ public class LocalClient extends AbstractClient {
 
     @Override
     public String name() {
-        return DefaultPropertySource.getInstance().get("FLUXZERO_APPLICATION_NAME",
-                        DefaultPropertySource.getInstance().get("FLUX_APPLICATION_NAME", "inMemory"));
+        return Optional.ofNullable(firstProperty(
+                "fluxzero.application.name", "FLUXZERO_APPLICATION_NAME",
+                "flux.application.name", "FLUX_APPLICATION_NAME")).orElse("inMemory");
     }
 
     @Override
     public String applicationId() {
-        return DefaultPropertySource.getInstance().get("FLUXZERO_APPLICATION_ID",
-                        DefaultPropertySource.getInstance().get("FLUX_APPLICATION_ID"));
+        return firstProperty("fluxzero.application.id", "FLUXZERO_APPLICATION_ID",
+                             "flux.application.id", "FLUX_APPLICATION_ID");
+    }
+
+    private static String firstProperty(String... names) {
+        var source = DefaultPropertySource.getInstance();
+        for (String name : names) {
+            String value = source.get(name);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
     }
 
     @Override

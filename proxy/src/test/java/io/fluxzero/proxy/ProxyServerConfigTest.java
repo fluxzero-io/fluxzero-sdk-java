@@ -16,6 +16,7 @@ package io.fluxzero.proxy;
 
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -29,6 +30,25 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ProxyServerConfigTest {
+    @Test
+    void readsPropertyStyleProxySettingsAndRetainsPreferredAliasOrder() {
+        Fluxzero fluxzero = mock(Fluxzero.class, CALLS_REAL_METHODS);
+        when(fluxzero.propertySource()).thenReturn(new SimplePropertySource(Map.of(
+                "fluxzero.base-url", "ws://localhost:8080", "fluxzero.application.name", "canonical-proxy",
+                "fluxzero.namespace", "canonical-namespace", "FLUXZERO_PROJECT_ID", "legacy-namespace",
+                "fluxzero.proxy.port", "0", "FLUXZERO_PROXY_PORT", "invalid",
+                "fluxzero.proxy.metrics-enabled", "false", "proxy.health.endpoint", "/health-custom",
+                "fluxzero.proxy.compression-algorithms", "NONE")));
+        var config = fluxzero.apply(ignored -> ProxyServerConfig.fromProperties());
+        assertEquals("canonical-proxy", config.applicationName());
+        assertEquals("canonical-namespace", config.namespace());
+        assertEquals(0, config.port());
+        assertEquals(false, config.metricsEnabled());
+        assertEquals("/health-custom", config.healthEndpoint());
+        assertEquals(java.util.List.of(io.fluxzero.common.serialization.compression.CompressionAlgorithm.NONE),
+                     config.supportedCompressionAlgorithms());
+    }
+
     @ParameterizedTest
     @CsvSource(value = {
             "NULL,NULL,8080",

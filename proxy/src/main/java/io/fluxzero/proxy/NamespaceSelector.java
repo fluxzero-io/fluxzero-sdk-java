@@ -32,11 +32,13 @@ import static io.fluxzero.sdk.common.ClientUtils.memoize;
  */
 public class NamespaceSelector {
     public static final String FLUXZERO_NAMESPACE_HEADER = "Fluxzero-Namespace";
+    /** Uppercase alias for {@code fluxzero.proxy.jwks-url}. */
     public static final String JWKS_URL_PROPERTY = "FLUXZERO_PROXY_JWKS_URL";
+    /** Uppercase alias for {@code fluxzero.proxy.namespace-header-mode}. */
     public static final String NAMESPACE_HEADER_MODE_PROPERTY = "FLUXZERO_PROXY_NAMESPACE_HEADER_MODE";
 
     private final Supplier<JwtVerifier> jwtVerifier = memoize(
-            () -> ApplicationProperties.mapProperty(JWKS_URL_PROPERTY, JwtVerifier::new));
+            () -> ApplicationProperties.mapProperty("fluxzero.proxy.jwks-url", JwtVerifier::new, () -> null, JWKS_URL_PROPERTY));
 
     /**
      * Extracts and decodes the namespace value from the given web request. The namespace value is retrieved from the
@@ -81,7 +83,8 @@ public class NamespaceSelector {
     }
 
     private static HeaderMode getMode() {
-        String configuredMode = ApplicationProperties.getProperty(NAMESPACE_HEADER_MODE_PROPERTY, HeaderMode.RAW.name());
+        String configuredMode = ApplicationProperties.getProperty("fluxzero.proxy.namespace-header-mode",
+                HeaderMode.RAW.name(), NAMESPACE_HEADER_MODE_PROPERTY);
         try {
             return HeaderMode.valueOf(configuredMode.trim().replace('-', '_').toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {

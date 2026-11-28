@@ -315,7 +315,8 @@ public class ProxyServer implements Registration {
     static ProxyServer startHttpProxyOnly(int port, ProxyRequestHandler proxyHandler) {
         return startHttpProxyOnly(port, proxyHandler, Registration.noOp(), () -> {}, Registration.noOp(),
                                   false, LifecycleState.READY,
-                                  getProperty("PROXY_HEALTH_ENDPOINT", ProxyServerConfig.DEFAULT_HEALTH_ENDPOINT),
+                                  getProperty("proxy.health.endpoint", ProxyServerConfig.DEFAULT_HEALTH_ENDPOINT,
+                                          "PROXY_HEALTH_ENDPOINT"),
                                   "127.0.0.1", null, null, null);
     }
 
@@ -355,7 +356,8 @@ public class ProxyServer implements Registration {
         HttpConfiguration httpConfiguration = new HttpConfiguration();
         httpConfiguration.setSendServerVersion(false);
         httpConfiguration.setSendXPoweredBy(false);
-        int maxHeaderSize = getIntegerProperty(MAX_HEADER_SIZE_PROPERTY, DEFAULT_MAX_HEADER_SIZE);
+        int maxHeaderSize = getIntegerProperty("fluxzero.proxy.max-header-size", DEFAULT_MAX_HEADER_SIZE,
+                MAX_HEADER_SIZE_PROPERTY);
         httpConfiguration.setRequestHeaderSize(maxHeaderSize);
         Integer initialHeaderSize = getIntegerProperty(RESPONSE_HEADER_BUFFER_SIZE_PROPERTY);
         configureResponseHeaders(httpConfiguration, maxHeaderSize, initialHeaderSize);
@@ -367,17 +369,19 @@ public class ProxyServer implements Registration {
                 new HTTP2CServerConnectionFactory(http2Configuration(httpConfiguration, ApplicationProperties::getProperty)));
         connector.setHost(host);
         connector.setPort(port);
-        connector.setIdleTimeout(getLongProperty(IDLE_TIMEOUT_MILLIS_PROPERTY, DEFAULT_IDLE_TIMEOUT_MILLIS));
+        connector.setIdleTimeout(getLongProperty("fluxzero.proxy.idle-timeout-millis", DEFAULT_IDLE_TIMEOUT_MILLIS,
+                IDLE_TIMEOUT_MILLIS_PROPERTY));
         server.addConnector(connector);
 
-        proxyHandler.setMaxRequestBodySize(getLongProperty(
-                MAX_REQUEST_BODY_SIZE_PROPERTY, DEFAULT_MAX_REQUEST_BODY_SIZE));
-        proxyHandler.setMaxMultipartRequestBodySize(getLongProperty(
-                MAX_MULTIPART_REQUEST_BODY_SIZE_PROPERTY, DEFAULT_MAX_MULTIPART_REQUEST_BODY_SIZE));
+        proxyHandler.setMaxRequestBodySize(getLongProperty("fluxzero.proxy.max-request-body-size",
+                DEFAULT_MAX_REQUEST_BODY_SIZE, MAX_REQUEST_BODY_SIZE_PROPERTY));
+        proxyHandler.setMaxMultipartRequestBodySize(getLongProperty("fluxzero.proxy.max-multipart-request-body-size",
+                DEFAULT_MAX_MULTIPART_REQUEST_BODY_SIZE, MAX_MULTIPART_REQUEST_BODY_SIZE_PROPERTY));
         proxyHandler.setMaxInFlightWebRequests(getConfiguredMaxInFlightWebRequests());
         proxyHandler.setMaxPendingWebsocketSends(getConfiguredMaxPendingWebsocketSends());
 
-        String readinessEndpoint = getProperty(READINESS_ENDPOINT_PROPERTY, DEFAULT_READINESS_ENDPOINT);
+        String readinessEndpoint = getProperty("proxy.readiness.endpoint", DEFAULT_READINESS_ENDPOINT,
+                READINESS_ENDPOINT_PROPERTY);
         if (healthEndpoint.equals(readinessEndpoint)) {
             throw new IllegalArgumentException("Proxy health and readiness endpoints must be different");
         }
@@ -455,8 +459,8 @@ public class ProxyServer implements Registration {
     }
 
     private static QueuedThreadPool createThreadPool() {
-        int maxThreads = getIntegerProperty(MAX_THREADS_PROPERTY, DEFAULT_MAX_THREADS);
-        int minThreads = getIntegerProperty(MIN_THREADS_PROPERTY, DEFAULT_MIN_THREADS);
+        int maxThreads = getIntegerProperty("fluxzero.proxy.max-threads", DEFAULT_MAX_THREADS, MAX_THREADS_PROPERTY);
+        int minThreads = getIntegerProperty("fluxzero.proxy.min-threads", DEFAULT_MIN_THREADS, MIN_THREADS_PROPERTY);
         if (maxThreads < 1) {
             throw new IllegalArgumentException(MAX_THREADS_PROPERTY + " must be >= 1");
         }
@@ -469,7 +473,7 @@ public class ProxyServer implements Registration {
 
         QueuedThreadPool threadPool = new QueuedThreadPool(maxThreads, minThreads);
         threadPool.setName("fluxzero-proxy");
-        if (getBooleanProperty(USE_VIRTUAL_THREADS_PROPERTY, false)) {
+        if (getBooleanProperty("fluxzero.proxy.use-virtual-threads", false, USE_VIRTUAL_THREADS_PROPERTY)) {
             if (supportsVirtualThreadWorkers()) {
                 threadPool.setVirtualThreadsExecutor(VirtualThreads.getDefaultVirtualThreadsExecutor());
             } else {
@@ -481,8 +485,8 @@ public class ProxyServer implements Registration {
     }
 
     private static int getConfiguredMaxInFlightWebRequests() {
-        int maxInFlight = getIntegerProperty(MAX_IN_FLIGHT_WEB_REQUESTS_PROPERTY,
-                                             DEFAULT_MAX_IN_FLIGHT_WEB_REQUESTS);
+        int maxInFlight = getIntegerProperty("fluxzero.proxy.max-in-flight-web-requests",
+                DEFAULT_MAX_IN_FLIGHT_WEB_REQUESTS, MAX_IN_FLIGHT_WEB_REQUESTS_PROPERTY);
         if (maxInFlight < 0) {
             throw new IllegalArgumentException(MAX_IN_FLIGHT_WEB_REQUESTS_PROPERTY + " must be >= 0");
         }
@@ -490,8 +494,8 @@ public class ProxyServer implements Registration {
     }
 
     private static int getConfiguredMaxPendingWebsocketSends() {
-        int maxPendingSends = getIntegerProperty(MAX_PENDING_WEBSOCKET_SENDS_PROPERTY,
-                                                 DEFAULT_MAX_PENDING_WEBSOCKET_SENDS);
+        int maxPendingSends = getIntegerProperty("fluxzero.proxy.max-pending-websocket-sends",
+                DEFAULT_MAX_PENDING_WEBSOCKET_SENDS, MAX_PENDING_WEBSOCKET_SENDS_PROPERTY);
         if (maxPendingSends < 1) {
             throw new IllegalArgumentException(MAX_PENDING_WEBSOCKET_SENDS_PROPERTY + " must be >= 1");
         }
@@ -499,8 +503,8 @@ public class ProxyServer implements Registration {
     }
 
     static Duration getConfiguredWebsocketIdleTimeout() {
-        long timeoutMillis = getLongProperty(WEBSOCKET_IDLE_TIMEOUT_MILLIS_PROPERTY,
-                                             DEFAULT_WEBSOCKET_IDLE_TIMEOUT_MILLIS);
+        long timeoutMillis = getLongProperty("fluxzero.proxy.websocket-idle-timeout-millis",
+                DEFAULT_WEBSOCKET_IDLE_TIMEOUT_MILLIS, WEBSOCKET_IDLE_TIMEOUT_MILLIS_PROPERTY);
         if (timeoutMillis < 1) {
             throw new IllegalArgumentException(WEBSOCKET_IDLE_TIMEOUT_MILLIS_PROPERTY + " must be >= 1");
         }
@@ -508,8 +512,8 @@ public class ProxyServer implements Registration {
     }
 
     static Duration getConfiguredWebsocketPingDelay() {
-        long delayMillis = getLongProperty(WEBSOCKET_PING_DELAY_MILLIS_PROPERTY,
-                                           DEFAULT_WEBSOCKET_PING_DELAY_MILLIS);
+        long delayMillis = getLongProperty("fluxzero.proxy.websocket-ping-delay-millis",
+                DEFAULT_WEBSOCKET_PING_DELAY_MILLIS, WEBSOCKET_PING_DELAY_MILLIS_PROPERTY);
         if (delayMillis < 0) {
             throw new IllegalArgumentException(WEBSOCKET_PING_DELAY_MILLIS_PROPERTY + " must be >= 0");
         }
@@ -517,8 +521,8 @@ public class ProxyServer implements Registration {
     }
 
     static Duration getConfiguredWebsocketPingTimeout() {
-        long timeoutMillis = getLongProperty(WEBSOCKET_PING_TIMEOUT_MILLIS_PROPERTY,
-                                             DEFAULT_WEBSOCKET_PING_TIMEOUT_MILLIS);
+        long timeoutMillis = getLongProperty("fluxzero.proxy.websocket-ping-timeout-millis",
+                DEFAULT_WEBSOCKET_PING_TIMEOUT_MILLIS, WEBSOCKET_PING_TIMEOUT_MILLIS_PROPERTY);
         if (timeoutMillis < 1) {
             throw new IllegalArgumentException(WEBSOCKET_PING_TIMEOUT_MILLIS_PROPERTY + " must be >= 1");
         }
@@ -590,7 +594,7 @@ public class ProxyServer implements Registration {
     }
 
     static Optional<List<CompressionAlgorithm>> getConfiguredCompressionAlgorithms() {
-        String algorithms = getProperty(COMPRESSION_ALGORITHMS_PROPERTY, null);
+        String algorithms = getProperty("fluxzero.proxy.compression-algorithms", null, COMPRESSION_ALGORITHMS_PROPERTY);
         if (algorithms == null || algorithms.isBlank()) {
             return Optional.empty();
         }
@@ -607,7 +611,8 @@ public class ProxyServer implements Registration {
     }
 
     private static Duration configuredDrainDelay() {
-        long millis = getLongProperty(DRAIN_DELAY_MILLIS_PROPERTY, DEFAULT_DRAIN_DELAY_MILLIS);
+        long millis = getLongProperty("fluxzero.proxy.drain-delay-millis", DEFAULT_DRAIN_DELAY_MILLIS,
+                DRAIN_DELAY_MILLIS_PROPERTY);
         if (millis < 0L) {
             throw new IllegalArgumentException(DRAIN_DELAY_MILLIS_PROPERTY + " must be >= 0");
         }
@@ -615,7 +620,8 @@ public class ProxyServer implements Registration {
     }
 
     private static Duration configuredShutdownTimeout() {
-        long millis = getLongProperty(SHUTDOWN_TIMEOUT_MILLIS_PROPERTY, DEFAULT_SHUTDOWN_TIMEOUT_MILLIS);
+        long millis = getLongProperty("fluxzero.proxy.shutdown-timeout-millis", DEFAULT_SHUTDOWN_TIMEOUT_MILLIS,
+                SHUTDOWN_TIMEOUT_MILLIS_PROPERTY);
         if (millis < 1L) {
             throw new IllegalArgumentException(SHUTDOWN_TIMEOUT_MILLIS_PROPERTY + " must be >= 1");
         }
