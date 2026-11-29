@@ -342,6 +342,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "firstProperty",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.client.LocalClient#firstProperty",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "names",
+      "type" : "java.lang.String[]",
+      "varArgs" : true,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : true,
+    "documentation" : null
+  }, {
     "name" : "getNamespaces",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.LocalClient#getNamespaces",
     "returnType" : "java.util.concurrent.CompletableFuture<java.util.List<java.lang.String>>",
@@ -379,7 +395,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Creates an in-memory client using {@code FLUXZERO_LOG_RETENTION} from application properties, defaulting to\n two minutes of message retention.\n"
+    "documentation" : " Creates an in-memory client using {@code fluxzero.log.retention} (environment: {@code FLUXZERO_LOG_RETENTION}), defaulting to\n two minutes of message retention.\n"
   }, {
     "name" : "newInstance",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.LocalClient#newInstance",

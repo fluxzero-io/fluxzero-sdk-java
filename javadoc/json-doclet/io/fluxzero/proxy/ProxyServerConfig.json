@@ -194,7 +194,18 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Loads proxy settings through application properties. The Runtime URL is taken from {@code\n FLUXZERO_BASE_URL}, {@code FLUX_BASE_URL}, or {@code FLUX_URL}; absence of all three causes {@link\n IllegalStateException}.\n"
+    "documentation" : " Loads proxy settings through application properties. The Runtime URL is taken from {@code\n FLUXZERO_BASE_URL}, {@code FLUX_BASE_URL}, or {@code FLUX_URL}; absence of all three causes {@link\n IllegalStateException}.\n <p>\n The port is selected from {@code fluxzero.proxy.port} ({@code FLUXZERO_PROXY_PORT}), then {@code proxy.port} ({@code PROXY_PORT}),\n then {@code 8080}.\n Only the selected port value is parsed; malformed selected values are rejected.\n"
+  }, {
+    "name" : "getConfiguredPort",
+    "qualifiedName" : "io.fluxzero.proxy.ProxyServerConfig#getConfiguredPort",
+    "returnType" : "int",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "gracefulShutdown",
     "qualifiedName" : "io.fluxzero.proxy.ProxyServerConfig#gracefulShutdown",

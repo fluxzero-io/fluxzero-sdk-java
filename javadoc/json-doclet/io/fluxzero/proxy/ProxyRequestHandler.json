@@ -58,7 +58,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : "Uppercase alias for {@code fluxzero.cors.domains}. ",
     "constantValue" : "FLUXZERO_CORS_DOMAINS"
   }, {
     "name" : "HOP_BY_HOP_RESPONSE_HEADERS",
@@ -82,7 +82,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : " Enables publishing large or unknown-length request bodies as chunked web request messages.\n <p>\n Defaults to {@code false} for backward compatibility with applications that still run older SDK clients.\n",
+    "documentation" : " Enables publishing large or unknown-length request bodies as chunked web request messages.\n <p>\n Defaults to {@code false} for backward compatibility with applications that still run older SDK clients.\n Property-style key: {@code fluxzero.proxy.request-chunking-enabled}; this uppercase spelling remains supported.\n",
     "constantValue" : "FLUXZERO_PROXY_REQUEST_CHUNKING_ENABLED"
   }, {
     "name" : "REQUEST_CHUNK_SIZE_PROPERTY",
@@ -90,7 +90,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : " Maximum payload bytes per web request chunk when {@link #REQUEST_CHUNKING_ENABLED_PROPERTY} is enabled.\n",
+    "documentation" : " Maximum payload bytes per web request chunk when {@link #REQUEST_CHUNKING_ENABLED_PROPERTY} is enabled.\n Property-style key: {@code fluxzero.proxy.request-chunk-size}; this uppercase spelling remains supported.\n",
     "constantValue" : "FLUXZERO_PROXY_REQUEST_CHUNK_SIZE"
   }, {
     "name" : "REQUEST_TIMEOUT",
@@ -106,7 +106,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : "Uppercase alias for {@code fluxzero.proxy.request-timeout-seconds}. ",
     "constantValue" : "FLUXZERO_PROXY_REQUEST_TIMEOUT_SECONDS"
   }, {
     "name" : "SEGMENT_HEADER_PROPERTY",
@@ -114,7 +114,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : " Optional name of an incoming HTTP header whose first value is used as the routing key for the web request\n message segment. When either this property or the configured request header is absent, the existing segment\n assignment is left unchanged.\n",
+    "documentation" : " Optional name of an incoming HTTP header whose first value is used as the routing key for the web request\n message segment. When either this property or the configured request header is absent, the existing segment\n assignment is left unchanged.\n Property-style key: {@code fluxzero.proxy.segment-header}; this uppercase spelling remains supported.\n",
     "constantValue" : "FLUXZERO_PROXY_SEGMENT_HEADER"
   }, {
     "name" : "SERVER_SHUTDOWN_CLOSE_TIMEOUT",

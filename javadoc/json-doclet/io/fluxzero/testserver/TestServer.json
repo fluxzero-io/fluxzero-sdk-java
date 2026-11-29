@@ -290,7 +290,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Starts an embedded test server using the configured port.\n\n <p>The port is resolved from {@code FLUXZERO_PORT}, {@code FLUX_PORT}, {@code port}, or {@code 8888}, in that\n order. The returned Jetty server is owned by the caller and should be stopped by the caller.</p>\n\n @return the started Jetty server\n"
+    "documentation" : " Starts an embedded test server using the configured port.\n\n <p>The port is resolved from {@code fluxzero.port} ({@code FLUXZERO_PORT}),\n {@code flux.port} ({@code FLUX_PORT}), {@code port}, or {@code 8888}, in that\n order. The returned Jetty server is owned by the caller and should be stopped by the caller.</p>\n\n @return the started Jetty server\n"
   }, {
     "name" : "startServer",
     "qualifiedName" : "io.fluxzero.testserver.TestServer#startServer",

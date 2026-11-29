@@ -23,7 +23,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : "Uppercase alias for {@code fluxzero.proxy.jwks-url}. ",
     "constantValue" : "FLUXZERO_PROXY_JWKS_URL"
   }, {
     "name" : "NAMESPACE_HEADER_MODE_PROPERTY",
@@ -31,7 +31,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : "Uppercase alias for {@code fluxzero.proxy.namespace-header-mode}. ",
     "constantValue" : "FLUXZERO_PROXY_NAMESPACE_HEADER_MODE"
   }, {
     "name" : "jwtVerifier",
