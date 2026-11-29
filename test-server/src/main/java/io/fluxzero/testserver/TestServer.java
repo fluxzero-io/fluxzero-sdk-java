@@ -126,7 +126,8 @@ public class TestServer {
     /**
      * Starts an embedded test server using the configured port.
      *
-     * <p>The port is resolved from {@code FLUXZERO_PORT}, {@code FLUX_PORT}, {@code port}, or {@code 8888}, in that
+     * <p>The port is resolved from {@code fluxzero.port} ({@code FLUXZERO_PORT}),
+     * {@code flux.port} ({@code FLUX_PORT}), {@code port}, or {@code 8888}, in that
      * order. The returned Jetty server is owned by the caller and should be stopped by the caller.</p>
      *
      * @return the started Jetty server
@@ -307,7 +308,7 @@ public class TestServer {
     }
 
     private static int getConfiguredPort() {
-        return getIntegerProperty("FLUXZERO_PORT", getIntegerProperty("FLUX_PORT", getIntegerProperty("port", 8888)));
+        return getIntegerProperty("fluxzero.port", 8888, "FLUXZERO_PORT", "flux.port", "FLUX_PORT", "port");
     }
 
     private static void registerRuntimeLifecycle(Server server, int port, CommandIdempotencyStore commandIdempotencyStore,
@@ -366,8 +367,8 @@ public class TestServer {
         private final MemoizingFunction<String, MetricsLog> metricsLogSupplier;
 
         private ServerState(Duration initialPositionLag) {
-            Duration messageExpiration = mapProperty(
-                    "FLUXZERO_LOG_RETENTION", Duration::parse, () -> Duration.ofMinutes(2));
+            Duration messageExpiration = mapProperty("fluxzero.log.retention", Duration::parse,
+                    () -> Duration.ofMinutes(2), "FLUXZERO_LOG_RETENTION");
             clients = memoize(namespace -> new TestServerProject(
                     LocalClient.newInstance(messageExpiration, initialPositionLag)));
             metricsLogSupplier = memoize(

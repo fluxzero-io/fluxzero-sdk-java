@@ -72,7 +72,7 @@ import java.util.function.Supplier;
 public class ApplicationProperties {
 
     /**
-     * Identity of the platform task that hosts the application. The default environment-variable name is
+     * Identity of the platform task that hosts the application, configured by {@code fluxzero.task.id}. The environment name is
      * {@code FLUXZERO_TASK_ID}; {@code FLUX_TASK_ID} remains supported as a legacy alias.
      */
     public static final String TASK_ID_PROPERTY = "FLUXZERO_TASK_ID";
@@ -81,7 +81,7 @@ public class ApplicationProperties {
     public static final String LEGACY_TASK_ID_PROPERTY = "FLUX_TASK_ID";
 
     /**
-     * Optional explicit unique client-instance ID. The default environment-variable name is
+     * Optional unique client-instance ID, configured by {@code fluxzero.client.id}. The environment name is
      * {@code FLUXZERO_CLIENT_ID}; {@code FLUX_CLIENT_ID} remains supported as a legacy alias.
      */
     public static final String CLIENT_ID_PROPERTY = "FLUXZERO_CLIENT_ID";
@@ -406,6 +406,61 @@ public class ApplicationProperties {
     }
 
     /**
+     * Maps the first configured value from the preferred name and its ordered fallback names.
+     * Names are tried across the configured source chain in order; only the selected value is parsed.
+     * Empty values count as configured. The default supplier runs only when every name is absent.
+     */
+    public static <T> T mapProperty(String name, Function<String, T> mapper, Supplier<T> defaultValueSupplier,
+                                    String... fallbackNames) {
+        String value = getProperty(name, null, fallbackNames);
+        return value == null ? defaultValueSupplier.get() : mapper.apply(value);
+    }
+
+    /**
+     * Returns the first configured value from the preferred name and its ordered fallback names, or the default.
+     * This is explicit name fallback, not normalization: each name uses the existing property-source contract.
+     * Empty values count as configured; lower-priority names are not read once a value is found.
+     */
+    public static String getProperty(String name, String defaultValue, String... fallbackNames) {
+        PropertySource source = getPropertySource();
+        String value = source.get(name);
+        if (value != null) {
+            return value;
+        }
+        for (String fallback : fallbackNames) {
+            value = source.get(fallback);
+            if (value != null) {
+                return value;
+            }
+        }
+        return defaultValue;
+    }
+
+    /**
+     * Resolves the first configured name as a boolean, with the same parser as {@link #getBooleanProperty(String)}.
+     * Only absent values fall through to the next name or the default.
+     */
+    public static boolean getBooleanProperty(String name, boolean defaultValue, String... fallbackNames) {
+        return mapProperty(name, "true"::equalsIgnoreCase, () -> defaultValue, fallbackNames);
+    }
+
+    /**
+     * Resolves the first configured name as an integer, or the default if all names are absent.
+     * @throws NumberFormatException if the selected value is not a valid integer
+     */
+    public static Integer getIntegerProperty(String name, Integer defaultValue, String... fallbackNames) {
+        return mapProperty(name, Integer::valueOf, () -> defaultValue, fallbackNames);
+    }
+
+    /**
+     * Resolves the first configured name as a long, or the default if all names are absent.
+     * @throws NumberFormatException if the selected value is not a valid long
+     */
+    public static Long getLongProperty(String name, Long defaultValue, String... fallbackNames) {
+        return mapProperty(name, Long::valueOf, () -> defaultValue, fallbackNames);
+    }
+
+    /**
      * Returns an {@link Optional} containing the first non-null property value
      * among the provided property names, if any exist. If no properties are resolved,
      * returns an empty {@link Optional}.
@@ -426,7 +481,8 @@ public class ApplicationProperties {
      * Returns the platform task ID from the given property source, or {@code null} when absent or blank.
      */
     public static String getTaskId(PropertySource propertySource) {
-        return Arrays.stream(new String[]{TASK_ID_PROPERTY, LEGACY_TASK_ID_PROPERTY})
+        return Arrays.stream(new String[]{"fluxzero.task.id", TASK_ID_PROPERTY, "flux.task.id",
+                LEGACY_TASK_ID_PROPERTY})
                 .map(propertySource::get).filter(Objects::nonNull).map(String::strip)
                 .filter(value -> !value.isEmpty()).findFirst().orElse(null);
     }
@@ -445,7 +501,8 @@ public class ApplicationProperties {
      */
     public static String createClientId(PropertySource propertySource) {
         Objects.requireNonNull(propertySource, "propertySource");
-        String configuredClientId = Arrays.stream(new String[]{CLIENT_ID_PROPERTY, LEGACY_CLIENT_ID_PROPERTY})
+        String configuredClientId = Arrays.stream(new String[]{"fluxzero.client.id", CLIENT_ID_PROPERTY,
+                "flux.client.id", LEGACY_CLIENT_ID_PROPERTY})
                 .map(propertySource::get).filter(Objects::nonNull).map(String::strip)
                 .filter(value -> !value.isEmpty()).findFirst().orElse(null);
         if (configuredClientId != null) {
