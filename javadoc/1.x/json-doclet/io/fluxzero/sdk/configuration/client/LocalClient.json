@@ -342,6 +342,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "firstProperty",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.client.LocalClient#firstProperty",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "names",
+      "type" : "java.lang.String[]",
+      "varArgs" : true,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : true,
+    "documentation" : null
+  }, {
     "name" : "name",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.LocalClient#name",
     "returnType" : "java.lang.String",

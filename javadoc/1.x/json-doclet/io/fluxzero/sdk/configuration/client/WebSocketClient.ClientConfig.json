@@ -207,7 +207,7 @@
       "annotationType" : "lombok.Builder.Default",
       "values" : {}
     } ],
-    "documentation" : " The application identifier. May be {@code null} if not explicitly configured. Defaults to property\n {@code FLUXZERO_APPLICATION_ID}.\n",
+    "documentation" : " The application identifier. May be {@code null} if not explicitly configured. Defaults to property\n {@code fluxzero.application.id} ({@code FLUXZERO_APPLICATION_ID}).\n",
     "constantValue" : null
   }, {
     "name" : "connectionTimeout",
@@ -278,7 +278,7 @@
       "annotationType" : "lombok.Builder.Default",
       "values" : {}
     } ],
-    "documentation" : " A unique ID for this client instance. Defaults to {@code FLUXZERO_CLIENT_ID} when configured. Otherwise a\n random UUID is generated, prefixed with {@code FLUXZERO_TASK_ID} when that task identity is available.\n Namespace-specific clients and reconnecting websocket sessions retain the same ID.\n",
+    "documentation" : " A unique ID for this client instance. Defaults to {@code fluxzero.client.id} ({@code FLUXZERO_CLIENT_ID}) when configured. Otherwise a\n random UUID is generated, prefixed with {@code FLUXZERO_TASK_ID} when that task identity is available.\n Namespace-specific clients and reconnecting websocket sessions retain the same ID.\n",
     "constantValue" : null
   }, {
     "name" : "keyValueSessions",
@@ -322,7 +322,7 @@
       "annotationType" : "lombok.Builder.Default",
       "values" : {}
     } ],
-    "documentation" : " Maximum number of encoded websocket bytes that may be in-flight per client before senders apply backpressure.\n Defaults to {@code FLUXZERO_MAX_IN_FLIGHT_WEBSOCKET_BYTES}, or 16 MiB when unset.\n",
+    "documentation" : " Maximum number of encoded websocket bytes that may be in-flight per client before senders apply backpressure.\n Configured by {@code fluxzero.max-in-flight-websocket-bytes} ({@code FLUXZERO_MAX_IN_FLIGHT_WEBSOCKET_BYTES});\n defaults to 16 MiB when unset.\n",
     "constantValue" : null
   }, {
     "name" : "maxRetainedRuntimeWebSocketBytes",
@@ -369,7 +369,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " The name of the application. Defaults to property {@code FLUXZERO_APPLICATION_NAME}.\n",
+    "documentation" : " The name of the application. Defaults to {@code fluxzero.application.name} ({@code FLUXZERO_APPLICATION_NAME}).\n",
     "constantValue" : null
   }, {
     "name" : "namespace",
@@ -380,7 +380,7 @@
       "annotationType" : "lombok.Builder.Default",
       "values" : {}
     } ],
-    "documentation" : " Optional project identifier. If set, it will be included in all communication with the Runtime.\n <p>\n If not set, the namespace configured for the application will be used.\n",
+    "documentation" : " Optional project identifier. If set, it will be included in all communication with the Runtime.\n <p>\n Defaults to {@code fluxzero.namespace} ({@code FLUXZERO_NAMESPACE}), then the legacy\n {@code FLUXZERO_PROJECT_ID} and {@code FLUX_PROJECT_ID} names, in that order.\n",
     "constantValue" : null
   }, {
     "name" : "pingDelay",
@@ -416,7 +416,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " The base URL for all Fluxzero Runtime services, typically starting with {@code wss://}. Defaults to property\n {@code FLUXZERO_BASE_URL}.\n",
+    "documentation" : " The base URL for all Fluxzero Runtime services, typically starting with {@code wss://}. Defaults to {@code fluxzero.base-url}\n ({@code FLUXZERO_BASE_URL}); legacy {@code FLUX_BASE_URL} remains supported.\n",
     "constantValue" : null
   }, {
     "name" : "runtimeIngressStallCloseTimeout",
