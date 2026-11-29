@@ -143,6 +143,11 @@ public class WebsocketGatewayClient extends AbstractWebsocketClient implements G
     }
 
     @Override
+    protected String logContext() {
+        return super.logContext() + " " + messageType + (topic == null || topic.isEmpty() ? "" : " " + topic);
+    }
+
+    @Override
     public String toString() {
         return "%s-%s%s".formatted(super.toString(), messageType, topic == null ? "" : "_" + topic);
     }
