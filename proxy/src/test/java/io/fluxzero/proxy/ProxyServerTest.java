@@ -1518,17 +1518,18 @@ class ProxyServerTest {
             }
         }
 
-        @Test
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {JWKS_URL_PROPERTY, "fluxzero.proxy.jwks-url"})
         @ResourceLock(NAMESPACE_HEADER_MODE_PROPERTY)
         @ResourceLock(JWKS_URL_PROPERTY)
-        void getNamespacedWithJwt() {
+        void getNamespacedWithJwt(String jwksProperty) {
             var pair = TestJwtUtil.create("test", "test_kid");
             String jwt = pair.getKey();
             String jwksResponse = pair.getValue();
             String previousMode = System.getProperty(NAMESPACE_HEADER_MODE_PROPERTY);
             try {
                 System.setProperty(NAMESPACE_HEADER_MODE_PROPERTY, "signed");
-                withJwksServer(jwksResponse, url ->
+                withJwksServer(jwksResponse, jwksProperty, url ->
                         testFixture
                                 .registerHandlers(new NamespacedHandler())
                                 .whenApplying(fc -> httpClient.send(
@@ -1579,6 +1580,12 @@ class ProxyServerTest {
 
         @SneakyThrows
         private synchronized static void withJwksServer(String jwksResponse, ThrowingConsumer<String> task) {
+            withJwksServer(jwksResponse, JWKS_URL_PROPERTY, task);
+        }
+
+        @SneakyThrows
+        private synchronized static void withJwksServer(String jwksResponse, String property,
+                                                       ThrowingConsumer<String> task) {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             int port = server.getAddress().getPort();
             server.createContext("/jwks", exchange -> {
@@ -1589,10 +1596,10 @@ class ProxyServerTest {
             String url = format("http://127.0.0.1:%s/jwks", port);
             server.start();
             try {
-                System.setProperty(JWKS_URL_PROPERTY, url);
+                System.setProperty(property, url);
                 task.accept(url);
             } finally {
-                System.clearProperty(JWKS_URL_PROPERTY);
+                System.clearProperty(property);
                 server.stop(0);
             }
         }

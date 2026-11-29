@@ -37,6 +37,62 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebSocketClientConfigTest {
+    @Test
+    void preferredNamespaceStillWinsOverLegacyNameInHigherPrioritySource() {
+        var preferred = new SimplePropertySource(Map.of(
+                "fluxzero.base-url", "ws://localhost:8080", "fluxzero.application.name", "app",
+                "fluxzero.namespace", "preferred"));
+        var legacy = new SimplePropertySource(Map.of("FLUXZERO_PROJECT_ID", "legacy"));
+        assertEquals("preferred",
+                WebSocketClient.ClientConfig.fromProperties(legacy.andThen(preferred)).getNamespace());
+        assertEquals("preferred",
+                WebSocketClient.ClientConfig.fromProperties(preferred.andThen(legacy)).getNamespace());
+        assertEquals("programmatic", WebSocketClient.ClientConfig.fromProperties(legacy.andThen(preferred))
+                .toBuilder().namespace("programmatic").build().getNamespace());
+    }
+
+    @Test
+    void canonicalConnectionValuesRemainApplicationLocalAndDecryptNormally() {
+        var encryption = new io.fluxzero.common.encryption.DefaultEncryption();
+        var source = new io.fluxzero.common.application.DecryptingPropertySource(new SimplePropertySource(Map.of(
+                "fluxzero.base-url", encryption.encrypt("ws://localhost:8080"),
+                "fluxzero.application.name", "first-app",
+                "fluxzero.namespace", "first-namespace")), encryption);
+        withProperties(Map.of("fluxzero.application.name", "unrelated", "fluxzero.namespace", "unrelated"), () -> {
+            var config = WebSocketClient.ClientConfig.fromProperties(source);
+            assertEquals("first-app", config.getName());
+            assertEquals("first-namespace", config.getNamespace());
+            assertEquals("ws://localhost:8080", config.getRuntimeBaseUrl());
+        });
+    }
+
+
+    @Test
+    void propertyStyleConnectionSettingsWorkWithExplicitSourcesAndBuilderDefaults() {
+        Map<String, String> properties = Map.of(
+                "fluxzero.base-url", "ws://localhost:8080",
+                "fluxzero.application.name", "canonical-app",
+                "fluxzero.application.id", "canonical-application",
+                "fluxzero.namespace", "canonical-namespace",
+                "fluxzero.client.id", "canonical-client");
+        var explicit = WebSocketClient.ClientConfig.fromProperties(new SimplePropertySource(properties));
+        assertEquals("ws://localhost:8080", explicit.getRuntimeBaseUrl());
+        assertEquals("canonical-app", explicit.getName());
+        assertEquals("canonical-application", explicit.getApplicationId());
+        assertEquals("canonical-namespace", explicit.getNamespace());
+        assertEquals("canonical-client", explicit.getId());
+        withProperties(properties, () -> {
+            var defaults = WebSocketClient.ClientConfig.builder().build();
+            assertEquals(explicit.getRuntimeBaseUrl(), defaults.getRuntimeBaseUrl());
+            assertEquals(explicit.getName(), defaults.getName());
+            assertEquals(explicit.getApplicationId(), defaults.getApplicationId());
+            assertEquals(explicit.getNamespace(), defaults.getNamespace());
+            assertEquals(explicit.getId(), defaults.getId());
+        });
+    }
+
+
+
 
     @Test
     void shutdownRejectsObservationsEvenForUnusedTopics() {

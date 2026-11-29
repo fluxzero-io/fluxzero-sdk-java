@@ -34,6 +34,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApplicationPropertiesTest {
+    @Test
+    void explicitAliasesPreserveExactLookupAndParseOnlyTheSelectedValue() {
+        testFixture.withProperty("canonical", "42").withProperty("LEGACY", "invalid")
+                .whenApplying(fc -> ApplicationProperties.getIntegerProperty("canonical", 0, "LEGACY"))
+                .expectResult(42);
+        testFixture.withProperty("LEGACY_ONLY", "43")
+                .whenApplying(fc -> ApplicationProperties.getProperty("legacy.only"))
+                .expectResult((Object) null)
+                .andThen()
+                .whenApplying(fc -> ApplicationProperties.getIntegerProperty("legacy.only", 0, "LEGACY_ONLY"))
+                .expectResult(43);
+    }
+
+    @Test
+    void explicitAliasesDoNotSkipEmptyOrMalformedPreferredValues() {
+        testFixture.withProperty("canonical", "").withProperty("LEGACY", "42")
+                .whenApplying(fc -> ApplicationProperties.getIntegerProperty("canonical", 0, "LEGACY"))
+                .expectExceptionalResult(NumberFormatException.class);
+        testFixture.withProperty("canonical", "invalid")
+                .whenApplying(fc -> ApplicationProperties.getIntegerProperty("canonical", 0, "LEGACY"))
+                .expectExceptionalResult(NumberFormatException.class);
+    }
+
     private final DefaultEncryption encryption = new DefaultEncryption();
     private final TestFixture testFixture = TestFixture.create();
 
