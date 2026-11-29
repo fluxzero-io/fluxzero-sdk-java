@@ -154,7 +154,7 @@ import static java.util.Optional.ofNullable;
  * @see RequestResult
  * @see ResultBatch
  */
-@Slf4j
+@Slf4j(topic = "io.fluxzero.sdk.websocket")
 public abstract class AbstractWebsocketClient implements WebsocketEndpoint, AutoCloseable {
     private static final CompletionStage<Void> COMPLETED_RUNTIME_MESSAGE = CompletableFuture.completedFuture(null);
     private static final RuntimeIngressController.MessageDispatch COMPLETED_RUNTIME_DISPATCH =
@@ -204,7 +204,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             .findAndAddModules().disable(WRITE_DATES_AS_TIMESTAMPS).build();
 
     /**
-     * Returns the shared logger named after {@code AbstractWebsocketClient}. Concrete client, message type and
+     * Returns the shared {@code io.fluxzero.sdk.websocket} logger. Concrete client, message type and
      * topic context are included in log arguments rather than the logger name.
      */
     public Logger log() {
