@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Isolated // These tests temporarily configure the shared transport logger and its marker filters.
 class WebsocketLoggingTest {
-    private final Logger logger = (Logger) LoggerFactory.getLogger(AbstractWebsocketClient.class);
+    private final Logger logger = (Logger) LoggerFactory.getLogger("io.fluxzero.sdk.websocket");
     private final ListAppender<ILoggingEvent> events = new ListAppender<>();
     private final List<AbstractWebsocketClient> clients = new ArrayList<>();
     private WebSocketClient owner;
@@ -92,7 +92,7 @@ class WebsocketLoggingTest {
         for (AbstractWebsocketClient client : List.of(tracking, gateway)) {
             client.log(Level.WARN, template, "ws://runtime", "connection refused");
             ILoggingEvent event = events.list.getLast();
-            assertEquals(AbstractWebsocketClient.class.getName(), event.getLoggerName());
+            assertEquals("io.fluxzero.sdk.websocket", event.getLoggerName());
             assertEquals("[{}] " + template, event.getMessage());
             assertEquals("[" + client.getClass().getSimpleName() + " " + type
                          + (topic == null ? "" : " " + topic) + "] Failed to connect to ws://runtime. Reason: connection refused",
@@ -205,7 +205,7 @@ class WebsocketLoggingTest {
             assertEquals(ConsoleWarning.class.getName(), reports.getFirst().getData().getType());
             var metadata = reports.getFirst().getMetadata();
             assertEquals("[{}] Failed to connect to {}. Reason: {}", metadata.get("messageTemplate"));
-            assertEquals(AbstractWebsocketClient.class.getName(), metadata.get("loggerName"));
+            assertEquals("io.fluxzero.sdk.websocket", metadata.get("loggerName"));
             assertEquals("[WebsocketGatewayClient COMMAND] Failed to connect to ws://runtime. Reason: refused",
                          metadata.get("message"));
             assertEquals(2, events.list.size(), "Ignored publications remain visible in the system log");
