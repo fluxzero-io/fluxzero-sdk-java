@@ -4,7 +4,12 @@
   "packageName" : "io.fluxzero.sdk.common.websocket",
   "kind" : "class",
   "modifiers" : [ "abstract", "public" ],
-  "annotations" : [ ],
+  "annotations" : [ {
+    "annotationType" : "lombok.extern.slf4j.Slf4j",
+    "values" : {
+      "topic" : "io.fluxzero.sdk.websocket"
+    }
+  } ],
   "documentation" : " Abstract base class for all WebSocket-based clients in the Fluxzero Java client.\n <p>\n This class provides robust connection management, message dispatching, result handling, batching, metrics publishing,\n and ping-based health checking. It underpins core components such as {@code WebsocketGatewayClient}, providing the\n shared infrastructure needed for durable, resilient WebSocket communication with the Fluxzero Runtime.\n\n <h2>Core Responsibilities</h2>\n <ul>\n   <li>Establishing and maintaining WebSocket connections with automatic reconnection support</li>\n   <li>Managing message sending and batching via {@link Request} and {@link RequestBatch}</li>\n   <li>Receiving and processing incoming {@link RequestResult} and {@link ResultBatch} messages</li>\n   <li>Supporting command guarantees (e.g., SENT, STORED) with retries and backpressure handling</li>\n   <li>Sending periodic ping frames to detect connection drops</li>\n   <li>Integrating with the Fluxzero metrics infrastructure for custom performance telemetry</li>\n </ul>\n\n <h2>Key Features</h2>\n <ul>\n   <li><b>Session Pooling:</b> Maintains multiple concurrent sessions to handle high-throughput scenarios</li>\n   <li><b>Request Backlogs:</b> Each session has a backlog to buffer and batch outgoing requests</li>\n   <li><b>Ping Scheduling:</b> Scheduled tasks detect broken sessions using WebSocket pings</li>\n   <li><b>Auto Retry:</b> Failed requests are retried if the session is closed unexpectedly; reconnect attempts can\n   use versioned capped backoff with jitter</li>\n   <li><b>Async Result Handling:</b> Responses are handled on a separate thread pool to avoid blocking I/O</li>\n   <li><b>Metrics Publishing:</b> Optional emission of message-related metrics based on configuration</li>\n </ul>\n\n @see WebsocketGatewayClient\n @see Command\n @see WebSocketRequest\n @see SessionPool\n @see Request\n @see RequestResult\n @see ResultBatch\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
@@ -237,24 +242,6 @@
     "type" : "java.util.concurrent.Semaphore",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
-    "documentation" : null,
-    "constantValue" : null
-  }, {
-    "name" : "log",
-    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.log",
-    "type" : "org.slf4j.Logger",
-    "modifiers" : [ "final", "private" ],
-    "annotations" : [ {
-      "annotationType" : "lombok.Getter",
-      "values" : {
-        "lazy" : "true"
-      }
-    }, {
-      "annotationType" : "lombok.experimental.Accessors",
-      "values" : {
-        "fluent" : "true"
-      }
-    } ],
     "documentation" : null,
     "constantValue" : null
   }, {
@@ -1453,6 +1440,74 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "log",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#log",
+    "returnType" : "org.slf4j.Logger",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the shared {@code io.fluxzero.sdk.websocket} logger. Concrete client, message type and\n topic context are included in log arguments rather than the logger name.\n"
+  }, {
+    "name" : "log",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#log",
+    "returnType" : "void",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "level",
+      "type" : "org.slf4j.event.Level",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "template",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "arguments",
+      "type" : "java.lang.Object[]",
+      "varArgs" : true,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : true,
+    "documentation" : "Logs with this client's context while preserving placeholders and a trailing exception. "
+  }, {
+    "name" : "log",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#log",
+    "returnType" : "void",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "level",
+      "type" : "org.slf4j.event.Level",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "marker",
+      "type" : "org.slf4j.Marker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "template",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "arguments",
+      "type" : "java.lang.Object[]",
+      "varArgs" : true,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : true,
+    "documentation" : "Logs with the original marker, including markers that suppress console error publication. "
+  }, {
     "name" : "logConnectionRetryStatus",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#logConnectionRetryStatus",
     "returnType" : "void",
@@ -1473,6 +1528,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "logContext",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#logContext",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Context rendered as an argument, keeping the log template independent of the concrete client. "
   }, {
     "name" : "logSuccessfulReconnect",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#logSuccessfulReconnect",

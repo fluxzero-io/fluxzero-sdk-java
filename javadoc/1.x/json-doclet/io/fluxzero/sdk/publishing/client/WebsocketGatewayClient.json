@@ -133,6 +133,20 @@
     "varArgs" : true,
     "documentation" : null
   }, {
+    "name" : "logContext",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.client.WebsocketGatewayClient#logContext",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "metricsMetadata",
     "qualifiedName" : "io.fluxzero.sdk.publishing.client.WebsocketGatewayClient#metricsMetadata",
     "returnType" : "io.fluxzero.common.api.Metadata",
