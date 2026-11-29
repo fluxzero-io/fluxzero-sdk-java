@@ -312,15 +312,19 @@ public class WebSocketClient extends AbstractClient {
             return builder()
                     .defaultGuarantee(ApplicationProperties.getDefaultDeliveryGuarantee(source, null))
                     .runtimeBaseUrl(Objects.requireNonNull(
-                            firstProperty(source, "FLUXZERO_BASE_URL", "FLUX_BASE_URL"),
+                            firstProperty(source, "fluxzero.base-url", "FLUXZERO_BASE_URL", "flux.base-url",
+                                    "FLUX_BASE_URL"),
                             "Property FLUXZERO_BASE_URL is required"))
                     .name(Objects.requireNonNull(
-                            firstProperty(source, "FLUXZERO_APPLICATION_NAME", "FLUX_APPLICATION_NAME"),
+                            firstProperty(source, "fluxzero.application.name", "FLUXZERO_APPLICATION_NAME",
+                                    "flux.application.name", "FLUX_APPLICATION_NAME"),
                             "Property FLUXZERO_APPLICATION_NAME is required"))
-                    .applicationId(firstProperty(source, "FLUXZERO_APPLICATION_ID", "FLUX_APPLICATION_ID"))
+                    .applicationId(firstProperty(source, "fluxzero.application.id", "FLUXZERO_APPLICATION_ID",
+                            "flux.application.id", "FLUX_APPLICATION_ID"))
                     .id(createClientId(source))
                     .maxInFlightWebSocketBytes(firstIntegerProperty(
-                            source, DEFAULT_MAX_IN_FLIGHT_WEBSOCKET_BYTES, MAX_IN_FLIGHT_WEBSOCKET_BYTES_PROPERTY))
+                            source, DEFAULT_MAX_IN_FLIGHT_WEBSOCKET_BYTES, "fluxzero.max-in-flight-websocket-bytes",
+                                    MAX_IN_FLIGHT_WEBSOCKET_BYTES_PROPERTY))
                     .maxConcurrentRuntimeWebSocketMessages(firstIntegerProperty(
                             source, DEFAULT_MAX_CONCURRENT_RUNTIME_WEBSOCKET_MESSAGES,
                             MAX_CONCURRENT_RUNTIME_MESSAGES_PROPERTY, MAX_CONCURRENT_RUNTIME_WEBSOCKET_MESSAGES_ALIAS,
@@ -339,34 +343,38 @@ public class WebSocketClient extends AbstractClient {
                     .runtimeIngressStallCloseTimeout(firstDurationProperty(
                             source, Duration.ZERO, RUNTIME_INGRESS_STALL_CLOSE_TIMEOUT_PROPERTY))
                     .aggregateHistoryMaxFetchBytes(defaultAggregateHistoryMaxFetchBytes(source))
-                    .namespace(firstProperty(source, "FLUXZERO_NAMESPACE", "FLUXZERO_PROJECT_ID", "FLUX_PROJECT_ID"))
+                    .namespace(firstProperty(source, "fluxzero.namespace", "FLUXZERO_NAMESPACE", "fluxzero.project.id",
+                            "FLUXZERO_PROJECT_ID", "flux.project.id", "FLUX_PROJECT_ID"))
                     .build();
         }
 
         /**
-         * The base URL for all Fluxzero Runtime services, typically starting with {@code wss://}. Defaults to property
-         * {@code FLUXZERO_BASE_URL}.
+         * The base URL for all Fluxzero Runtime services, typically starting with {@code wss://}. Defaults to {@code fluxzero.base-url}
+         * ({@code FLUXZERO_BASE_URL}); legacy {@code FLUX_BASE_URL} remains supported.
          */
         @Default
         @NonNull
-        String runtimeBaseUrl = getFirstAvailableProperty("FLUXZERO_BASE_URL", "FLUX_BASE_URL");
+        String runtimeBaseUrl = getFirstAvailableProperty("fluxzero.base-url", "FLUXZERO_BASE_URL", "flux.base-url",
+                "FLUX_BASE_URL");
 
         /**
-         * The name of the application. Defaults to property {@code FLUXZERO_APPLICATION_NAME}.
+         * The name of the application. Defaults to {@code fluxzero.application.name} ({@code FLUXZERO_APPLICATION_NAME}).
          */
         @Default
         @NonNull
-        String name = getFirstAvailableProperty("FLUXZERO_APPLICATION_NAME", "FLUX_APPLICATION_NAME");
+        String name = getFirstAvailableProperty("fluxzero.application.name", "FLUXZERO_APPLICATION_NAME",
+                "flux.application.name", "FLUX_APPLICATION_NAME");
 
         /**
          * The application identifier. May be {@code null} if not explicitly configured. Defaults to property
-         * {@code FLUXZERO_APPLICATION_ID}.
+         * {@code fluxzero.application.id} ({@code FLUXZERO_APPLICATION_ID}).
          */
         @Default
-        String applicationId = getFirstAvailableProperty("FLUXZERO_APPLICATION_ID", "FLUX_APPLICATION_ID");
+        String applicationId = getFirstAvailableProperty("fluxzero.application.id", "FLUXZERO_APPLICATION_ID",
+                "flux.application.id", "FLUX_APPLICATION_ID");
 
         /**
-         * A unique ID for this client instance. Defaults to {@code FLUXZERO_CLIENT_ID} when configured. Otherwise a
+         * A unique ID for this client instance. Defaults to {@code fluxzero.client.id} ({@code FLUXZERO_CLIENT_ID}) when configured. Otherwise a
          * random UUID is generated, prefixed with {@code FLUXZERO_TASK_ID} when that task identity is available.
          * Namespace-specific clients and reconnecting websocket sessions retain the same ID.
          */
@@ -392,11 +400,12 @@ public class WebSocketClient extends AbstractClient {
 
         /**
          * Maximum number of encoded websocket bytes that may be in-flight per client before senders apply backpressure.
-         * Defaults to {@code FLUXZERO_MAX_IN_FLIGHT_WEBSOCKET_BYTES}, or 16 MiB when unset.
+         * Configured by {@code fluxzero.max-in-flight-websocket-bytes} ({@code FLUXZERO_MAX_IN_FLIGHT_WEBSOCKET_BYTES});
+         * defaults to 16 MiB when unset.
          */
         @Default
-        int maxInFlightWebSocketBytes = getIntegerProperty(MAX_IN_FLIGHT_WEBSOCKET_BYTES_PROPERTY,
-                                                           DEFAULT_MAX_IN_FLIGHT_WEBSOCKET_BYTES);
+        int maxInFlightWebSocketBytes = getIntegerProperty("fluxzero.max-in-flight-websocket-bytes",
+                DEFAULT_MAX_IN_FLIGHT_WEBSOCKET_BYTES, MAX_IN_FLIGHT_WEBSOCKET_BYTES_PROPERTY);
 
         /**
          * Maximum number of complete SDK runtime messages decoded or waiting for bounded result-dispatcher admission
@@ -544,10 +553,12 @@ public class WebSocketClient extends AbstractClient {
         /**
          * Optional project identifier. If set, it will be included in all communication with the Runtime.
          * <p>
-         * If not set, the namespace configured for the application will be used.
+         * Defaults to {@code fluxzero.namespace} ({@code FLUXZERO_NAMESPACE}), then the legacy
+         * {@code FLUXZERO_PROJECT_ID} and {@code FLUX_PROJECT_ID} names, in that order.
          */
         @Default
-        String namespace = getFirstAvailableProperty("FLUXZERO_NAMESPACE", "FLUXZERO_PROJECT_ID", "FLUX_PROJECT_ID");
+        String namespace = getFirstAvailableProperty("fluxzero.namespace", "FLUXZERO_NAMESPACE", "fluxzero.project.id",
+                "FLUXZERO_PROJECT_ID", "flux.project.id", "FLUX_PROJECT_ID");
 
         /**
          * Optional type filter that restricts the types of messages tracked by this client.

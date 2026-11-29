@@ -76,13 +76,16 @@ import static java.util.Optional.ofNullable;
 @Slf4j
 public class ProxyRequestHandler extends AbstractNamespaced<ProxyRequestHandler> {
 
+    /** Uppercase alias for {@code fluxzero.cors.domains}. */
     public static final String CORS_DOMAINS_PROPERTY = "FLUXZERO_CORS_DOMAINS";
+    /** Uppercase alias for {@code fluxzero.proxy.request-timeout-seconds}. */
     public static final String REQUEST_TIMEOUT_SECONDS_PROPERTY = "FLUXZERO_PROXY_REQUEST_TIMEOUT_SECONDS";
 
     /**
      * Optional name of an incoming HTTP header whose first value is used as the routing key for the web request
      * message segment. When either this property or the configured request header is absent, the existing segment
      * assignment is left unchanged.
+     * Property-style key: {@code fluxzero.proxy.segment-header}; this uppercase spelling remains supported.
      */
     public static final String SEGMENT_HEADER_PROPERTY = "FLUXZERO_PROXY_SEGMENT_HEADER";
 
@@ -90,11 +93,13 @@ public class ProxyRequestHandler extends AbstractNamespaced<ProxyRequestHandler>
      * Enables publishing large or unknown-length request bodies as chunked web request messages.
      * <p>
      * Defaults to {@code false} for backward compatibility with applications that still run older SDK clients.
+     * Property-style key: {@code fluxzero.proxy.request-chunking-enabled}; this uppercase spelling remains supported.
      */
     public static final String REQUEST_CHUNKING_ENABLED_PROPERTY = "FLUXZERO_PROXY_REQUEST_CHUNKING_ENABLED";
 
     /**
      * Maximum payload bytes per web request chunk when {@link #REQUEST_CHUNKING_ENABLED_PROPERTY} is enabled.
+     * Property-style key: {@code fluxzero.proxy.request-chunk-size}; this uppercase spelling remains supported.
      */
     public static final String REQUEST_CHUNK_SIZE_PROPERTY = "FLUXZERO_PROXY_REQUEST_CHUNK_SIZE";
 
@@ -131,14 +136,16 @@ public class ProxyRequestHandler extends AbstractNamespaced<ProxyRequestHandler>
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile long maxRequestBodySize = ProxyServer.DEFAULT_MAX_REQUEST_BODY_SIZE;
     private volatile long maxMultipartRequestBodySize = ProxyServer.DEFAULT_MAX_MULTIPART_REQUEST_BODY_SIZE;
-    private volatile boolean requestChunkingEnabled = getBooleanProperty(REQUEST_CHUNKING_ENABLED_PROPERTY, true);
+    private volatile boolean requestChunkingEnabled = getBooleanProperty("fluxzero.proxy.request-chunking-enabled",
+            true, REQUEST_CHUNKING_ENABLED_PROPERTY);
     private volatile int requestChunkSize = validateRequestChunkSize(
-            getLongProperty(REQUEST_CHUNK_SIZE_PROPERTY,
-                            Long.valueOf(io.fluxzero.sdk.web.WebResponseGateway.MAX_RESPONSE_SIZE)));
+            getLongProperty("fluxzero.proxy.request-chunk-size",
+                    Long.valueOf(io.fluxzero.sdk.web.WebResponseGateway.MAX_RESPONSE_SIZE),
+                    REQUEST_CHUNK_SIZE_PROPERTY));
     private volatile boolean benchmarkTraceHeadersEnabled =
             getBooleanProperty(BENCHMARK_TRACE_HEADERS_ENABLED_PROPERTY, false);
-    private volatile String segmentHeader = mapProperty(SEGMENT_HEADER_PROPERTY,
-                                                        ProxyRequestHandler::validateSegmentHeader);
+    private volatile String segmentHeader = mapProperty("fluxzero.proxy.segment-header",
+            ProxyRequestHandler::validateSegmentHeader, () -> null, SEGMENT_HEADER_PROPERTY);
     private final InFlightWebRequestLimiter inFlightWebRequests =
             new InFlightWebRequestLimiter(ProxyServer.DEFAULT_MAX_IN_FLIGHT_WEB_REQUESTS);
     private volatile int maxPendingWebsocketSends = ProxyServer.DEFAULT_MAX_PENDING_WEBSOCKET_SENDS;
@@ -146,8 +153,8 @@ public class ProxyRequestHandler extends AbstractNamespaced<ProxyRequestHandler>
     private volatile Duration websocketPingTimeout = ProxyServer.getConfiguredWebsocketPingTimeout();
     private volatile ServerWebSocketContainer websocketContainer;
     @Getter(lazy = true)
-    private final Set<String> allowedCorsDomains = mapProperty(CORS_DOMAINS_PROPERTY, p -> Arrays.stream(p.split(","))
-            .map(String::trim).filter(d -> !d.isEmpty()).collect(Collectors.toSet()), Set::of);
+    private final Set<String> allowedCorsDomains = mapProperty("fluxzero.cors.domains", p -> Arrays.stream(p.split(","))
+            .map(String::trim).filter(d -> !d.isEmpty()).collect(Collectors.toSet()), Set::of, CORS_DOMAINS_PROPERTY);
 
     private static final Set<String> HOP_BY_HOP_RESPONSE_HEADERS = Set.of(
             "Connection",
@@ -174,7 +181,8 @@ public class ProxyRequestHandler extends AbstractNamespaced<ProxyRequestHandler>
         requestGateway = client.getGatewayClient(MessageType.WEBREQUEST);
         requestHandler = new CancellableRequestHandler(
                 client, MessageType.WEBRESPONSE,
-                Duration.ofSeconds(getLongProperty(REQUEST_TIMEOUT_SECONDS_PROPERTY, REQUEST_TIMEOUT.toSeconds())),
+                Duration.ofSeconds(getLongProperty("fluxzero.proxy.request-timeout-seconds",
+                        REQUEST_TIMEOUT.toSeconds(), REQUEST_TIMEOUT_SECONDS_PROPERTY)),
                 format("%s_%s", client.name(), "$proxy-request-handler"));
         proxyWebsocketEndpoint = new ProxyWebsocketEndpoint(client, requestHandler);
         proxyWebsocketEndpoint.setSegmentHeader(segmentHeader);

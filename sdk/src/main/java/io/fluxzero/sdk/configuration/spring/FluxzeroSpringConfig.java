@@ -235,9 +235,10 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
                     .<Client>map(WebSocketClient::newInstance)
                     .orElseGet(() -> {
                         PropertySource propertySource = builder.propertySource();
-                        if (Stream.of("FLUXZERO_BASE_URL", "FLUX_BASE_URL")
+                        if (Stream.of("fluxzero.base-url", "FLUXZERO_BASE_URL", "flux.base-url", "FLUX_BASE_URL")
                                         .anyMatch(name -> propertySource.get(name) != null) &&
-                                Stream.of("FLUXZERO_APPLICATION_NAME", "FLUX_APPLICATION_NAME")
+                                Stream.of("fluxzero.application.name", "FLUXZERO_APPLICATION_NAME",
+                                        "flux.application.name", "FLUX_APPLICATION_NAME")
                                         .anyMatch(name -> propertySource.get(name) != null)) {
                             var config = WebSocketClient.ClientConfig.fromProperties(propertySource);
                             log.info("Using connected Fluxzero client (application name: {}, service url: {})",

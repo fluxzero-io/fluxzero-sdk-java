@@ -24,8 +24,13 @@ Property precedence is:
 
 `FLUXZERO_CONFIG_LOCATIONS` accepts comma-separated `file:/path/to/config.properties`, plain file paths, and `classpath:config.properties` locations. Prefix a location with `optional:` when a missing file should be ignored; later listed locations override earlier ones.
 
-Core SDK properties include `FLUXZERO_BASE_URL`, `FLUXZERO_APPLICATION_NAME`, `FLUXZERO_NAMESPACE`,
-`FLUXZERO_APPLICATION_ID`, `FLUXZERO_TASK_ID`, `FLUXZERO_CLIENT_ID`, `ENCRYPTION_KEY`, and `fluxzero.defaults.version`.
+Use `fluxzero.base-url`, `fluxzero.application.name`, `fluxzero.namespace`, `fluxzero.application.id`,
+`fluxzero.task.id` and `fluxzero.client.id` for the core client settings. Their uppercase environment/file/JVM
+spellings remain supported. The same names drive explicit client configuration, builder defaults, Spring client
+selection and applicable proxy settings. Preferred names still precede legacy names across the source chain:
+for example, a file namespace wins over an environment project-ID alias. Read
+`/docs/sdk/configuration/property-names` for exact spellings and component scope.
+Other core settings include `ENCRYPTION_KEY` and `fluxzero.defaults.version`.
 The task ID identifies the platform task and supplies `$taskId` correlation metadata; the client ID uniquely identifies
 a process/client instance. By default the latter contains a task-ID prefix and a UUID, or just a random UUID when
 there is no task ID. Do not use task identity as an exact client-readiness identity.
