@@ -1,0 +1,55 @@
+{
+  "name" : "Metric",
+  "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric",
+  "packageName" : "io.fluxzero.common.api.search",
+  "kind" : "class",
+  "modifiers" : [ "public", "static" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.Value",
+    "values" : {}
+  } ],
+  "documentation" : "Correlated envelope around a compact search metric. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "requestId",
+    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric.requestId",
+    "type" : "long",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Original request identifier. ",
+    "constantValue" : null
+  }, {
+    "name" : "requestType",
+    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric.requestType",
+    "type" : "java.lang.String",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Nested request operation, retained even when its metric omits protocol type information. ",
+    "constantValue" : null
+  }, {
+    "name" : "search",
+    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric.search",
+    "type" : "java.lang.Object",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Nested request's metric representation. ",
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric#Metric",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}
