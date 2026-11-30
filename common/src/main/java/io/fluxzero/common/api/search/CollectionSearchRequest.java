@@ -39,7 +39,7 @@ public final class CollectionSearchRequest extends Request {
     @Override
     public Object toMetric() {
         Object metric = search.toMetric();
-        return metric == search ? this : new Metric(getRequestId(), metric);
+        return metric == search ? this : new Metric(getRequestId(), search.getClass().getSimpleName(), metric);
     }
 
     /** Correlated envelope around a compact search metric. */
@@ -47,6 +47,8 @@ public final class CollectionSearchRequest extends Request {
     public static class Metric {
         /** Original request identifier. */
         long requestId;
+        /** Nested request operation, retained even when its metric omits protocol type information. */
+        String requestType;
         /** Nested request's metric representation. */
         Object search;
     }

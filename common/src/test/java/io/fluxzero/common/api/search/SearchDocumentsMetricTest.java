@@ -74,6 +74,7 @@ class SearchDocumentsMetricTest {
         var metric = assertInstanceOf(CollectionSearchRequest.Metric.class, wrapper.toMetric());
         assertEquals(request.getRequestId(), metric.getRequestId());
         assertEquals(request.toMetric(), metric.getSearch());
+        assertEquals("SearchDocuments", JsonUtils.writer.valueToTree(metric).path("requestType").asText());
         assertSame(request, wrapper.getSearch());
         assertFalse(JsonUtils.writer.valueToTree(metric).path("search").path("lastHit").has("document"));
     }
@@ -92,6 +93,7 @@ class SearchDocumentsMetricTest {
         var wrapper = new CollectionSearchRequest(search);
         var metric = assertInstanceOf(CollectionSearchRequest.Metric.class, wrapper.toMetric());
         assertEquals(search.toMetric(), metric.getSearch());
+        assertEquals("SearchModelDocuments", JsonUtils.writer.valueToTree(metric).path("requestType").asText());
         assertEquals(search.getRequestId(), metric.getRequestId());
     }
 
