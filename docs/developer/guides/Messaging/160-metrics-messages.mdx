@@ -245,7 +245,7 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 | Metric message | Description |
 |----------------|--------------|
 | **IndexDocuments$Metric** | Indexes one or more documents for search. |
-| **SearchDocuments** | Executes a search query on a document collection. |
+| **SearchDocuments$Metric** | Describes a search query with a compact cursor identity and timestamps. |
 | **SearchDocumentsResult$Metric** | Reports match count, returned bytes and response time. |
 | **GetDocument** | Retrieves a document by ID. |
 | **GetDocumentResult$Metric** | Reports whether a document was found and its size. |
@@ -264,6 +264,11 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 | **GetSearchHistogram / GetSearchHistogramResult** | Computes a search histogram. |
 | **GetSearchCollections / GetSearchCollectionsResult$Metric** | Lists available search collections. |
 | **SearchModelDocuments$Metric / SearchModelGraphDocuments$Metric** | Searches Model documents or stored Graph projections. |
+
+Search request metrics omit the previous hit's document body, summary, facets and indexes. Response
+`metadata.request` uses the same compact representation, including for collection-search envelopes. Actual search
+requests, returned documents and pagination are unchanged. Consumers that previously handled `SearchDocuments`
+metrics should also accept `SearchDocuments.Metric`; older stored metrics keep their original shape.
 
 Model migration and rematerialization operations also emit request/result metrics. See
 [Tracking & updating documents](../Modeling%20&%20persistence/230-tracking-and-updating-documents.mdx)

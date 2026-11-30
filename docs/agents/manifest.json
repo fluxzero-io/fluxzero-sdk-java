@@ -3310,6 +3310,8 @@
         "Schedule.Metric",
         "GetScheduleResult.Metric",
         "IndexDocuments.Metric",
+        "SearchDocuments.Metric",
+        "CollectionSearchRequest.Metric",
         "SearchDocumentsResult.Metric",
         "DeleteCollection",
         "BulkUpdateDocuments.Metric",

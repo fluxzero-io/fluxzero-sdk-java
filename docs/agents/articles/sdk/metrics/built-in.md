@@ -80,7 +80,7 @@ the application-facing completion boundary.
 | Payload | Meaning |
 | --- | --- |
 | `IndexDocuments.Metric` | Documents were submitted for indexing. |
-| `SearchDocuments` / `SearchDocumentsResult.Metric` | A search request and its result. |
+| `SearchDocuments.Metric` / `SearchDocumentsResult.Metric` | A search request and its result. |
 | `GetDocument` / `GetDocumentResult.Metric` | One document was requested and returned. |
 | `GetDocuments` / `GetDocumentsResult.Metric` | Multiple documents were requested and returned. |
 | `HasDocument` | Document existence was checked. |
@@ -91,6 +91,11 @@ the application-facing completion boundary.
 | `MoveDocuments` | Matching documents were moved to another collection. |
 | `BulkUpdateDocuments.Metric` | Ordered index/delete updates were applied in bulk. |
 | `GetFacetStats` / `GetFacetStatsResult.Metric` | Facet value counts were requested and returned. |
+
+Search metrics retain query diagnostics and a compact `lastHit` identity/time summary. They omit the cursor
+document body, summary, facets and indexes, including in response `metadata.request`. Collection-search envelopes
+use the nested compact metric. Actual search requests and pagination remain unchanged. Consumers upgrading from
+older SDKs should accept both the historical `SearchDocuments` payload and `SearchDocuments.Metric`.
 
 ### Results, connections, host, and cache
 
