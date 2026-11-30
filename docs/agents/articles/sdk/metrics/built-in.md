@@ -70,7 +70,7 @@ proof that the operation succeeded; correlate it with its result, an error signa
 | Payload | Meaning |
 | --- | --- |
 | `IndexDocuments.Metric` | Documents were submitted for indexing. |
-| `SearchDocuments` / `SearchDocumentsResult.Metric` | A search request and its result. |
+| `SearchDocuments.Metric` / `SearchDocumentsResult.Metric` | A search request and its result. |
 | `GetDocument` / `GetDocumentResult.Metric` | One document was requested and returned. |
 | `GetDocuments` / `GetDocumentsResult.Metric` | Multiple documents were requested and returned. |
 | `HasDocument` | Document existence was checked. |
@@ -81,6 +81,11 @@ proof that the operation succeeded; correlate it with its result, an error signa
 | `MoveDocuments` | Matching documents were moved to another collection. |
 | `BulkUpdateDocuments.Metric` | Ordered index/delete updates were applied in bulk. |
 | `GetFacetStats` / `GetFacetStatsResult.Metric` | Facet value counts were requested and returned. |
+
+Search request metrics omit the previous hit's document body, summary, facets and indexes. Response
+`metadata.request` uses the same compact representation. Actual search requests, returned documents and
+pagination are unchanged. Consumers that previously handled `SearchDocuments` metrics should also accept
+`SearchDocuments.Metric`; older stored metrics keep their original shape.
 
 ### Results, connections, host, and cache
 

@@ -123,10 +123,15 @@ runtime when a client connects or disconnects a WebSocket session.
 
 ### Documents and Search
 
+Search request metrics retain query diagnostics and cursor identity/timestamps while omitting the previous
+document body. Response `metadata.request` uses the same compact representation. Actual search requests and
+pagination are unchanged. Metric consumers should accept both historical `SearchDocuments` and new
+`SearchDocuments.Metric` payloads.
+
 | Metric                 | Meaning |
 |:-----------------------|:--------|
 | `IndexDocuments`       | Indexes one or more documents for search. |
-| `SearchDocuments`      | Executes a search query on a document collection. |
+| `SearchDocuments$Metric`      | Executes a search query on a document collection. |
 | `SearchDocumentsResult` | Returns document search results. |
 | `GetDocument`          | Retrieves a document by ID. |
 | `GetDocumentResult`    | Returns a requested document. |
