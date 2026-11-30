@@ -17,6 +17,7 @@ package io.fluxzero.common.api.search;
 import io.fluxzero.common.api.Request;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import lombok.Value;
 import java.beans.ConstructorProperties;
 
 /** Fail-closed wire envelope for reads requiring annotation-independent value semantics. */
@@ -32,5 +33,23 @@ public final class CollectionSearchRequest extends Request {
                 || search instanceof GetFacetStats || search instanceof GetSearchHistogram))
             throw new IllegalArgumentException("Unsupported collection search request");
         this.search = search;
+    }
+
+    /** Uses the nested request's compact metric while preserving unchanged metric representations. */
+    @Override
+    public Object toMetric() {
+        Object metric = search.toMetric();
+        return metric == search ? this : new Metric(getRequestId(), search.getClass().getSimpleName(), metric);
+    }
+
+    /** Correlated envelope around a compact search metric. */
+    @Value
+    public static class Metric {
+        /** Original request identifier. */
+        long requestId;
+        /** Nested request operation, retained even when its metric omits protocol type information. */
+        String requestType;
+        /** Nested request's metric representation. */
+        Object search;
     }
 }
