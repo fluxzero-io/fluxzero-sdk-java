@@ -50,11 +50,6 @@
     "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest",
     "kind" : "class"
   }, {
-    "file" : "CollectionSearchRequest.Metric.json",
-    "name" : "CollectionSearchRequest.Metric",
-    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric",
-    "kind" : "class"
-  }, {
     "file" : "Constraint.json",
     "name" : "Constraint",
     "qualifiedName" : "io.fluxzero.common.api.search.Constraint",
@@ -293,16 +288,6 @@
     "file" : "SearchDocuments.json",
     "name" : "SearchDocuments",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments",
-    "kind" : "class"
-  }, {
-    "file" : "SearchDocuments.CursorMetric.json",
-    "name" : "SearchDocuments.CursorMetric",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$CursorMetric",
-    "kind" : "class"
-  }, {
-    "file" : "SearchDocuments.Metric.json",
-    "name" : "SearchDocuments.Metric",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$Metric",
     "kind" : "class"
   }, {
     "file" : "SearchDocumentsResult.json",

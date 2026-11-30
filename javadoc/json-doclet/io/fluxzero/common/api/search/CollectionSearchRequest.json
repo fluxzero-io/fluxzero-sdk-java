@@ -47,31 +47,8 @@
     "varArgs" : false,
     "documentation" : null
   } ],
-  "methods" : [ {
-    "name" : "toMetric",
-    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest#toMetric",
-    "returnType" : "java.lang.Object",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.Override",
-      "values" : {}
-    } ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : "Uses the nested request's compact metric while preserving unchanged metric representations. "
-  } ],
+  "methods" : [ ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ {
-    "name" : "Metric",
-    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest$Metric",
-    "kind" : "class",
-    "modifiers" : [ "public", "static" ],
-    "annotations" : [ {
-      "annotationType" : "lombok.Value",
-      "values" : {}
-    } ]
-  } ]
+  "nestedTypes" : [ ]
 }

@@ -208,40 +208,8 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Computes a path-level filter based on the {@link #pathFilters} list.\n <p>\n Each entry in the list can be a glob pattern for inclusion (e.g., {@code details/name}) or exclusion\n (e.g., {@code -details/private/**}).\n <p>\n Patterns are matched against both the short and long form of a {@link Path},\n depending on the structure of the pattern.\n\n @return a {@link Predicate} that returns {@code true} for paths that should be included in search hits.\n"
-  }, {
-    "name" : "toMetric",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments#toMetric",
-    "returnType" : "io.fluxzero.common.api.search.SearchDocuments.Metric",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.Override",
-      "values" : {}
-    } ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : " Summarizes the search without serializing the previous hit's document or search indexes.\n Both request metrics and result metadata use this view; the actual pagination request is unchanged.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ {
-    "name" : "CursorMetric",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$CursorMetric",
-    "kind" : "class",
-    "modifiers" : [ "public", "static" ],
-    "annotations" : [ {
-      "annotationType" : "lombok.Value",
-      "values" : {}
-    } ]
-  }, {
-    "name" : "Metric",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$Metric",
-    "kind" : "class",
-    "modifiers" : [ "public", "static" ],
-    "annotations" : [ {
-      "annotationType" : "lombok.Value",
-      "values" : {}
-    } ]
-  } ]
+  "nestedTypes" : [ ]
 }
