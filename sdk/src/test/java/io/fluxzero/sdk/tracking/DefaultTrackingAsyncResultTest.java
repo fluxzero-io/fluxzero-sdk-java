@@ -32,6 +32,7 @@ import io.fluxzero.sdk.common.exception.TechnicalException;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DefaultResultGateway;
@@ -48,6 +49,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -348,6 +350,38 @@ class DefaultTrackingAsyncResultTest {
                 eq("ok"), eq("benchmark-app"), eq(7),
                 any(DefaultResultGateway.ResultPreparationErrorHandler.class));
         tracking.close();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void onlyRealPublicationsReachTheShutdownObserver(boolean drainEnabled, boolean awaitResults) {
+        var serializer = new JacksonSerializer();
+        var resultGateway = mock(ResultGateway.class);
+        when(resultGateway.forNamespace(null)).thenReturn(resultGateway);
+        var failure = new IllegalStateException("publication failed");
+        var delivered = CompletableFuture.<Void>completedFuture(null);
+        var publication = CompletableFuture.<Void>failedFuture(failure);
+        when(resultGateway.respond("ok", "benchmark-app", 7)).thenReturn(delivered).thenReturn(publication);
+        try (var tracking = tracking(resultGateway, serializer)) {
+            if (drainEnabled) {
+                tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+            }
+            var config = ConsumerConfiguration.builder().name("web").awaitAsyncResults(awaitResults).build();
+            var observed = new ArrayList<CompletableFuture<?>>();
+            var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+            var completion = AsyncCompletionScope.observe(observed::add, () -> {
+                tracking.report(null, descriptor(), event, config);
+                tracking.report("ok", descriptor(), message(serializer), config);
+                return tracking.report("ok", descriptor(), message(serializer), config);
+            });
+            assertEquals(drainEnabled ? List.of(delivered, publication) : List.of(), observed);
+            if (awaitResults) {
+                assertSame(publication, completion);
+                assertSame(failure, assertThrows(CompletionException.class, publication::join).getCause());
+            } else {
+                assertNull(completion.toCompletableFuture().join());
+            }
+        }
     }
 
     @Test

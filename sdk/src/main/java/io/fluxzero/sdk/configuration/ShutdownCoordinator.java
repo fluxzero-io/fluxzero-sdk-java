@@ -98,6 +98,11 @@ public final class ShutdownCoordinator {
         return new ShutdownStatus(phase, activeActivities, trackers.size());
     }
 
+    /** Whether shutdown has yet to start. This observation does not reserve admission for new work. */
+    public boolean isActive() {
+        return phase == ACTIVE;
+    }
+
     /** True only for execution that still belongs to this application's accepted work. */
     public boolean isHandling() {
         Activity activity = currentActivity();

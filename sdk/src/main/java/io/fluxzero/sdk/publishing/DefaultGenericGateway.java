@@ -962,6 +962,16 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         super.close();
     }
 
+    @Override
+    public void retireLocalHandlers() {
+        localHandlerRegistry.retireLocalHandlers();
+    }
+
+    @Override
+    public void prepareLocalHandlerTeardown() {
+        localHandlerRegistry.prepareLocalHandlerTeardown();
+    }
+
     /** Creates the explicitly configured lifecycle variant before handlers or requests are registered. */
     public DefaultGenericGateway withShutdownCoordinator(ShutdownCoordinator shutdown) {
         if (getClass() != DefaultGenericGateway.class) {

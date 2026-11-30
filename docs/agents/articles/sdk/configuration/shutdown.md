@@ -2,8 +2,8 @@
 
 Configure `fluxzero.shutdown.timeout` (`FLUXZERO_SHUTDOWN_TIMEOUT`) through the application's `PropertySource`.
 It is an optional nonnegative ISO-8601 duration, resolved once at build time. `builder.shutdownTimeout(Duration)`
-overrides it. Absence preserves the existing close lifecycle; no enable flag, defaults version or universal budget
-is introduced. Zero forces immediate cleanup. Invalid values fail before using the client.
+overrides it. With neither value set, `close()` uses the existing tracking and request waits. See [native handler
+retirement](#native-teardown-without-a-drain-budget) for the teardown order. Zero forces immediate cleanup. Invalid values fail before using the client.
 
 ## Lifecycle owner
 
@@ -120,6 +120,34 @@ the Spring context or establish Spring bean-destruction ordering.
 
 Registration and partial startup rollback release only resources acquired by that operation. SDK registrations roll back their acquired handles; custom registries must undo their own partial mutations
 before throwing when they have not returned a registration handle. Multiple shutdown calls are idempotent and never renew the deadline.
+
+## Native teardown without a drain budget
+
+The default stop route preserves existing tracker, gateway and request-handler waits. It adds no application timeout,
+completion counter or ACTIVE-dispatch guard. The lifecycle owner arms native local registries before cancellation:
+local registration removal is deferred while tracking stops with its existing waits. Before Spring bean destruction,
+the whole registry retires. Plain SDK close retains its old cleanup callbacks and all request graces before retirement.
+
+Native registries preserve canonical matching under the current message/namespace context, including former class
+registration and self-handler suppression. A subsequent lookup matching a retired non-passive local handler fails
+before invocation, mirroring or remote fallback. Passive-only and genuine no-match dispatch keep their semantics.
+All prepared/raw plans are invalidated; terminal negative selection must not bypass a retired first registry through
+a later payload-first fallback. Already selected old invocations are not cancelled by this boundary.
+
+Ordinary ACTIVE deregistration remains ordinary deregistration. External Spring instances are not globally retired by
+a context that does not own them. An explicit registration owner can use `DefaultFluxzero.prepareHandlerTeardown` at
+its stop boundary; do not substitute this operation for a configured application drain.
+
+`HasLocalHandlers.prepareLocalHandlerTeardown()` and `retireLocalHandlers()` are terminal, idempotent provider hooks.
+Providers must support concurrent calls to either hook: lifecycle ownership and lazy gateway enrollment can overlap.
+Preparation rejects new native registrations, including factories that started before preparation but finish later.
+Merged hooks and owner cancellation attempt every phase even after a throwable; the original first throwable is
+preserved, including completion wrappers, with later failures suppressed when that throwable supports suppression.
+Native, merged and SDK delegate registries participate; opaque custom registries default to their existing behavior and must
+implement their own selection-preserving retirement. Never infer former intent from `canHandle()` or a registry-wide
+"had handlers" flag, and do not blanket-block cleanup egress. Handler factories run outside registry locks. Native
+retired delegates remain application-local references until the closed application is collected; bean/resource
+destruction still occurs, and there is no global cache of retired handlers.
 
 ## Deployment acceptance
 

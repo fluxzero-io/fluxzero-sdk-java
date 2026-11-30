@@ -38,6 +38,36 @@ import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
 public interface HasLocalHandlers {
 
     /**
+     * Marks owner teardown before its registration is cancelled. Native registries defer local removal until
+     * {@link #retireLocalHandlers()}, preserving dependencies during existing tracking stop waits. Native registries
+     * reject new registrations once preparation starts. This transition is terminal; it cannot resume the registry.
+     * Custom registries may override this lifecycle hook; normal dynamic deregistration does not invoke it. Owners
+     * must finalize the transition with {@link #retireLocalHandlers()}, including after cancellation failure.
+     *
+     * <p>Implementations must be idempotent and safe for concurrent lifecycle calls, including retirement during
+     * preparation. The owner and enrollment of a lazily created gateway may visit the same registry concurrently.</p>
+     */
+    default void prepareLocalHandlerTeardown() {
+    }
+
+    /**
+     * Retires local handler selection after the owning application has stopped tracking, before dependent objects
+     * are destroyed. SDK registries reject subsequent dispatches that still match a retired active handler instead
+     * of treating its removal as permission for remote fallback. Ordinary registration cancellation does not call
+     * this hook. Already selected invocations may still finish; this is not an asynchronous drain.
+     *
+     * <p>The operation must be idempotent and safe for concurrent calls to either lifecycle hook. Retirement is
+     * terminal even if preparation is invoked afterwards. Custom registries retain their existing lifecycle by
+     * default; implementors owning local selection should override this hook to preserve their selection rules
+     * during teardown.</p>
+     *
+     * <p>Native registries retain the former matching delegates while the closed application remains reachable.
+     * This does not keep their external resources open or allow their business methods to run.</p>
+     */
+    default void retireLocalHandlers() {
+    }
+
+    /**
      * Registers the given handler object and includes only the methods that are annotated with a recognized handler
      * annotation (e.g., {@code @HandleCommand}, {@code @HandleQuery}, etc.).
      * <p>

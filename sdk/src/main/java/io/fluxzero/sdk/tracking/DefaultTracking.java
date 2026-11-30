@@ -39,7 +39,6 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.ShutdownCoordinator;
-import io.fluxzero.sdk.configuration.ShutdownStatus;
 import io.fluxzero.sdk.persisting.search.DocumentMessageReader;
 import io.fluxzero.sdk.publishing.DefaultResultGateway;
 import io.fluxzero.sdk.publishing.ResultGateway;
@@ -143,6 +142,7 @@ public class DefaultTracking implements Tracking {
     private static final LocalDate PER_HANDLER_DEFAULTS_VERSION = LocalDate.of(2026, 5, 20);
     private static final LocalDate PER_PACKAGE_DEFAULTS_VERSION = LocalDate.of(2026, 7, 27);
     private static final CompletionStage<Void> completedReport = CompletableFuture.completedFuture(null);
+    private static final Consumer<CompletionStage<Void>> ignorePublication = publication -> {};
 
     private final HandlerFilter handlerFilter = (t, m) -> getLocalHandlerAnnotation(t, m)
             .map(LocalHandler::allowExternalMessages).orElse(true);
@@ -169,10 +169,13 @@ public class DefaultTracking implements Tracking {
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
     private final AtomicReference<Registration> shutdownFunction = new AtomicReference<>(Registration.noOp());
     private ShutdownCoordinator shutdownCoordinator;
+    private Consumer<CompletionStage<Void>> publicationObserver = ignorePublication;
 
     /** Installs application-owned draining before handler registration. */
     public void withShutdownCoordinator(ShutdownCoordinator shutdown) {
         this.shutdownCoordinator = shutdown;
+        this.publicationObserver = shutdown == null ? ignorePublication
+                : publication -> AsyncCompletionScope.observeFuture(publication.toCompletableFuture());
     }
 
     /** SDK lifecycle ownership, also used when a Fluxzero decorator starts a tracker directly. */
@@ -916,11 +919,12 @@ public class DefaultTracking implements Tracking {
                 }
                 try {
                     CompletionStage<Void> completion = tryHandle(m, handlers, config, reportResult);
-                    if (shutdownCoordinator != null && !config.awaitAsyncResults() && completion != completedReport) {
-                        AsyncCompletionScope.observeFuture(completion.toCompletableFuture());
-                    }
-                    if (resultCompletions != null && completion != completedReport) {
-                        resultCompletions.add(completion.toCompletableFuture());
+                    if (completion != completedReport) {
+                        if (resultCompletions == null) {
+                            publicationObserver.accept(completion);
+                        } else {
+                            resultCompletions.add(completion.toCompletableFuture());
+                        }
                     }
                 } finally {
                     if (currentQueue != null) {
@@ -1034,8 +1038,7 @@ public class DefaultTracking implements Tracking {
             incompleteMessages.add(message);
             message.completion().whenComplete((ignored, error) -> incompleteMessages.remove(message));
             // Pair add/check with close's flag/snapshot so a concurrently arriving body cannot escape cleanup.
-            if ((closing.get() || shutdownCoordinator != null && shutdownCoordinator.status().phase()
-                    != ShutdownStatus.Phase.ACTIVE)
+            if ((closing.get() || shutdownCoordinator != null && !shutdownCoordinator.isActive())
                 && incompleteMessages.remove(message)) {
                 if (shutdownCoordinator != null) {
                     failIncompleteMessageDuringDrain(message);
@@ -1128,7 +1131,7 @@ public class DefaultTracking implements Tracking {
             } catch (Throwable e) {
                 try {
                     if (reportResult) {
-                        observeErrorPublication(reportResult(e, method, message, config));
+                        observePublication(reportResult(e, method, message, config));
                     }
                 } finally {
                     stopTracker(message, handler, e);
@@ -1155,7 +1158,7 @@ public class DefaultTracking implements Tracking {
         } catch (Throwable e) {
             try {
                 if (reportResult) {
-                    observeErrorPublication(reportResult(e, h, message, config));
+                    observePublication(reportResult(e, h, message, config));
                 }
             } finally {
                 stopTracker(message, handler, e);
@@ -1172,9 +1175,9 @@ public class DefaultTracking implements Tracking {
         return awaitResultIfConfigured(result, config);
     }
 
-    private void observeErrorPublication(CompletionStage<Void> publication) {
-        if (shutdownCoordinator != null && publication != completedReport) {
-            AsyncCompletionScope.observeFuture(publication.toCompletableFuture());
+    private void observePublication(CompletionStage<Void> publication) {
+        if (publication != completedReport) {
+            publicationObserver.accept(publication);
         }
     }
 
@@ -1434,8 +1437,11 @@ public class DefaultTracking implements Tracking {
     protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
                                                  ConsumerConfiguration config) {
         CompletionStage<Void> completion = reportDrainResult(result, h, message, config);
-        if (shutdownCoordinator != null) { AsyncCompletionScope.observeFuture(completion.toCompletableFuture()); }
-        return shutdownCoordinator != null && !config.awaitAsyncResults() ? completedReport : completion;
+        if (completion == completedReport) {
+            return completedReport;
+        }
+        publicationObserver.accept(completion);
+        return config.awaitAsyncResults() ? completion : completedReport;
     }
 
     private CompletionStage<Void> reportDrainResult(Object result, HandlerDescriptor h, DeserializingMessage message,
@@ -1479,13 +1485,10 @@ public class DefaultTracking implements Tracking {
             if (postHandlerCompletion.isDone()) {
                 try {
                     postHandlerCompletion.join();
-                    CompletionStage<Void> publication = sendResult(result, h, message, config);
-                    return resultPublicationCompletion(publication, config);
+                    return sendResult(result, h, message, config);
                 } catch (Throwable e) {
                     if (shutdownCoordinator != null) { shutdownCoordinator.recordFailure(e); }
-                    CompletionStage<Void> publication =
-                            sendResult(unwrapException(e), h, message, config);
-                    return resultPublicationCompletion(publication, config);
+                    return sendResult(unwrapException(e), h, message, config);
                 }
             }
             AsyncCompletionScope.Completion completion = config.awaitAsyncResults() ? new ResultCompletion()
@@ -1511,11 +1514,6 @@ public class DefaultTracking implements Tracking {
             }));
             return completion instanceof ResultCompletion future ? future : completedReport;
         }
-    }
-
-    private CompletionStage<Void> resultPublicationCompletion(
-            CompletionStage<Void> publication, ConsumerConfiguration config) {
-        return config.awaitAsyncResults() || shutdownCoordinator != null ? publication : completedReport;
     }
 
     private void finishAsyncResult(
@@ -1660,8 +1658,7 @@ public class DefaultTracking implements Tracking {
     }
 
     private void closeOnFailure() {
-        if (shutdownCoordinator != null && shutdownCoordinator.status().phase()
-                != ShutdownStatus.Phase.ACTIVE) {
+        if (shutdownCoordinator != null && !shutdownCoordinator.isActive()) {
             return;
         }
         // A tracker/error callback must not wait for another closer that may itself be joining that tracker.

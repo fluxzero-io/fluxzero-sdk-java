@@ -3180,7 +3180,10 @@
         "FluxzeroBuilder.shutdownTimeout(Duration)",
         "ShutdownOutcome",
         "ShutdownStatus",
-        "shutdownContinuation"
+        "shutdownContinuation",
+        "DefaultFluxzero.prepareHandlerTeardown",
+        "HasLocalHandlers.prepareLocalHandlerTeardown",
+        "HasLocalHandlers.retireLocalHandlers"
       ],
       "links": [
         {
