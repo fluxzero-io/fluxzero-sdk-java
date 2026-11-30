@@ -101,7 +101,7 @@ All metric messages are published by the SDK, except for `ConnectEvent` and `Dis
 | Metric message | Description |
 |----------------|--------------|
 | **IndexDocuments** | Indexes one or more documents for search. |
-| **SearchDocuments$Metric** | Executes a search query on a document collection. |
+| **SearchDocuments** | Executes a search query on a document collection. |
 | **SearchDocumentsResult** | Returns the results of a document search. |
 | **GetDocument** | Retrieves a document by ID. |
 | **GetDocumentResult** | Returns the requested document. |
@@ -116,11 +116,6 @@ All metric messages are published by the SDK, except for `ConnectEvent` and `Dis
 | **BulkUpdateDocuments** | Updates documents in bulk. |
 | **GetFacetStats** | Requests facet statistics for a search query. |
 | **GetFacetStatsResult** | Returns facet statistics results. |
-
-Search request metrics omit the previous hit's document body, summary, facets and indexes. Response
-`metadata.request` uses the same compact representation. Actual search requests, returned documents and
-pagination are unchanged. Consumers that previously handled `SearchDocuments` metrics should also accept
-`SearchDocuments.Metric`; older stored metrics keep their original shape.
 
 ---
 

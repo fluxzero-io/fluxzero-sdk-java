@@ -2662,7 +2662,6 @@
         "Schedule.Metric",
         "GetScheduleResult.Metric",
         "IndexDocuments.Metric",
-        "SearchDocuments.Metric",
         "SearchDocumentsResult.Metric",
         "DeleteCollection",
         "BulkUpdateDocuments.Metric",

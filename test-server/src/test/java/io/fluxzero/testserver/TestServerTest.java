@@ -130,7 +130,7 @@ class TestServerTest {
             }
         }
         testFixture.registerHandlers(new Handler()).whenEvent("test")
-                .expectMetrics(SearchDocumentsResult.Metric.class, SearchDocuments.Metric.class)
+                .expectMetrics(SearchDocumentsResult.Metric.class, SearchDocuments.class)
                 .<ProcessBatchEvent>expectMetric(e -> consumerName.equals(e.getConsumer()));
     }
 
@@ -147,7 +147,6 @@ class TestServerTest {
         testFixture.registerHandlers(new Handler()).whenEvent("test")
                 .expectNoMetricsLike(SearchDocumentsResult.Metric.class)
                 .expectNoMetricsLike(SearchDocuments.class)
-                .expectNoMetricsLike(SearchDocuments.Metric.class)
                 .<ProcessBatchEvent>expectMetric(e -> consumerName.equals(e.getConsumer()));
     }
 
