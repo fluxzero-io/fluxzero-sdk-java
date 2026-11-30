@@ -87,6 +87,12 @@ public final class ShutdownHandlerRegistry implements HandlerRegistry {
     public boolean hasLocalHandlers() { return delegate.hasLocalHandlers(); }
 
     @Override
+    public void retireLocalHandlers() { delegate.retireLocalHandlers(); }
+
+    @Override
+    public void prepareLocalHandlerTeardown() { delegate.prepareLocalHandlerTeardown(); }
+
+    @Override
     public void setSelfHandlerFilter(HandlerFilter filter) { delegate.setSelfHandlerFilter(filter); }
 
     @Override

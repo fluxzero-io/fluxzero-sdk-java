@@ -21,12 +21,13 @@ fluxzero.shutdown.timeout=PT20S
 ```
 
 The environment variable is `FLUXZERO_SHUTDOWN_TIMEOUT`. The property uses an ISO-8601 duration. The programmatic
-override is `builder.shutdownTimeout(Duration.ofSeconds(20))`. An absent property retains the existing close behavior;
-there is no default budget or defaults-version opt-in. Zero requests immediate forced cleanup.
+override is `builder.shutdownTimeout(Duration.ofSeconds(20))`. Set either value to enable bounded shutdown. Zero
+requests immediate forced cleanup. With neither value set, `close()` applies the existing tracking and request
+waits. See [how the SDK retires local handlers](#stop-without-an-application-budget).
 
 ## Close through the lifecycle owner
 
-In Spring and Spring Boot, let the application context close normally. `FluxzeroSpringConfig` drains before bean
+In Spring and Spring Boot, let the application context close normally. With a budget configured, `FluxzeroSpringConfig` drains before bean
 destruction and closes the Fluxzero instance it created after destruction callbacks. It leaves an externally supplied
 Fluxzero instance under its original owner's control. Dependencies remain available during drain; new local business
 dispatch is also fenced during bean destruction.
@@ -149,6 +150,25 @@ Redelivery can overlap effects from that abandoned work; the external transport 
 This does not undo an earlier checkpoint or change `awaitAsyncResults=false`: that setting may already have allowed
 a checkpoint before an async handler result finishes. Manual position updates remain owned by the application.
 Ordinary partial handler deregistration retains its existing behavior for a consumer that stays active.
+
+## Stop without an application budget
+
+Without `fluxzero.shutdown.timeout`, the SDK keeps its existing tracking and request stop waits. It does not promise
+completion of every asynchronous handler. Native handler teardown still has a deterministic boundary: dependencies
+remain registered during their owner's existing stop sequence; afterwards a new call matching a retired active local
+handler fails explicitly instead of becoming an unintended remote request.
+
+`FluxzeroSpringConfig` applies this boundary before destroying beans for instances it creates, including when the
+event multicaster uses an executor. Externally supplied instances retain their owner's lifecycle contract. An ordinary
+`Registration.cancel()` while the application remains active still removes its handlers and allows legitimate remote
+fallback. If you own a `DefaultFluxzero` instance and need a separate destruction step, pass your complete handler
+registration to `app.prepareHandlerTeardown(registration)` before destroying dependencies, then call `app.close()`.
+Writes, responses and messages with no retired active local match keep their existing dispatch semantics.
+
+Custom registry providers must implement the local teardown hooks if they own selection. These hooks must be
+idempotent and safe for concurrent preparation and retirement; a retired registry cannot resume. The SDK cannot infer a
+former local match from an opaque custom registry. Already selected invocations may still finish after retirement;
+use the configured drain when accepted work must complete before dependencies disappear.
 
 ## Readiness and stop signals
 

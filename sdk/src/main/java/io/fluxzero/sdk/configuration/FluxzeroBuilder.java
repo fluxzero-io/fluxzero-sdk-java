@@ -392,9 +392,9 @@ public interface FluxzeroBuilder extends FluxzeroConfiguration {
     FluxzeroBuilder disableShutdownHook();
 
     /**
-     * Enables bounded application draining for close, the shutdown hook and Spring. This programmatic override is
-     * equivalent to {@code fluxzero.shutdown.timeout} ({@code FLUXZERO_SHUTDOWN_TIMEOUT}), an ISO-8601 duration.
-     * Without either setting, the existing close contract remains active. Zero requests immediate forced cleanup.
+     * Sets one drain budget for close, the JVM hook and managed Spring instances. Overrides the ISO-8601 property
+     * {@code fluxzero.shutdown.timeout} ({@code FLUXZERO_SHUTDOWN_TIMEOUT}). Zero requests immediate forced cleanup.
+     * With neither setting, {@link Fluxzero#close()} uses the existing stop waits. Late matches for retired active local handlers fail.
      */
     default FluxzeroBuilder shutdownTimeout(Duration timeout) {
         throw new UnsupportedOperationException("Bounded shutdown is not supported by this builder");

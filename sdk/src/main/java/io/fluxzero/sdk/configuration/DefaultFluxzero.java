@@ -155,6 +155,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -163,6 +164,7 @@ import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
+import lombok.SneakyThrows;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 
@@ -230,6 +232,12 @@ public class DefaultFluxzero implements Fluxzero {
     private final AtomicReference<Boolean> shutdownSilently = new AtomicReference<>();
     @Getter(AccessLevel.NONE)
     private final AtomicBoolean cleanupCompleted = new AtomicBoolean();
+    @Getter(AccessLevel.NONE)
+    private final AtomicReference<Runnable> localHandlerPreparation = new AtomicReference<>(() -> {});
+    @Getter(AccessLevel.NONE)
+    private final AtomicReference<Runnable> localHandlerTeardown = new AtomicReference<>(() -> {});
+    @Getter(AccessLevel.NONE)
+    private final AtomicBoolean localHandlersRetired = new AtomicBoolean();
     private final AtomicReference<ModelCommitHandlerRegistry> modelCommitExecutor =
             new AtomicReference<>();
     private final Collection<Runnable> cleanupTasks = new CopyOnWriteArrayList<>();
@@ -437,7 +445,8 @@ public class DefaultFluxzero implements Fluxzero {
     @Override
     public ShutdownStatus shutdownStatus() {
         ShutdownCoordinator shutdown = shutdownCoordinator.get();
-        return shutdown == null ? new ShutdownStatus(!closed.get() ? ShutdownStatus.Phase.ACTIVE
+        return shutdown == null ? new ShutdownStatus(!closed.get() && !localHandlersRetired.get()
+                ? ShutdownStatus.Phase.ACTIVE
                 : cleanupCompleted.get() ? ShutdownStatus.Phase.CLOSED : ShutdownStatus.Phase.CLOSING, 0, 0)
                 : shutdown.status();
     }
@@ -462,6 +471,24 @@ public class DefaultFluxzero implements Fluxzero {
         return shutdown.prepare();
     }
 
+    /**
+     * Framework infrastructure: stops the supplied handler registration with its existing waits, then retires local
+     * handler selection before dependent beans are destroyed. This does not add an application drain or stop timeout.
+     * Only the lifecycle owner should invoke this operation; ordinary deregistration should cancel its handle directly.
+     * All three phases are attempted even if a previous phase throws. The original first failure is propagated
+     * unchanged, with later failures suppressed unless suppression was disabled by that failure's implementation.
+     *
+     * @param registration the owner's complete handler registration, including its tracking stop
+     */
+    public void prepareHandlerTeardown(Registration registration) {
+        runTeardownSteps(localHandlerPreparation.get()::run, registration::cancel, this::retireLocalHandlers);
+    }
+
+    private void retireLocalHandlers() {
+        localHandlersRetired.set(true);
+        localHandlerTeardown.get().run();
+    }
+
     private void closeResources(boolean silently) {
         if (closed.compareAndSet(false, true)) {
             if (!silently) {
@@ -469,10 +496,12 @@ public class DefaultFluxzero implements Fluxzero {
             }
             try {
                 if (shutdownCoordinator.get() == null) {
-                    ObjectUtils.tryRun(client::prepareShutdown);
-                    cleanupTasks.forEach(ObjectUtils::tryRun);
-                    taskScheduler.shutdown();
-                    shutdownHandler.run();
+                    runTeardownSteps(localHandlerPreparation.get()::run, () -> {
+                        ObjectUtils.tryRun(client::prepareShutdown);
+                        cleanupTasks.forEach(ObjectUtils::tryRun);
+                        taskScheduler.shutdown();
+                        shutdownHandler.run();
+                    }, this::retireLocalHandlers);
                 } else {
                     runShutdownTask(client::prepareShutdown);
                     cleanupTasks.forEach(task -> runShutdownTask(task::run));
@@ -494,6 +523,25 @@ public class DefaultFluxzero implements Fluxzero {
                 log.info("Completed shutdown");
             }
         }
+    }
+
+    private static void visitLocalHandlers(List<HasLocalHandlers> registries, Consumer<HasLocalHandlers> action) {
+        runTeardownSteps(registries.stream().map(registry -> (ThrowingRunnable) () -> action.accept(registry))
+                                 .toArray(ThrowingRunnable[]::new));
+    }
+
+    @SneakyThrows
+    private static void runTeardownSteps(ThrowingRunnable... steps) {
+        Throwable failure = null;
+        for (ThrowingRunnable step : steps) {
+            try {
+                step.run();
+            } catch (Throwable e) {
+                if (failure == null) { failure = e; }
+                else if (failure != e) { failure.addSuppressed(e); }
+            }
+        }
+        if (failure != null) { throw failure; }
     }
 
     private void runShutdownTask(ThrowingRunnable task) {
@@ -1366,8 +1414,22 @@ public class DefaultFluxzero implements Fluxzero {
             var handlerRepositorySupplier = DefaultHandlerRepository.handlerRepositorySupplier(documentStoreSupplier,
                                                                                                documentSerializer);
 
-            UnaryOperator<HandlerRegistry> configureLocalLifecycle = registry -> shutdown == null ? registry
-                    : new ShutdownHandlerRegistry(registry, shutdown);
+            List<HasLocalHandlers> localRegistries = new CopyOnWriteArrayList<>();
+            AtomicBoolean preparingLocalHandlers = new AtomicBoolean();
+            AtomicBoolean retiringLocalHandlers = new AtomicBoolean();
+            Consumer<HasLocalHandlers> registerLocalRegistry = registry -> {
+                localRegistries.add(registry);
+                if (preparingLocalHandlers.get()) {
+                    registry.prepareLocalHandlerTeardown();
+                }
+                if (retiringLocalHandlers.get()) {
+                    registry.retireLocalHandlers();
+                }
+            };
+            UnaryOperator<HandlerRegistry> configureLocalLifecycle = registry -> {
+                registerLocalRegistry.accept(registry);
+                return shutdown == null ? registry : new ShutdownHandlerRegistry(registry, shutdown);
+            };
             documentStore.set(new DefaultDocumentStore(
                     client, documentSerializer,
                     client.getSearchClient() instanceof InMemorySearchStore
@@ -1440,6 +1502,7 @@ public class DefaultFluxzero implements Fluxzero {
 
             //create gateways
             UnaryOperator<GenericGateway> configureDelivery = gateway -> {
+                registerLocalRegistry.accept(gateway);
                 if (gateway instanceof DefaultGenericGateway defaultGateway) {
                     defaultGateway.withDefaultGuarantee(deliveryGuarantee);
                     return shutdown == null ? defaultGateway : defaultGateway.withShutdownCoordinator(shutdown);
@@ -1600,33 +1663,39 @@ public class DefaultFluxzero implements Fluxzero {
                     closeShutdownResources(shutdown, List.of(closeClient::run));
                     return;
                 }
-                var shutdownPool = newWorkerPool("fluxzero-shutdown-pool", 8);
-                Optional.ofNullable(forwardingWebConsumer).ifPresent(ForwardingWebConsumer::close);
-                shutdownPool.invokeAll(
-                        trackingMap.values().stream()
-                                .map(t -> (Callable<?>) () -> {
-                                    t.close();
-                                    return null;
-                                }).collect(toList()));
-                modelCommitHandlerRegistry.close();
-                shutdownPool.invokeAll(
-                        Stream.<Runnable>of(commandGateway::close, queryGateway::close, webRequestGateway::close)
-                                .map(t -> (Callable<?>) () -> {
-                                    t.run();
-                                    return null;
-                                }).collect(toList()));
-                defaultRequestHandler.close();
-                webRequestHandler.close();
-                if (resultGateway instanceof AutoCloseable closeable) {
-                    closeable.close();
+                try (var shutdownPool = newWorkerPool("fluxzero-shutdown-pool", 8)) {
+                    runTeardownSteps(() -> {
+                        Optional.ofNullable(forwardingWebConsumer).ifPresent(ForwardingWebConsumer::close);
+                        shutdownPool.invokeAll(
+                                trackingMap.values().stream()
+                                        .map(t -> (Callable<?>) () -> {
+                                            t.close();
+                                            return null;
+                                        }).collect(toList()));
+                        modelCommitHandlerRegistry.close();
+                        shutdownPool.invokeAll(
+                                Stream.<Runnable>of(commandGateway::close, queryGateway::close, webRequestGateway::close)
+                                        .map(t -> (Callable<?>) () -> {
+                                            t.run();
+                                            return null;
+                                        }).collect(toList()));
+                        defaultRequestHandler.close();
+                        webRequestHandler.close();
+                    }, () -> {
+                        retiringLocalHandlers.set(true);
+                        visitLocalHandlers(localRegistries, HasLocalHandlers::retireLocalHandlers);
+                    }, () -> {
+                        if (resultGateway instanceof AutoCloseable closeable) {
+                            closeable.close();
+                        }
+                        cache.close();
+                        if (modelCache != cache) {
+                            modelCache.close();
+                        }
+                        relationshipsCache.close();
+                        client.shutDown();
+                    });
                 }
-                cache.close();
-                if (modelCache != cache) {
-                    modelCache.close();
-                }
-                relationshipsCache.close();
-                client.shutDown();
-                shutdownPool.close();
             };
 
             //and finally...
@@ -1645,6 +1714,14 @@ public class DefaultFluxzero implements Fluxzero {
             if (fluxzero instanceof DefaultFluxzero defaultFluxzero) {
                 defaultFluxzero.modelCommitExecutor.set(modelCommitHandlerRegistry);
                 defaultFluxzero.shutdownCoordinator.set(shutdown);
+                defaultFluxzero.localHandlerPreparation.set(() -> {
+                    preparingLocalHandlers.set(true);
+                    visitLocalHandlers(localRegistries, HasLocalHandlers::prepareLocalHandlerTeardown);
+                });
+                defaultFluxzero.localHandlerTeardown.set(() -> {
+                    retiringLocalHandlers.set(true);
+                    visitLocalHandlers(localRegistries, HasLocalHandlers::retireLocalHandlers);
+                });
                 if (shutdown != null) {
                     shutdown.configure(() -> defaultFluxzero.closeResources(
                             Boolean.TRUE.equals(defaultFluxzero.shutdownSilently.get())), closeClient,

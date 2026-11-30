@@ -197,17 +197,21 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
 
             @Override
             public boolean supportsAsyncExecution() {
-                // Drain must finish on the closing thread before Spring starts destroying dependencies.
-                return !(managedFluxzero.get() instanceof DefaultFluxzero app && app.shutdownCoordinator() != null);
+                // Both drain and ordinary handler teardown must precede bean destruction on the closing thread.
+                return !(managedFluxzero.get() instanceof DefaultFluxzero);
             }
         };
     }
 
     public void handle(ContextClosedEvent event) {
         if (event.getApplicationContext() == context) {
-            if (managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero
-                && defaultFluxzero.shutdownCoordinator() != null) {
-                defaultFluxzero.prepareShutdown().toCompletableFuture().join();
+            if (managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero) {
+                if (defaultFluxzero.shutdownCoordinator() != null) {
+                    defaultFluxzero.prepareShutdown().toCompletableFuture().join();
+                } else {
+                    var registration = handlerRegistration.getAndSet(null);
+                    defaultFluxzero.prepareHandlerTeardown(registration == null ? Registration.noOp() : registration);
+                }
             } else {
                 cancelHandlerRegistration();
             }

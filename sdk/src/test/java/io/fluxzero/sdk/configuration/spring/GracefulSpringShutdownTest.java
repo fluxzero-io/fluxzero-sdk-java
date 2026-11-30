@@ -138,16 +138,23 @@ class GracefulSpringShutdownTest {
         }
     }
 
-    @Test
-    void externallyOwnedInstanceIsNotDrainedOrClosedBySpring() {
-        var fixture = TestFixture.create(DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)));
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void externallyOwnedInstanceIsNotDrainedOrClosedBySpring(boolean drainConfigured) {
+        var builder = DefaultFluxzero.builder();
+        if (drainConfigured) { builder.shutdownTimeout(Duration.ofSeconds(10)); }
+        var fixture = TestFixture.create(builder);
         Fluxzero app = fixture.getFluxzero();
+        app.queryGateway().registerHandler(new Object() {
+            @HandleQuery @LocalHandler String handle(Long ignored) { return "externally owned"; }
+        });
         try (var context = context()) {
             context.registerBean("externalFluxzero", Fluxzero.class, () -> app,
                                  definition -> definition.setDestroyMethodName(""));
             context.refresh();
             context.close();
             assertEquals(ShutdownStatus.Phase.ACTIVE, app.shutdownStatus().phase());
+            assertEquals("externally owned", app.queryGateway().sendAndWait(1L));
         } finally {
             app.close(true);
         }
