@@ -67,6 +67,49 @@ public class SearchDocuments extends Request {
     SerializedDocument lastHit;
 
     /**
+     * Summarizes the search without serializing the previous hit's document or search indexes.
+     * Both request metrics and result metadata use this view; the actual pagination request is unchanged.
+     */
+    @Override
+    public Metric toMetric() {
+        return new Metric(getRequestId(), query, sorting, maxSize, pathFilters, skip,
+                          lastHit == null ? null : new CursorMetric(lastHit.getId(), lastHit.getCollection(),
+                                                                   lastHit.getTimestamp(), lastHit.getEnd()));
+    }
+
+    /** Search diagnostics with a compact continuation cursor instead of document content. */
+    @Value
+    public static class Metric {
+        /** Original request identifier, also present in correlation metadata. */
+        long requestId;
+        /** Original query criteria. */
+        SearchQuery query;
+        /** Requested ordering. */
+        List<String> sorting;
+        /** Maximum number of matches requested. */
+        Integer maxSize;
+        /** Requested result-field projections. */
+        List<String> pathFilters;
+        /** Requested result offset. */
+        int skip;
+        /** Previous hit's identity and time boundaries, or null for the first page. */
+        CursorMetric lastHit;
+    }
+
+    /** Cursor diagnostics that never access serialized or lazily derived document content. */
+    @Value
+    public static class CursorMetric {
+        /** Previous hit's identifier. */
+        String id;
+        /** Previous hit's collection. */
+        String collection;
+        /** Previous hit's start timestamp. */
+        Long timestamp;
+        /** Previous hit's effective end timestamp. */
+        Long end;
+    }
+
+    /**
      * Computes a path-level filter based on the {@link #pathFilters} list.
      * <p>
      * Each entry in the list can be a glob pattern for inclusion (e.g., {@code details/name}) or exclusion
