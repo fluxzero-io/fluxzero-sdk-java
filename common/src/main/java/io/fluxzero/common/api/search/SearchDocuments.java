@@ -15,9 +15,13 @@
 
 package io.fluxzero.common.api.search;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.SearchUtils;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.search.Document.Path;
+import io.fluxzero.common.serialization.JsonUtils;
 import lombok.Builder;
 import lombok.Builder.Default;
 import lombok.EqualsAndHashCode;
@@ -46,7 +50,10 @@ import static io.fluxzero.common.search.Document.Path.isLongPath;
  *
  * <p><strong>Pagination:</strong> Use {@link #skip} to offset the result window. The {@link #maxSize} limits the
  * number of results returned. If {@link #lastHit} is provided, the search will continue from the given last result
- * (useful for deep pagination).
+ * (useful for deep pagination). The cursor is a {@link DocumentReference} with the existing document wire shape,
+ * reduced to identity, timestamps and the requested sort anchors. Use {@link #continueAfter(SerializedDocument)} to
+ * capture a cursor from a result; the ordinary search client does this automatically. Old full-document cursors
+ * remain readable. The low-level builder now takes a reference instead of a full document.
  *
  * <p><strong>Path filtering:</strong> The {@link #pathFilters} field lets you restrict which fields are included in
  * each search hit, using glob-like syntax (e.g., {@code details/name}, {@code -private/**} to exclude sensitive paths).
@@ -64,7 +71,39 @@ public class SearchDocuments extends Request {
     @Default
     List<String> pathFilters = Collections.emptyList();
     int skip;
-    SerializedDocument lastHit;
+    DocumentReference lastHit;
+
+    SearchDocuments(SearchQuery query, List<String> sorting, Integer maxSize, List<String> pathFilters,
+                    int skip, DocumentReference lastHit) {
+        this.query = query;
+        this.sorting = sorting;
+        this.maxSize = maxSize;
+        this.pathFilters = pathFilters;
+        this.skip = skip;
+        this.lastHit = lastHit;
+    }
+
+    /** Continues this search from a result, retaining only its identity and required sorting data. */
+    public SearchDocuments continueAfter(SerializedDocument document) {
+        return toBuilder().lastHit(DocumentReference.from(document, sorting)).build();
+    }
+
+    @JsonCreator
+    private static SearchDocuments fromJson(
+            @JsonProperty("query") SearchQuery query,
+            @JsonProperty("sorting") List<String> sorting,
+            @JsonProperty("maxSize") Integer maxSize,
+            @JsonProperty("pathFilters") List<String> pathFilters,
+            @JsonProperty("skip") int skip,
+            @JsonProperty("lastHit") JsonNode lastHit) {
+        List<String> sort = sorting == null ? List.of() : sorting;
+        DocumentReference reference = lastHit == null || lastHit.isNull() ? null
+                : lastHit.hasNonNull("document")
+                ? DocumentReference.from(JsonUtils.convertValue(lastHit, SerializedDocument.class), sort)
+                : JsonUtils.convertValue(lastHit, DocumentReference.class);
+        return new SearchDocuments(query == null ? SearchQuery.builder().build() : query, sort,
+                                   maxSize, pathFilters == null ? List.of() : pathFilters, skip, reference);
+    }
 
     /**
      * Computes a path-level filter based on the {@link #pathFilters} list.

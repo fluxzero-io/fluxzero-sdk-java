@@ -81,7 +81,7 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
                         sendAndWait(request),
                         result -> sendAndWait(request.toBuilder().maxSize(
                                         maxSize == null ? maxFetchSize : Math.min(maxSize - count.get(), maxFetchSize))
-                                                      .lastHit(result.lastMatch()).build()),
+                                                      .build().continueAfter(result.lastMatch())),
                         result -> result.size() < maxFetchSize
                                 || (maxSize != null && count.addAndGet(result.size()) >= maxSize))
                 .flatMap(r -> r.getMatches().stream());
@@ -114,7 +114,7 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
             if (nextMaxSize <= 0) {
                 return CompletableFuture.completedFuture(hits);
             }
-            return searchAsync(request.toBuilder().maxSize(nextMaxSize).lastHit(result.lastMatch()).build(),
+            return searchAsync(request.toBuilder().maxSize(nextMaxSize).build().continueAfter(result.lastMatch()),
                                maxSize, maxFetchSize, hits);
         });
     }

@@ -64,7 +64,7 @@ public class SearchDocumentsResult extends AbstractRequestResult {
     /**
      * Returns the last document in the result list, or {@code null} if no matches were found.
      * <p>
-     * This is typically used for pagination (e.g. passing as {@code lastHit} in a follow-up search).
+     * This is typically used for pagination via {@link SearchDocuments#continueAfter(SerializedDocument)}.
      */
     public SerializedDocument lastMatch() {
         return matches.isEmpty() ? null : matches.getLast();

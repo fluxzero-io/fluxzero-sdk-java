@@ -131,8 +131,7 @@ public class InMemorySearchStore implements SearchClient {
                 comparing(SerializedDocument::deserializeDocument, Document.createComparator(searchDocuments)));
         if (!searchDocuments.getPathFilters().isEmpty()) {
             Predicate<Document.Path> pathFilter = searchDocuments.computePathFilter();
-            documentStream = documentStream.map(d -> d.deserializeDocument().filterPaths(pathFilter))
-                    .map(SerializedDocument::new);
+            documentStream = documentStream.map(d -> d.project(searchDocuments, pathFilter));
         }
         if (searchDocuments.getSkip() > 0) {
             documentStream = documentStream.skip(searchDocuments.getSkip());
