@@ -1,0 +1,37 @@
+name: Withdraw SDK 2.29.18
+
+on:
+  push:
+    branches: [ops/withdraw-sdk-2.29.18]
+    paths: [.github/workflows/withdraw-2.29.18.yml, .github/scripts/withdraw-2.29.18.py]
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 .github/scripts/withdraw-2.29.18.py metadata
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned registry client
+        run: |
+          go install github.com/google/go-containerregistry/cmd/crane@v0.21.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Restore channels and remove withdrawn GHCR versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/withdraw-2.29.18.py images
