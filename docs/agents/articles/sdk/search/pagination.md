@@ -10,6 +10,20 @@ Use this when a query, endpoint, admin list, export, or WebSocket snapshot might
 
 `skip(n)` applies once to the complete ordered result. Internal transport batches continue after the last hit without applying the offset again, for both synchronous and asynchronous fetches. Changing the transport fetch size does not change which results are returned.
 
+## Transport continuation references
+
+Internal pages use `SearchDocuments.lastHit`, a `DocumentReference` with the existing document wire fields. It retains
+identity, timestamps, requested indexes and only the raw fields needed for sorting. It does not carry the full
+application document, summary, facets or unrelated metadata. A large value explicitly used for sorting can still make
+a cursor large. When calling the low-level protocol directly, use `request.continueAfter(result.lastMatch())` to capture
+the correct anchors; the ordinary synchronous and asynchronous clients handle this automatically.
+
+The compact document data uses the historical encoding so existing Runtime readers can accept it. New readers also
+compact full-document cursors from older clients. A Runtime using the updated SDK captures sort anchors before field
+projection, allowing continuation when a sorted field is excluded from returned contents. Older Runtime versions keep
+their existing projection behavior. The Java type of `lastHit` changes; code using its low-level builder/getter must be
+recompiled and pass a `DocumentReference` or use `continueAfter`.
+
 ## Return an explicit page
 
 Use indexed filters, count the same constrained search, apply a deterministic order, then skip and fetch:

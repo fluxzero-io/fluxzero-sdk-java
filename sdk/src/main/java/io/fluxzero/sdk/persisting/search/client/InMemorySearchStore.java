@@ -228,9 +228,7 @@ public class InMemorySearchStore implements SearchClient {
                 comparing(SerializedDocument::deserializeDocument, Document.createComparator(searchDocuments)));
         if (!searchDocuments.getPathFilters().isEmpty()) {
             Predicate<Document.Path> pathFilter = searchDocuments.computePathFilter();
-            documentStream = documentStream.map(d -> searchDocuments.isCollectionValueSorting()
-                    ? io.fluxzero.common.api.search.SearchValue.project(d, searchDocuments.getSorting(), pathFilter)
-                    : new SerializedDocument(d.deserializeDocument().filterPaths(pathFilter)));
+            documentStream = documentStream.map(d -> d.project(searchDocuments, pathFilter));
         }
         if (searchDocuments.getLastHit() != null) {
             documentStream = documentStream.dropWhile(d -> !d.getId().equals(searchDocuments.getLastHit().getId())

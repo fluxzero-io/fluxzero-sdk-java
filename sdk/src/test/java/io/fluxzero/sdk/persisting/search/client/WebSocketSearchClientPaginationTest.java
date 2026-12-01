@@ -122,6 +122,8 @@ class WebSocketSearchClientPaginationTest {
         assertEquals(List.of(3, 0, 0), pages.stream().map(SearchDocuments::getSkip).toList());
         assertNull(pages.getFirst().getLastHit());
         assertEquals("2", pages.get(1).getLastHit().getId());
+        assertInstanceOf(io.fluxzero.common.api.search.DocumentReference.class, pages.get(1).getLastHit());
+        assertEquals(0, pages.get(1).getLastHit().deserializeDocument().getEntries().size());
         assertEquals("4", pages.get(2).getLastHit().getId());
     }
 
