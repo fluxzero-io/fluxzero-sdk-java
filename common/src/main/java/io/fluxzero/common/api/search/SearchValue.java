@@ -67,8 +67,7 @@ public record SearchValue(String path, ValueSelection selection) {
 
     /** Resolves the selected value from a compact continuation reference. */
     public String key(DocumentReference reference) {
-        return reference.getCollectionSortKeys().containsKey(sortPath())
-                ? reference.getCollectionSortKeys().get(sortPath()) : key(reference.deserializeDocument());
+        return reference.getCollectionSortValue(this);
     }
 
     /** Projects a response while transporting its ordering values independently of stored document bytes. */

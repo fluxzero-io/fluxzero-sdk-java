@@ -123,7 +123,7 @@ class WebSocketSearchClientPaginationTest {
         assertNull(pages.getFirst().getLastHit());
         assertEquals("2", pages.get(1).getLastHit().getId());
         assertInstanceOf(io.fluxzero.common.api.search.DocumentReference.class, pages.get(1).getLastHit());
-        assertEquals(0, pages.get(1).getLastHit().deserializeDocument().getEntries().size());
+        assertEquals(0, pages.get(1).getLastHit().getSortValues().size());
         assertEquals("4", pages.get(2).getLastHit().getId());
     }
 
@@ -153,6 +153,10 @@ class WebSocketSearchClientPaginationTest {
         List<SearchHit<SerializedDocument>> invoke(StubClient client, SearchDocuments search);
     }
 
+    private static SearchDocumentsResult page(List<SerializedDocument> documents) {
+        return SearchDocumentsResult.from(SearchDocuments.builder().query(SearchQuery.builder().collection("collection").build()).build(), documents.stream());
+    }
+
     private static final class StubClient extends WebSocketSearchClient {
         private final Deque<SearchDocumentsResult> results = new ArrayDeque<>();
         private final List<Request> requests = new ArrayList<>();
@@ -166,9 +170,9 @@ class WebSocketSearchClientPaginationTest {
                                     .name("pagination-test")
                                     .build()),
                     false);
-            results.add(new SearchDocumentsResult(1L, List.of(document("1"), document("2"))));
-            results.add(new SearchDocumentsResult(2L, List.of(document("3"), document("4"))));
-            results.add(new SearchDocumentsResult(3L, List.of(document("5"))));
+            results.add(page(List.of(document("1"), document("2"))));
+            results.add(page(List.of(document("3"), document("4"))));
+            results.add(page(List.of(document("5"))));
         }
 
         @Override

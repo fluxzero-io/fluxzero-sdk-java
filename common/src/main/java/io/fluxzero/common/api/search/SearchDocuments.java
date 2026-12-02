@@ -50,9 +50,9 @@ import static io.fluxzero.common.search.Document.Path.isLongPath;
  *
  * <p><strong>Pagination:</strong> Use {@link #skip} to offset the result window. The {@link #maxSize} limits the
  * number of results returned. If {@link #lastHit} is provided, the search will continue from the given last result
- * (useful for deep pagination). The cursor is a {@link DocumentReference} with the existing document wire shape,
- * reduced to identity, timestamps and the requested sort anchors. Use {@link #continueAfter(SerializedDocument)} to
- * capture a cursor from a result; the ordinary search client does this automatically. Old full-document cursors
+ * (useful for deep pagination). The cursor is a {@link DocumentReference} containing identity, timestamps and scalar sort anchors. Use {@link #continueAfter(SerializedDocument)} to
+ * capture a cursor from an unprojected document. For result pages, pass {@link SearchDocumentsResult#getLastHit()};
+ * the ordinary search client does this automatically. Upgrade Runtime before using this cursor protocol. Old full-document cursors
  * remain readable. The low-level builder now takes a reference instead of a full document.
  *
  * <p><strong>Path filtering:</strong> The {@link #pathFilters} field lets you restrict which fields are included in
@@ -105,6 +105,14 @@ public class SearchDocuments extends Request {
     /** Continues this search from a result, retaining only its identity and required sorting data. */
     public SearchDocuments continueAfter(SerializedDocument document) {
         return toBuilder().lastHit(DocumentReference.from(document, sorting, collectionValueSorting)).build();
+    }
+
+    /** Continues from the server's captured position, including sort fields excluded from the matches. */
+    public SearchDocuments continueAfter(SearchDocumentsResult result) {
+        if (result.size() > 0 && result.getLastHit() == null) {
+            throw new UnsupportedOperationException("Runtime did not return a search cursor; upgrade Runtime before paginating");
+        }
+        return toBuilder().lastHit(result.getLastHit()).build();
     }
 
     @JsonCreator

@@ -12,17 +12,20 @@ Use this when a query, endpoint, admin list, export, or WebSocket snapshot might
 
 ## Transport continuation references
 
-Internal pages use `SearchDocuments.lastHit`, a `DocumentReference` with the existing document wire fields. It retains
-identity, timestamps, requested indexes and only the raw fields needed for sorting. It does not carry the full
-application document, summary, facets or unrelated metadata. A large value explicitly used for sorting can still make
-a cursor large. When calling the low-level protocol directly, use `request.continueAfter(result.lastMatch())` to capture
-the correct anchors; the ordinary synchronous and asynchronous clients handle this automatically.
+Runtime returns one `SearchDocumentsResult.lastHit` reference per page. It contains identity, timestamps and scalar
+sort values; it carries no document bytes, summary, facets or raw field tree. Even a wildcard sort captures only its
+selected scalar. A single selected value can still be large. The reference is captured before result field projection,
+so excluding a sorted field does not lose the continuation position. The previous document is not reloaded.
 
-The compact document data uses the historical encoding so existing Runtime readers can accept it. New readers also
-compact full-document cursors from older clients. A Runtime using the updated SDK captures sort anchors before field
-projection, allowing continuation when a sorted field is excluded from returned contents. Older Runtime versions keep
-their existing projection behavior. The Java type of `lastHit` changes; code using its low-level builder/getter must be
-recompiled and pass a `DocumentReference` or use `continueAfter`.
+The synchronous and asynchronous clients pass this reference into the next `SearchDocuments.lastHit` automatically.
+Low-level protocol callers should use `request.continueAfter(result)`, or pass `result.getLastHit()` to the builder.
+`continueAfter(SerializedDocument)` captures a position only from a complete, unprojected hit. `SerializedDocument`
+and the returned match documents keep their existing format.
+
+Upgrade Runtime before using this SDK for search. The client checks `Fluxzero-Search-Reference-Version: 1` on the actual
+peer for every attempt, including reconnects, and rejects an unsupported peer. New Runtime readers still accept old
+clients' full-document cursors. The low-level `lastHit` Java type changes to `DocumentReference`; direct callers must
+recompile. The public Search API is unchanged. This feature is provided for SDK 2.x only.
 
 ## Return an explicit page
 

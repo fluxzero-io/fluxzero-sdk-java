@@ -127,8 +127,8 @@ public class SearchEndpoint extends WebsocketEndpoint {
     @Handle
     public SearchDocumentsResult handle(SearchDocuments request) {
         try {
-            Stream<SearchHit<SerializedDocument>> result = store.search(request, -1);
-            return new SearchDocumentsResult(request.getRequestId(), result.map(SearchHit::getValue).toList());
+            Stream<SearchHit<SerializedDocument>> result = store.search(request.toBuilder().pathFilters(List.of()).build(), -1);
+            return SearchDocumentsResult.from(request, result.map(SearchHit::getValue));
         } catch (Exception e) {
             log.error("Failed to handle {}", request, e);
             return new SearchDocumentsResult(request.getRequestId(), emptyList());
@@ -143,12 +143,10 @@ public class SearchEndpoint extends WebsocketEndpoint {
     public SearchDocumentsResult handle(
             SearchModelDocuments request) {
         try {
-            return new SearchDocumentsResult(
-                    request.getRequestId(),
-                    store.searchModels(
-                                    request, -1)
-                            .map(SearchHit::getValue)
-                            .toList());
+            return SearchDocumentsResult.from(request.getSearch(), store.searchModels(
+                            new SearchModelDocuments(request.getSearch().toBuilder().pathFilters(List.of()).build(),
+                                                     request.getRelations()), -1).map(SearchHit::getValue))
+                    .withRequestId(request.getRequestId());
         } catch (Exception e) {
             log.error(
                     "Failed to handle {}",
@@ -167,12 +165,10 @@ public class SearchEndpoint extends WebsocketEndpoint {
     public SearchDocumentsResult handle(
             SearchModelGraphDocuments request) {
         try {
-            return new SearchDocumentsResult(
-                    request.getRequestId(),
-                    store.searchModelGraph(
-                                    request, -1)
-                            .map(SearchHit::getValue)
-                            .toList());
+            return SearchDocumentsResult.from(request.getSearch(), store.searchModelGraph(
+                            new SearchModelGraphDocuments(request.getSearch().toBuilder().pathFilters(List.of()).build(),
+                                    request.getRelations(), request.getComposition(), request.getPathOverrides()),
+                            -1).map(SearchHit::getValue)).withRequestId(request.getRequestId());
         } catch (Exception e) {
             log.error(
                     "Failed to handle {}",

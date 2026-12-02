@@ -70,11 +70,6 @@ public enum DefaultDocumentSerializer {
      * @throws IllegalArgumentException if the document cannot be serialized
      */
     public Data<byte[]> serialize(Document document) {
-        return serialize(document, CompressionAlgorithm.ZSTD);
-    }
-
-    /** Serializes a document using an explicit envelope, for compatibility-sensitive protocol data. */
-    public Data<byte[]> serialize(Document document, CompressionAlgorithm compression) {
         try (MessagePackIO.Writer packer = new MessagePackIO.Writer()) {
             Map<Entry, List<Path>> map = document.getEntries();
             packer.packInt(currentVersion).packString(document.getId());
@@ -91,7 +86,7 @@ public enum DefaultDocumentSerializer {
                 }
             }
             return new Data<>(
-                    compression.compress(packer.toByteArray()),
+                    CompressionAlgorithm.ZSTD.compress(packer.toByteArray()),
                     document.getType(), document.getRevision(), Data.DOCUMENT_FORMAT);
         } catch (Exception e) {
             throw new IllegalArgumentException("Could not serialize document", e);
