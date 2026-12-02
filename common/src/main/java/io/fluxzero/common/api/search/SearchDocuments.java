@@ -51,7 +51,7 @@ import static io.fluxzero.common.search.Document.Path.isLongPath;
  * <p><strong>Pagination:</strong> Use {@link #skip} to offset the result window. The {@link #maxSize} limits the
  * number of results returned. If {@link #lastHit} is provided, the search will continue from the given last result
  * (useful for deep pagination). The cursor is a {@link DocumentReference} containing identity, timestamps and scalar sort anchors. Use {@link #continueAfter(SerializedDocument)} to
- * capture a cursor from an unprojected document. For result pages, pass {@link SearchDocumentsResult#getLastHit()};
+ * capture a cursor from an unprojected document. For result pages, pass {@link SearchDocumentsResult#lastHit};
  * the ordinary search client does this automatically. Upgrade Runtime before using this cursor protocol. Old full-document cursors
  * remain readable. The low-level builder now takes a reference instead of a full document.
  *

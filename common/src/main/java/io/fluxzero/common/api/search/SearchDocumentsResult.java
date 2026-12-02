@@ -98,7 +98,7 @@ public class SearchDocumentsResult extends AbstractRequestResult {
     /**
      * Returns the last document in the result list, or {@code null} if no matches were found.
      * <p>
-     * For pagination, use {@link #getLastHit()} so excluded sort fields remain available.
+     * For pagination, use {@link #lastHit} so excluded sort fields remain available.
      */
     public SerializedDocument lastMatch() {
         return matches.isEmpty() ? null : matches.getLast();
