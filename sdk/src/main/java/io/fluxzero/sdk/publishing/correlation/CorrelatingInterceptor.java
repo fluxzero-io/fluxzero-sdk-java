@@ -25,8 +25,6 @@ import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
 import lombok.AllArgsConstructor;
 
-import java.util.Set;
-
 import static io.fluxzero.sdk.Fluxzero.currentCorrelationData;
 import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.METADATA_KEY;
 import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.NAMESPACE_METADATA_KEY;
@@ -48,7 +46,7 @@ import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionIntercepto
  *
  * <p>When handling a {@link MessageType#COMMAND}, {@link MessageType#QUERY}, {@link MessageType#WEBREQUEST}
  * or {@link MessageType#CUSTOM} request, a newly published {@link MessageType#EVENT} inherits the incoming metadata,
- * except protected-data references and the reserved fields in {@link ModelEventMetadata}.
+ * except protected-data references and {@link ModelEventMetadata#IDENTITY_KEYS}.
  * Explicit outgoing metadata takes precedence over inherited values. The incoming message remains unchanged.
  *
  * <p>In all cases, the interceptor adds the current correlation data retrieved from:
@@ -76,10 +74,6 @@ import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionIntercepto
  */
 @AllArgsConstructor
 public class CorrelatingInterceptor implements DispatchInterceptor {
-    private static final Set<String> MODEL_EVENT_IDENTITY_KEYS = Set.of(
-            ModelEventMetadata.COMMIT_ID, ModelEventMetadata.SUBSTEP,
-            ModelEventMetadata.ALIAS_BINDINGS, ModelEventMetadata.CASCADE_SUBSTEPS);
-
     @Override
     public Message interceptDispatch(Message message, MessageType messageType, String topic) {
         Metadata metadata = message.getMetadata();
@@ -87,7 +81,7 @@ public class CorrelatingInterceptor implements DispatchInterceptor {
         if (messageType == MessageType.EVENT) {
             if (currentMessage != null && currentMessage.getMessageType().isRequest()) {
                 metadata = currentMessage.getMetadata().withoutIf(key -> key.equals(METADATA_KEY)
-                        || key.equals(NAMESPACE_METADATA_KEY) || MODEL_EVENT_IDENTITY_KEYS.contains(key))
+                        || key.equals(NAMESPACE_METADATA_KEY) || ModelEventMetadata.IDENTITY_KEYS.contains(key))
                         .with(metadata);
             }
         }

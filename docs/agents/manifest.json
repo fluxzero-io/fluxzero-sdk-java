@@ -2089,6 +2089,7 @@
         "storeOnly",
         "CorrelatingInterceptor",
         "ModelEventMetadata",
+        "ModelEventMetadata.IDENTITY_KEYS",
         "Guarantee.DEFAULT",
         "Guarantee.STORED",
         "fluxzero.publishing.defaultGuarantee",

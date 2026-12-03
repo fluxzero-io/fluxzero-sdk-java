@@ -21,11 +21,12 @@ import io.fluxzero.common.api.Metadata;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Reserved metadata keys identifying events emitted by an independent-model commit.
  *
- * <p>Standard request-to-event metadata inheritance excludes these fields. Explicit outgoing metadata remains
+ * <p>Standard request-to-event metadata inheritance excludes {@link #IDENTITY_KEYS}. Explicit outgoing metadata remains
  * intact.</p>
  */
 public final class ModelEventMetadata {
@@ -48,6 +49,9 @@ public final class ModelEventMetadata {
      * targets at those substeps' own boundaries; ordinary payload handlers retain {@link #SUBSTEP}.
      */
     public static final String CASCADE_SUBSTEPS = "$modelCascadeSubsteps";
+
+    /** Immutable metadata keys scoped to one committed Model change. */
+    public static final Set<String> IDENTITY_KEYS = Set.of(COMMIT_ID, SUBSTEP, ALIAS_BINDINGS, CASCADE_SUBSTEPS);
 
     /** Returns the bounded, ordered cascade references, rejecting malformed or backward references. */
     public static List<Integer> cascadeSubsteps(Metadata metadata) {

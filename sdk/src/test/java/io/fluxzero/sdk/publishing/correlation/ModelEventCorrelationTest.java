@@ -33,10 +33,12 @@ import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 
 import static io.fluxzero.common.api.modeling.ModelEventMetadata.ALIAS_BINDINGS;
 import static io.fluxzero.common.api.modeling.ModelEventMetadata.CASCADE_SUBSTEPS;
@@ -101,7 +103,7 @@ class ModelEventCorrelationTest {
     @EnumSource(value = MessageType.class, names = {"CUSTOM", "COMMAND", "QUERY", "WEBREQUEST"})
     void everyRequestKeepsItsSourceContextWhilePublishingAnIndependentEvent(MessageType requestType) {
         var metadata = Metadata.of(COMMIT_ID, "source", SUBSTEP, "0", ALIAS_BINDINGS, "{}",
-                CASCADE_SUBSTEPS, "1", "$traceId", "example-trace", "$user", "example-user");
+                CASCADE_SUBSTEPS, "1", "$traceId", "example-trace", "$user", "example-user", "$modelExtension", "keep");
         var boundary = ModelEventMetadata.readBoundary(metadata);
         var incoming = new DeserializingMessage(new Message("input", metadata),
                 requestType, requestType == MessageType.CUSTOM ? "example-workflow" : null, null);
@@ -112,17 +114,23 @@ class ModelEventCorrelationTest {
         assertEquals(boundary, ModelEventMetadata.readBoundary(incoming.getMetadata()));
         assertEquals("example-trace", outgoing.getMetadata().get("$traceId"));
         assertEquals("example-user", outgoing.getMetadata().get("$user"));
+        assertEquals("keep", outgoing.getMetadata().get("$modelExtension"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {COMMIT_ID, SUBSTEP, ALIAS_BINDINGS, CASCADE_SUBSTEPS})
+    @MethodSource("modelIdentityKeys")
     void incompleteModelMetadataIsNotInheritedEither(String key) {
         var incoming = new DeserializingMessage(new Message("input", Metadata.of(key, "source")),
                 MessageType.CUSTOM, "example-workflow", null);
         var outgoing = incoming.apply(ignored -> new CorrelatingInterceptor()
                 .interceptDispatch(new Message("derived"), MessageType.EVENT, null));
         assertNoModelIdentity(outgoing.getMetadata());
+        assertFalse(outgoing.getMetadata().containsKey(key));
         assertEquals("source", incoming.getMetadata().get(key));
+    }
+
+    private static Stream<String> modelIdentityKeys() {
+        return ModelEventMetadata.IDENTITY_KEYS.stream();
     }
 
     private static void assertNoModelIdentity(Metadata metadata) {
