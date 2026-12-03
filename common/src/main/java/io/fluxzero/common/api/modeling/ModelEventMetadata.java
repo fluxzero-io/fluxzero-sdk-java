@@ -25,10 +25,8 @@ import java.util.List;
 /**
  * Reserved metadata keys identifying events emitted by an independent-model commit.
  *
- * <p>These four fields describe one committed Model change, not trace or correlation context. Standard
- * request-to-event metadata inheritance excludes them; a new Model commit supplies its own identity.
- * Applications should not copy them onto independent derived facts. An explicitly forwarded logical message
- * retains its metadata and the receiving handler's existing read semantics.</p>
+ * <p>Standard request-to-event metadata inheritance excludes these fields. Explicit outgoing metadata remains
+ * intact.</p>
  */
 public final class ModelEventMetadata {
 
@@ -77,8 +75,7 @@ public final class ModelEventMetadata {
     /**
      * Returns the commit boundary carried by {@code metadata}, or {@code null} when it is not a Model event.
      *
-     * <p>This method parses metadata only; it does not establish a handler's read context. In particular,
-     * finding these keys on a custom message does not make its ordinary Model or Graph reads historical.</p>
+     * <p>Parsing does not change the active read boundary.</p>
      */
     public static ModelReadBoundary readBoundary(Metadata metadata) {
         if (metadata == null) {

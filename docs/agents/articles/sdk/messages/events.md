@@ -26,9 +26,7 @@ Do not put side effects in `@Apply`. Apply methods must be replayable. If an upd
 
 New events published while handling `COMMAND`, `QUERY`, `WEBREQUEST` or `CUSTOM` inherit the request metadata,
 with explicit outgoing values taking precedence. Inheritance excludes protected-data references and the reserved
-Model fields `$modelCommitId`, `$modelCommitSubstep`, `$modelAliasBindings` and `$modelCascadeSubsteps`.
-These fields describe one committed Model change; a derived fact must not claim that identity. A new Model commit
-supplies its own fields. Incoming metadata, user/trace propagation and existing handler read semantics stay intact.
+Model fields. Incoming metadata, user/trace propagation and existing handler read semantics stay intact.
 
 Use the specialized handlers when the stream is not a normal Model event:
 

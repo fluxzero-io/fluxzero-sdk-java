@@ -38,9 +38,7 @@ final class ExternalSignalHandler {
 clearer than a broad zero-parameter handler. A Spring `@Component` is still required for ordinary standalone discovery;
 `@Consumer` supplies the durable position.
 
-Relaying an existing `Message` preserves its metadata; existing custom-handler read semantics remain unchanged.
-A new ordinary event published from the custom handler inherits correlation and user metadata, but not the source
-Model's commit identity. A new Model commit carries its own identity. Do not copy Model identity onto derived facts.
+Forwarding an existing `Message` preserves its metadata.
 
 ## Test publication and handling separately
 

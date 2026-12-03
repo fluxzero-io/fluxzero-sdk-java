@@ -372,8 +372,7 @@ public interface Fluxzero extends AutoCloseable {
 
     /**
      * Publishes the given application event. A {@link Message} supplies explicit identity and metadata; other values
-     * are wrapped as payloads. Normal dispatch interception still applies, including the request-metadata inheritance
-     * and Model-identity exclusions described by {@link EventGateway}.
+     * are wrapped as payloads. Normal dispatch interception still applies; see {@link EventGateway}.
      * Uses {@link Guarantee#DEFAULT} without waiting for remote acknowledgement. Participating tracking scopes await
      * delivery before committing their position; see {@link io.fluxzero.sdk.tracking.Consumer#awaitOutgoingWrites()}
      * for asynchronous and streaming boundaries. Outside tracking, use {@link EventGateway#publish(Message, Guarantee)}

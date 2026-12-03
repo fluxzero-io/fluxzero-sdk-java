@@ -43,13 +43,8 @@ See <Jdoclink className="Metadata" /> for the trace helpers.
 
 When a handler publishes a new event while processing a command, query, web request or custom message, the standard
 correlation interceptor also copies the incoming metadata. Explicit outgoing metadata overrides inherited values.
-Protected-data references and the Model fields `$modelCommitId`, `$modelCommitSubstep`, `$modelAliasBindings` and
-`$modelCascadeSubsteps` are excluded from inheritance: they identify a particular committed Model change.
-A new Model commit supplies its own identity. Normal user and trace propagation continues.
-
-The incoming message remains unchanged. Forwarding an existing `Message` retains its explicit metadata and the
-receiving handler's existing read semantics; retaining Model metadata on a custom message does not make its Model
-or Graph reads historical.
+Inheritance excludes protected-data references and reserved Model fields. Incoming metadata, user/trace propagation
+and existing handler read semantics stay intact.
 
 ## Built-in correlation fields
 

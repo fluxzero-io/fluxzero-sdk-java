@@ -87,8 +87,7 @@ Use `io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider`,
 `io.fluxzero.sdk.configuration.client.Client`, and `io.fluxzero.common.MessageType`.
 The two paths support handling-context and serialized/asynchronous dispatch. Kotlin can implement the same two
 overrides on an `object : CorrelationDataProvider`; it is not a Kotlin SAM interface either.
-Provider results are merged after request-to-event metadata inheritance. Do not copy incoming metadata wholesale
-into a provider: that can reintroduce reserved Model-identity fields excluded from ordinary event inheritance.
+Add only the intended application context rather than copying all incoming metadata into the provider.
 Resolve deployment configuration once through the builder's `PropertySource`, not on each dispatch. The second
 provider wins on duplicate keys, so do not overwrite reserved trace keys accidentally or add tokens, private payload
 fields, or high-cardinality sensitive data. Verify preservation and addition on both dispatch paths.
