@@ -16,6 +16,7 @@ package io.fluxzero.sdk.publishing.correlation;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -43,9 +44,10 @@ import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionIntercepto
  *   <li>Trigger type and message type</li>
  * </ul>
  *
- * <p>Specifically, if the current message being handled is a request (e.g., a command or query)
- * and the outgoing message is an event, the outgoing event will inherit the metadata of the incoming request.
- * This is important for tying emitted events to the initiating request in logs, audits, or UIs.
+ * <p>When handling a {@link MessageType#COMMAND}, {@link MessageType#QUERY}, {@link MessageType#WEBREQUEST}
+ * or {@link MessageType#CUSTOM} request, a newly published {@link MessageType#EVENT} inherits the incoming metadata,
+ * except protected-data references and {@link ModelEventMetadata#IDENTITY_KEYS}.
+ * Explicit outgoing metadata takes precedence over inherited values. The incoming message remains unchanged.
  *
  * <p>In all cases, the interceptor adds the current correlation data retrieved from:
  * {@link Fluxzero#currentCorrelationData()}.
@@ -78,7 +80,8 @@ public class CorrelatingInterceptor implements DispatchInterceptor {
         DeserializingMessage currentMessage = DeserializingMessage.getCurrent();
         if (messageType == MessageType.EVENT) {
             if (currentMessage != null && currentMessage.getMessageType().isRequest()) {
-                metadata = currentMessage.getMetadata().without(METADATA_KEY).without(NAMESPACE_METADATA_KEY)
+                metadata = currentMessage.getMetadata().withoutIf(key -> key.equals(METADATA_KEY)
+                        || key.equals(NAMESPACE_METADATA_KEY) || ModelEventMetadata.IDENTITY_KEYS.contains(key))
                         .with(metadata);
             }
         }

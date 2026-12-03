@@ -39,6 +39,13 @@ This adds `$trace.operationId`. When handling the message, the default correlati
 entries to follow-up messages. Ordinary metadata entries are not generally propagated this way.
 See <Jdoclink className="Metadata" /> for the trace helpers.
 
+## Request metadata on new events
+
+When a handler publishes a new event while processing a command, query, web request or custom message, the standard
+correlation interceptor also copies the incoming metadata. Explicit outgoing metadata overrides inherited values.
+Inheritance excludes protected-data references and reserved Model fields. Incoming metadata, user/trace propagation
+and existing handler read semantics stay intact.
+
 ## Built-in correlation fields
 
 These are string-valued metadata entries. Their presence depends on configuration and the active message-handling

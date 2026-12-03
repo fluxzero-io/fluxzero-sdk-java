@@ -38,6 +38,8 @@ final class ExternalSignalHandler {
 clearer than a broad zero-parameter handler. A Spring `@Component` is still required for ordinary standalone discovery;
 `@Consumer` supplies the durable position.
 
+Forwarding an existing `Message` preserves its metadata.
+
 ## Test publication and handling separately
 
 Use exact custom-message assertions for the publisher, then a handler scenario for consumption:

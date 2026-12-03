@@ -2087,6 +2087,9 @@
         "Fluxzero.publishEvent(...)",
         "@Consumer",
         "storeOnly",
+        "CorrelatingInterceptor",
+        "ModelEventMetadata",
+        "ModelEventMetadata.IDENTITY_KEYS",
         "Guarantee.DEFAULT",
         "Guarantee.STORED",
         "fluxzero.publishing.defaultGuarantee",
@@ -5655,6 +5658,10 @@
         "expectOnlyCustom"
       ],
       "links": [
+        {
+          "description": "Understand request metadata inherited by new events",
+          "path": "/docs/sdk/messages/events"
+        },
         {
           "description": "Choose ordinary built-in application message semantics",
           "path": "/docs/sdk/messages"

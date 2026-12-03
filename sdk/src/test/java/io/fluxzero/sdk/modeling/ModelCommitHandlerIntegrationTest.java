@@ -20,6 +20,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.modeling.Relationship;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
+import io.fluxzero.common.api.modeling.GetModelChange;
 import io.fluxzero.common.caching.AdaptiveObjectCache;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.sdk.Fluxzero;
@@ -65,10 +67,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.common.MessageType.COMMAND;
+import static io.fluxzero.common.MessageType.EVENT;
 import static io.fluxzero.common.api.search.constraints.MatchConstraint.match;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -631,6 +635,51 @@ class ModelCommitHandlerIntegrationTest {
                 .expectThat(fluxzero -> assertEquals(
                         new FixedDocument(42),
                         fluxzero.modelRepository().load(new FixedDocumentId()).get()));
+    }
+
+    @Test
+    void graphSubscriberRejectsAnEventThatExplicitlyClaimsAnotherModelChange() throws Throwable {
+        var rootId = new FamilyRootId("misbound-event");
+        var source = new AtomicReference<Message>();
+        var trackingError = new AtomicReference<Throwable>();
+        List<FamilyRoot> observed = new CopyOnWriteArrayList<>();
+        var builder = DefaultFluxzero.builder().configureDefaultConsumer(EVENT, configuration -> configuration.toBuilder()
+                .errorHandler((error, description, retry) -> {
+                    trackingError.set(error);
+                    return null;
+                }).build());
+        var fixture = TestFixture.createAsync(builder, new Object() {
+            @HandleEvent
+            void capture(CreateFamilyRoot event, Message message) {
+                source.set(message);
+            }
+        }, new Object() {
+            @HandleEvent
+            void changed(Graph<FamilyRoot> graph) {
+                observed.add(graph.get());
+            }
+        });
+        try {
+            fixture.givenCommands(new CreateFamilyRoot(rootId, "original"));
+            var boundary = ModelEventMetadata.readBoundary(source.get().getMetadata());
+            assertNotNull(boundary, "Canonical source identity");
+            var canonical = fixture.getFluxzero().client().getEventStoreClient()
+                    .getModelChange(new GetModelChange(boundary.commitId(), boundary.substep()));
+            assertNotNull(canonical.getEventIndex(), "Canonical stored event index");
+            assertEquals(List.of(new FamilyRoot(rootId, "original")), observed);
+            var result = fixture.whenEvent(new Message("independent fact", source.get().getMetadata()));
+            // Graph-envelope validation precedes handler invocation and the fixture's handler-error collector.
+            assertEventually(() -> {
+                assertTrue(trackingError.get() instanceof IllegalStateException);
+                assertTrue(trackingError.get().getMessage().contains("instead of handled event"));
+            });
+            result.expectThat(fluxzero -> {
+                assertEquals(List.of(new FamilyRoot(rootId, "original")), observed);
+                assertEquals(new FamilyRoot(rootId, "original"), fluxzero.modelRepository().load(rootId).get());
+            });
+        } finally {
+            fixture.getFluxzero().close();
+        }
     }
 
     @Test
