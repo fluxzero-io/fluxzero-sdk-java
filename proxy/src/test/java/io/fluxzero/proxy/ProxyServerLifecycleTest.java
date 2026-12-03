@@ -162,7 +162,6 @@ class ProxyServerLifecycleTest {
         String previousDrainDelay = System.getProperty(ProxyServer.DRAIN_DELAY_MILLIS_PROPERTY);
         String previousShutdownTimeout = System.getProperty(ProxyServer.SHUTDOWN_TIMEOUT_MILLIS_PROPERTY);
         try {
-            long setupStart = System.nanoTime();
             testServer = startLocalRuntime();
             String runtimeUrl = "ws://127.0.0.1:" + localPort(testServer);
             occupiedProxyPort = new ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"));
@@ -199,23 +198,17 @@ class ProxyServerLifecycleTest {
                     .disableShutdownHook()
                     .disableKeepalive()
                     .build(WebSocketClient.newInstance(requesterConfig));
-            long registrationStart = System.nanoTime();
             requester.registerHandlers(new Object() {
                 @HandleGet("/during-drain")
                 String duringDrain() {
                     return "accepted-during-drain";
                 }
             });
-            long registrationNanos = System.nanoTime() - registrationStart;
             WebResponse response = sendForwardedHealthRequest(requester, healthUrl);
             assertEquals(200, response.getStatus());
             assertEquals("Healthy", new String(response.<byte[]>getPayload(), StandardCharsets.UTF_8));
             assertEventuallyStatus("http://127.0.0.1:" + proxyServer.getPort() + "/during-drain",
                                    200, "accepted-during-drain");
-
-            long readyNanos = System.nanoTime() - setupStart;
-            System.out.printf("Proxy lifecycle: runtime start to verified HTTP route = %d ms, handler registration = %d ms%n",
-                              TimeUnit.NANOSECONDS.toMillis(readyNanos), TimeUnit.NANOSECONDS.toMillis(registrationNanos));
 
             CompletableFuture<Void> shutdown = CompletableFuture.runAsync(proxyServer::cancel);
             assertEventuallyStatus(readinessUrl, 503, "Not ready");
