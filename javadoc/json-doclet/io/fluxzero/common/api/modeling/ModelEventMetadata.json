@@ -5,7 +5,7 @@
   "kind" : "class",
   "modifiers" : [ "final", "public" ],
   "annotations" : [ ],
-  "documentation" : " Reserved metadata keys identifying events emitted by an independent-model commit.\n",
+  "documentation" : " Reserved metadata keys identifying events emitted by an independent-model commit.\n\n <p>Standard request-to-event metadata inheritance excludes {@link #IDENTITY_KEYS}. Explicit outgoing metadata remains\n intact.</p>\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
@@ -33,6 +33,14 @@
     "annotations" : [ ],
     "documentation" : " Durable idempotency identity of the model commit that emitted an event.\n",
     "constantValue" : "$modelCommitId"
+  }, {
+    "name" : "IDENTITY_KEYS",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelEventMetadata.IDENTITY_KEYS",
+    "type" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Immutable metadata keys scoped to one committed Model change. ",
+    "constantValue" : null
   }, {
     "name" : "SUBSTEP",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelEventMetadata.SUBSTEP",
@@ -84,7 +92,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Returns the commit boundary carried by {@code metadata}, or {@code null} when it is not a Model event. "
+    "documentation" : " Returns the commit boundary carried by {@code metadata}, or {@code null} when it is not a Model event.\n\n <p>Parsing does not change the active read boundary.</p>\n"
   }, {
     "name" : "readBoundary",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelEventMetadata#readBoundary",
