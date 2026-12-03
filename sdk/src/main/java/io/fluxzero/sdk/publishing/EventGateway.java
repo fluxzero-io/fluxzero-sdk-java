@@ -34,6 +34,11 @@ import java.util.concurrent.CompletableFuture;
  * {@link #registerHandler(Object)}), those will be invoked in-process. Otherwise, or in addition, the events are
  * published to the Fluxzero Runtime for delivery to interested consumers.
  * <p>
+ * Standard correlation interceptors copy request metadata onto newly published events, excluding protected-data
+ * references and Model-commit identity. Explicit outgoing metadata overrides inherited values. A new Model commit
+ * supplies its own identity; an ordinary derived fact must not claim its source Model's change.
+ * See {@link io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor} for the request types and exclusions.
+ * <p>
  * Note that publishing an event via this gateway does <em>not</em> associate it with an aggregate. If you're
  * implementing an event-sourced aggregate, use {@link io.fluxzero.sdk.modeling.Entity#apply} instead to
  * apply domain events to the aggregate and persist them in the event store.

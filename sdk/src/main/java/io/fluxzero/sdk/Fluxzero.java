@@ -371,8 +371,9 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Publishes the given application event. The event may be an instance of a {@link Message} in which case it will be
-     * published as is. Otherwise the event is published using the passed value as payload without additional metadata.
+     * Publishes the given application event. A {@link Message} supplies explicit identity and metadata; other values
+     * are wrapped as payloads. Normal dispatch interception still applies, including the request-metadata inheritance
+     * and Model-identity exclusions described by {@link EventGateway}.
      * Uses {@link Guarantee#DEFAULT} without waiting for remote acknowledgement. Participating tracking scopes await
      * delivery before committing their position; see {@link io.fluxzero.sdk.tracking.Consumer#awaitOutgoingWrites()}
      * for asynchronous and streaming boundaries. Outside tracking, use {@link EventGateway#publish(Message, Guarantee)}
@@ -400,9 +401,8 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Publishes given application events. The events may be instances of {@link Message} in which case they will be
-     * published as is. Otherwise, the events are published using the passed value as payload without additional
-     * metadata.
+     * Publishes given application events. A {@link Message} supplies explicit identity and metadata; other values
+     * are wrapped as payloads. Normal dispatch interception still applies; see {@link #publishEvent(Object)}.
      * <p><strong>Note:</strong> These events are <em>not</em> persisted for event sourcing. To publish domain events
      * as part of an aggregate lifecycle, apply the events using {@link Entity#apply} after loading an entity.</p>
      *

@@ -46,11 +46,12 @@ import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionIntercepto
  *   <li>Trigger type and message type</li>
  * </ul>
  *
- * <p>Specifically, if the current message being handled is a request (e.g., a command or query)
- * and the outgoing message is an event, the outgoing event will inherit the metadata of the incoming request.
- * This is important for tying emitted events to the initiating request in logs, audits, or UIs.
- * Model-commit identity is not inherited: a newly published event does not describe the initiating Model change.
- * The incoming message is unchanged, and explicit outgoing metadata still takes precedence.
+ * <p>When handling a {@link MessageType#COMMAND}, {@link MessageType#QUERY}, {@link MessageType#WEBREQUEST}
+ * or {@link MessageType#CUSTOM} request, a newly published {@link MessageType#EVENT} inherits the incoming metadata,
+ * except protected-data references and the four Model-identity fields in {@link ModelEventMetadata}.
+ * These Model fields identify one committed change; they are not correlation context for a derived fact.
+ * Explicit outgoing metadata takes precedence over inherited values. The incoming message and its existing
+ * read semantics remain unchanged; retaining Model metadata on a custom message does not establish a historical read.
  *
  * <p>In all cases, the interceptor adds the current correlation data retrieved from:
  * {@link Fluxzero#currentCorrelationData()}.

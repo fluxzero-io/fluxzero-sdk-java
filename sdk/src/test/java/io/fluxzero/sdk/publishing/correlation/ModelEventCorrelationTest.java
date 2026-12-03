@@ -47,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelEventCorrelationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void customRelayPreservesReadContextWithoutMakingDerivedEventsModelChanges(boolean async) {
+    void customRelayPreservesMetadataWithoutMakingDerivedEventsModelChanges(boolean async) {
         var handler = new Relay();
         var changes = new Changes();
         var actor = new Actor("example-user");
