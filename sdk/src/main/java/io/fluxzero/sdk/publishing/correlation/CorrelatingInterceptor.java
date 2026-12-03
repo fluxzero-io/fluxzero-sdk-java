@@ -16,6 +16,7 @@ package io.fluxzero.sdk.publishing.correlation;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -23,6 +24,8 @@ import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
 import lombok.AllArgsConstructor;
+
+import java.util.Set;
 
 import static io.fluxzero.sdk.Fluxzero.currentCorrelationData;
 import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.METADATA_KEY;
@@ -46,6 +49,8 @@ import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionIntercepto
  * <p>Specifically, if the current message being handled is a request (e.g., a command or query)
  * and the outgoing message is an event, the outgoing event will inherit the metadata of the incoming request.
  * This is important for tying emitted events to the initiating request in logs, audits, or UIs.
+ * Model-commit identity is not inherited: a newly published event does not describe the initiating Model change.
+ * The incoming message is unchanged, and explicit outgoing metadata still takes precedence.
  *
  * <p>In all cases, the interceptor adds the current correlation data retrieved from:
  * {@link Fluxzero#currentCorrelationData()}.
@@ -72,13 +77,18 @@ import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionIntercepto
  */
 @AllArgsConstructor
 public class CorrelatingInterceptor implements DispatchInterceptor {
+    private static final Set<String> MODEL_EVENT_IDENTITY_KEYS = Set.of(
+            ModelEventMetadata.COMMIT_ID, ModelEventMetadata.SUBSTEP,
+            ModelEventMetadata.ALIAS_BINDINGS, ModelEventMetadata.CASCADE_SUBSTEPS);
+
     @Override
     public Message interceptDispatch(Message message, MessageType messageType, String topic) {
         Metadata metadata = message.getMetadata();
         DeserializingMessage currentMessage = DeserializingMessage.getCurrent();
         if (messageType == MessageType.EVENT) {
             if (currentMessage != null && currentMessage.getMessageType().isRequest()) {
-                metadata = currentMessage.getMetadata().without(METADATA_KEY).without(NAMESPACE_METADATA_KEY)
+                metadata = currentMessage.getMetadata().withoutIf(key -> key.equals(METADATA_KEY)
+                        || key.equals(NAMESPACE_METADATA_KEY) || MODEL_EVENT_IDENTITY_KEYS.contains(key))
                         .with(metadata);
             }
         }

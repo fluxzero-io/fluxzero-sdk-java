@@ -61,6 +61,10 @@ Custom handlers support everything native handlers do:
 - Segment routing and metadata access
 - Full delivery tracking
 
+Forwarding an existing `Message` preserves its metadata. New events published by the custom handler keep
+correlation and user context without inheriting the source Model's commit identity. A new Model change
+carries its own identity. Existing custom-handler read semantics remain unchanged.
+
 <Aside type="tip">
   Custom message topics integrate seamlessly with all Flux features — including tracing, retries, metrics, and error handling.
 </Aside>
