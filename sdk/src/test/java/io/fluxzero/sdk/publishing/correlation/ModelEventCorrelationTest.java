@@ -31,8 +31,8 @@ import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
@@ -82,18 +82,36 @@ class ModelEventCorrelationTest {
         }
     }
 
-    @Test
-    void explicitOutgoingModelIdentityRemainsOwnedByThePublisher() {
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"CUSTOM", "COMMAND", "QUERY", "WEBREQUEST"})
+    void explicitOutgoingModelIdentityRemainsOwnedByThePublisher(MessageType requestType) {
         var source = Metadata.of(COMMIT_ID, "source", SUBSTEP, "0", ALIAS_BINDINGS, "{}", CASCADE_SUBSTEPS, "1");
         var target = Metadata.of(COMMIT_ID, "target", SUBSTEP, "2", ALIAS_BINDINGS, "{}", CASCADE_SUBSTEPS, "3");
         var incoming = new DeserializingMessage(new Message("input", source),
-                MessageType.CUSTOM, "example-workflow", null);
+                requestType, requestType == MessageType.CUSTOM ? "example-workflow" : null, null);
         var outgoing = incoming.apply(ignored -> new CorrelatingInterceptor()
                 .interceptDispatch(new Message("output", target), MessageType.EVENT, null));
         for (String key : List.of(COMMIT_ID, SUBSTEP, ALIAS_BINDINGS, CASCADE_SUBSTEPS)) {
             assertEquals(target.get(key), outgoing.getMetadata().get(key));
         }
         assertEquals(source, incoming.getMetadata());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"CUSTOM", "COMMAND", "QUERY", "WEBREQUEST"})
+    void everyRequestKeepsItsSourceContextWhilePublishingAnIndependentEvent(MessageType requestType) {
+        var metadata = Metadata.of(COMMIT_ID, "source", SUBSTEP, "0", ALIAS_BINDINGS, "{}",
+                CASCADE_SUBSTEPS, "1", "$traceId", "example-trace", "$user", "example-user");
+        var boundary = ModelEventMetadata.readBoundary(metadata);
+        var incoming = new DeserializingMessage(new Message("input", metadata),
+                requestType, requestType == MessageType.CUSTOM ? "example-workflow" : null, null);
+        var outgoing = incoming.apply(ignored -> new CorrelatingInterceptor()
+                .interceptDispatch(new Message("derived"), MessageType.EVENT, null));
+        assertNoModelIdentity(outgoing.getMetadata());
+        assertSame(metadata, incoming.getMetadata());
+        assertEquals(boundary, ModelEventMetadata.readBoundary(incoming.getMetadata()));
+        assertEquals("example-trace", outgoing.getMetadata().get("$traceId"));
+        assertEquals("example-user", outgoing.getMetadata().get("$user"));
     }
 
     @ParameterizedTest
