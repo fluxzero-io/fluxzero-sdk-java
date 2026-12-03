@@ -56,6 +56,33 @@ class WebMatcherTest {
         assertEquals("specific", matcher.getInvoker(handler, m).orElseThrow().invoke());
     }
 
+    @Test
+    void resolvesTheInstancePathOnlyForWebHandlers() throws NoSuchMethodException {
+        var handler = new DynamicPathHandler();
+        var type = DynamicPathHandler.class;
+        assertTrue(WebUtils.getWebPatterns(type, handler, type.getDeclaredMethod("helper")).isEmpty());
+        assertEquals(0, handler.pathReads);
+
+        var patterns = WebUtils.getWebPatterns(type, handler, type.getDeclaredMethod("endpoint"));
+        assertTrue(patterns.stream().anyMatch(pattern -> "/tenant/status".equals(pattern.getPath())));
+        assertTrue(handler.pathReads > 0);
+    }
+
+    static class DynamicPathHandler {
+        int pathReads;
+
+        @Path
+        String getBasePath() {
+            pathReads++;
+            return "/tenant";
+        }
+
+        void helper() {}
+
+        @HandleGet("status")
+        void endpoint() {}
+    }
+
     static class GetHandler {
         @HandleGet("/abc/{userId}")
         String handleAny() {
