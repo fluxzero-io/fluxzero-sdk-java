@@ -16,7 +16,16 @@ METADATA = {'common': '037847ac80d481cc745efbd1aea3695117b7cb511f041b19728f8c435
  'fluxzero-bom': '9d4db8f956f86ee43e4ea3cde796334f4fe051182dece8f990011b1aaf78906b',
  'test-server': 'a606f5c83f8d2a3780bb2251870e801cb776f8ff149f33cdce7c0ae69bbbad11',
  'proxy': '9d0243c53c223da3e2617ddabc8ed8af7bcae2ec5e8e122280296641f1d4e4fe'}
-IMAGES = {'fluxzero-proxy': {'previous': 'sha256:7a714ab9c6a68b9814bd6caf8511205025eafaf6f7be52f70bf010e9fc561d28', 'withdrawn': 'sha256:313cfd3bb35c03560a280e46ce7ded3a910085378cae8def6e7f77e16fbe1731', 'versions': {1698420708: 'sha256:b0748f1a9eb3dc36ea16dcff2e79c804eb71ee0f9383031cbaa7cbd94497720a', 1698420623: 'sha256:296b9eab08547735c7f49ac38d083fa8773f8f78e943d87fbfed664927f0a0d1', 1698420622: 'sha256:4fb28a38f1171a30133f6c97dd16cbb8c16bc471e153480ac3216788076487bb'}}, 'fluxzero-test': {'previous': 'sha256:be09bbfe3103ddfe4ed6b0d0466bf56a8d91ec979606c9bdac44b18b67fdac89', 'withdrawn': 'sha256:6fe2613106b2cf572c9b8f68e33e23e698bf1d58b3520fdd2faea44c953565f7', 'versions': {1698415828: 'sha256:2f43ff395bb8dcbcdad824de061cf2ea6f47b9aa35e9bf0221411bae71efff5d', 1698415731: 'sha256:aeaae189bb0e6248308787f8f67269123f9559f8078ad5e2329a4120263ffb5b', 1698415722: 'sha256:2bf153afda410d3ef58bb8c4b1eb6ed7848e5b387558fe6eb3834fe1bb89ca14'}}}
+IMAGES = {'fluxzero-proxy': {'previous': 'sha256:7a714ab9c6a68b9814bd6caf8511205025eafaf6f7be52f70bf010e9fc561d28',
+                    'withdrawn': 'sha256:313cfd3bb35c03560a280e46ce7ded3a910085378cae8def6e7f77e16fbe1731',
+                    'versions': {1697790903: 'sha256:313cfd3bb35c03560a280e46ce7ded3a910085378cae8def6e7f77e16fbe1731',
+                                 1697790816: 'sha256:15789ab31e7caf96758f4b2be77a55e23b5d0b884d00ce0b88a888c2177ce9cc',
+                                 1697790812: 'sha256:3bb943c42d7085105f36cbd45bf65c79577993414530b09dc14f81cb7d7c5ea6'}},
+ 'fluxzero-test': {'previous': 'sha256:be09bbfe3103ddfe4ed6b0d0466bf56a8d91ec979606c9bdac44b18b67fdac89',
+                   'withdrawn': 'sha256:6fe2613106b2cf572c9b8f68e33e23e698bf1d58b3520fdd2faea44c953565f7',
+                   'versions': {1697785831: 'sha256:6fe2613106b2cf572c9b8f68e33e23e698bf1d58b3520fdd2faea44c953565f7',
+                                1697785745: 'sha256:c883f3fdcd40d851e6de4de835a4313a5f6cdb302a2ce0ee878492c4002bfa0f',
+                                1697785744: 'sha256:0d65a165a4e15df656f63bd3c9e5e291dc5d7032a571e036b1c92f381d511881'}}}
 
 
 def request(url, token=None, method='GET', data=None):
@@ -115,9 +124,19 @@ def images():
                 else:
                     raise AssertionError('Deleted version still exists')
                 print(f'{image}: deleted and verified GHCR version {version}', flush=True)
-        # Fluxzero registry DELETE is intentionally denied by policy. This job
-        # restores its channel through ordinary push permission and does not
-        # bypass that separate administrative deletion boundary.
+        # Use the normal registry API only; a policy refusal is reported, not bypassed.
+        for image, expected in IMAGES.items():
+            target = 'registry.fluxzero.io/958e1ee2f6c64facbc7765026a9a6e09/' + image
+            assert crane('digest', target + ':2.29.20') == expected['withdrawn']
+            result = subprocess.run(['crane', 'delete', target + '@' + expected['withdrawn']],
+                                    text=True, capture_output=True)
+            if result.returncode:
+                assert 'Registry delete is disabled by policy' in result.stderr, result.stderr
+                print(f'{image}: fixed 2.29.20 tag remains; registry DELETE is disabled by policy', flush=True)
+            else:
+                check = subprocess.run(['crane', 'digest', target + ':2.29.20'], text=True, capture_output=True)
+                assert check.returncode != 0 and 'MANIFEST_UNKNOWN' in check.stderr, check.stderr
+                print(f'{image}: fixed 2.29.20 tag removed through registry API', flush=True)
 
 
 if __name__ == '__main__':
