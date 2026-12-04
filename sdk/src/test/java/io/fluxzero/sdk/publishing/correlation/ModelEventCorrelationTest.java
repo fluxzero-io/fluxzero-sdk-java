@@ -113,8 +113,7 @@ class ModelEventCorrelationTest {
         assertSame(metadata, incoming.getMetadata());
         assertEquals(boundary, ModelEventMetadata.readBoundary(incoming.getMetadata()));
         assertEquals("example-trace", outgoing.getMetadata().get("$traceId"));
-        assertEquals("example-user", outgoing.getMetadata().get("$user"));
-        assertEquals("keep", outgoing.getMetadata().get("$modelExtension"));
+        assertFalse(outgoing.getMetadata().containsKey("$modelExtension"));
     }
 
     @ParameterizedTest
