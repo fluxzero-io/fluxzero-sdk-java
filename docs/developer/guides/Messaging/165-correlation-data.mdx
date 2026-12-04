@@ -36,6 +36,11 @@ Supported exception: use the SDK-provided trace helpers (for example `Metadata.w
 write `$trace.*` keys.
 </Aside>
 
+When a handler publishes a new event while processing a command, query, web request or custom message, that event
+also inherits the request's own metadata: every entry whose key does not start with `$`, together with the user.
+Explicit metadata on the event always wins over an inherited value. Other `$` entries describe the request itself and
+are not copied.
+
 See <Jdoclink className="CorrelationDataProvider" /> for the full list of metadata properties that are propagated by default.
 
 ---

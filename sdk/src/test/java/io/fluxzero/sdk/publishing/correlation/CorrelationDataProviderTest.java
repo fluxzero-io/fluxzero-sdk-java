@@ -31,6 +31,8 @@ import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -204,6 +206,97 @@ class CorrelationDataProviderTest {
 
         assertFalse(outgoing.getMetadata().containsKey(METADATA_KEY));
         assertFalse(outgoing.getMetadata().containsKey(NAMESPACE_METADATA_KEY));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"CUSTOM", "COMMAND", "QUERY", "WEBREQUEST"})
+    void newEventInheritsOnlyApplicationMetadataFromTriggeringRequest(MessageType requestType) {
+        Metadata requestMetadata = Metadata.of(
+                "tenant", "example-tenant", "audit.reason", "example-reason",
+                "$aggregateId", "example-aggregate", "$aggregateType", "example.Type", "$sequenceNumber", "7",
+                "$firstChunk", "true", "$finalChunk", "true", "$chunkIndex", "3",
+                "$requestTimeout", "1000", "$scheduleId", "example-schedule", "$searchExcluded", "true",
+                "$consumer", "previous-consumer", "$customReserved", "example");
+        DeserializingMessage current = new DeserializingMessage(
+                new Message("current", requestMetadata), requestType,
+                requestType == MessageType.CUSTOM ? "example-workflow" : null, new JacksonSerializer());
+
+        Message outgoing = current.apply(ignored -> new CorrelatingInterceptor().interceptDispatch(
+                new Message("outgoing"), MessageType.EVENT, null));
+
+        assertEquals("example-tenant", outgoing.getMetadata().get("tenant"));
+        assertEquals("example-reason", outgoing.getMetadata().get("audit.reason"));
+        requestMetadata.entrySet().stream().map(Map.Entry::getKey).filter(key -> key.startsWith("$"))
+                .forEach(key -> assertFalse(outgoing.getMetadata().containsKey(key), () -> "Inherited " + key));
+        assertSame(requestMetadata, current.getMetadata());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"CUSTOM", "COMMAND", "QUERY", "WEBREQUEST"})
+    void newEventInheritsStandardUserWithoutLocalUserProvider(MessageType requestType) {
+        DeserializingMessage current = new DeserializingMessage(
+                new Message("current", Metadata.of("$user", "upstream-actor", "$aggregateId", "example-aggregate")),
+                requestType, requestType == MessageType.CUSTOM ? "example-workflow" : null, new JacksonSerializer());
+
+        Message withoutApplication = current.apply(ignored -> new CorrelatingInterceptor().interceptDispatch(
+                new Message("outgoing"), MessageType.EVENT, null));
+        assertEquals("upstream-actor", withoutApplication.getMetadata().get("$user"));
+        assertFalse(withoutApplication.getMetadata().containsKey("$aggregateId"));
+
+        Fluxzero relay = DefaultFluxzero.builder().build(LocalClient.newInstance());
+        try {
+            Message withoutProvider = relay.apply(fc -> current.apply(ignored -> new CorrelatingInterceptor()
+                    .interceptDispatch(new Message("outgoing"), MessageType.EVENT, null)));
+            assertEquals("upstream-actor", withoutProvider.getMetadata().get("$user"));
+            assertFalse(withoutProvider.getMetadata().containsKey("$aggregateId"));
+        } finally {
+            relay.close();
+        }
+    }
+
+    @Test
+    void inheritedRequestMetadataNeverOverwritesExplicitEventMetadata() {
+        DeserializingMessage current = new DeserializingMessage(
+                new Message("current", Metadata.of("tenant", "request-tenant", "region", "request-region",
+                                                   "$aggregateId", "request-aggregate")),
+                MessageType.COMMAND, new JacksonSerializer());
+
+        Message outgoing = current.apply(ignored -> new CorrelatingInterceptor().interceptDispatch(
+                new Message("outgoing", Metadata.of("tenant", "event-tenant", "$aggregateId", "event-aggregate",
+                                                    "$customReserved", "event-value")),
+                MessageType.EVENT, null));
+
+        assertEquals("event-tenant", outgoing.getMetadata().get("tenant"));
+        assertEquals("request-region", outgoing.getMetadata().get("region"));
+        assertEquals("event-aggregate", outgoing.getMetadata().get("$aggregateId"));
+        assertEquals("event-value", outgoing.getMetadata().get("$customReserved"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"EVENT", "NOTIFICATION", "SCHEDULE", "RESULT"})
+    void newEventInheritsNothingFromNonRequestTrigger(MessageType triggerType) {
+        DeserializingMessage current = new DeserializingMessage(
+                new Message("current", Metadata.of("tenant", "example-tenant", "$aggregateId", "example-aggregate")),
+                triggerType, new JacksonSerializer());
+
+        Message outgoing = current.apply(ignored -> new CorrelatingInterceptor().interceptDispatch(
+                new Message("outgoing"), MessageType.EVENT, null));
+
+        assertFalse(outgoing.getMetadata().containsKey("tenant"));
+        assertFalse(outgoing.getMetadata().containsKey("$aggregateId"));
+    }
+
+    @Test
+    void newEventInheritsTraceThroughCorrelationData() {
+        DeserializingMessage current = new DeserializingMessage(
+                new Message("current", Metadata.of("$traceId", "example-trace").withTrace("request", "example")),
+                MessageType.COMMAND, new JacksonSerializer());
+
+        Message outgoing = current.apply(ignored -> new CorrelatingInterceptor().interceptDispatch(
+                new Message("outgoing"), MessageType.EVENT, null));
+
+        assertEquals("example-trace", outgoing.getMetadata().get("$traceId"));
+        assertEquals("example", outgoing.getMetadata().get("$trace.request"));
     }
 
     private static class CommandHandler {
