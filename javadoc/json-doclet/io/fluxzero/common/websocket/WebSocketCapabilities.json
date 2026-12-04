@@ -90,14 +90,6 @@
     "documentation" : null,
     "constantValue" : "Fluxzero-Runtime-Version"
   }, {
-    "name" : "SEARCH_REFERENCE_VERSION_HEADER",
-    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.SEARCH_REFERENCE_VERSION_HEADER",
-    "type" : "java.lang.String",
-    "modifiers" : [ "final", "public", "static" ],
-    "annotations" : [ ],
-    "documentation" : "Server supports scalar search references and returns one position per result page. ",
-    "constantValue" : "Fluxzero-Search-Reference-Version"
-  }, {
     "name" : "SELECTED_COMPRESSION_ALGORITHM_HEADER",
     "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.SELECTED_COMPRESSION_ALGORITHM_HEADER",
     "type" : "java.lang.String",
@@ -517,22 +509,6 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Routed native envelopes are sent only after an explicit peer capability. Missing means v1. "
-  }, {
-    "name" : "supportsSearchReferences",
-    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#supportsSearchReferences",
-    "returnType" : "boolean",
-    "modifiers" : [ "public", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "headers",
-      "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

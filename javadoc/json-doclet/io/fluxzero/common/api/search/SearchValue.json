@@ -151,22 +151,6 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "reference",
-      "type" : "io.fluxzero.common.api.search.DocumentReference",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : "Resolves the selected value from a compact continuation reference. "
-  }, {
-    "name" : "key",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchValue#key",
-    "returnType" : "java.lang.String",
-    "modifiers" : [ "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
       "name" : "document",
       "type" : "io.fluxzero.common.api.search.SerializedDocument",
       "varArgs" : false,

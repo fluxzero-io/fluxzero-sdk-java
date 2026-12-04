@@ -5,7 +5,7 @@
   "kind" : "class",
   "modifiers" : [ "final", "public" ],
   "annotations" : [ ],
-  "documentation" : " Reserved metadata keys identifying events emitted by an independent-model commit.\n\n <p>Standard request-to-event metadata inheritance excludes {@link #IDENTITY_KEYS}. Explicit outgoing metadata remains\n intact.</p>\n",
+  "documentation" : " Reserved metadata keys identifying events emitted by an independent-model commit.\n\n <p>Like all reserved {@code $}-prefixed metadata, these keys are not part of standard request-to-event metadata\n inheritance. Explicit outgoing metadata remains intact.</p>\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],

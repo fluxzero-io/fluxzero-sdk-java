@@ -135,16 +135,6 @@
     "qualifiedName" : "io.fluxzero.common.search.SearchInclude",
     "kind" : "annotation_type"
   }, {
-    "file" : "SearchSortValues.json",
-    "name" : "SearchSortValues",
-    "qualifiedName" : "io.fluxzero.common.search.SearchSortValues",
-    "kind" : "interface"
-  }, {
-    "file" : "SearchSortValues.FieldSort.json",
-    "name" : "SearchSortValues.FieldSort",
-    "qualifiedName" : "io.fluxzero.common.search.SearchSortValues$FieldSort",
-    "kind" : "record"
-  }, {
     "file" : "Sortable.json",
     "name" : "Sortable",
     "qualifiedName" : "io.fluxzero.common.search.Sortable",

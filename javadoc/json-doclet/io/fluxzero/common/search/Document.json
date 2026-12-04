@@ -19,7 +19,7 @@
   "documentation" : " Represents a structured, searchable, and indexable document within a Fluxzero collection.\n <p>\n A {@code Document} encapsulates metadata (such as ID, type, revision, timestamps) and document content structured as\n a map of {@link Entry} values associated with one or more {@link Path}s.\n <p>\n Documents are typically constructed from user-defined data and then serialized via {@link SerializedDocument} for\n indexing, querying, or audit purposes.\n\n <h2>Components</h2>\n <ul>\n   <li><b>entries</b>: the core field/value content of the document, including support for multiple path aliases</li>\n   <li><b>facets</b>: fast lookup values, commonly used in {@link io.fluxzero.common.api.search.FacetStats}</li>\n   <li><b>indexes</b>: normalized and sortable values (e.g. timestamps, numbers) used for filtering and sorting</li>\n </ul>\n\n @see SerializedDocument\n @see Entry\n @see Path\n @see FacetEntry\n @see SortableEntry\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ "io.fluxzero.common.search.SearchSortValues" ],
+  "interfaces" : [ ],
   "fields" : [ {
     "name" : "collection",
     "qualifiedName" : "io.fluxzero.common.search.Document.collection",
@@ -178,22 +178,6 @@
     "documentation" : null
   } ],
   "methods" : [ {
-    "name" : "buildComparator",
-    "qualifiedName" : "io.fluxzero.common.search.Document#buildComparator",
-    "returnType" : "java.util.Comparator<T>",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ "T" ],
-    "parameters" : [ {
-      "name" : "searchDocuments",
-      "type" : "io.fluxzero.common.api.search.SearchDocuments",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
     "name" : "collectionValueComparator",
     "qualifiedName" : "io.fluxzero.common.search.Document#collectionValueComparator",
     "returnType" : "java.util.Comparator<java.lang.String>",
@@ -262,22 +246,6 @@
     "varArgs" : false,
     "documentation" : " Constructs a {@link Comparator} to sort documents based on the sorting options in {@link SearchDocuments}.\n"
   }, {
-    "name" : "createSortComparator",
-    "qualifiedName" : "io.fluxzero.common.search.Document#createSortComparator",
-    "returnType" : "java.util.Comparator<io.fluxzero.common.search.SearchSortValues>",
-    "modifiers" : [ "public", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "searchDocuments",
-      "type" : "io.fluxzero.common.api.search.SearchDocuments",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : "Compares documents with captured continuation positions using the same ordering rules. "
-  }, {
     "name" : "extractSortValue",
     "qualifiedName" : "io.fluxzero.common.search.Document#extractSortValue",
     "returnType" : "io.fluxzero.common.search.Document.Entry",
@@ -319,25 +287,6 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Filters document entries by a {@link Path} predicate, retaining internal search exclusions so that\n subsequent matching cannot make an excluded property searchable.\n"
-  }, {
-    "name" : "getCollectionSortValue",
-    "qualifiedName" : "io.fluxzero.common.search.Document#getCollectionSortValue",
-    "returnType" : "java.lang.String",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.Override",
-      "values" : {}
-    } ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "selection",
-      "type" : "io.fluxzero.common.api.search.SearchValue",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
   }, {
     "name" : "getEnd",
     "qualifiedName" : "io.fluxzero.common.search.Document#getEnd",
@@ -381,25 +330,6 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Retrieves a stream of entries that match the provided path predicate.\n"
-  }, {
-    "name" : "getSortValue",
-    "qualifiedName" : "io.fluxzero.common.search.Document#getSortValue",
-    "returnType" : "io.fluxzero.common.search.Document.Entry",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.Override",
-      "values" : {}
-    } ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "sort",
-      "type" : "io.fluxzero.common.search.SearchSortValues.FieldSort",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
   }, {
     "name" : "getSortableEntries",
     "qualifiedName" : "io.fluxzero.common.search.Document#getSortableEntries",

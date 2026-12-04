@@ -13,19 +13,6 @@
   "superClass" : "io.fluxzero.common.api.AbstractRequestResult",
   "interfaces" : [ ],
   "fields" : [ {
-    "name" : "lastHit",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult.lastHit",
-    "type" : "io.fluxzero.common.api.search.DocumentReference",
-    "modifiers" : [ ],
-    "annotations" : [ {
-      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
-      "values" : {
-        "value" : "NON_NULL"
-      }
-    } ],
-    "documentation" : "Continuation position captured before response field projection; null for an empty page. ",
-    "constantValue" : null
-  }, {
     "name" : "matches",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult.matches",
     "type" : "java.util.List<io.fluxzero.common.api.search.SerializedDocument>",
@@ -38,10 +25,7 @@
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult.requestId",
     "type" : "long",
     "modifiers" : [ ],
-    "annotations" : [ {
-      "annotationType" : "lombok.With",
-      "values" : {}
-    } ],
+    "annotations" : [ ],
     "documentation" : " The unique identifier of the originating search request.\n",
     "constantValue" : null
   }, {
@@ -59,73 +43,12 @@
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "requestId",
-      "type" : "long",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "matches",
-      "type" : "java.util.List<io.fluxzero.common.api.search.SerializedDocument>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : "Creates a result without a continuation position, such as an empty result or a legacy response. "
-  }, {
-    "name" : "SearchDocumentsResult",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult#SearchDocumentsResult",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.beans.ConstructorProperties",
-      "values" : {
-        "value" : "\"requestId\",\"matches\",\"lastHit\""
-      }
-    } ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "requestId",
-      "type" : "long",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "matches",
-      "type" : "java.util.List<io.fluxzero.common.api.search.SerializedDocument>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "lastHit",
-      "type" : "io.fluxzero.common.api.search.DocumentReference",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
   } ],
   "methods" : [ {
-    "name" : "from",
-    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult#from",
-    "returnType" : "io.fluxzero.common.api.search.SearchDocumentsResult",
-    "modifiers" : [ "public", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "search",
-      "type" : "io.fluxzero.common.api.search.SearchDocuments",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "documents",
-      "type" : "java.util.stream.Stream<io.fluxzero.common.api.search.SerializedDocument>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : "Projects a result page and captures its last position from the original, unprojected hit. "
-  }, {
     "name" : "lastMatch",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult#lastMatch",
     "returnType" : "io.fluxzero.common.api.search.SerializedDocument",
@@ -135,7 +58,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns the last document in the result list, or {@code null} if no matches were found.\n <p>\n For pagination, use {@link #lastHit} so excluded sort fields remain available.\n"
+    "documentation" : " Returns the last document in the result list, or {@code null} if no matches were found.\n <p>\n This is typically used for pagination (e.g. passing as {@code lastHit} in a follow-up search).\n"
   }, {
     "name" : "size",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocumentsResult#size",
