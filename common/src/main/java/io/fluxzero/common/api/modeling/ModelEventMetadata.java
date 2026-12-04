@@ -26,8 +26,8 @@ import java.util.Set;
 /**
  * Reserved metadata keys identifying events emitted by an independent-model commit.
  *
- * <p>Standard request-to-event metadata inheritance excludes {@link #IDENTITY_KEYS}. Explicit outgoing metadata remains
- * intact.</p>
+ * <p>Like all reserved {@code $}-prefixed metadata, these keys are not part of standard request-to-event metadata
+ * inheritance. Explicit outgoing metadata remains intact.</p>
  */
 public final class ModelEventMetadata {
 
