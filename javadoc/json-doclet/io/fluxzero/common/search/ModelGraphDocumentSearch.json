@@ -109,7 +109,7 @@
       "annotations" : [ ]
     }, {
       "name" : "second",
-      "type" : "io.fluxzero.common.api.search.SerializedDocument",
+      "type" : "io.fluxzero.common.api.search.DocumentReference",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

@@ -75,6 +75,11 @@
     "qualifiedName" : "io.fluxzero.common.api.search.DeleteDocuments",
     "kind" : "class"
   }, {
+    "file" : "DocumentReference.json",
+    "name" : "DocumentReference",
+    "qualifiedName" : "io.fluxzero.common.api.search.DocumentReference",
+    "kind" : "class"
+  }, {
     "file" : "DocumentStats.json",
     "name" : "DocumentStats",
     "qualifiedName" : "io.fluxzero.common.api.search.DocumentStats",

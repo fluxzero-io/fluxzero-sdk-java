@@ -54,6 +54,21 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "SearchModelDocuments",
+    "qualifiedName" : "io.fluxzero.common.api.search.SearchModelDocuments#SearchModelDocuments",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.api.search.SearchModelDocuments",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Copies an enveloped request for metrics without changing its type or correlation ID. "
   } ],
   "methods" : [ {
     "name" : "toMetric",
