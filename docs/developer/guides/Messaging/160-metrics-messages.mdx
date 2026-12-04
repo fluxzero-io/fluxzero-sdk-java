@@ -267,7 +267,7 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 
 Search request metrics retain `lastHit` as an object containing only `id`, including in response
 `metadata.request` and collection-search envelopes. Request types and correlation IDs remain unchanged.
-The actual search request retains its continuation values; the metric alone cannot reproduce that position.
+The actual search request retains the full last-hit document; the metric alone cannot reproduce that position.
 
 Model migration and rematerialization operations also emit request/result metrics. See
 [Tracking & updating documents](../Modeling%20&%20persistence/230-tracking-and-updating-documents.mdx)

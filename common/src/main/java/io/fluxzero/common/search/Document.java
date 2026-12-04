@@ -79,7 +79,7 @@ import static java.util.stream.Collectors.joining;
 @Value
 @Builder(toBuilder = true)
 @AllArgsConstructor
-public class Document implements SearchSortValues {
+public class Document {
     public static Function<Document, ?> identityFunction = d -> String.format("%s_%s", d.getCollection(), d.getId());
 
     /**
@@ -222,41 +222,33 @@ public class Document implements SearchSortValues {
      * Constructs a {@link Comparator} to sort documents based on the sorting options in {@link SearchDocuments}.
      */
     public static Comparator<Document> createComparator(SearchDocuments searchDocuments) {
-        return buildComparator(searchDocuments);
-    }
-
-    /** Compares documents with captured continuation positions using the same ordering rules. */
-    public static Comparator<SearchSortValues> createSortComparator(SearchDocuments searchDocuments) {
-        return buildComparator(searchDocuments);
-    }
-
-    private static <T extends SearchSortValues> Comparator<T> buildComparator(SearchDocuments searchDocuments) {
-        Comparator<T> result = searchDocuments.getSorting().stream().map(Document::parseSortInstruction).<Comparator<T>>map(sort -> switch (sort.path()) {
-            case "timestamp" -> Comparator.comparing(T::getTimestamp,
+        Comparator<Document> result = searchDocuments.getSorting().stream().map(Document::parseSortInstruction).map(sort -> switch (sort.path()) {
+            case "timestamp" -> Comparator.comparing(Document::getTimestamp,
                                                      comparator(sort.descending(), sort.nullHandling(),
                                                                 NullHandling.FIRST, NullHandling.LAST));
-            case "end" -> Comparator.comparing(T::getEnd,
+            case "end" -> Comparator.comparing(Document::getEnd,
                                                comparator(sort.descending(), sort.nullHandling(),
                                                           NullHandling.LAST, NullHandling.FIRST));
             default -> {
                 var selected = searchDocuments.isCollectionValueSorting() ? io.fluxzero.common.api.search.SearchValue.fromSortPath(sort.path()) : null;
                 if (selected != null) {
-                    yield Comparator.comparing((T d) -> d.getCollectionSortValue(selected),
-                            collectionValueComparator(sort.descending(), sort.nullHandling()));
+                    yield Comparator.comparing((Document d) -> searchDocuments.getLastHit() != null
+                            && d == searchDocuments.getLastHit().deserializeDocument()
+                            ? selected.key(searchDocuments.getLastHit()) : selected.key(d), collectionValueComparator(sort.descending(), sort.nullHandling()));
                 }
-                var field = new FieldSort(sort.path(), sort.descending());
-                yield Comparator.comparing((T d) -> d.getSortValue(field), comparator
+                Predicate<Path> pathPredicate = Path.pathPredicate(sort.path());
+                yield Comparator.comparing((Document d) -> extractSortValue(d, pathPredicate, sort.descending()), comparator
                         (sort.descending(), sort.nullHandling(), NullHandling.LAST, NullHandling.FIRST));
             }
         }).reduce(Comparator::thenComparing).orElseGet(
-                () -> Comparator.comparing(T::getTimestamp, Comparator.nullsLast(naturalOrder())).reversed());
+                () -> Comparator.comparing(Document::getTimestamp, Comparator.nullsLast(naturalOrder())).reversed());
         if (searchDocuments.isCollectionValueSorting()) {
             boolean descending = searchDocuments.getSorting().isEmpty() || searchDocuments.getSorting().getFirst().startsWith("-");
             Comparator<String> textOrder = CollectionValues::compare;
             if (descending) textOrder = textOrder.reversed();
-            result = result.thenComparing(T::getId, textOrder)
-                    .thenComparing(T::getCollection, textOrder)
-                    .thenComparing(T::getTimestamp, descending
+            result = result.thenComparing(Document::getId, textOrder)
+                    .thenComparing(Document::getCollection, textOrder)
+                    .thenComparing(Document::getTimestamp, descending
                             ? Comparator.nullsLast(Comparator.<Instant>reverseOrder())
                             : Comparator.nullsFirst(Comparator.<Instant>naturalOrder()));
         }
@@ -267,16 +259,6 @@ public class Document implements SearchSortValues {
         Comparator<String> order = CollectionValues::compare;
         if (descending) order = order.reversed();
         return nullHandling == NullHandling.FIRST ? Comparator.nullsFirst(order) : Comparator.nullsLast(order);
-    }
-
-    @Override
-    public Entry getSortValue(FieldSort sort) {
-        return extractSortValue(this, sort.predicate(), sort.descending());
-    }
-
-    @Override
-    public String getCollectionSortValue(io.fluxzero.common.api.search.SearchValue selection) {
-        return selection.key(this);
     }
 
     private static Entry extractSortValue(Document document, Predicate<Path> pathPredicate, boolean descending) {

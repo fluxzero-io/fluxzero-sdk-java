@@ -15,12 +15,11 @@ package io.fluxzero.common.api.search;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.api.JsonType;
 import io.fluxzero.common.api.Request;
-import io.fluxzero.common.search.Document.Entry;
-import io.fluxzero.common.search.Document.EntryType;
+import io.fluxzero.common.api.Data;
 import io.fluxzero.common.serialization.JsonUtils;
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
@@ -44,7 +43,7 @@ class SearchDocumentsMetricTest {
     }
 
     @Test
-    void metricSizeIsIndependentOfSortValuesWhileTransportRetainsThem() {
+    void metricSizeIsIndependentOfDocumentContentsWhileTransportRetainsThem() {
         var small = search(1024);
         var large = search(1024 * 1024);
         ObjectNode smallMetric = JsonUtils.valueToTree(small.toMetric());
@@ -55,6 +54,22 @@ class SearchDocumentsMetricTest {
         assertTrue(JsonUtils.asBytes(large.toMetric()).length < 1024);
         var decoded = (SearchDocuments) JsonUtils.fromJson(JsonUtils.asJson(large), JsonType.class);
         assertEquals(large.getLastHit(), decoded.getLastHit());
+    }
+
+    @Test
+    void metricCopyCanClearItsLastHit() {
+        var firstPage = search(0).toMetric().toBuilder().lastHit(null).build();
+        assertFalse(JsonUtils.valueToTree(firstPage).has("lastHit"));
+    }
+
+    @Test
+    void metricDoesNotEvaluateLazyDocumentContents() {
+        var cursor = search(0).getLastHit().withData(() -> {
+            throw new AssertionError("Metric must not read document bytes");
+        });
+        var request = search(0).toBuilder().lastHit(cursor).build();
+        assertEquals(JsonUtils.valueToTree(Map.of("id", "last-id")),
+                     JsonUtils.valueToTree(request.toMetric()).get("lastHit"));
     }
 
     @Test
@@ -92,12 +107,13 @@ class SearchDocumentsMetricTest {
         }
         assertEquals(modelMetric, model.toMetric());
         assertEquals(graphMetric, graph.toMetric());
-        assertFalse(search.getLastHit().getSortValues().isEmpty());
+        assertFalse(search.getLastHit().getIndexes().isEmpty());
     }
 
     private static SearchDocuments search(int size) {
-        var cursor = new DocumentReference("last-id", Instant.ofEpochMilli(20), Instant.ofEpochMilli(30), "records",
-                Map.of("rank", new Entry(EntryType.TEXT, "x".repeat(size))), Map.of("rank", "y".repeat(size)));
+        var cursor = new SerializedDocument("last-id", 20L, 30L, "records",
+                new Data<>(new byte[size], "document", 0, "application/json"), "summary",
+                Set.of(new FacetEntry("category", "test")), Set.of(new SortableEntry("rank", "x".repeat(size))));
         return SearchDocuments.builder().query(SearchQuery.builder().collection("records").build())
                 .sorting(List.of("rank")).collectionValueSorting(true).maxSize(50).skip(2)
                 .pathFilters(List.of("name")).documentIds(List.of("last-id", "next-id")).lastHit(cursor).build();

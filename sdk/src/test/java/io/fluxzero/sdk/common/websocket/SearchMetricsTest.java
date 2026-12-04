@@ -19,8 +19,6 @@ import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.search.CollectionSearchRequest;
-import io.fluxzero.common.api.search.DocumentReference;
-import io.fluxzero.common.search.Document;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.common.api.search.SearchDocuments;
 import io.fluxzero.common.api.search.SearchDocumentsResult;
@@ -38,7 +36,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,9 +55,7 @@ class SearchMetricsTest {
             throws Exception {
         var document = new SerializedDocument("last-id", 1L, 2L, "records",
                 new Data<>(new byte[1024 * 1024], "Record", 0), null, Set.of(), Set.of());
-        var cursor = new DocumentReference("last-id", Instant.ofEpochMilli(1), Instant.ofEpochMilli(2),
-                "records", Map.of("rank", new Document.Entry(Document.EntryType.TEXT, "rank-value")),
-                Map.of("rank", "index-value"));
+        var cursor = document;
         var search = SearchDocuments.builder().query(SearchQuery.builder().collection("records").build())
                 .lastHit(cursor).maxSize(2).sorting(List.of("rank")).build();
         Request request = wrapped ? new CollectionSearchRequest(search) : search;
@@ -94,6 +89,7 @@ class SearchMetricsTest {
                 var wireSearch = wireRequest instanceof CollectionSearchRequest envelope
                         ? (SearchDocuments) envelope.getSearch() : (SearchDocuments) wireRequest;
                 assertEquals(cursor, wireSearch.getLastHit());
+                assertArrayEquals(cursor.getDocument().getValue(), wireSearch.getLastHit().getDocument().getValue());
                 assertEquals(search.getSorting(), wireSearch.getSorting());
                 assertEquals(search.getMaxSize(), wireSearch.getMaxSize());
                 client.onMessage(codec.encode(response), session);

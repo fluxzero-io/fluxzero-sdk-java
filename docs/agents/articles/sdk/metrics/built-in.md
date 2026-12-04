@@ -94,7 +94,7 @@ the application-facing completion boundary.
 
 Search request metrics preserve their payload types and request IDs, but reduce `lastHit` to `{"id":"..."}`.
 This also applies to response `metadata.request` and nested collection-search requests. Other cursor properties
-are absent from metrics. Transport requests retain their full continuation reference; metrics cannot resume searches.
+are absent from metrics. Transport requests retain their full last-hit document; metrics cannot resume searches.
 
 ### Results, connections, host, and cache
 

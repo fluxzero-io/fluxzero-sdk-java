@@ -15,18 +15,20 @@
 
 package io.fluxzero.common.api.search;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.SearchUtils;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.search.Document.Path;
-import io.fluxzero.common.serialization.JsonUtils;
+import lombok.AccessLevel;
+import lombok.Getter;
 import lombok.Builder;
 import lombok.Builder.Default;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.ToString;
 
+import java.beans.ConstructorProperties;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
@@ -50,10 +52,7 @@ import static io.fluxzero.common.search.Document.Path.isLongPath;
  *
  * <p><strong>Pagination:</strong> Use {@link #skip} to offset the result window. The {@link #maxSize} limits the
  * number of results returned. If {@link #lastHit} is provided, the search will continue from the given last result
- * (useful for deep pagination). The cursor is a {@link DocumentReference} containing identity, timestamps and scalar sort anchors. Use {@link #continueAfter(SerializedDocument)} to
- * capture a cursor from an unprojected document. For result pages, pass {@link SearchDocumentsResult#lastHit};
- * the ordinary search client does this automatically. Upgrade Runtime before using this cursor protocol. Old full-document cursors
- * remain readable. The low-level builder now takes a reference instead of a full document.
+ * (useful for deep pagination).
  *
  * <p><strong>Path filtering:</strong> The {@link #pathFilters} field lets you restrict which fields are included in
  * each search hit, using glob-like syntax (e.g., {@code details/name}, {@code -private/**} to exclude sensitive paths).
@@ -77,21 +76,36 @@ public class SearchDocuments extends Request {
     @Default
     List<String> pathFilters = Collections.emptyList();
     int skip;
-    DocumentReference lastHit;
+    @Getter(AccessLevel.NONE)
+    SerializedDocument lastHit;
     List<String> documentIds;
+    @Getter(AccessLevel.NONE)
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @JsonIgnore
+    @Default
+    boolean metric = false;
 
     /**
      * Retains the original constructor descriptor for clients compiled before exact document-ID filtering was added.
      */
     SearchDocuments(SearchQuery query, List<String> sorting, Integer maxSize,
                     List<String> pathFilters, int skip, SerializedDocument lastHit) {
-        this(query, sorting, false, maxSize, pathFilters, skip,
-             DocumentReference.from(lastHit, sorting, false), null);
+        this(query, sorting, false, maxSize, pathFilters, skip, lastHit, null);
     }
 
+    @ConstructorProperties({
+            "query", "sorting", "collectionValueSorting", "maxSize", "pathFilters", "skip",
+            "lastHit", "documentIds"})
     SearchDocuments(SearchQuery query, List<String> sorting, boolean collectionValueSorting, Integer maxSize,
-                    List<String> pathFilters, int skip, DocumentReference lastHit,
+                    List<String> pathFilters, int skip, @JsonProperty("lastHit") SerializedDocument lastHit,
                     List<String> documentIds) {
+        this(query, sorting, collectionValueSorting, maxSize, pathFilters, skip, lastHit, documentIds, false);
+    }
+
+    private SearchDocuments(SearchQuery query, List<String> sorting, boolean collectionValueSorting, Integer maxSize,
+                            List<String> pathFilters, int skip, SerializedDocument lastHit,
+                            List<String> documentIds, boolean metric) {
         this.query = query;
         this.sorting = sorting;
         this.collectionValueSorting = collectionValueSorting;
@@ -100,6 +114,7 @@ public class SearchDocuments extends Request {
         this.skip = skip;
         this.lastHit = lastHit;
         this.documentIds = documentIds;
+        this.metric = metric;
     }
 
     private SearchDocuments(SearchDocuments source) {
@@ -110,52 +125,38 @@ public class SearchDocuments extends Request {
         maxSize = source.maxSize;
         pathFilters = source.pathFilters;
         skip = source.skip;
-        lastHit = new DocumentReference(source.lastHit.getId(), null, null, null, null, null);
+        lastHit = new SerializedDocument(source.lastHit.getId(), null, null, null, null, null,
+                                         Collections.emptySet(), Collections.emptySet());
         documentIds = source.documentIds;
+        metric = true;
+    }
+
+    /** Returns the previous hit used for pagination, or its ID-only representation in a metric copy. */
+    @JsonIgnore
+    public SerializedDocument getLastHit() {
+        return lastHit;
+    }
+
+    @JsonProperty("lastHit")
+    Object lastHitForSerialization() {
+        return metric && lastHit != null ? Collections.singletonMap("id", lastHit.getId()) : lastHit;
     }
 
     /**
      * Retains the request type and diagnostics, with only the previous hit's ID in {@code lastHit}.
-     * The metric omits continuation values and must not be used to resume a search.
+     * The original request and its full pagination document remain unchanged.
      */
     @Override
     public SearchDocuments toMetric() {
         return lastHit == null ? this : new SearchDocuments(this);
     }
 
-    /** Continues this search from a result, retaining only its identity and required sorting data. */
-    public SearchDocuments continueAfter(SerializedDocument document) {
-        return toBuilder().lastHit(DocumentReference.from(document, sorting, collectionValueSorting)).build();
-    }
-
-    /** Continues from the server's captured position, including sort fields excluded from the matches. */
-    public SearchDocuments continueAfter(SearchDocumentsResult result) {
-        if (result.size() > 0 && result.getLastHit() == null) {
-            throw new UnsupportedOperationException("Runtime did not return a search cursor; upgrade Runtime before paginating");
+    public static class SearchDocumentsBuilder {
+        private SearchDocumentsBuilder metric(boolean value) {
+            metric$value = value;
+            metric$set = true;
+            return this;
         }
-        return toBuilder().lastHit(result.getLastHit()).build();
-    }
-
-    @JsonCreator
-    private static SearchDocuments fromJson(
-            @JsonProperty("query") SearchQuery query,
-            @JsonProperty("sorting") List<String> sorting,
-            @JsonProperty("collectionValueSorting") boolean collectionValueSorting,
-            @JsonProperty("maxSize") Integer maxSize,
-            @JsonProperty("pathFilters") List<String> pathFilters,
-            @JsonProperty("skip") int skip,
-            @JsonProperty("lastHit") JsonNode lastHit,
-            @JsonProperty("documentIds") List<String> documentIds) {
-        List<String> sort = sorting == null ? List.of() : sorting;
-        // Read old clients' full-document cursors, but never retain their body in the decoded request or its metrics.
-        DocumentReference reference = lastHit == null || lastHit.isNull() ? null
-                : lastHit.hasNonNull("document")
-                ? DocumentReference.from(JsonUtils.convertValue(lastHit, SerializedDocument.class), sort,
-                                         collectionValueSorting)
-                : JsonUtils.convertValue(lastHit, DocumentReference.class);
-        return new SearchDocuments(query == null ? SearchQuery.builder().build() : query, sort,
-                                   collectionValueSorting, maxSize, pathFilters == null ? List.of() : pathFilters,
-                                   skip, reference, documentIds);
     }
 
     /**
