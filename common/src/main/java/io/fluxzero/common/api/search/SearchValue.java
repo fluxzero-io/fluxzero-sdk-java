@@ -65,6 +65,11 @@ public record SearchValue(String path, ValueSelection selection) {
                 ? document.getCollectionSortKeys().get(sortPath()) : key(document.deserializeDocument());
     }
 
+    /** Resolves the selected value from a compact continuation reference. */
+    public String key(DocumentReference reference) {
+        return reference.getCollectionSortValue(this);
+    }
+
     /** Projects a response while transporting its ordering values independently of stored document bytes. */
     public static SerializedDocument project(SerializedDocument source, java.util.List<String> sorting,
                                              java.util.function.Predicate<Document.Path> pathFilter) {

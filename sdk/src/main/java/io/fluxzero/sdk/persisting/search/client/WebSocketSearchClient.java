@@ -67,6 +67,20 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
     }
 
     @Override
+    protected Request adaptRequestForSession(Request request, io.fluxzero.sdk.common.websocket.WebsocketSession session) {
+        Request payload = request instanceof CollectionSearchRequest wrapper ? wrapper.getSearch() : request;
+        SearchDocuments search = payload instanceof SearchDocuments ordinary ? ordinary
+                : payload instanceof SearchModelDocuments model ? model.getSearch()
+                : payload instanceof SearchModelGraphDocuments graph ? graph.getSearch() : null;
+        if (search != null && !io.fluxzero.common.websocket.WebSocketCapabilities.supportsSearchReferences(
+                session.getHandshakeResponseHeaders())) {
+            throw new UnsupportedOperationException(
+                    "This Runtime does not support search continuation references; upgrade Runtime before using this SDK for search");
+        }
+        return request;
+    }
+
+    @Override
     protected <R extends io.fluxzero.common.api.RequestResult> CompletableFuture<R> send(Request request, Object context) {
         return super.send(CollectionSearchProtocol.required(request) ? new CollectionSearchRequest(request) : request, context);
     }
@@ -179,8 +193,8 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
                                         .maxSize(maxSize == null
                                                          ? maxFetchSize
                                                          : Math.min(maxSize - count.get(), maxFetchSize))
-                                        .lastHit(result.lastMatch()).skip(0)
-                                        .build())),
+                                        .skip(0)
+                                        .build().continueAfter(result))),
                         result -> result.size() < maxFetchSize
                                   || maxSize != null
                                      && count.addAndGet(result.size()) >= maxSize)
@@ -217,7 +231,7 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
             if (nextMaxSize <= 0) {
                 return CompletableFuture.completedFuture(hits);
             }
-            return searchAsync(request.toBuilder().maxSize(nextMaxSize).lastHit(result.lastMatch()).skip(0).build(),
+            return searchAsync(request.toBuilder().maxSize(nextMaxSize).skip(0).build().continueAfter(result),
                                maxSize, maxFetchSize, hits, requestFactory);
         });
     }

@@ -194,7 +194,7 @@ public abstract class DocumentSearchContract {
                 try (var hits = searchClient.search(search.toBuilder().skip(0).maxSize(2).build(), 2)) {
                     cursor = hits.toList().getLast().getValue();
                 }
-                var resumed = search.toBuilder().lastHit(cursor).skip(2).maxSize(3).build();
+                var resumed = search.toBuilder().skip(2).maxSize(3).build().continueAfter(cursor);
                 assertEquals(List.of("order-4", "order-5", "order-6"), ids(searchClient, resumed, async));
                 return null;
             });
