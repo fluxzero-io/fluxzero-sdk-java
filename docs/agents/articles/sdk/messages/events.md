@@ -6,6 +6,12 @@ Do not put side effects in `@Apply`. Apply methods must be replayable. If an upd
 
 `Fluxzero.publishEvent(...)` is for explicit side effects and projections. It is not the persisted event-sourcing stream for an aggregate; aggregate history is built from applied updates flowing through the entity apply path.
 
+New events published while handling `COMMAND`, `QUERY`, `WEBREQUEST` or `CUSTOM` inherit only the request's
+application metadata (keys without the reserved `$` prefix) and the user entry of the configured `UserProvider`.
+Explicit outgoing values always take precedence. No other `$` entry is inherited, including aggregate identity,
+chunk, schedule, request-timeout and custom `$` keys; use an unprefixed key for application context that must reach
+the event. `$traceId` and `$trace.*` arrive through standard correlation data, as for every message type.
+
 Use the specialized handlers when the stream is not a normal aggregate event:
 
 - `@HandleNotification` reacts to published notifications.
