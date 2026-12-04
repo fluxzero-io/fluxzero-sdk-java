@@ -117,15 +117,6 @@ public final class WebSocketCapabilities {
                 .filter(e -> e.getValue() != null).flatMap(e -> e.getValue().stream()).anyMatch("1"::equals);
     }
 
-    /** Server supports scalar search references and returns one position per result page. */
-    public static final String SEARCH_REFERENCE_VERSION_HEADER = "Fluxzero-Search-Reference-Version";
-
-    public static boolean supportsSearchReferences(Map<String, List<String>> headers) {
-        return headers != null && headers.entrySet().stream()
-                .filter(e -> SEARCH_REFERENCE_VERSION_HEADER.equalsIgnoreCase(e.getKey()))
-                .filter(e -> e.getValue() != null).flatMap(e -> e.getValue().stream()).anyMatch("1"::equals);
-    }
-
     private WebSocketCapabilities() {
     }
 

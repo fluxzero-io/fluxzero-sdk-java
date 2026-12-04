@@ -88,8 +88,6 @@ public class WebsocketDeploymentUtils {
         response.getHeaders().put(WebSocketCapabilities.CONSUMER_FILTER_VERSIONS_HEADER,
                                   Integer.toString(io.fluxzero.common.api.tracking.ConsumerFilter.VERSION));
 
-        response.getHeaders().put(WebSocketCapabilities.SEARCH_REFERENCE_VERSION_HEADER, List.of("1"));
-
         String runtimeSessionId = WebSocketCapabilities.newShortSessionId();
         userProperties.put(RUNTIME_SESSION_ID_USER_PROPERTY, runtimeSessionId);
         response.getHeaders().put(WebSocketCapabilities.RUNTIME_SESSION_ID_HEADER, runtimeSessionId);

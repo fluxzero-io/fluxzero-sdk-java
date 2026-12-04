@@ -89,9 +89,9 @@ class WebSocketSearchOffsetTest {
             requests.add(search);
             List<SerializedDocument> selected = documents.stream()
                     .filter(document -> search.getLastHit() == null
-                            || document.getTimestamp() > search.getLastHit().getTimestamp().toEpochMilli())
+                            || document.getTimestamp() > search.getLastHit().getTimestamp())
                     .skip(search.getSkip()).limit(search.getMaxSize()).toList();
-            return CompletableFuture.completedFuture((R) SearchDocumentsResult.from(search, selected.stream()));
+            return CompletableFuture.completedFuture((R) new SearchDocumentsResult(request.getRequestId(), selected));
         }
     }
 }

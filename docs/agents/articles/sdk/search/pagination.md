@@ -10,23 +10,6 @@ Use this when a query, endpoint, admin list, export, or WebSocket snapshot might
 
 `skip(n)` applies once to the complete ordered result. Internal transport batches continue after the last hit without applying the offset again, for both synchronous and asynchronous fetches. Changing the transport fetch size does not change which results are returned.
 
-## Transport continuation references
-
-Runtime returns one `SearchDocumentsResult.lastHit` reference per page. It contains identity, timestamps and scalar
-sort values; it carries no document bytes, summary, facets or raw field tree. Even a wildcard sort captures only its
-selected scalar. A single selected value can still be large. The reference is captured before result field projection,
-so excluding a sorted field does not lose the continuation position. The previous document is not reloaded.
-
-The synchronous and asynchronous clients pass this reference into the next `SearchDocuments.lastHit` automatically.
-Low-level protocol callers should use `request.continueAfter(result)`, or pass `result.getLastHit()` to the builder.
-`continueAfter(SerializedDocument)` captures a position only from a complete, unprojected hit. `SerializedDocument`
-and the returned match documents keep their existing format.
-
-Upgrade Runtime before using this SDK for search. The client checks `Fluxzero-Search-Reference-Version: 1` on the actual
-peer for every attempt, including reconnects, and rejects an unsupported peer. New Runtime readers still accept old
-clients' full-document cursors. The low-level `lastHit` Java type changes to `DocumentReference`; direct callers must
-recompile. The public Search API is unchanged. This feature is provided for SDK 2.x only.
-
 ## Return an explicit page
 
 Use indexed filters, count the same constrained search, apply a deterministic order, then skip and fetch:
