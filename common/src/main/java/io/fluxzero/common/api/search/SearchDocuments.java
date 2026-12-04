@@ -102,6 +102,27 @@ public class SearchDocuments extends Request {
         this.documentIds = documentIds;
     }
 
+    private SearchDocuments(SearchDocuments source) {
+        super(source.getRequestId());
+        query = source.query;
+        sorting = source.sorting;
+        collectionValueSorting = source.collectionValueSorting;
+        maxSize = source.maxSize;
+        pathFilters = source.pathFilters;
+        skip = source.skip;
+        lastHit = new DocumentReference(source.lastHit.getId(), null, null, null, null, null);
+        documentIds = source.documentIds;
+    }
+
+    /**
+     * Retains the request type and diagnostics, with only the previous hit's ID in {@code lastHit}.
+     * The metric omits continuation values and must not be used to resume a search.
+     */
+    @Override
+    public SearchDocuments toMetric() {
+        return lastHit == null ? this : new SearchDocuments(this);
+    }
+
     /** Continues this search from a result, retaining only its identity and required sorting data. */
     public SearchDocuments continueAfter(SerializedDocument document) {
         return toBuilder().lastHit(DocumentReference.from(document, sorting, collectionValueSorting)).build();

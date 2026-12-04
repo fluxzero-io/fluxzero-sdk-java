@@ -56,7 +56,9 @@ class DocumentReferenceTest {
             assertFalse(json.contains("facets"));
             assertFalse(json.contains("unrelated"));
             var request = search.toBuilder().lastHit(cursor).build();
-            assertEquals(JsonUtils.asJson(request), JsonUtils.asJson(request.toMetric()));
+            assertEquals("one", request.toMetric().getLastHit().getId());
+            assertEquals(1, JsonUtils.valueToTree(request.toMetric()).path("lastHit").size());
+            assertSame(cursor, request.getLastHit());
         }
         assertEquals(sizes.getFirst(), sizes.getLast());
         System.out.println("Scalar search reference bytes for 1KiB/10MiB bodies: " + sizes);
