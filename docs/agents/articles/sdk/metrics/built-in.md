@@ -92,6 +92,10 @@ the application-facing completion boundary.
 | `BulkUpdateDocuments.Metric` | Ordered index/delete updates were applied in bulk. |
 | `GetFacetStats` / `GetFacetStatsResult.Metric` | Facet value counts were requested and returned. |
 
+Search request metrics preserve their payload types and request IDs, but reduce `lastHit` to `{"id":"..."}`.
+This also applies to response `metadata.request` and nested collection-search requests. Other cursor properties
+are absent from metrics. Transport requests retain their full continuation reference; metrics cannot resume searches.
+
 ### Results, connections, host, and cache
 
 `VoidResult`, `BooleanResult`, and `StringResult` are ordinary runtime acknowledgements or values. `ErrorResult`

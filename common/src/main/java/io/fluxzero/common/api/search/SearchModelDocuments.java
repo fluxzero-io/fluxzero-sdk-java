@@ -65,6 +65,13 @@ public class SearchModelDocuments extends Request {
         }
     }
 
+    /** Copies an enveloped request for metrics without changing its type or correlation ID. */
+    SearchModelDocuments(SearchModelDocuments source) {
+        super(source.getRequestId());
+        this.search = source.search.toMetric();
+        this.relations = source.relations;
+    }
+
     @Override
     public Metric toMetric() {
         return new Metric(

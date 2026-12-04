@@ -16,6 +16,8 @@ package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.AbstractRequestResult;
 import lombok.Value;
+import lombok.With;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
 
@@ -33,12 +35,44 @@ public class SearchDocumentsResult extends AbstractRequestResult {
     /**
      * The unique identifier of the originating search request.
      */
+    @With
     long requestId;
 
     /**
      * The list of documents that matched the search query.
      */
     List<SerializedDocument> matches;
+
+    /** Continuation position captured before response field projection; null for an empty page. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    DocumentReference lastHit;
+
+    /** Creates a result without a continuation position, such as an empty result or a legacy response. */
+    public SearchDocumentsResult(long requestId, List<SerializedDocument> matches) {
+        this(requestId, matches, null);
+    }
+
+    @java.beans.ConstructorProperties({"requestId", "matches", "lastHit"})
+    public SearchDocumentsResult(long requestId, List<SerializedDocument> matches, DocumentReference lastHit) {
+        this.requestId = requestId;
+        this.matches = matches;
+        this.lastHit = lastHit;
+    }
+
+    /** Projects a result page and captures its last position from the original, unprojected hit. */
+    public static SearchDocumentsResult from(SearchDocuments search, java.util.stream.Stream<SerializedDocument> documents) {
+        var last = new java.util.concurrent.atomic.AtomicReference<SerializedDocument>();
+        var result = documents.sequential().peek(last::set);
+        if (!search.getPathFilters().isEmpty()) {
+            var filter = search.computePathFilter();
+            result = result.map(d -> search.isCollectionValueSorting()
+                    ? SearchValue.project(d, search.getSorting(), filter)
+                    : new SerializedDocument(d.deserializeDocument().filterPaths(filter)).toBuilder().indexes(d.getIndexes()).build());
+        }
+        var matches = result.toList();
+        return new SearchDocumentsResult(search.getRequestId(), matches,
+                DocumentReference.from(last.get(), search.getSorting(), search.isCollectionValueSorting()));
+    }
 
     /**
      * The timestamp (epoch millis) indicating when this result was created.
@@ -64,7 +98,7 @@ public class SearchDocumentsResult extends AbstractRequestResult {
     /**
      * Returns the last document in the result list, or {@code null} if no matches were found.
      * <p>
-     * This is typically used for pagination (e.g. passing as {@code lastHit} in a follow-up search).
+     * For pagination, use {@link #lastHit} so excluded sort fields remain available.
      */
     public SerializedDocument lastMatch() {
         return matches.isEmpty() ? null : matches.getLast();

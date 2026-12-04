@@ -49,6 +49,7 @@ import io.fluxzero.common.api.search.ModelGraphComposition;
 import io.fluxzero.common.api.search.ModelRelationConstraint;
 import io.fluxzero.common.api.search.SearchCollection;
 import io.fluxzero.common.api.search.SearchDocuments;
+import io.fluxzero.common.api.search.SearchValue;
 import io.fluxzero.common.api.search.SearchHistogram;
 import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchModelDocuments;
@@ -229,13 +230,13 @@ public class InMemorySearchStore implements SearchClient {
         if (!searchDocuments.getPathFilters().isEmpty()) {
             Predicate<Document.Path> pathFilter = searchDocuments.computePathFilter();
             documentStream = documentStream.map(d -> searchDocuments.isCollectionValueSorting()
-                    ? io.fluxzero.common.api.search.SearchValue.project(d, searchDocuments.getSorting(), pathFilter)
+                    ? SearchValue.project(d, searchDocuments.getSorting(), pathFilter)
                     : new SerializedDocument(d.deserializeDocument().filterPaths(pathFilter)));
         }
         if (searchDocuments.getLastHit() != null) {
             documentStream = documentStream.dropWhile(d -> !d.getId().equals(searchDocuments.getLastHit().getId())
                     || searchDocuments.isCollectionValueSorting() && (!d.getCollection().equals(searchDocuments.getLastHit().getCollection())
-                    || !java.util.Objects.equals(d.getTimestamp(), searchDocuments.getLastHit().getTimestamp())))
+                    || !java.util.Objects.equals(d.getTimestamp() == null ? null : java.time.Instant.ofEpochMilli(d.getTimestamp()), searchDocuments.getLastHit().getTimestamp())))
                     .skip(1);
         }
         if (searchDocuments.getSkip() > 0) {

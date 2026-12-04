@@ -66,17 +66,8 @@ public final class ModelGraphDocumentSearch {
                         .sorted(java.util.Comparator.comparing(
                                 SerializedDocument::deserializeDocument,
                                 Document.createComparator(search)));
-        if (!search.getPathFilters().isEmpty()) {
-            Predicate<Document.Path> pathFilter =
-                    search.computePathFilter();
-            result = result.map(document ->
-                                        new SerializedDocument(
-                                                document.deserializeDocument()
-                                                        .filterPaths(
-                                                                pathFilter)));
-        }
         if (search.getLastHit() != null) {
-            SerializedDocument lastHit =
+            io.fluxzero.common.api.search.DocumentReference lastHit =
                     search.getLastHit();
             result = result.dropWhile(document ->
                                               !sameDocument(
@@ -92,7 +83,7 @@ public final class ModelGraphDocumentSearch {
             result = result.limit(
                     search.getMaxSize());
         }
-        return result.toList();
+        return io.fluxzero.common.api.search.SearchDocumentsResult.from(search, result).getMatches();
     }
 
     private static boolean matches(
@@ -104,7 +95,7 @@ public final class ModelGraphDocumentSearch {
 
     private static boolean sameDocument(
             SerializedDocument first,
-            SerializedDocument second) {
+            io.fluxzero.common.api.search.DocumentReference second) {
         return Objects.equals(
                        first.getId(),
                        second.getId())

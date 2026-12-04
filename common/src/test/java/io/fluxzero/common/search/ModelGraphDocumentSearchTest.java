@@ -161,7 +161,7 @@ class ModelGraphDocumentSearchTest {
                 .toList();
         SearchDocuments request = SearchDocuments.builder()
                 .query(SearchQuery.builder().collection("roots").build())
-                .sorting(List.of("children/0/rank")).lastHit(documents.get(1)).skip(2).maxSize(2).build();
+                .sorting(List.of("children/0/rank")).skip(2).maxSize(2).build().continueAfter(documents.get(1));
 
         assertEquals(List.of("root-4", "root-5"), ModelGraphDocumentSearch.apply(documents, request)
                 .stream().map(SerializedDocument::getId).toList());
