@@ -81,6 +81,15 @@ class ApplicationLifecycleMetricsIntegrationTest {
 
     @Test
     void publishesOneLifecyclePairForEveryRealFluxzeroInstance() throws Exception {
+        assertLifecyclePair(false);
+    }
+
+    @Test
+    void boundedShutdownPreservesLifecycleMetrics() throws Exception {
+        assertLifecyclePair(true);
+    }
+
+    private void assertLifecyclePair(boolean boundedShutdown) throws Exception {
         LocalClient client = LocalClient.newInstance(null);
         List<SerializedMessage> metrics = new CopyOnWriteArrayList<>();
         AtomicReference<Thread> startupPublisher = new AtomicReference<>();
@@ -88,13 +97,16 @@ class ApplicationLifecycleMetricsIntegrationTest {
             startupPublisher.compareAndSet(null, Thread.currentThread());
             metrics.addAll(messages);
         }, MessageType.METRICS);
-        Fluxzero fluxzero = DefaultFluxzero.builder()
+        FluxzeroBuilder builder = DefaultFluxzero.builder()
                 .disableAutomaticTracking()
                 .disableTrackingMetrics()
                 .disableCacheEvictionMetrics()
                 .disableShutdownHook()
-                .disableKeepalive()
-                .build(client);
+                .disableKeepalive();
+        if (boundedShutdown) {
+            builder.shutdownTimeout(Duration.ofSeconds(10));
+        }
+        Fluxzero fluxzero = builder.build(client);
 
         try {
             awaitSize(metrics, 1);

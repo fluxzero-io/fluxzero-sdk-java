@@ -31,12 +31,14 @@ import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownSerializedTypeException;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerResult;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
+import io.fluxzero.sdk.tracking.handling.ShutdownHandlerRegistry;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -573,11 +575,16 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
 
     private PendingRequest prepareLocalRequest(Message message, CompletableFuture<Object> localResult,
                                                Duration timeout) {
-        CompletableFuture<Message> result = localResult.thenApply(responseMapper::map);
+        CompletableFuture<Message> result = mapLocalResponse(localResult);
         if (timeout != null && !timeout.isNegative()) {
             result.orTimeout(timeout.toMillis(), MILLISECONDS);
         }
         return PendingRequest.completed(trackCallback(message.getMessageId(), result));
+    }
+
+    /** Maps local responses; the bounded-lifecycle variant restores the accepted dispatch context here. */
+    protected CompletableFuture<Message> mapLocalResponse(CompletableFuture<Object> result) {
+        return result.thenApply(responseMapper::map);
     }
 
     private boolean canSkipLocalHandling(Message message) {
@@ -953,5 +960,153 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             waitForResults(gracePeriod, callbacks.values());
         }
         super.close();
+    }
+
+    @Override
+    public void retireLocalHandlers() {
+        localHandlerRegistry.retireLocalHandlers();
+    }
+
+    @Override
+    public void prepareLocalHandlerTeardown() {
+        localHandlerRegistry.prepareLocalHandlerTeardown();
+    }
+
+    /** Creates the explicitly configured lifecycle variant before handlers or requests are registered. */
+    public DefaultGenericGateway withShutdownCoordinator(ShutdownCoordinator shutdown) {
+        if (getClass() != DefaultGenericGateway.class) {
+            throw new IllegalStateException("Custom gateway implementations must provide bounded shutdown support");
+        }
+        // Cleanup must still publish lifecycle telemetry; metrics are not business intake.
+        if (messageType == MessageType.METRICS) {
+            return this;
+        }
+        return ShutdownGateway.create(this, Objects.requireNonNull(shutdown));
+    }
+
+    private static final class ShutdownGateway extends DefaultGenericGateway {
+        private final ShutdownCoordinator shutdown;
+        private final ResponseMapper mapper;
+
+        // The base return type keeps the opt-in subclass out of ordinary gateway verification/class loading.
+        private static DefaultGenericGateway create(DefaultGenericGateway original, ShutdownCoordinator shutdown) {
+            return new ShutdownGateway(original, shutdown);
+        }
+
+        @Override
+        public DefaultGenericGateway withShutdownCoordinator(ShutdownCoordinator shutdown) {
+            if (this.shutdown != shutdown) {
+                throw new IllegalStateException("Gateway already belongs to another shutdown coordinator");
+            }
+            return this;
+        }
+
+        private ShutdownGateway(DefaultGenericGateway original, ShutdownCoordinator shutdown) {
+            this(original, shutdown, new ShutdownResponseMapper(original.responseMapper, shutdown));
+        }
+
+        private ShutdownGateway(DefaultGenericGateway original, ShutdownCoordinator shutdown, ResponseMapper mapper) {
+            super(original.client, original.gatewayClient, original.requestHandler, original.serializer,
+                  original.dispatchInterceptor, original.messageType, original.topic,
+                  new ShutdownHandlerRegistry(original.localHandlerRegistry, shutdown), mapper);
+            this.shutdown = shutdown;
+            this.mapper = mapper;
+            withDefaultGuarantee(original.defaultGuarantee);
+            withRequestGuarantee(original.requestGuarantee);
+            withShutdownTimeout(original.shutdownTimeout);
+        }
+
+        @Override
+        protected GenericGateway createForNamespace(String namespace) {
+            GenericGateway gateway = super.createForNamespace(namespace);
+            return gateway == this ? this : ((DefaultGenericGateway) gateway).withShutdownCoordinator(shutdown);
+        }
+
+        @Override
+        public CompletableFuture<Void> sendAndForget(Guarantee guarantee, Message... messages) {
+            return shutdown.handleLocal(() -> super.sendAndForget(guarantee, messages), result -> result);
+        }
+
+        @Override
+        public CompletableFuture<Void> sendAndForget(Guarantee guarantee,
+                                                     UnaryOperator<SerializedMessage> interceptor, Message... messages) {
+            return shutdown.handleLocal(() -> super.sendAndForget(guarantee, interceptor, messages), result -> result);
+        }
+
+        @Override
+        CompletableFuture<Void> dispatchStoredEventLocally(Message event) {
+            return shutdown.handleLocal(() -> super.dispatchStoredEventLocally(event), result -> result);
+        }
+
+        @Override
+        public List<CompletableFuture<Message>> sendForMessages(Message... messages) {
+            return shutdown.handleLocal(() -> super.sendForMessages(messages),
+                    results -> CompletableFuture.allOf(results.toArray(CompletableFuture[]::new)));
+        }
+
+        @Override
+        public List<CompletableFuture<Message>> sendForMessages(Guarantee guarantee, Message... messages) {
+            return shutdown.handleLocal(() -> super.sendForMessages(guarantee, messages),
+                    results -> CompletableFuture.allOf(results.toArray(CompletableFuture[]::new)));
+        }
+
+        @Override
+        public <R> R sendAndWait(Object input) {
+            return shutdown.canBorrowExecution() ? super.sendAndWait(input)
+                    : shutdown.handleLocal(() -> super.<R>sendAndWait(input), ignored -> null);
+        }
+
+        @Override
+        public <R> R sendAndWait(Message message) {
+            return shutdown.canBorrowExecution() ? super.sendAndWait(message)
+                    : shutdown.handleLocal(() -> super.<R>sendAndWait(message), ignored -> null);
+        }
+
+        @Override
+        public <R> R sendAndWait(Object payload, Metadata metadata, Guarantee guarantee) {
+            return shutdown.canBorrowExecution() ? super.sendAndWait(payload, metadata, guarantee)
+                    : shutdown.handleLocal(() -> super.<R>sendAndWait(payload, metadata, guarantee), ignored -> null);
+        }
+
+        @Override
+        public CompletableFuture<Message> sendForMessage(Message message, Duration timeout) {
+            return shutdown.handleLocal(() -> super.sendForMessage(message, timeout), result -> result);
+        }
+
+        @Override
+        public CompletableFuture<Message> sendForMessage(Message message, Duration timeout, Guarantee guarantee) {
+            return shutdown.handleLocal(() -> super.sendForMessage(message, timeout, guarantee), result -> result);
+        }
+
+        @Override
+        protected CompletableFuture<Message> mapLocalResponse(CompletableFuture<Object> result) {
+            return result.thenApply(ThreadLocalContext.capture().wrap((Object value) -> mapper.map(value)));
+        }
+    }
+
+    private record ShutdownResponseMapper(ResponseMapper delegate, ShutdownCoordinator shutdown) implements ResponseMapper {
+        @Override
+        public Object mapPayload(Object response) {
+            try { return delegate.mapPayload(response); }
+            catch (RuntimeException | Error error) { shutdown.recordFailure(error); throw error; }
+        }
+
+        @Override
+        public Message map(Object response) {
+            try { return delegate.map(response); }
+            catch (RuntimeException | Error error) { shutdown.recordFailure(error); throw error; }
+        }
+
+        @Override
+        public Message map(Object response, Metadata metadata) {
+            try { return delegate.map(response, metadata); }
+            catch (RuntimeException | Error error) { shutdown.recordFailure(error); throw error; }
+        }
+
+        @Override
+        public Message map(Object response, Metadata metadata, String messageId) {
+            try { return delegate.map(response, metadata, messageId); }
+            catch (RuntimeException | Error error) { shutdown.recordFailure(error); throw error; }
+        }
     }
 }

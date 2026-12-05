@@ -233,6 +233,12 @@ public @interface Consumer {
     boolean singleTracker() default false;
 
     /**
+     * Keeps this dedicated continuation consumer available while accepted work drains. Do not combine new business
+     * intake and required continuation traffic in the same consumer when enabling bounded application shutdown.
+     */
+    boolean shutdownContinuation() default false;
+
+    /**
      * If {@code true}, the consumer will not rely on Fluxzero's internal tracking index. Instead, the application
      * itself is responsible for determining which messages to process.
      * <p>

@@ -44,6 +44,7 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.ContextClosedEvent;
@@ -165,6 +166,10 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     public void handle(ContextRefreshedEvent event) {
         Fluxzero fluxzero = context.getBean(Fluxzero.class);
         Optional<SpringHandlerRegistry> handlerRegistry = getBean(SpringHandlerRegistry.class);
+        if (handlerRegistry.isPresent() && managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero
+            && defaultFluxzero.shutdownCoordinator() != null) {
+            throw new IllegalStateException("A custom SpringHandlerRegistry does not expose bounded shutdown completion");
+        }
         List<Object> potentialHandlers = springBeans.stream()
                 .map(bean -> bean instanceof FluxzeroPrototype prototype ? prototype.getType() : bean).toList();
         handlerRegistration.updateAndGet(r -> r == null ?
@@ -182,10 +187,34 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
      * Stops handler tracking as soon as the owning application context starts closing, while Fluxzero and the
      * Spring-managed handlers are still available.
      */
-    @EventListener
+    @Bean
+    ApplicationListener<ContextClosedEvent> fluxzeroShutdownListener() {
+        return new ApplicationListener<>() {
+            @Override
+            public void onApplicationEvent(ContextClosedEvent event) {
+                handle(event);
+            }
+
+            @Override
+            public boolean supportsAsyncExecution() {
+                // Both drain and ordinary handler teardown must precede bean destruction on the closing thread.
+                return !(managedFluxzero.get() instanceof DefaultFluxzero);
+            }
+        };
+    }
+
     public void handle(ContextClosedEvent event) {
         if (event.getApplicationContext() == context) {
-            cancelHandlerRegistration();
+            if (managedFluxzero.get() instanceof DefaultFluxzero defaultFluxzero) {
+                if (defaultFluxzero.shutdownCoordinator() != null) {
+                    defaultFluxzero.prepareShutdown().toCompletableFuture().join();
+                } else {
+                    var registration = handlerRegistration.getAndSet(null);
+                    defaultFluxzero.prepareHandlerTeardown(registration == null ? Registration.noOp() : registration);
+                }
+            } else {
+                cancelHandlerRegistration();
+            }
         }
     }
 
@@ -262,7 +291,8 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
                     .reduce((first, second) -> b -> second.customize(first.customize(b)))
                     .orElse(b -> b);
 
-            Fluxzero result = customizer.customize(builder).build(client);
+            // The Spring context owns this instance, including builders supplied or replaced by the application.
+            Fluxzero result = customizer.customize(builder).disableShutdownHook().build(client);
             managedFluxzero.set(result);
             return result;
         });

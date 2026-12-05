@@ -3158,6 +3158,49 @@
         {
           "description": "Configure bounded reconnect retries and distinguish task identity from unique client identity.",
           "path": "/docs/sdk/configuration/websocket-recovery"
+        },
+        {
+          "description": "Drain accepted application work within one total shutdown budget and preserve lifecycle ownership.",
+          "path": "/docs/sdk/configuration/shutdown"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/configuration/shutdown",
+      "title": "Bounded Application Shutdown",
+      "summary": "Fence business intake, finish accepted work and release trackers within one monotonic application deadline while preserving positions, Spring ownership and recovery.",
+      "source": "articles/sdk/configuration/shutdown.md",
+      "symbols": [
+        "fluxzero.shutdown.timeout",
+        "FLUXZERO_SHUTDOWN_TIMEOUT",
+        "Fluxzero.shutdown()",
+        "Fluxzero.shutdownStatus()",
+        "DefaultTracker.startAsync",
+        "DefaultTracker.start",
+        "FluxzeroBuilder.shutdownTimeout(Duration)",
+        "ShutdownOutcome",
+        "ShutdownStatus",
+        "shutdownContinuation",
+        "DefaultFluxzero.prepareHandlerTeardown",
+        "HasLocalHandlers.prepareLocalHandlerTeardown",
+        "HasLocalHandlers.retireLocalHandlers"
+      ],
+      "links": [
+        {
+          "description": "Configure the owning application and Spring integration.",
+          "path": "/docs/sdk/configuration"
+        },
+        {
+          "description": "Preserve consumer position and cancellation contracts.",
+          "path": "/docs/sdk/tracking"
+        },
+        {
+          "description": "Distinguish component request grace from the application budget.",
+          "path": "/docs/sdk/configuration/advanced-builder"
+        },
+        {
+          "description": "Keep reconnect and transport recovery available during drain.",
+          "path": "/docs/sdk/configuration/websocket-recovery"
         }
       ]
     },

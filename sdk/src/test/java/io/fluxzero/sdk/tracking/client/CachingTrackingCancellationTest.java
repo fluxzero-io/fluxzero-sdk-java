@@ -23,6 +23,13 @@ import io.fluxzero.common.api.tracking.ClaimSegmentResult;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.IndexUtils;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.ShutdownOutcome;
+import io.fluxzero.sdk.configuration.ShutdownStatus;
+import io.fluxzero.sdk.configuration.client.LocalClient;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.registry.ConsumerBlueprint;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
@@ -30,7 +37,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneOffset;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -297,6 +306,90 @@ class CachingTrackingCancellationTest {
             finishStart.countDown();
             reading.awaitCompletion(Duration.ofSeconds(2));
             verify(registration).cancel();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cacheFillerRemainsAvailableForContinuationsIncludingLazyStartDuringDrain(boolean lazy) throws Exception {
+        var delegate = delegate();
+        var client = spy(LocalClient.newInstance(null));
+        var app = DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)).disableShutdownHook()
+                .makeApplicationInstance(false).disableKeepalive().disableScheduledCommandHandler()
+                .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
+                .build(client);
+        app.withClock(Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+        long seed = app.apply(fc -> IndexUtils.indexForCurrentTime()) + 1;
+        var root = new CompletableFuture<String>();
+        app.registerHandlers(new Object() {
+            @LocalHandler @HandleCommand CompletableFuture<String> handle(String ignored) { return root; }
+        });
+        var reads = new LinkedBlockingQueue<CompletableFuture<MessageBatch>>();
+        when(delegate.read(anyString(), any(), any())).thenAnswer(invocation -> {
+            var result = new CompletableFuture<MessageBatch>();
+            reads.add(result);
+            return result;
+        });
+        doAnswer(invocation -> delegate.read(invocation.getArgument(0), invocation.getArgument(1),
+                                               invocation.getArgument(2)).get())
+                .when(delegate).readAndWait(anyString(), any(), any());
+        when(delegate.claimSegment(anyString(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(claim(seed)));
+        when(delegate.storePosition(anyString(), any(), anyLong(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        var fetchEntered = new CountDownLatch(1);
+        var allowCacheRead = new CountDownLatch(lazy ? 1 : 0);
+        var cache = spy(new ObservingClient(delegate));
+        doAnswer(invocation -> {
+            var config = (ConsumerConfiguration) invocation.getArgument(2);
+            if (config.getName().equals("continuation")) {
+                fetchEntered.countDown();
+                assertTrue(allowCacheRead.await(5, TimeUnit.SECONDS));
+            }
+            return app.apply(fc -> {
+                try {
+                    return cache.read(invocation.getArgument(0), invocation.getArgument(1), config).get();
+                } catch (Exception e) {
+                    throw new java.util.concurrent.CompletionException(e);
+                }
+            });
+        }).when(cache).readAndWait(anyString(), any(), any());
+        doReturn(client).when(client).forNamespace(any());
+        doReturn(cache).when(client).getTrackingClient(MessageType.EVENT, null);
+        cache.cacheNewMessages(List.of(message(seed)));
+        app.beforeShutdown(cache::close);
+        var response = app.commandGateway().send("accepted");
+        Registration registration = Registration.noOp();
+        try {
+            registration = DefaultTracker.start(messages -> root.complete("continued"), MessageType.EVENT,
+                    ConsumerConfiguration.builder().name("continuation").minIndex(seed + 1).maxFetchSize(1)
+                            .shutdownContinuation(true).build(), app);
+            assertTrue(fetchEntered.await(5, TimeUnit.SECONDS));
+            CompletableFuture<MessageBatch> read = lazy ? null : reads.poll(5, TimeUnit.SECONDS);
+            if (!lazy) {
+                assertNotNull(read);
+                assertNotNull(cache.waiters.poll(5, TimeUnit.SECONDS));
+            }
+            var stopping = app.shutdown().toCompletableFuture();
+            assertEquals(ShutdownStatus.Phase.DRAINING, app.shutdownStatus().phase());
+            if (lazy) {
+                assertTrue(reads.isEmpty());
+                allowCacheRead.countDown();
+                read = reads.poll(5, TimeUnit.SECONDS);
+                assertNotNull(read, "Transport infrastructure must be allowed to start during drain");
+            }
+            read.complete(new MessageBatch(new int[]{0, 128}, List.of(message(seed + 1)), seed + 1,
+                                           new Position(new int[]{0, 128}, seed), true));
+            assertEquals("continued", response.get(5, TimeUnit.SECONDS));
+            assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+            verify(delegate, never()).read(anyString(), any(), argThat(c -> c.getName().equals("continuation")));
+        } finally {
+            allowCacheRead.countDown();
+            root.complete("cleanup");
+            reads.forEach(future -> future.cancel(true));
+            registration.cancel();
+            cache.close();
+            app.close(true);
         }
     }
 

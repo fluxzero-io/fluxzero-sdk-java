@@ -343,6 +343,14 @@ public class ConsumerConfiguration implements Substitutable<ConsumerConfiguratio
     boolean singleTracker = false;
 
     /**
+     * Keeps this dedicated continuation consumer available while accepted application work drains. It must not
+     * also serve new business intake. Has no effect unless application shutdown has an explicit budget.
+     */
+    @Default
+    @Accessors(fluent = true)
+    boolean shutdownContinuation = false;
+
+    /**
      * If true, the consumer's position in the log will be controlled by the client (not automatically). Allows handling
      * messages manually or out of order.
      */
@@ -463,7 +471,10 @@ public class ConsumerConfiguration implements Substitutable<ConsumerConfiguratio
     Function<Client, String> trackerIdFactory = client -> String.format("%s_%s", client.id(), UUID.randomUUID());
 
     /**
-     * Optional delay after which previously consumed segments should be purged from memory.
+     * Optional Runtime processing timeout after which a tracker can lose its segment reservation. A null value
+     * disables this processing-age purge. Application shutdown does not renew this timeout: already elapsed
+     * processing time and the remaining drain budget must fit if ownership is to be retained until explicit release.
+     * Expiration can permit another tracker to process the segment while the old application's work still runs.
      */
     @Default
     Duration purgeDelay = null;
@@ -609,6 +620,7 @@ public class ConsumerConfiguration implements Substitutable<ConsumerConfiguratio
                 .awaitOutgoingWrites(consumer.awaitOutgoingWrites())
                 .handlingMode(consumer.handlingMode())
                 .singleTracker(consumer.singleTracker())
+                .shutdownContinuation(consumer.shutdownContinuation())
                 .minIndex(consumer.minIndex() < 0 ? null : consumer.minIndex())
                 .maxIndexExclusive(consumer.maxIndexExclusive() < 0 ? null : consumer.maxIndexExclusive())
                 .exclusiveBeforeMinIndex(consumer.exclusiveBeforeMinIndex())

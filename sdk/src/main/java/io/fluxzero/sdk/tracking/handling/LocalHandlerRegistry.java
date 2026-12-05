@@ -26,8 +26,8 @@ import io.fluxzero.common.handling.HandlerInput;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.HandlerMethodApplicability;
 import io.fluxzero.common.handling.HandlerMethodPlan;
-import io.fluxzero.common.handling.HandlerMethodPreparation;
 import io.fluxzero.common.handling.HandlerMethodPlanner;
+import io.fluxzero.common.handling.HandlerMethodPreparation;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -36,6 +36,7 @@ import io.fluxzero.sdk.tracking.TrackSelf;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.Synchronized;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -114,6 +115,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     private final ConcurrentHashMap<Class<?>, RawPlanCache> rawPlans = new ConcurrentHashMap<>();
     private volatile CachedPlan lastPreparedPlan;
     private volatile RawPlanCache rawPlanCache;
+    private final Object lifecycleLock = new Object();
+    private boolean retired;
+    private boolean preparingTeardown;
 
     private volatile Function<Class<?>, Optional<Handler<DeserializingMessage>>> selfHandlers
             = selfHandlers(selfHandlerFilter);
@@ -148,38 +152,119 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             defaultHandlerFactory.setRegisteredHandlerTypePredicate(registeredClassHandlers::contains);
         }
         if (target instanceof Handler<?>) {
-            localHandlers.add((Handler<DeserializingMessage>) target);
-            invalidatePlans();
+            addHandler((Handler<DeserializingMessage>) target, null);
             return () -> {
-                localHandlers.remove(target);
-                invalidatePlans();
+                unregisterHandler((Handler<DeserializingMessage>) target, null);
             };
         }
         Optional<Handler<DeserializingMessage>> handler = handlerFactory.createHandler(
                 target, handlerFilter, emptyList());
         handler.ifPresent(h -> {
-            localHandlers.add(h);
-            if (target instanceof Class<?> targetClass) {
-                registeredClassHandlers.add(targetClass);
-            }
-            invalidatePlans();
+            addHandler(h, target instanceof Class<?> targetClass ? targetClass : null);
         });
-        return () -> handler.ifPresent(h -> {
-            localHandlers.remove(h);
-            if (target instanceof Class<?> targetClass) {
-                registeredClassHandlers.remove(targetClass);
+        return () -> handler.ifPresent(h -> unregisterHandler(h, target instanceof Class<?> c ? c : null));
+    }
+
+    @Synchronized("lifecycleLock")
+    private void addHandler(Handler<DeserializingMessage> handler, Class<?> registeredClass) {
+        if (preparingTeardown || retired) {
+            throw new IllegalStateException("Local handlers cannot be registered during application teardown");
+        }
+        localHandlers.add(handler);
+        if (registeredClass != null) {
+            registeredClassHandlers.add(registeredClass);
+        }
+        invalidatePlans();
+    }
+
+    private void unregisterHandler(Handler<DeserializingMessage> handler, Class<?> registeredClass) {
+        while (true) {
+            List<Handler<DeserializingMessage>> snapshot;
+            synchronized (lifecycleLock) {
+                if (preparingTeardown || retired) { return; }
+                snapshot = List.copyOf(localHandlers);
             }
+            // Custom Handler.equals may call application code. Preserve equality-based removal outside the lock.
+            int index = snapshot.indexOf(handler);
+            synchronized (lifecycleLock) {
+                if (preparingTeardown || retired) { return; }
+                if (index >= 0) {
+                    boolean changed = localHandlers.size() <= index;
+                    for (int i = 0; !changed && i <= index; i++) {
+                        changed = localHandlers.get(i) != snapshot.get(i);
+                    }
+                    if (changed) { continue; }
+                    localHandlers.remove(index);
+                }
+                if (registeredClass != null) {
+                    registeredClassHandlers.remove(registeredClass);
+                }
+                invalidatePlans();
+                return;
+            }
+        }
+    }
+
+    @Override
+    @Synchronized("lifecycleLock")
+    public void prepareLocalHandlerTeardown() {
+        preparingTeardown = true;
+    }
+
+    @Override
+    @Synchronized("lifecycleLock")
+    public void retireLocalHandlers() {
+        if (!retired) {
+            retired = true;
+            localHandlers.replaceAll(RetiredHandler::new);
+            selfHandlers = selfHandlers.andThen(handler -> handler.map(RetiredHandler::new));
             invalidatePlans();
-        });
+        }
     }
 
     /**
      * Replaces the filter for payloads that handle themselves and invalidates cached handler plans.
      */
+    @Synchronized("lifecycleLock")
     public void setSelfHandlerFilter(@NonNull HandlerFilter selfHandlerFilter) {
         this.selfHandlerFilter = selfHandlerFilter;
         selfHandlers = selfHandlers(selfHandlerFilter);
+        if (retired) {
+            selfHandlers = selfHandlers.andThen(handler -> handler.map(RetiredHandler::new));
+        }
         invalidatePlans();
+    }
+
+    /** Only installed after every native handler in this registry has been retired by its lifecycle owner. */
+    private record RetiredHandler(Handler<DeserializingMessage> delegate)
+            implements Handler<DeserializingMessage> {
+        @Override
+        public Class<?> getTargetClass() { return delegate.getTargetClass(); }
+
+        @Override
+        public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+            if (message.apply(m -> delegate.getInvoker(m).filter(invoker -> !invoker.isPassive()).isPresent())) {
+                throw new IllegalStateException("A local handler is no longer available during application teardown");
+            }
+            return Optional.empty();
+        }
+
+        @Override
+        public HandlerMethodPlanner<DeserializingMessage> getHandlerMethodPlanner() {
+            return new HandlerMethodPlanner<>() {
+                @Override
+                public Object getCacheKey(DeserializingMessage message) {
+                    // Teardown selection can depend on arbitrary metadata. Do not reuse a negative selection.
+                    return new Object();
+                }
+
+                @Override
+                public HandlerMethodPreparation<DeserializingMessage> prepare(DeserializingMessage message) {
+                    getInvoker(message);
+                    return HandlerMethodPreparation.noMatch();
+                }
+            };
+        }
     }
 
     private void invalidatePlans() {

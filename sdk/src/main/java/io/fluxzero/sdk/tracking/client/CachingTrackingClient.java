@@ -177,8 +177,7 @@ public class CachingTrackingClient implements TrackingClient {
                     .minIndex(IndexUtils.indexForCurrentTime())
                     .name(CachingTrackingClient.class.getSimpleName()).build();
             registration = Fluxzero.getOptionally()
-                    .map(fc -> DefaultTracker.start(this::cacheNewMessages, delegate.getMessageType(),
-                                                    delegate.getTopic(), cacheFillerConfig, fc))
+                    .map(fc -> DefaultTracker.startInfrastructure(this::cacheNewMessages, cacheFillerConfig, delegate, fc))
                     .orElseGet(() -> DefaultTracker.start(this::cacheNewMessages, cacheFillerConfig, delegate));
             if (closed) {
                 registration.cancel();

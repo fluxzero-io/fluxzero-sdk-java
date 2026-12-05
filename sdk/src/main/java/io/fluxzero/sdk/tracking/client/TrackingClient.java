@@ -236,8 +236,11 @@ public interface TrackingClient extends AutoCloseable {
     CompletableFuture<Void> disconnectTracker(String consumer, String trackerId, boolean sendFinalEmptyBatch, Guarantee guarantee);
 
     /**
-     * Releases a terminated local tracker, including any abandoned asynchronous reads still completing.
-     * The caller must have finished processing and must not issue further reads with this tracker identity.
+     * Releases a finished or definitively abandoned local tracker, including asynchronous reads still completing.
+     * The caller must stop starting new read cycles with this identity. On forced abandonment it must also fence
+     * future automatic checkpoints. A read already admitted before that fence can still register: repeat terminal
+     * release at actual worker exit after an early force-release. Completion confirms release, not termination of
+     * user code or external I/O; abandoned effects can overlap redelivery.
      * Wrappers that can initiate follow-up reads should override this method to release after those reads as well.
      * This does not change the semantics of a temporary {@link #disconnectTracker}.
      */

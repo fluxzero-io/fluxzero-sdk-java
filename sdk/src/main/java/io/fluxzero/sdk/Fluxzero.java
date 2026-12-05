@@ -29,9 +29,9 @@ import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.ClientUtils;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.Message;
-import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.UuidFactory;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
@@ -40,6 +40,8 @@ import io.fluxzero.sdk.common.serialization.FilterContent;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.FluxzeroConfiguration;
+import io.fluxzero.sdk.configuration.ShutdownOutcome;
+import io.fluxzero.sdk.configuration.ShutdownStatus;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig;
 import io.fluxzero.sdk.modeling.Aggregate;
@@ -51,8 +53,8 @@ import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.ModelBatchScope;
-import io.fluxzero.sdk.persisting.eventsourcing.EventStore;
 import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
+import io.fluxzero.sdk.persisting.eventsourcing.EventStore;
 import io.fluxzero.sdk.persisting.eventsourcing.SnapshotStore;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
 import io.fluxzero.sdk.persisting.repository.AggregateRepository;
@@ -86,9 +88,6 @@ import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebRequestSettings;
 import io.fluxzero.sdk.web.WebResponse;
-import lombok.NonNull;
-import lombok.SneakyThrows;
-
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -100,10 +99,13 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import lombok.NonNull;
+import lombok.SneakyThrows;
 
 import static io.fluxzero.common.MessageType.CUSTOM;
 import static io.fluxzero.common.MessageType.EVENT;
@@ -2182,6 +2184,26 @@ public interface Fluxzero extends AutoCloseable {
      * Closes this Fluxzero instance gracefully. If silently is true, shutdown is done without logging.
      */
     void close(boolean silently);
+
+    /**
+     * Starts the explicitly configured bounded shutdown and returns its shared outcome. Requires
+     * {@code fluxzero.shutdown.timeout} or the equivalent builder setting. Call without blocking from a handler;
+     * awaiting this completion from the work being drained would wait on that same work.
+     *
+     * @return this caller's completion view of the application shutdown outcome
+     */
+    default CompletionStage<ShutdownOutcome> shutdown() {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                "Bounded shutdown is not supported by this Fluxzero implementation"));
+    }
+
+    /**
+     * Returns local shutdown state; this is not a readiness or health verdict.
+     * @return the current local lifecycle snapshot
+     */
+    default ShutdownStatus shutdownStatus() {
+        throw new UnsupportedOperationException("Shutdown status is not supported by this Fluxzero implementation");
+    }
 
     record MemoizationKey(Object scope, Object key) {
     }
