@@ -45,6 +45,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -114,6 +115,26 @@ public class DefaultTracker implements Runnable, Registration {
     private volatile Long lastProcessedIndex;
     private volatile boolean processing;
     private volatile boolean exiting;
+
+    private static final ThreadLocal<DefaultTracker> currentWorker = new ThreadLocal<>();
+
+    /**
+     * Returns a registration for the tracker that runs on the calling thread, or empty outside a tracker thread.
+     * <p>
+     * Cancelling it stops only that tracker: it fetches no further batch, a batch that is already processing
+     * finishes and keeps its position, and the caller does not wait for the tracker thread. Other trackers,
+     * including other threads of the same consumer, keep running. The registration may be cancelled from any thread.
+     */
+    public static Optional<Registration> currentTracker() {
+        DefaultTracker worker = currentWorker.get();
+        return worker == null ? Optional.empty() : Optional.of(worker::stopWithoutWaiting);
+    }
+
+    private void stopWithoutWaiting() {
+        requestCancellation();
+        // Batch interceptors learn that this tracker left only after its processing stack has unwound.
+        termination.thenRun(this::completeCancellation);
+    }
 
     /**
      * Starts one or more trackers. Messages will be passed to the given consumer. Once the consumer is done the
@@ -276,6 +297,7 @@ public class DefaultTracker implements Runnable, Registration {
                 return;
             }
             Tracker.current.set(tracker);
+            currentWorker.set(this);
             thread.set(currentThread());
             try {
                 if (maxIndexExclusive != null && IndexUtils.timestampFromIndex(maxIndexExclusive).isBefore(
@@ -309,6 +331,7 @@ public class DefaultTracker implements Runnable, Registration {
                     disconnect(Guarantee.STORED);
                 } finally {
                     thread.set(null);
+                    currentWorker.remove();
                     Tracker.current.remove();
                     termination.complete(null);
                 }

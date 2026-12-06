@@ -111,6 +111,35 @@ class DefaultTrackingAsyncResultTest {
     }
 
     @Test
+    void unawaitedAsyncFailureStopsOnlyTheTrackerThatHandledTheMessage() {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        when(gateway.respond(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        var tracking = tracking(gateway, serializer);
+        var trackerStops = new AtomicInteger();
+        tracking.boundTracker = trackerStops::incrementAndGet;
+        var result = new CompletableFuture<String>();
+        var later = new CompletableFuture<String>();
+        ConsumerConfiguration config = ConsumerConfiguration.builder().name("web").build();
+        try {
+            tracking.report(result, descriptor(), message(serializer), config);
+            // The registration is captured while the message is handled, not when its result fails.
+            tracking.boundTracker = () -> { throw new AssertionError("A later tracker must not be stopped"); };
+            result.completeExceptionally(new IllegalStateException("unhandled"));
+            assertEquals(1, trackerStops.get());
+            // Tracking itself stays open: a result that completes afterwards is still published.
+            tracking.boundTracker = null;
+            tracking.report(later, descriptor(), message(serializer), config);
+            later.complete("ok");
+            verify(gateway).respond(eq("ok"), eq("benchmark-app"), eq(7));
+        } finally {
+            tracking.boundTracker = null;
+            tracking.close();
+        }
+    }
+
+    @Test
     @Timeout(10)
     void unhandledAsyncFailureStopsBatchAtFirstFailedMessage() throws Exception {
         var serializer = new JacksonSerializer();
@@ -1490,6 +1519,13 @@ class DefaultTrackingAsyncResultTest {
 
         TestTracking(MessageType messageType, ResultGateway resultGateway, JacksonSerializer serializer) {
             super(messageType, resultGateway, List.of(), List.of(), serializer, mock(HandlerFactory.class));
+        }
+
+        volatile io.fluxzero.common.Registration boundTracker;
+
+        @Override
+        protected Optional<io.fluxzero.common.Registration> currentTracker() {
+            return Optional.ofNullable(boundTracker);
         }
 
         CompletionStage<Void> report(Object result, HandlerDescriptor descriptor, DeserializingMessage message,

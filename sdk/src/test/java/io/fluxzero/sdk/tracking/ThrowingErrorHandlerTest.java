@@ -24,8 +24,10 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import lombok.Getter;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -86,6 +88,41 @@ class ThrowingErrorHandlerTest {
                     verify(trackingClient, never()).storePosition(any(), any(), eq((long) asyncHandler.getSecondIndex()));
                     assertEquals(1, errorCount.get());
                 });
+    }
+
+    @Test
+    void unawaitedAsyncFailureStopsOnlyItsOwnConsumer() {
+        FailingAsyncHandler failing = new FailingAsyncHandler();
+        HealthyHandler healthy = new HealthyHandler();
+        TestFixture.createAsync(failing, healthy)
+                .givenEvents("error")
+                .whenEvent("next")
+                .expectThat(fc -> {
+                    assertEquals(List.of("error", "next"), healthy.handled);
+                    assertEquals(List.of("error"), failing.handled);
+                });
+    }
+
+    @Consumer(name = "failing", errorHandler = ThrowingErrorHandler.class)
+    private static class FailingAsyncHandler {
+        private final List<String> handled = new CopyOnWriteArrayList<>();
+
+        @HandleEvent
+        private CompletableFuture<Void> handle(String event) {
+            handled.add(event);
+            return "error".equals(event) ? CompletableFuture.failedFuture(new MockException())
+                    : CompletableFuture.completedFuture(null);
+        }
+    }
+
+    @Consumer(name = "healthy")
+    private static class HealthyHandler {
+        private final List<String> handled = new CopyOnWriteArrayList<>();
+
+        @HandleEvent
+        private void handle(String event) {
+            handled.add(event);
+        }
     }
 
     @Getter

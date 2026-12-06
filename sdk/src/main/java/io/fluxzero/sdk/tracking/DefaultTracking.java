@@ -1349,6 +1349,7 @@ public class DefaultTracking implements Tracking {
                                                  ConsumerConfiguration config) {
         if (result instanceof CompletionStage<?> s) {
             CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
+            Registration unawaitedFailure = completion == null ? unawaitedFailureStop(h, message) : null;
             CompletableFuture<?> resultFuture = s.toCompletableFuture();
             outstandingRequests.add(resultFuture);
             var context = message.captureContext();
@@ -1360,7 +1361,7 @@ public class DefaultTracking implements Tracking {
                             h, message, config);
                 } catch (Throwable t) {
                     finishAsyncResult(
-                            resultFuture, completion, h, message, e, t);
+                            resultFuture, completion, unawaitedFailure, h, message, e, t);
                     return;
                 }
                 publication.whenComplete(
@@ -1368,6 +1369,7 @@ public class DefaultTracking implements Tracking {
                                              finishAsyncResult(
                                                      resultFuture,
                                                      completion,
+                                                     unawaitedFailure,
                                                      h,
                                                      message,
                                                      e,
@@ -1392,6 +1394,7 @@ public class DefaultTracking implements Tracking {
                 }
             }
             CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
+            Registration unawaitedFailure = completion == null ? unawaitedFailureStop(h, message) : null;
             Object response = result;
             var context = message.captureContext();
             postHandlerCompletion.whenComplete(context.wrap((ignored, error) -> {
@@ -1411,7 +1414,7 @@ public class DefaultTracking implements Tracking {
                     if (completion != null) {
                         completion.completeExceptionally(t);
                     } else {
-                        closeOnFailure();
+                        unawaitedFailure.cancel();
                     }
                 }
             }));
@@ -1427,6 +1430,7 @@ public class DefaultTracking implements Tracking {
     private void finishAsyncResult(
             CompletableFuture<?> resultFuture,
             CompletableFuture<Void> completion,
+            Registration unawaitedFailure,
             HandlerDescriptor h,
             DeserializingMessage message,
             Throwable resultFailure,
@@ -1441,15 +1445,34 @@ public class DefaultTracking implements Tracking {
                 completion.completeExceptionally(resultFailure == null ? publicationFailure
                                                          : unhandledResultFailure(h, message, resultFailure));
             } else {
-                closeOnFailure();
+                // Nothing awaits this result. An awaited failure stops its tracker through the batch instead.
+                unawaitedFailure.cancel();
             }
         } finally {
             outstandingRequests.remove(resultFuture);
-            if (resultFailure != null && completion == null) {
-                // Nothing awaits this result. An awaited failure stops its tracker through the batch instead.
-                closeOnFailure();
-            }
         }
+    }
+
+    /**
+     * Captures how to stop after a failure that no batch awaits: only the tracker that handles the current message.
+     * Outside a tracker thread there is no tracker to stop, so tracking as a whole is closed.
+     */
+    private Registration unawaitedFailureStop(HandlerDescriptor h, DeserializingMessage message) {
+        Optional<Registration> tracker = currentTracker();
+        if (tracker.isEmpty()) {
+            return this::closeOnFailure;
+        }
+        String consumer = Tracker.current().map(Tracker::getName).orElse(null);
+        return () -> {
+            log.error("Consumer {} stops this tracker: an asynchronous result of handler {} for message at index {} "
+                      + "failed and was not handled.", consumer, h.getMethod(), message.getIndex());
+            tracker.get().cancel();
+        };
+    }
+
+    /** Returns the registration that stops only the tracker running on the calling thread, if any. */
+    protected Optional<Registration> currentTracker() {
+        return DefaultTracker.currentTracker();
     }
 
     private static BatchProcessingException unhandledResultFailure(
