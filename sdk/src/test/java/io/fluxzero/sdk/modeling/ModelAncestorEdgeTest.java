@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -41,7 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins which ancestor an indirect Model parameter receives: the one selected by the stored relationship, across
- * consecutive commands on the same child while the child, its parent or the relationship itself changes.
+ * consecutive commands on the same child while the child, its parent or the relationship itself changes. The
+ * relationships here do not delete the child with its parent, so a child outlives the parent it still refers to.
  * <p>
  * A change made by another instance is asserted once this instance has examined that update, which is the boundary
  * through which its cached Models are current.
@@ -106,6 +108,7 @@ class ModelAncestorEdgeTest {
         commit(new RefreshChild("c1"));
         commit(new DeleteRoot("root"));
         assertNoAncestor(() -> commit(new RefreshChild("c1")));
+        assertEquals("root", child().rootId());
     }
 
     @Test
@@ -174,6 +177,46 @@ class ModelAncestorEdgeTest {
         assertNoAncestor(() -> commit(new RefreshChild("c1")));
     }
 
+    @Test
+    void changedLinkBetweenTargetAndAncestorDoesNotRejectTheCommit() {
+        seedLeaf();
+        client.beforeNextCommit.set(() -> commit(otherInstance, new TouchChild("c1")));
+        client.commits.set(0);
+        commit(new RefreshLeaf("leaf"));
+        assertEquals(2, leaf().observed());
+        assertEquals(2, client.commits.get(), "Only the two accepted commits may reach the store");
+    }
+
+    @Test
+    void changedAncestorValueRejectsTheCommit() {
+        seedLeaf();
+        client.beforeNextCommit.set(() -> commit(otherInstance, new IncrementRoot("root")));
+        client.commits.set(0);
+        commit(new RefreshLeaf("leaf"));
+        assertEquals(3, leaf().observed());
+        assertEquals(3, client.commits.get(), "The commit that read the previous value must be attempted again");
+    }
+
+    @Test
+    void deletedLinkBetweenTargetAndAncestorRejectsTheCommit() {
+        seedLeaf();
+        client.beforeNextCommit.set(() -> commit(otherInstance, new DeleteChild("c1")));
+        assertNoAncestor(() -> commit(new RefreshLeaf("leaf")));
+        assertEquals(1, leaf().observed());
+    }
+
+    /** Leaves {@code leaf -> c1 -> root} known to both instances, with a root value the leaf has not observed. */
+    private void seedLeaf() {
+        commit(new CreateLeaf("leaf", "c1"));
+        commit(new RefreshLeaf("leaf"));
+        commit(new IncrementRoot("root"));
+        otherInstance.apply(fc -> Fluxzero.loadModel("leaf", Leaf.class).get());
+    }
+
+    private Leaf leaf() {
+        return app.apply(fc -> Fluxzero.loadModel("leaf", Leaf.class).get());
+    }
+
     private static void assertNoAncestor(Runnable task) {
         Throwable failure = assertThrows(Throwable.class, task::run);
         assertTrue(hasCause(failure, "No reachable ancestor"), () -> "Unexpected failure: " + failure);
@@ -203,6 +246,9 @@ class ModelAncestorEdgeTest {
     /** Counts current relationship reads on the shared in-memory store and observes the instances' tracking positions. */
     private static final class CountingClient extends LocalClient {
         final AtomicInteger currentGraphRequests = new AtomicInteger();
+        final AtomicInteger commits = new AtomicInteger();
+        /** Runs once, after the next commit was prepared and before it reaches the store. */
+        final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
         private final List<Long> trackingPositions = new ArrayList<>();
         private EventStoreClient storage;
 
@@ -225,6 +271,13 @@ class ModelAncestorEdgeTest {
                             synchronized (trackingPositions) {
                                 trackingPositions.add(((TrackModelUpdates) arguments[0]).getLastStateIndex());
                                 trackingPositions.notifyAll();
+                            }
+                        }
+                        if (method.getName().equals("commitModels")) {
+                            commits.incrementAndGet();
+                            Runnable intervening = beforeNextCommit.getAndSet(null);
+                            if (intervening != null) {
+                                intervening.run();
                             }
                         }
                         try {
@@ -255,7 +308,8 @@ class ModelAncestorEdgeTest {
     record Root(@EntityId String rootId, int value) {}
 
     @Model(searchable = false, name = "AncestorEdgeChild")
-    record Child(@EntityId String childId, @Parent(value = Root.class, pathInParent = "children") String rootId,
+    record Child(@EntityId String childId,
+                 @Parent(value = Root.class, pathInParent = "children", deleteOnParentDeletion = false) String rootId,
                  int observed) {}
 
     record CreateRoot(String rootId) {
@@ -280,6 +334,27 @@ class ModelAncestorEdgeTest {
 
     record MoveChild(String childId, String rootId) {
         @Apply Child apply(Child child) { return new Child(childId, rootId, child.observed()); }
+    }
+
+    @Model(searchable = false, name = "AncestorEdgeLeaf")
+    record Leaf(@EntityId String leafId,
+                @Parent(value = Child.class, pathInParent = "leaves", deleteOnParentDeletion = false) String childId,
+                int observed) {}
+
+    record CreateLeaf(String leafId, String childId) {
+        @Apply Leaf apply() { return new Leaf(leafId, childId, 0); }
+    }
+
+    record RefreshLeaf(String leafId) {
+        @Apply Leaf apply(Leaf leaf, Root root) { return new Leaf(leafId, leaf.childId(), root.value()); }
+    }
+
+    record TouchChild(String childId) {
+        @Apply Child apply(Child child) { return new Child(childId, child.rootId(), child.observed() + 1); }
+    }
+
+    record DeleteChild(String childId) {
+        @Apply Child apply(Child child) { return null; }
     }
 
     record RefreshChild(String childId) {

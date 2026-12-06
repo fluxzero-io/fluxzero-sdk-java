@@ -391,7 +391,15 @@ public final class CommitAttempt {
             readCollector = null;
         }
         try {
-            ancestorReads.modelTypes().forEach((id, type) -> recordGraphValue(this, id, type));
+            // A Model that only links the ancestry is not read as a value: changing it without deleting or
+            // re-parenting it leaves the selection intact, and both of those move its relationship read below.
+            Set<String> links = new java.util.HashSet<>(ancestorReads.parentCollections());
+            targets().forEach(target -> links.remove(target.modelId()));
+            ancestorReads.modelTypes().forEach((id, type) -> {
+                if (!links.contains(id)) {
+                    recordGraphValue(this, id, type);
+                }
+            });
             ancestorReads.parentCollections().forEach(id -> recordGraphRelationship(this,
                     new ModelRelationshipRead(id, ModelRelationshipRead.Direction.PARENTS, null)));
         } finally {
