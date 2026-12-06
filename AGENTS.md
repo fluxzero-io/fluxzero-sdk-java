@@ -63,6 +63,30 @@ most messages or requests. For high-risk changes:
 Keep regression tests deterministic, focused on observable contracts, and proportionate in runtime. Do not make the
 suite materially slower or flaky merely to increase coverage.
 
+## SDK And Runtime Compatibility
+
+SDK and Runtime must be independently deployable. Existing functionality must keep working whether the SDK or
+Runtime is upgraded first; do not require coordinated upgrades or a particular rollout order for existing flows.
+This includes SDK 1.x with Runtime 2.x and SDK 2.x with Runtime 1.x, as well as mixed older and newer clients connected
+to the same Runtime. A different major version alone is not grounds to reject a connection or change shared behavior.
+
+- Only the explicit use of new functionality may require a newer peer version. Document that feature's minimum
+  SDK/Runtime requirements and reject unsupported use clearly and safely. Merely upgrading, connecting, or starting
+  an application that does not use the feature must not activate that requirement.
+- New functionality must coexist with existing clients and flows. Isolate new requests, metadata, formats, and
+  storage behavior so they cannot break old readers, unrelated operations, or shared message consumption. Do not
+  silently ignore a requested constraint or weaken guarantees when a peer lacks support; use a compatible fallback
+  only when it preserves the requested semantics, otherwise reject that feature operation.
+- Preserve shared request/response contracts, error handling, serialization, compression, defaults, and persisted
+  data readability across the supported combinations. A local defaults opt-in does not prove that the remote peer
+  supports a new protocol. Use an explicit capability boundary or retain the compatible form for existing flows.
+- For changes to shared protocols or behavior, qualify both upgrade directions with representative released older
+  peers or their real codecs/contracts: new SDK with old Runtime and old SDK with new Runtime, including the 1.x/2.x
+  combinations above when affected. Cover mixed clients and existing data where relevant. Testing only matching
+  newest versions is insufficient; record any unverified combinations explicitly rather than claiming compatibility.
+- This requirement does not backport new features such as `@Model` to peers that never supported them. Their use may
+  require upgrading the relevant peer, but introducing them must leave existing functionality compatible.
+
 ## Versioned Defaults
 
 Use `fluxzero.defaults.version` to introduce a better default without silently changing applications that upgrade the
