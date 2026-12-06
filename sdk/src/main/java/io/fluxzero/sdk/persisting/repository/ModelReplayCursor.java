@@ -88,6 +88,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.MessageType.EVENT;
@@ -2888,6 +2889,18 @@ final class ModelReplayCursor {
                 };
         private final ConcurrentMap<ModelKey, NavigableMap<Long, Entity<?>>> checkpoints =
                 new ConcurrentHashMap<>();
+        /**
+         * Views of a replay dependency by the read boundary of the events that needed it. The first use is an
+         * ordinary read; from its second use the dependency is read once, onwards from the latest known view, for
+         * all remaining boundaries.
+         */
+        private final Map<ModelKey, NavigableMap<Long, Entity<?>>> replayedDependencies =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<ModelKey, NavigableMap<Long, Entity<?>>> eldest) {
+                        return size() > 256;
+                    }
+                };
         private final ConcurrentMap<PayloadKey, List<DeserializingMessage>>
                 deserializedEvents = new ConcurrentHashMap<>();
         private final Map<ReplayAncestorKey, MutationPlan.Resolution>
@@ -3050,6 +3063,15 @@ final class ModelReplayCursor {
                                                  Map<String, ModelHeadState> expectedHeads,
                                                  Map<String, ModelCache.ReadToken> suppliedReadTokens,
                                                  Map<ModelKey, Entity<?>> preparedBases) {
+            return reconstruct(targets, window, cacheAtBoundary, probe, aliasCandidate, expectedHeads,
+                               suppliedReadTokens, preparedBases, null);
+        }
+
+        private ReconstructionBatch reconstruct(List<MutationPlan.ResolvedModel> targets, ReplayWindow window,
+                                                 boolean cacheAtBoundary, HeadProbe probe, String aliasCandidate,
+                                                 Map<String, ModelHeadState> expectedHeads,
+                                                 Map<String, ModelCache.ReadToken> suppliedReadTokens,
+                                                 Map<ModelKey, Entity<?>> preparedBases, ViewRecorder recorder) {
             if (targets.isEmpty()) {
                 long stateBoundary = ModelReplayCursor.this.load(
                         Map.of(), window.boundary(),
@@ -3097,9 +3119,9 @@ final class ModelReplayCursor {
                     resolveSnapshotOwners |= metadata.rootConfiguration().orElseThrow().snapshotPeriod() > 0
                             && metadata.hasAliases();
                 }
-                states.put(
-                        target.modelId(),
-                        new MutableReconstruction(target, base));
+                MutableReconstruction state = new MutableReconstruction(target, base);
+                state.recorder = recorder;
+                states.put(target.modelId(), state);
                 cursors.put(
                         target.modelId(),
                         base == null ? -1L : base.sequenceNumber());
@@ -3397,6 +3419,9 @@ final class ModelReplayCursor {
                 if (stream.getMemberships().isEmpty()) {
                     return;
                 }
+                state.page = stream;
+                state.window = window;
+                state.readBoundaries = null;
                 ImmutableRoot.replay(
                         state, window.memberships(stream),
                         (current, membership) -> {
@@ -3517,6 +3542,62 @@ final class ModelReplayCursor {
                 String commitId,
                 int substep,
                 long commitStateIndex) {
+            return viewsAt(targets, readStateIndex, commitId, substep, commitStateIndex, null);
+        }
+
+        /**
+         * Reads one dependency of {@code owner}'s replay for every remaining read boundary of the page being
+         * replayed, once that dependency is needed a second time. A dependency that is needed once, such as the
+         * parent of a creation, is read only up to that one boundary. Returns {@code null} to use the ordinary read,
+         * whose result {@link #viewsAt} then remembers as the view to continue from.
+         */
+        private Entity<?> dependencyView(
+                MutationPlan.ResolvedModel target, long readStateIndex, MutableReconstruction owner) {
+            EntityMetadata metadata = EntityMetadata.of(target.modelType());
+            if (!metadata.rootConfiguration().orElseThrow().eventSourced() || metadata.hasAliases()
+                || requiresStoredReadTypes(List.of(target))) {
+                return null;
+            }
+            ModelKey key = new ModelKey(target.modelId(), target.modelType());
+            NavigableMap<Long, Entity<?>> known = replayedDependencies.get(key);
+            if (known == null) {
+                replayedDependencies.put(key, new TreeMap<>());
+                return null;
+            }
+            Entity<?> view = known.get(readStateIndex);
+            if (view != null) {
+                return view;
+            }
+            long[] boundaries = owner.readBoundaries();
+            int first = Arrays.binarySearch(boundaries, readStateIndex);
+            if (known.isEmpty() || first < 0 || first == boundaries.length - 1) {
+                return null;
+            }
+            long last = boundaries[boundaries.length - 1];
+            ViewRecorder recorder = new ViewRecorder(Arrays.copyOfRange(boundaries, first, boundaries.length));
+            // Continue from the latest known view at or before this boundary; read the events through the last one.
+            Map.Entry<Long, Entity<?>> earlier = known.floorEntry(readStateIndex);
+            ReconstructionBatch loaded = reconstruct(
+                    List.of(target), new ReplayWindow(ModelReadBoundary.at(last), readStateIndex, null, -1),
+                    false, null, null, null, null, earlier == null ? null : Map.of(key, earlier.getValue()), recorder);
+            if (loaded.stateIndex() != last) {
+                throw new EventSourcingException(
+                        "Historical model load moved from state index %d to %d".formatted(last, loaded.stateIndex()));
+            }
+            known.putAll(recorder.finish(loaded.entities().get(target.modelId())));
+            while (known.size() > 1_024) {
+                known.pollFirstEntry();
+            }
+            return known.get(readStateIndex);
+        }
+
+        private Map<String, Entity<?>> viewsAt(
+                List<MutationPlan.ResolvedModel> targets,
+                long readStateIndex,
+                String commitId,
+                int substep,
+                long commitStateIndex,
+                MutableReconstruction owner) {
             LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
             List<MutationPlan.ResolvedModel> missing =
                     new ArrayList<>();
@@ -3525,6 +3606,12 @@ final class ModelReplayCursor {
                         target.modelId(), target.modelType(), readStateIndex,
                         commitId, substep, commitStateIndex);
                 Entity<?> cached = reconstructed.get(key);
+                if (cached == null && owner != null && substep == 0) {
+                    cached = dependencyView(target, readStateIndex, owner);
+                    if (cached != null) {
+                        reconstructed.put(key, cached);
+                    }
+                }
                 if (cached == null) {
                     missing.add(target);
                 } else {
@@ -3560,6 +3647,11 @@ final class ModelReplayCursor {
                         target.modelId(), target.modelType(), readStateIndex,
                         commitId, substep, commitStateIndex), entity);
                 result.put(target.modelId(), entity);
+                NavigableMap<Long, Entity<?>> known = owner == null || substep != 0 ? null
+                        : replayedDependencies.get(new ModelKey(target.modelId(), target.modelType()));
+                if (known != null) {
+                    known.put(readStateIndex, entity);
+                }
             }
             return ordered(targets, result);
         }
@@ -3575,6 +3667,26 @@ final class ModelReplayCursor {
             private final Entity<?> base;
             private Entity<?> current;
             private ModelEventMembership previous;
+            private ModelEventStream page;
+            private ReplayWindow window;
+            private long[] readBoundaries;
+            private ViewRecorder recorder;
+
+            /** The distinct read boundaries, ascending, of the first-substep events replayed from the current page. */
+            private long[] readBoundaries() {
+                if (readBoundaries == null) {
+                    var boundaries = LongStream.builder();
+                    if (page != null) {
+                        window.memberships(page).forEachRemaining(membership -> {
+                            if (membership.getSubstep() == 0 && membership.getReadStateIndex() >= 0L) {
+                                boundaries.add(membership.getReadStateIndex());
+                            }
+                        });
+                    }
+                    readBoundaries = boundaries.build().sorted().distinct().toArray();
+                }
+                return readBoundaries;
+            }
 
             private MutableReconstruction(
                     MutationPlan.ResolvedModel target, Entity<?> base) {
@@ -3611,18 +3723,18 @@ final class ModelReplayCursor {
                     StoredEvent storedEvent,
                     List<PreparedReplay> prepared) {
                 ModelEventMembership membership = storedEvent.membership();
+                if (recorder != null) {
+                    recorder.before(membership.getStateIndex(), current);
+                }
                 Entity<?> begin = followsCurrent(membership, previous)
                         ? current
                         : viewAt(
                                 target, membership.getReadStateIndex(),
                                 membership.getCommitId(), membership.getSubstep(),
                                 membership.getStateIndex());
-                current = prepared == null
-                        ? Session.this.apply(
-                                target, begin, storedEvent)
-                        : Session.this.apply(
-                                target, begin, storedEvent,
-                                prepared);
+                current = Session.this.apply(
+                        target, begin, storedEvent,
+                        prepared == null ? prepareReplay(target, membership, storedEvent) : prepared, this);
                 previous = membership;
                 rememberCheckpoint(target, current);
             }
@@ -3681,18 +3793,9 @@ final class ModelReplayCursor {
         private Entity<?> apply(
                 MutationPlan.ResolvedModel target,
                 Entity<?> begin,
-                StoredEvent storedEvent) {
-            ModelEventMembership membership = storedEvent.membership();
-            return apply(
-                    target, begin, storedEvent,
-                    prepareReplay(target, membership, storedEvent));
-        }
-
-        private Entity<?> apply(
-                MutationPlan.ResolvedModel target,
-                Entity<?> begin,
                 StoredEvent storedEvent,
-                List<PreparedReplay> prepared) {
+                List<PreparedReplay> prepared,
+                MutableReconstruction owner) {
             ModelEventMembership membership =
                     storedEvent.membership();
             Entity<?> result = begin;
@@ -3814,7 +3917,7 @@ final class ModelReplayCursor {
                                 membership.getReadStateIndex(),
                                 membership.getCommitId(),
                                 membership.getSubstep(),
-                                membership.getStateIndex());
+                                membership.getStateIndex(), owner);
                 Map<String, Entity<?>> loaded;
                 if (dependencies.isEmpty()
                     && resolution.models().size() == 1
@@ -4059,6 +4162,31 @@ final class ModelReplayCursor {
     private record StoredEvent(
             ModelEventMembership membership,
             SerializedMessage event) {
+    }
+
+    /** Captures the view of one Model at each of a set of ascending boundaries while its events are replayed. */
+    private static final class ViewRecorder {
+        private final long[] boundaries;
+        private final Map<Long, Entity<?>> views = new HashMap<>();
+        private int next;
+
+        private ViewRecorder(long[] boundaries) {
+            this.boundaries = boundaries;
+        }
+
+        /** Called before an event is applied: {@code current} is the view at every boundary before that event. */
+        private void before(long eventStateIndex, Entity<?> current) {
+            while (next < boundaries.length && boundaries[next] < eventStateIndex) {
+                views.put(boundaries[next++], current);
+            }
+        }
+
+        private Map<Long, Entity<?>> finish(Entity<?> last) {
+            while (next < boundaries.length) {
+                views.put(boundaries[next++], last);
+            }
+            return views;
+        }
     }
 
     private record ViewKey(

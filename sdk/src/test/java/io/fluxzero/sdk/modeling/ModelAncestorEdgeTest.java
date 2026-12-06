@@ -19,6 +19,7 @@ package io.fluxzero.sdk.modeling;
 import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
+import io.fluxzero.common.caching.CacheEviction;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -33,6 +34,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -339,6 +341,118 @@ class ModelAncestorEdgeTest {
         return graphAncestorValue("c1", Child.class);
     }
 
+    @Test
+    void replayObservesTheParentAsEachEventObservedIt() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            commit(new IncrementRoot("root"));
+            commit(new AppendParentValue("c1"));
+        }
+        assertEquals(23456, child().observed());
+        assertEquals(child(), replayed("c1", Child.class));
+        assertEquals(3, client.valueRequests.get(),
+                     "A parent that is needed again must be read once for the remaining events");
+    }
+
+    @Test
+    void replayObservesACachedParentAsEachEventObservedIt() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            commit(new IncrementRoot("root"));
+            commit(new AppendParentValue("c1"));
+        }
+        commit(new IncrementRoot("root"));
+        // Only the parent is cached, at a later state than any of the child's events observed.
+        assertEquals(7, replayed("root", Root.class).value());
+        client.valueRequests.set(0);
+        assertEquals(child(), otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()));
+        assertEquals(2, client.valueRequests.get(), "A cached parent must be read on from its first known view");
+    }
+
+    @Test
+    void replayObservesEachParentOfAMovedChild() throws Exception {
+        commit(new IncrementRoot("other"));
+        commit(new IncrementRoot("other"));
+        commit(new AppendParentValue("c1"));
+        commit(new MoveChild("c1", "other"));
+        commit(new AppendParentValue("c1"));
+        commit(new IncrementRoot("root"));
+        commit(new IncrementRoot("other"));
+        commit(new AppendParentValue("c1"));
+        commit(new MoveChild("c1", "root"));
+        commit(new AppendParentValue("c1"));
+        commit(new IncrementRoot("root"));
+        commit(new AppendParentValue("c1"));
+        assertEquals(13423, child().observed());
+        assertEquals(child(), replayed("c1", Child.class));
+    }
+
+    @Test
+    void replayObservesAParentThatWasLaterDeleted() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            commit(new IncrementRoot("root"));
+            commit(new AppendParentValue("c1"));
+        }
+        commit(new DeleteRoot("root"));
+        commit(new TouchChild("c1"));
+        assertEquals(235, child().observed());
+        assertEquals(child(), replayed("c1", Child.class));
+    }
+
+    @Test
+    void replayObservesAParentChangedBetweenUnrelatedEvents() throws Exception {
+        commit(new AppendParentValue("c1"));
+        commit(new TouchChild("c1"));
+        commit(new IncrementRoot("root"));
+        commit(new TouchChild("c1"));
+        commit(new AppendParentValue("c1"));
+        commit(new IncrementRoot("root"));
+        commit(new IncrementRoot("root"));
+        commit(new AppendParentValue("c1"));
+        assertEquals(324, child().observed());
+        assertEquals(child(), replayed("c1", Child.class));
+    }
+
+    @Test
+    void replayObservesAGrandparentAsEachEventObservedIt() throws Exception {
+        commit(new CreateLeaf("leaf", "c1"));
+        for (int i = 0; i < 3; i++) {
+            commit(new IncrementRoot("root"));
+            commit(new TouchChild("c1"));
+            commit(new AppendGrandparentValue("leaf"));
+        }
+        assertEquals(234, leaf().observed());
+        assertEquals(leaf(), replayed("leaf", Leaf.class));
+    }
+
+    @Test
+    void replayReadsAParentThatIsNeededOnceOnlyThroughThatEvent() throws Exception {
+        commit(new AppendParentValue("c1"));
+        for (int i = 0; i < 3; i++) {
+            commit(new IncrementRoot("root"));
+            commit(new TouchChild("c1"));
+        }
+        assertEquals(child(), replayed("c1", Child.class));
+        assertEquals(2, client.valueRequests.get(), "A parent that is needed once must not be read ahead");
+    }
+
+    /** Loads a Model in the instance that changed nothing, after emptying its cache: every stored event is replayed. */
+    private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
+        client.awaitTrackersAtHead();
+        var cleared = new CompletableFuture<Void>();
+        var registration = otherInstance.cache().registerEvictionListener(event -> {
+            if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
+                cleared.complete(null);
+            }
+        });
+        try {
+            otherInstance.cache().clear();
+            cleared.get(5, TimeUnit.SECONDS);
+        } finally {
+            registration.cancel();
+        }
+        client.valueRequests.set(0);
+        return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
+    }
+
     private Integer graphAncestorValue(String modelId, Class<?> modelType) {
         return app.apply(fc -> Fluxzero.loadCurrentGraph(modelId, modelType).ancestor(Root.class)
                 .map(root -> root.get().value()).orElse(null));
@@ -509,6 +623,18 @@ class ModelAncestorEdgeTest {
 
     record RefreshChild(String childId) {
         @Apply Child apply(Child child, Root root) { return new Child(childId, child.rootId(), root.value()); }
+    }
+
+    record AppendParentValue(String childId) {
+        @Apply Child apply(Child child, Root root) {
+            return new Child(childId, child.rootId(), child.observed() * 10 + root.value());
+        }
+    }
+
+    record AppendGrandparentValue(String leafId) {
+        @Apply Leaf apply(Leaf leaf, Root root) {
+            return new Leaf(leafId, leaf.childId(), leaf.observed() * 10 + root.value());
+        }
     }
 
     record GraphRefresh(String childId) {
