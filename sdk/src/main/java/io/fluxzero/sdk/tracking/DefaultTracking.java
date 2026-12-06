@@ -1445,7 +1445,8 @@ public class DefaultTracking implements Tracking {
             }
         } finally {
             outstandingRequests.remove(resultFuture);
-            if (resultFailure != null) {
+            if (resultFailure != null && completion == null) {
+                // Nothing awaits this result. An awaited failure stops its tracker through the batch instead.
                 closeOnFailure();
             }
         }
