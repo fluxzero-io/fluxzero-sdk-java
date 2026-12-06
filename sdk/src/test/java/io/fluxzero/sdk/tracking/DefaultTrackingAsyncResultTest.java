@@ -57,15 +57,88 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DefaultTrackingAsyncResultTest {
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void unhandledAsyncFailureRemainsExceptionalAfterResultPublication(boolean passive) {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var publication = CompletableFuture.<Void>completedFuture(null);
+        when(gateway.respond(any(), eq("benchmark-app"), eq(7))).thenReturn(publication);
+        var tracking = tracking(gateway, serializer);
+        var result = new CompletableFuture<String>();
+        var failure = new IllegalStateException("unhandled");
+        try {
+            DeserializingMessage message = message(serializer);
+            message.getSerializedObject().setIndex(42L);
+            var completion = tracking.report(result, descriptor(), message,
+                    ConsumerConfiguration.builder().name("web").passive(passive).awaitAsyncResults(true).build())
+                    .toCompletableFuture();
+            result.completeExceptionally(failure);
+            publication.complete(null);
+            BatchProcessingException stopped = assertInstanceOf(
+                    BatchProcessingException.class, io.fluxzero.common.ObjectUtils.unwrapException(
+                            assertThrows(java.util.concurrent.CompletionException.class, completion::join)));
+            assertEquals(42L, stopped.getMessageIndex());
+            assertSame(failure, stopped.getCause());
+            if (passive) verify(gateway, never()).respond(any(), any(), any());
+            else verify(gateway).respond(any(), eq("benchmark-app"), eq(7));
+        } finally { publication.complete(null); tracking.close(); }
+    }
+
+    @Test
+    void unhandledAsyncFailureStopsBatchAtFirstFailedMessage() throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        when(gateway.respond(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        var tracking = tracking(gateway, serializer);
+        DeserializingMessage first = message(serializer, "first", null);
+        DeserializingMessage second = message(serializer, "second", null);
+        DeserializingMessage third = message(serializer, "third", null);
+        first.getSerializedObject().setIndex(10L);
+        second.getSerializedObject().setIndex(11L);
+        third.getSerializedObject().setIndex(12L);
+        var stop = new IllegalStateException("stop tracking");
+        var errorCount = new java.util.concurrent.atomic.AtomicInteger();
+        HandlerInvoker invoker = mock(HandlerInvoker.class);
+        when(invoker.isPassive()).thenReturn(false);
+        when(invoker.getMethod()).thenReturn(DefaultTrackingAsyncResultTest.class.getDeclaredMethod("descriptor"));
+        when(invoker.invoke()).thenReturn(
+                CompletableFuture.completedFuture("ok"),
+                CompletableFuture.failedFuture(new IllegalStateException("second failed")),
+                CompletableFuture.failedFuture(new IllegalStateException("third failed")));
+        Handler<DeserializingMessage> handler = mock(Handler.class);
+        when(handler.getInvokerOrNull(any())).thenReturn(invoker);
+        when(handler.getInvoker(any())).thenReturn(Optional.of(invoker));
+        ConsumerConfiguration config = ConsumerConfiguration.builder().name("web").awaitAsyncResults(true)
+                .errorHandler((error, description, retry) -> {
+                    errorCount.incrementAndGet();
+                    throw stop;
+                }).build();
+        try {
+            BatchProcessingException stopped = assertThrows(BatchProcessingException.class,
+                    () -> tracking.handleBatch(List.of(first, second, third), List.of(handler), config, true));
+            assertEquals(11L, stopped.getMessageIndex());
+            assertSame(stop, stopped.getCause());
+            assertEquals(2, errorCount.get(), "Each failed handler is offered to the error handler exactly once");
+        } finally {
+            tracking.close();
+        }
+    }
+
 
     @Test
     void asyncResultsAreNotAwaitedByDefault() {
