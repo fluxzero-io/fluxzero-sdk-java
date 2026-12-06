@@ -1275,7 +1275,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         PinnedBoundary handlerBoundary = boundary.historical() ? null : handlerBoundary();
         ModelGraphResolver.Relations result = replayCursor.graphRelations(
                 modelIds, direction, handlerBoundary == null ? boundary : boundary(handlerBoundary), staged,
-                historical || handlerBoundary != null && boundary(handlerBoundary).historical());
+                historical || handlerBoundary != null && boundary(handlerBoundary).historical(), modelCacheTracker);
         pin(handlerBoundary, result.boundary().stateIndex());
         return result;
     }

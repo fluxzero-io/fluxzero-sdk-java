@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.sdk.Fluxzero;
@@ -205,6 +206,101 @@ class ModelAncestorEdgeTest {
         assertEquals(1, leaf().observed());
     }
 
+    @Test
+    void graphNavigationDoesNotReadKnownRelationshipsAgain() throws Exception {
+        commit(new RefreshChild("c1"));
+        client.awaitTrackersAtHead();
+        client.navigationRequests.set(0);
+        assertEquals(1, graphAncestorValue());
+        commit(new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        assertEquals(2, graphAncestorValue());
+        assertEquals(0, client.navigationRequests.get(), "Unchanged relationships must not be read again");
+
+        commit(new MoveChild("c1", "other"));
+        client.awaitTrackersAtHead();
+        assertEquals(1, graphAncestorValue());
+        assertEquals(1, client.navigationRequests.get(), "Changed relationships must be read again");
+    }
+
+    @Test
+    void graphNavigationRetainsTheRelationshipsItRead() throws Exception {
+        client.awaitTrackersAtHead();
+        client.navigationRequests.set(0);
+        assertEquals(1, graphAncestorValue());
+        assertEquals(1, client.navigationRequests.get());
+        client.valueRequests.set(0);
+        assertEquals(1, graphAncestorValue());
+        assertEquals(1, client.navigationRequests.get(), "Unchanged relationships must not be read again");
+        assertEquals(1, app.apply(fc -> Fluxzero.loadModel("root", Root.class).get()).value());
+        assertEquals(0, client.valueRequests.get(), "A parent value read through a Graph must remain cached");
+    }
+
+    @Test
+    void graphNavigationObservesADeletedParent() throws Exception {
+        assertEquals(1, graphAncestorValue());
+        commit(new DeleteRoot("root"));
+        assertEquals(null, graphAncestorValue());
+        client.awaitTrackersAtHead();
+        assertEquals(null, graphAncestorValue());
+        commit(new CreateRoot("root"));
+        client.awaitTrackersAtHead();
+        assertEquals(null, graphAncestorValue());
+    }
+
+    @Test
+    void graphNavigationObservesAnotherInstanceWithoutWaitingForTracking() {
+        commit(new RefreshChild("c1"));
+        assertEquals(1, graphAncestorValue());
+        commit(otherInstance, new IncrementRoot("root"));
+        assertEquals(2, graphAncestorValue());
+        commit(otherInstance, new IncrementRoot("other"));
+        commit(otherInstance, new IncrementRoot("other"));
+        commit(otherInstance, new MoveChild("c1", "other"));
+        assertEquals(3, graphAncestorValue());
+        commit(otherInstance, new DeleteRoot("other"));
+        assertEquals(null, graphAncestorValue());
+    }
+
+    @Test
+    void graphNavigationSpansEveryLevelOfKnownRelationships() throws Exception {
+        seedLeaf();
+        client.awaitTrackersAtHead();
+        client.navigationRequests.set(0);
+        assertEquals(2, graphAncestorValue("leaf", Leaf.class));
+        assertEquals(0, client.navigationRequests.get(), "Unchanged relationships must not be read again");
+        commit(new MoveChild("c1", "other"));
+        client.awaitTrackersAtHead();
+        assertEquals(1, graphAncestorValue("leaf", Leaf.class));
+    }
+
+    @Test
+    void graphParameterObservesTheCurrentParent() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        client.navigationRequests.set(0);
+        commit(new GraphRefresh("c1"));
+        assertEquals(2, child().observed());
+        assertEquals(0, client.navigationRequests.get(), "Unchanged relationships must not be read again");
+
+        commit(new MoveChild("c1", "other"));
+        commit(new GraphRefresh("c1"));
+        assertEquals(1, child().observed());
+        commit(otherInstance, new IncrementRoot("other"));
+        commit(new GraphRefresh("c1"));
+        assertEquals(2, child().observed());
+    }
+
+    private Integer graphAncestorValue() {
+        return graphAncestorValue("c1", Child.class);
+    }
+
+    private Integer graphAncestorValue(String modelId, Class<?> modelType) {
+        return app.apply(fc -> Fluxzero.loadCurrentGraph(modelId, modelType).ancestor(Root.class)
+                .map(root -> root.get().value()).orElse(null));
+    }
+
     /** Leaves {@code leaf -> c1 -> root} known to both instances, with a root value the leaf has not observed. */
     private void seedLeaf() {
         commit(new CreateLeaf("leaf", "c1"));
@@ -246,6 +342,9 @@ class ModelAncestorEdgeTest {
     /** Counts current relationship reads on the shared in-memory store and observes the instances' tracking positions. */
     private static final class CountingClient extends LocalClient {
         final AtomicInteger currentGraphRequests = new AtomicInteger();
+        final AtomicInteger navigationRequests = new AtomicInteger();
+        /** Event reads that return a Model value, as opposed to the reads that only pin a state boundary. */
+        final AtomicInteger valueRequests = new AtomicInteger();
         final AtomicInteger commits = new AtomicInteger();
         /** Runs once, after the next commit was prepared and before it reaches the store. */
         final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
@@ -263,9 +362,17 @@ class ModelAncestorEdgeTest {
                     EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
                     (proxy, method, arguments) -> {
                         if (method.getName().equals("getModelGraph")
+                            && ((GetModelGraph) arguments[0]).getMaxDepth() < 0) {
+                            // Only Graph navigation traverses without a depth limit, at its pinned boundary.
+                            navigationRequests.incrementAndGet();
+                        } else if (method.getName().equals("getModelGraph")
                             && !((GetModelGraph) arguments[0]).getBoundary().historical()) {
                             // Replaying a stored event resolves its ancestors at that event's own boundary.
                             currentGraphRequests.incrementAndGet();
+                        } else if (method.getName().equals("getModelEvents")
+                                   && ((GetModelEvents) arguments[0]).getRequests().stream()
+                                           .anyMatch(request -> request.getMaxSize() != 0)) {
+                            valueRequests.incrementAndGet();
                         } else if (method.getName().equals("trackModelUpdates")
                                    && ((TrackModelUpdates) arguments[0]).getMaxWaitMillis() > 0) {
                             synchronized (trackingPositions) {
@@ -359,6 +466,12 @@ class ModelAncestorEdgeTest {
 
     record RefreshChild(String childId) {
         @Apply Child apply(Child child, Root root) { return new Child(childId, child.rootId(), root.value()); }
+    }
+
+    record GraphRefresh(String childId) {
+        @Apply Child apply(Graph<Child> graph) {
+            return new Child(childId, graph.get().rootId(), graph.ancestor(Root.class).orElseThrow().get().value());
+        }
     }
 
     record GuardedRefresh(String childId) {

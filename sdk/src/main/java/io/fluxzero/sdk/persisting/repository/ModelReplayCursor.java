@@ -1882,9 +1882,96 @@ final class ModelReplayCursor {
         return graphRelations(modelIds, direction, boundary, staged, historical, false);
     }
 
+    /** Reads direct relationships, serving the ancestors of one tracked Model from retained relationships. */
+    ModelGraphResolver.Relations graphRelations(
+            List<String> modelIds, ModelRelationshipRead.Direction direction,
+            ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical,
+            ModelCacheTracker cacheTracker) {
+        boolean retainable = cacheTracker != null && !historical && modelIds.size() == 1
+                             && direction == ModelRelationshipRead.Direction.PARENTS
+                             && !boundary.before() && boundary.commitId() == null && boundary.eventIndex() == null
+                             && CommitAttempt.currentReplayContext(repository) == null;
+        if (retainable && boundary.stateIndex() != null) {
+            ModelGraphResolver.Relations retained = retainedParents(modelIds.getFirst(), boundary, staged, cacheTracker);
+            if (retained != null) {
+                return retained;
+            }
+        }
+        return graphRelations(modelIds, direction, boundary, staged, historical, false, cacheTracker, retainable);
+    }
+
     ModelGraphResolver.Relations graphRelations(
             List<String> modelIds, ModelRelationshipRead.Direction direction,
             ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical, boolean recursive) {
+        return graphRelations(modelIds, direction, boundary, staged, historical, recursive, null, false);
+    }
+
+    /**
+     * Builds the ancestor relationships of one Model at an already pinned boundary from the relationships retained
+     * for it, or returns {@code null} when storage must be asked. Every stored Model of the ancestry must have a
+     * cached value proven at that boundary and must have kept its identity and relationships since the retained
+     * observation; the tracker must have examined every update through the boundary.
+     */
+    private ModelGraphResolver.Relations retainedParents(
+            String rootId, ModelReadBoundary boundary, Map<String, Entity<?>> staged, ModelCacheTracker cacheTracker) {
+        if (!(cacheTracker.ancestry(rootId) instanceof Ancestry ancestry)
+            || ancestry.stateIndex() > boundary.stateIndex()) {
+            return null;
+        }
+        Set<String> roots = Set.of(rootId);
+        List<ModelGraphEdge> edges = new ArrayList<>();
+        for (ModelGraphEdge edge : ancestry.edges()) {
+            if (!staged.containsKey(edge.getChildId())) {
+                edges.add(edge);
+            }
+        }
+        staged.forEach((id, entity) -> {
+            if (entity.get() != null) {
+                EntityMetadata.validate(entity.type()).parentRelationships(id, entity.get()).stream()
+                        .map(relationship -> relationship.asGraphEdge(id)).forEach(edges::add);
+            }
+        });
+        LinkedHashSet<String> selected = new LinkedHashSet<>(roots);
+        Graphs.ancestors(roots, edges, -1, -1).forEach(ancestor -> selected.add(ancestor.id()));
+        edges.removeIf(edge -> !selected.contains(edge.getChildId()));
+        edges.forEach(edge -> {
+            selected.add(edge.getParentId());
+            selected.add(edge.getChildId());
+        });
+        Map<String, ModelGraphResolver.ModelNode> nodes = new LinkedHashMap<>();
+        for (String id : selected) {
+            Entity<?> overlay = staged.get(id);
+            if (overlay != null) {
+                nodes.put(id, new ModelGraphResolver.ModelNode(
+                        id, modelTypeResolver.modelName(overlay.type()), overlay.type(), () -> overlay));
+                continue;
+            }
+            ModelHeadState head = ancestry.heads().get(id);
+            if (head == null || !id.equals(head.getModelId()) || head.isDeleted()) {
+                return null;
+            }
+            Class<?> type = modelTypeResolver.knownModelType(head.getModelType(), id).orElse(null);
+            if (type == null) {
+                return null;
+            }
+            EntityMetadata.validate(type);
+            ModelCacheTracker.CurrentModel current = coveredVersion(id, type, boundary, cacheTracker);
+            // A value proven beyond the cursor by a local commit says nothing about unexamined relationship changes.
+            if (current == null || boundary.stateIndex() > current.observedCursor()
+                || !cacheTracker.relationshipsRetainedSince(id, ancestry.stateIndex())) {
+                return null;
+            }
+            Entity<?> entity = current.entity();
+            nodes.put(id, new ModelGraphResolver.ModelNode(id, head.getModelType(), type, () -> entity));
+        }
+        edges.removeIf(edge -> staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).get() == null);
+        return new ModelGraphResolver.Relations(boundary, nodes, edges, selected, false);
+    }
+
+    private ModelGraphResolver.Relations graphRelations(
+            List<String> modelIds, ModelRelationshipRead.Direction direction,
+            ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical, boolean recursive,
+            ModelCacheTracker cacheTracker, boolean retainAncestry) {
         GetModelGraphResult response = getModelGraph(new GetModelGraph(
                 modelIds, boundary, direction == ModelRelationshipRead.Direction.CHILDREN && !recursive ? 1 : -1, -1, 0, 0L,
                 direction == ModelRelationshipRead.Direction.CHILDREN
@@ -1893,6 +1980,18 @@ final class ModelReplayCursor {
         long stateIndex = response.getEvents().getStateIndex();
         if (boundary.stateIndex() != null && boundary.stateIndex() != stateIndex) {
             throw new GraphBoundaryMovedException("Graph metadata changed its pinned state boundary");
+        }
+        if (retainAncestry && response.getEdges().size() <= RETAINED_ANCESTRY_MAX_EDGES
+            && !(cacheTracker.ancestry(modelIds.getFirst()) instanceof Ancestry known
+                 && known.stateIndex() >= stateIndex)) {
+            Map<String, ModelHeadState> observed = new LinkedHashMap<>();
+            response.getEvents().getStreams().forEach(stream -> {
+                if (stream.getHead() != null) {
+                    observed.put(stream.getModelId(), stream.getHead());
+                }
+            });
+            cacheTracker.rememberAncestry(modelIds.getFirst(), new Ancestry(
+                    stateIndex, List.copyOf(response.getEdges()), Map.copyOf(observed)));
         }
         ModelReadBoundary pinned = boundary.resolved(stateIndex);
         Set<String> roots = new LinkedHashSet<>(modelIds);
@@ -1996,8 +2095,25 @@ final class ModelReplayCursor {
                                         if (retained != null) { return retained; }
                                     }
                                 }
+                                boolean tracked = cacheTracker != null && !historical && !boundary.before()
+                                        && EntityMetadata.validate(valueType).rootConfiguration().orElseThrow()
+                                                .eventSourced();
+                                if (tracked) {
+                                    ModelCacheTracker.CurrentModel cached = cacheTracker.peekCurrentVersion(id, valueType);
+                                    if (cached != null && matchesRevision(cached.entity(), valueType, head)) {
+                                        return cached.entity();
+                                    }
+                                }
+                                Map<String, ModelCache.Stamp> publications = tracked ? new LinkedHashMap<>() : null;
                                 Entity<?> entity = reconstructProjection(List.of(target), Map.of(id, head), stateIndex,
-                                                                         historical).get(id);
+                                                                         historical, publications).get(id);
+                                if (tracked && publications.get(id) != null && entity instanceof ModelRoot<?> root
+                                    && id.equals(entity.id().toString())
+                                    && root.sequenceNumber() == head.getSequenceNumber()
+                                    && root.stateIndex() == head.getStateIndex()) {
+                                    // Only this exact pinned reconstruction's publication proves the cache reusable.
+                                    cacheTracker.loaded(id, valueType, stateIndex, publications.get(id));
+                                }
                                 return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
                             }
                         }));
