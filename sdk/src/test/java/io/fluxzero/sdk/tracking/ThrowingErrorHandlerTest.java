@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 class ThrowingErrorHandlerTest {
@@ -82,7 +83,9 @@ class ThrowingErrorHandlerTest {
                 .whenEventsAreApplied("testAggregate", EventRoot.class, 1, "error")
                 .expectThat(fc -> {
                     TrackingClient trackingClient = fc.client().getTrackingClient(MessageType.EVENT);
-                    verify(trackingClient).storePosition(any(), any(), eq((long) asyncHandler.getFirstIndex()));
+                    // The consumer stops asynchronously: wait for the stored position itself, bounded for a hung test.
+                    verify(trackingClient, timeout(5000))
+                            .storePosition(any(), any(), eq((long) asyncHandler.getFirstIndex()));
                     verify(trackingClient, never()).storePosition(any(), any(), eq((long) asyncHandler.getSecondIndex()));
                     assertEquals(1, errorCount.get());
                 });
