@@ -1870,8 +1870,30 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         } else if (transition.configuration().cached()) {
             modelCacheTracker.committed(
                     modelId, transition.modelType(),
-                    revision.result().getStateIndex());
+                    revision.result().getStateIndex(),
+                    retainsRelationships(modelId, committed.getValue()));
         }
+    }
+
+    private static final int RETAINED_RELATIONSHIP_MAX_STEP_TARGETS = 8;
+
+    /** Whether one committed step left the Model in existence with the parent relationships it already had. */
+    private static boolean retainsRelationships(String modelId, List<CommittedRevision> revisions) {
+        // Presence only: materializing the previous value would replay Models that a cascade never needs to read.
+        if (revisions.size() != 1 || !revisions.getFirst().change().existedBefore()) {
+            return false;
+        }
+        List<ModelCommitTarget> targets = revisions.getFirst().request().getTargets();
+        if (targets.size() > RETAINED_RELATIONSHIP_MAX_STEP_TARGETS) {
+            // Keeps this per-Model lookup linear for wide steps; their relationships are simply read again.
+            return false;
+        }
+        for (ModelCommitTarget target : targets) {
+            if (modelId.equals(target.getModelId())) {
+                return !target.isDelete() && !target.isUpdateRelationships();
+            }
+        }
+        return false;
     }
 
     private void updateAfterCommit(

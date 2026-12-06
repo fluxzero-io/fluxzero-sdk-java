@@ -16,14 +16,24 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.api.modeling.GetModelGraph;
+import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,22 +42,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Pins which ancestor an indirect Model parameter receives: the one selected by the stored relationship, across
  * consecutive commands on the same child while the child, its parent or the relationship itself changes.
+ * <p>
+ * A change made by another instance is asserted once this instance has examined that update, which is the boundary
+ * through which its cached Models are current.
  */
 class ModelAncestorEdgeTest {
+    private final CountingClient client = new CountingClient();
     private Fluxzero app;
+    private Fluxzero otherInstance;
 
     @BeforeEach
     void setUp() {
-        app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().disableTrackingMetrics()
-                .build(LocalClient.newInstance());
+        app = application();
+        otherInstance = application();
         commit(new CreateRoot("root"));
         commit(new CreateRoot("other"));
         commit(new CreateChild("c1", "root"));
+        // The second instance learns the Model contracts and starts tracking before it changes anything.
+        otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get());
+        otherInstance.apply(fc -> Fluxzero.loadModel("root", Root.class).get());
     }
 
     @AfterEach
     void tearDown() {
+        otherInstance.close();
         app.close();
+    }
+
+    private Fluxzero application() {
+        return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().disableTrackingMetrics()
+                .build(client);
     }
 
     @Test
@@ -103,6 +127,53 @@ class ModelAncestorEdgeTest {
         assertTrue(hasCause(failure, "negative"), () -> "Unexpected failure: " + failure);
     }
 
+    @Test
+    void knownRelationshipsAreNotReadAgainWhileTheyRemainUnchanged() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        client.currentGraphRequests.set(0);
+        commit(new RefreshChild("c1"));
+        assertEquals(2, child().observed());
+        assertEquals(0, client.currentGraphRequests.get(), "Unchanged relationships must not be read again");
+
+        commit(new MoveChild("c1", "other"));
+        client.awaitTrackersAtHead();
+        client.currentGraphRequests.set(0);
+        commit(new RefreshChild("c1"));
+        assertEquals(1, child().observed());
+        assertEquals(1, client.currentGraphRequests.get(), "Changed relationships must be read again");
+    }
+
+    @Test
+    void parentChangedByAnotherInstanceIsObserved() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(otherInstance, new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        commit(new RefreshChild("c1"));
+        assertEquals(2, child().observed());
+    }
+
+    @Test
+    void childMovedByAnotherInstanceObservesItsNewParent() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(otherInstance, new IncrementRoot("other"));
+        commit(otherInstance, new MoveChild("c1", "other"));
+        client.awaitTrackersAtHead();
+        commit(new RefreshChild("c1"));
+        assertEquals(2, child().observed());
+    }
+
+    @Test
+    void parentRecreatedByAnotherInstanceDoesNotRestoreTheRelationship() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(otherInstance, new DeleteRoot("root"));
+        commit(otherInstance, new CreateRoot("root"));
+        client.awaitTrackersAtHead();
+        assertNoAncestor(() -> commit(new RefreshChild("c1")));
+        assertNoAncestor(() -> commit(new RefreshChild("c1")));
+    }
+
     private static void assertNoAncestor(Runnable task) {
         Throwable failure = assertThrows(Throwable.class, task::run);
         assertTrue(hasCause(failure, "No reachable ancestor"), () -> "Unexpected failure: " + failure);
@@ -122,7 +193,62 @@ class ModelAncestorEdgeTest {
     }
 
     private void commit(Object command) {
-        app.apply(fc -> fc.executeModelCommit(new Message(command)).join());
+        commit(app, command);
+    }
+
+    private static void commit(Fluxzero application, Object command) {
+        application.apply(fc -> fc.executeModelCommit(new Message(command)).join());
+    }
+
+    /** Counts current relationship reads on the shared in-memory store and observes the instances' tracking positions. */
+    private static final class CountingClient extends LocalClient {
+        final AtomicInteger currentGraphRequests = new AtomicInteger();
+        private final List<Long> trackingPositions = new ArrayList<>();
+        private EventStoreClient storage;
+
+        CountingClient() {
+            super(null);
+        }
+
+        @Override
+        protected EventStoreClient createEventStoreClient() {
+            storage = super.createEventStoreClient();
+            return (EventStoreClient) Proxy.newProxyInstance(
+                    EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
+                    (proxy, method, arguments) -> {
+                        if (method.getName().equals("getModelGraph")
+                            && !((GetModelGraph) arguments[0]).getBoundary().historical()) {
+                            // Replaying a stored event resolves its ancestors at that event's own boundary.
+                            currentGraphRequests.incrementAndGet();
+                        } else if (method.getName().equals("trackModelUpdates")
+                                   && ((TrackModelUpdates) arguments[0]).getMaxWaitMillis() > 0) {
+                            synchronized (trackingPositions) {
+                                trackingPositions.add(((TrackModelUpdates) arguments[0]).getLastStateIndex());
+                                trackingPositions.notifyAll();
+                            }
+                        }
+                        try {
+                            return method.invoke(storage, arguments);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+        }
+
+        /** Returns once both instances have requested the updates after the current state boundary. */
+        void awaitTrackersAtHead() throws Exception {
+            long boundary = storage.trackModelUpdates(new TrackModelUpdates(-1L, 1, 0L))
+                    .get(5, TimeUnit.SECONDS).getCurrentStateIndex();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            synchronized (trackingPositions) {
+                // A tracker at the head issues exactly one request from there and then waits for the next update.
+                while (trackingPositions.stream().filter(position -> position >= boundary).count() < 2) {
+                    long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                    assertTrue(remaining > 0, "The Model cache trackers did not reach state boundary " + boundary);
+                    trackingPositions.wait(remaining);
+                }
+            }
+        }
     }
 
     @Model(searchable = false, name = "AncestorEdgeRoot")

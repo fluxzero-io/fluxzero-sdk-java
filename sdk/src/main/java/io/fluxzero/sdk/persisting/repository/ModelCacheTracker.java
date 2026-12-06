@@ -398,6 +398,7 @@ final class ModelCacheTracker implements AutoCloseable {
                 Entry candidate = new Entry();
                 // Preserve this admission floor through refreshes while document materialization lags.
                 candidate.latestUpdate = cursor;
+                candidate.relationshipChange = candidate.latestUpdate;
                 Entry existing = entries.putIfAbsent(modelId, candidate);
                 entry = existing == null ? candidate : existing;
                 created = existing == null;
@@ -460,6 +461,31 @@ final class ModelCacheTracker implements AutoCloseable {
             String modelId,
             Class<?> modelType,
             long stateIndex) {
+        committed(modelId, modelType, stateIndex, false);
+    }
+
+    /**
+     * Records an authoritative local commit. {@code relationshipsRetained} states that the commit neither created nor
+     * deleted the Model nor changed its parent relationships, so relationships observed before it remain valid.
+     */
+    void committed(
+            String modelId,
+            Class<?> modelType,
+            long stateIndex,
+            boolean relationshipsRetained) {
+        Entry committed = entries.get(modelId);
+        if (committed != null) {
+            synchronized (committed) {
+                if (!relationshipsRetained) {
+                    committed.relationshipChanged(stateIndex);
+                } else if (committed.relationshipChange == stateIndex) {
+                    // The tracker observed this update before its local classification arrived.
+                    committed.relationshipChange = committed.previousRelationshipChange;
+                } else if (stateIndex > committed.relationshipChange) {
+                    committed.retainedRelationshipCommit = stateIndex;
+                }
+            }
+        }
         /*
          * An entry that participated in the commit already recorded every relevant tracked update. A newer global
          * cursor may therefore consist entirely of unrelated model commits and must not force an event-store suffix
@@ -565,6 +591,7 @@ final class ModelCacheTracker implements AutoCloseable {
                     CompletableFuture<Void> page = processingPage;
                     candidate.latestUpdate = page != null && !page.isDone()
                             ? Math.max(cursor, processingBoundary) : cursor;
+                    candidate.relationshipChange = candidate.latestUpdate;
                     return candidate;
                 });
             }
@@ -592,6 +619,32 @@ final class ModelCacheTracker implements AutoCloseable {
         }
         staleModelIds.add(modelId);
         return true;
+    }
+
+    /**
+     * Retains the ancestor relationships observed for a tracked Model. The value is dropped with its cache entry.
+     */
+    void rememberAncestry(String modelId, Object ancestry) {
+        Entry entry = entries.get(modelId);
+        if (entry != null && !entry.retired) {
+            entry.ancestry = ancestry;
+        }
+    }
+
+    /** Returns the ancestor relationships last retained for a tracked Model, or {@code null}. */
+    Object ancestry(String modelId) {
+        Entry entry = entries.get(modelId);
+        return entry == null || entry.retired ? null : entry.ancestry;
+    }
+
+    /**
+     * Whether no examined update can have created or deleted this Model or changed its parent relationships after
+     * {@code stateIndex}. Updates beyond the tracking cursor are not covered; callers bound their read by a cursor
+     * observed through {@link #currentVersion(String, Class)} before asking.
+     */
+    boolean relationshipsRetainedSince(String modelId, long stateIndex) {
+        Entry entry = entries.get(modelId);
+        return entry != null && !entry.retired && entry.relationshipChange <= stateIndex;
     }
 
     void forget(String modelId) {
@@ -850,6 +903,11 @@ final class ModelCacheTracker implements AutoCloseable {
                         modelId);
         if (entry == null) {
             return false;
+        }
+        synchronized (entry) {
+            if (stateIndex != entry.retainedRelationshipCommit) {
+                entry.relationshipChanged(stateIndex);
+            }
         }
         if (!target.isHistoryComplete()
             && entry.modelType != null
@@ -1153,6 +1211,19 @@ final class ModelCacheTracker implements AutoCloseable {
         private volatile long validThrough = -1L;
         private volatile long latestUpdate = -1L;
         private volatile long latestLocalCommit = -1L;
+        // Latest examined update that may have created or deleted this Model or changed its parent relationships.
+        private volatile long relationshipChange = -1L;
+        private long previousRelationshipChange = -1L;
+        // Local commit known to retain the relationships; its tracked update must not advance relationshipChange.
+        private long retainedRelationshipCommit = -1L;
+        private volatile Object ancestry;
+
+        private void relationshipChanged(long stateIndex) {
+            if (stateIndex > relationshipChange) {
+                previousRelationshipChange = relationshipChange;
+                relationshipChange = stateIndex;
+            }
+        }
         private volatile CompletableFuture<Void> refresh;
         private final AtomicInteger pendingLocalCommits =
                 new AtomicInteger();

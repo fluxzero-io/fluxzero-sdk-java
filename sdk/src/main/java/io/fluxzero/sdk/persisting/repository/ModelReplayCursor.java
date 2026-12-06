@@ -105,6 +105,8 @@ final class ModelReplayCursor {
 
     private static final int COMMIT_ANCESTOR_MAX_DEPTH = 64;
     private static final int COMMIT_ANCESTOR_MAX_MODELS = 10_000;
+    // A wider ancestry is read again on every use instead of being retained with its cache entry.
+    private static final int RETAINED_ANCESTRY_MAX_EDGES = 32;
     static final int MAX_CURRENT_GRAPH_RECONSTRUCTION_ATTEMPTS = 8;
     private static final int MAX_DOCUMENT_REBASE_ATTEMPTS = 8;
     private static final long DOCUMENT_MATERIALIZATION_TIMEOUT_NANOS =
@@ -1012,9 +1014,23 @@ final class ModelReplayCursor {
 
         Long ancestorStateIndex = null;
         ModelAncestorResolver.AncestorReads ancestorReads = null;
+        Ancestry observedAncestry = null;
+        String ancestryOwner = null;
         if (resolution.hasAncestorDependencies()) {
+            boolean reusable = cacheTracker != null && !historicalBoundary && !migration && !forceStorageBoundary
+                    && probe == null && stagedValues.isEmpty() && resolution.models().size() == 1
+                    // An alias lookup owns no cache entry of its own and must establish its owner at storage.
+                    && !EntityMetadata.validate(resolution.models().getFirst().modelType()).hasAliases();
+            if (reusable) {
+                CommitAttempt reused = reuseAncestry(resolution, pendingAncestor, cacheTracker);
+                if (reused != null) {
+                    return reused;
+                }
+                ancestryOwner = resolution.models().getFirst().modelId();
+            }
             AncestorResult ancestors = resolveAncestors(
                     resolution, boundary, stagedValues, pendingAncestor);
+            observedAncestry = ancestors.ancestry();
             resolution = ancestors.resolution();
             ancestorStateIndex = ancestors.stateIndex();
             ancestorReads = ancestors.reads();
@@ -1309,6 +1325,9 @@ final class ModelReplayCursor {
                             cachePublications.get(target.modelId()));
                 }
             }
+        }
+        if (ancestryOwner != null && observedAncestry != null) {
+            cacheTracker.rememberAncestry(ancestryOwner, observedAncestry);
         }
         return CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
                 .withAliasResolutions(aliasReads == null ? Map.of() : aliasReads);
@@ -2473,15 +2492,40 @@ final class ModelReplayCursor {
             edges.removeIf(edge -> effectiveStagedValues.containsKey(edge.getChildId()));
             edges.addAll(stagedEdges);
         }
+        Map<String, ModelHeadState> heads = new LinkedHashMap<>();
+        graph.getEvents().getStreams().forEach(stream -> {
+            if (stream.getHead() != null) {
+                heads.put(stream.getModelId(), stream.getHead());
+            }
+        });
+        AncestorResult result = selectAncestors(
+                resolution, roots, edges, heads, stagedTypes, graph.getEvents().getStateIndex(),
+                requireAncestors, closestAncestorsOnly, allowMultipleAncestors, maxDepth, maxModels);
+        return effectiveStagedValues.isEmpty() && edges.size() <= RETAINED_ANCESTRY_MAX_EDGES
+                ? new AncestorResult(result.stateIndex(), result.resolution(), result.reads(), new Ancestry(
+                        result.stateIndex(), List.copyOf(edges), Map.copyOf(heads)))
+                : result;
+    }
+
+    /** Selects the declared ancestor dependencies from relationships observed at one state boundary. */
+    private AncestorResult selectAncestors(
+            MutationPlan.Resolution resolution,
+            Set<String> roots,
+            List<ModelGraphEdge> edges,
+            Map<String, ModelHeadState> heads,
+            Map<String, Class<?>> stagedTypes,
+            long stateIndex,
+            boolean requireAncestors,
+            boolean closestAncestorsOnly,
+            boolean allowMultipleAncestors,
+            int maxDepth,
+            int maxModels) {
         List<Graphs.AncestorPlacement> reachable =
                 Graphs.ancestors(roots, edges, maxDepth, maxModels);
         Map<String, Graphs.AncestorPlacement> reachableById = reachable.stream().collect(
                 java.util.stream.Collectors.toMap(
                         Graphs.AncestorPlacement::id, Function.identity(),
                         (left, right) -> left, LinkedHashMap::new));
-        Map<String, ModelHeadState> heads = new LinkedHashMap<>();
-        graph.getEvents().getStreams().forEach(
-                stream -> heads.put(stream.getModelId(), stream.getHead()));
         Map<String, Class<?>> knownTypes = new LinkedHashMap<>();
         resolution.models().forEach(target -> knownTypes.put(target.modelId(), target.modelType()));
         knownTypes.putAll(stagedTypes);
@@ -2551,11 +2595,86 @@ final class ModelReplayCursor {
             }
         }
         return new AncestorResult(
-                graph.getEvents().getStateIndex(),
+                stateIndex,
                 resolution.withResolvedModels(List.copyOf(selected.values())),
-                new ModelAncestorResolver.AncestorReads(graph.getEvents().getStateIndex(),
+                new ModelAncestorResolver.AncestorReads(stateIndex,
                         java.util.stream.Stream.concat(roots.stream(), reachable.stream().map(Graphs.AncestorPlacement::id))
-                                .collect(java.util.stream.Collectors.toSet()), knownTypes));
+                                .collect(java.util.stream.Collectors.toSet()), knownTypes), null);
+    }
+
+    /**
+     * Reuses the ancestor relationships last observed for one Model when the tracker proves that neither it nor any
+     * Model in that ancestry was created, deleted or re-parented since. Returns {@code null} when the stored
+     * relationships must be read again.
+     */
+    private CommitAttempt reuseAncestry(
+            MutationPlan.Resolution resolution,
+            Function<String, Entity<?>> pendingAncestor,
+            ModelCacheTracker cacheTracker) {
+        String rootId = resolution.models().getFirst().modelId();
+        if (!(cacheTracker.ancestry(rootId) instanceof Ancestry ancestry)) {
+            return null;
+        }
+        AncestorResult selection;
+        try {
+            selection = selectAncestors(
+                    resolution, Set.of(rootId), ancestry.edges(), ancestry.heads(), Map.of(), ancestry.stateIndex(),
+                    true, false, false, COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS);
+        } catch (IllegalStateException unresolved) {
+            // Report a missing or ambiguous ancestor only from relationships read at the current boundary.
+            return null;
+        }
+        List<MutationPlan.ResolvedModel> targets = selection.resolution().models();
+        if (requiresStoredReadTypes(targets)) {
+            return null;
+        }
+        Map<String, Class<?>> types = new LinkedHashMap<>(selection.reads().modelTypes());
+        targets.forEach(target -> types.put(target.modelId(), target.modelType()));
+        Set<String> ancestryIds = selection.reads().parentCollections();
+        Set<String> selected = new java.util.HashSet<>();
+        targets.forEach(target -> selected.add(target.modelId()));
+        Map<String, Entity<?>> current = new LinkedHashMap<>();
+        long validThrough = Long.MAX_VALUE;
+        long observedCursor = Long.MAX_VALUE;
+        long latestModelStateIndex = -1L;
+        for (String modelId : ancestryIds) {
+            Class<?> modelType = types.get(modelId);
+            if (modelType == null || pendingAncestor != null && pendingAncestor.apply(modelId) != null) {
+                return null;
+            }
+            // A stale selected value awaits its pending refresh like any direct target. A Model that only links
+            // the ancestry must not have its value refreshed on behalf of this read.
+            ModelCacheTracker.CurrentModel model = selected.contains(modelId)
+                    ? cacheTracker.currentVersion(modelId, modelType)
+                    : cacheTracker.peekCurrentVersion(modelId, modelType);
+            if (model == null || model.entity().isEmpty() || model.modelStateIndex() < 0L) {
+                return null;
+            }
+            current.put(modelId, model.entity());
+            validThrough = Math.min(validThrough, model.validThrough());
+            observedCursor = Math.min(observedCursor, model.observedCursor());
+            latestModelStateIndex = Math.max(latestModelStateIndex, model.modelStateIndex());
+        }
+        // The tracker has classified every update through its cursor; a value proven beyond it has not been.
+        if (latestModelStateIndex > validThrough || validThrough > observedCursor) {
+            return null;
+        }
+        for (String modelId : ancestryIds) {
+            if (!cacheTracker.relationshipsRetainedSince(modelId, ancestry.stateIndex())) {
+                return null;
+            }
+        }
+        Map<String, Entity<?>> loaded = new LinkedHashMap<>();
+        for (MutationPlan.ResolvedModel target : targets) {
+            Entity<?> entity = current.get(target.modelId());
+            if (entity == null) {
+                return null;
+            }
+            loaded.put(target.modelId(), entity);
+        }
+        return CommitAttempt.create(validThrough, selection.resolution(), loaded).withAncestorReads(
+                new ModelAncestorResolver.AncestorReads(
+                        validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
     }
 
     private boolean addPendingAncestorValues(
@@ -3999,7 +4118,12 @@ final class ModelReplayCursor {
     record AncestorResult(
             long stateIndex,
             MutationPlan.Resolution resolution,
-            ModelAncestorResolver.AncestorReads reads) {
+            ModelAncestorResolver.AncestorReads reads,
+            Ancestry ancestry) {
+    }
+
+    /** Ancestor relationships and heads of one Model as stored at {@code stateIndex}. */
+    record Ancestry(long stateIndex, List<ModelGraphEdge> edges, Map<String, ModelHeadState> heads) {
     }
 
     private record CurrentProjection(
