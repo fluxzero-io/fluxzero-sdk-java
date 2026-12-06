@@ -289,7 +289,50 @@ class ModelAncestorEdgeTest {
         assertEquals(1, child().observed());
         commit(otherInstance, new IncrementRoot("other"));
         commit(new GraphRefresh("c1"));
-        assertEquals(2, child().observed());
+        assertEquals(2, child().observed(), "A Graph parameter observes storage without waiting for tracking");
+    }
+
+    @Test
+    void graphParameterValueChangedBeforeTheCommitIsEvaluatedAgain() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        client.beforeNextCommit.set(() -> commit(otherInstance, new IncrementRoot("root")));
+        client.commits.set(0);
+        commit(new GraphRefresh("c1"));
+        assertEquals(3, child().observed());
+        assertEquals(3, client.commits.get(), "The commit that read the previous value must be attempted again");
+    }
+
+    @Test
+    void graphParameterChildMovedBeforeTheCommitObservesItsNewParent() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        client.beforeNextCommit.set(() -> commit(otherInstance, new MoveChild("c1", "other")));
+        commit(new GraphRefresh("c1"));
+        assertEquals("other", child().rootId());
+        assertEquals(1, child().observed());
+    }
+
+    @Test
+    void graphParameterParentDeletedBeforeTheCommitRejectsIt() throws Exception {
+        commit(new RefreshChild("c1"));
+        commit(new IncrementRoot("root"));
+        client.awaitTrackersAtHead();
+        client.beforeNextCommit.set(() -> commit(otherInstance, new DeleteRoot("root")));
+        assertThrows(Throwable.class, () -> commit(new GraphRefresh("c1")));
+        assertEquals(1, child().observed());
+    }
+
+    @Test
+    void graphParameterAssertionWithoutCommitObservesStorage() {
+        commit(new RefreshChild("c1"));
+        app.execute(fc -> Fluxzero.assertLegal(new GraphGuard("c1")));
+        commit(otherInstance, new NegateRoot("root"));
+        Throwable failure = assertThrows(
+                Throwable.class, () -> app.execute(fc -> Fluxzero.assertLegal(new GraphGuard("c1"))));
+        assertTrue(hasCause(failure, "negative"), () -> "Unexpected failure: " + failure);
     }
 
     private Integer graphAncestorValue() {
@@ -471,6 +514,14 @@ class ModelAncestorEdgeTest {
     record GraphRefresh(String childId) {
         @Apply Child apply(Graph<Child> graph) {
             return new Child(childId, graph.get().rootId(), graph.ancestor(Root.class).orElseThrow().get().value());
+        }
+    }
+
+    record GraphGuard(String childId) {
+        @AssertLegal void check(Graph<Child> graph) {
+            if (graph.ancestor(Root.class).orElseThrow().get().value() < 0) {
+                throw new IllegalStateException("negative");
+            }
         }
     }
 
