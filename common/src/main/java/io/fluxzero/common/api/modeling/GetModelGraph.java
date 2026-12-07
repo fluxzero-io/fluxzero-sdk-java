@@ -85,7 +85,7 @@ public class GetModelGraph extends Request {
      * Optional start of a relationship period for an ancestor traversal. When set, the traversal follows, and the
      * result contains, every relationship that was valid at any state from this index through the boundary, each
      * with its own validity interval, so the ancestors at every state in that period can be derived from one
-     * response. A store that supports this repeats the value in {@link GetModelGraphResult#getSinceStateIndex()};
+     * response. A store that supports this repeats the value in {@link GetModelGraphResult#sinceStateIndex};
      * a store that does not ignores it and returns the relationships at the boundary only.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)

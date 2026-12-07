@@ -36,7 +36,7 @@ public class GetModelGraphResult extends AbstractRequestResult {
     GetModelEventsResult events;
 
     /**
-     * The {@link GetModelGraph#getSinceStateIndex() requested start} of the relationship period that {@link #edges}
+     * The {@link GetModelGraph#sinceStateIndex requested start} of the relationship period that {@link #edges}
      * cover through the state boundary, or {@code null} when they are the relationships at the boundary only.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)

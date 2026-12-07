@@ -115,7 +115,7 @@ public final class ModelRelationshipQueries {
     /**
      * Resolves a graph for a store that can also select the relationships of a period.
      * <p>
-     * When the request has a {@link GetModelGraph#getSinceStateIndex() period start}, the traversal uses
+     * When the request has a {@link GetModelGraph#sinceStateIndex period start}, the traversal uses
      * {@code relationshipsSince}, which receives a frontier and that start and returns every relationship of the
      * frontier that was valid at any state from the start through {@code boundary}. The result then repeats the
      * start. Without {@code relationshipsSince} the period is ignored, as a store without this capability does.
