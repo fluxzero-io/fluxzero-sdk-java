@@ -73,6 +73,7 @@ public final class ModelReducer {
     private final boolean recursiveAssertions;
     private final boolean requiresStorageBoundary;
     private final boolean permitsDeferredBoundary;
+    private final boolean createsWithoutState;
     private final List<EmbeddedModelPlan> embedded;
     private final boolean dynamicMembers;
     private final boolean memberDependencies;
@@ -138,6 +139,19 @@ public final class ModelReducer {
                            && (policy == io.fluxzero.common.api.modeling.ModelConflictPolicy.DEFAULT
                                || policy == io.fluxzero.common.api.modeling.ModelConflictPolicy.RETRY);
                 });
+        // No handler can observe a previous value: every apply is a factory and nothing receives a Model.
+        this.createsWithoutState = permitsDeferredBoundary && fields.isEmpty()
+                && handlers.all().stream().anyMatch(
+                        handler -> handler.method().kind() == EntityMetadata.HandlerKind.APPLY)
+                && handlers.all().stream().allMatch(handler -> handler.method().receiverModelType() == null
+                        && handler.method().modelParameters().isEmpty()
+                        && (handler.method().kind() != EntityMetadata.HandlerKind.APPLY
+                            || handler.compatibility().factoryType() != null));
+    }
+
+    /** Whether evaluation of this payload cannot depend on a previous value of the Model it creates. */
+    boolean createsWithoutState() {
+        return createsWithoutState;
     }
 
     boolean empty() {

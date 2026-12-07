@@ -929,6 +929,23 @@ final class ModelReplayCursor {
                 });
     }
 
+    /**
+     * Prepares a Model that is assumed not to exist, without reading it. The commit asserts its absence; any further
+     * read of the same evaluation first verifies it against storage. {@code boundary} is a state this instance has
+     * already observed: the stored event records it as the state its own reads are replayed at.
+     */
+    CommitAttempt assumedAbsentContext(MutationPlan.ResolvedModel target, long boundary) {
+        return CommitAttempt.createSingle(boundary, target.modelId(), target.modelType(), target.access(),
+                        target.sourceProperties(), session().empty(target))
+                .withDeferredBoundary(() -> {
+                    LoadResult current = loadHeads(List.of(target.modelId()), ModelReadBoundary.current());
+                    if (current.heads().get(target.modelId()) != null) {
+                        throw new CommitAttempt.ReadBoundaryConflict(target.modelId(), current.stateIndex());
+                    }
+                    return current.stateIndex();
+                });
+    }
+
     /** Establishes a namespace boundary and validates current values before mutation evaluation begins. */
     CommitAttempt contextAtStorage(MutationPlan.Resolution resolution, Map<String, Object> stagedValues,
                                     Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker) {

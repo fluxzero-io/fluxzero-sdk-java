@@ -452,6 +452,7 @@ final class ModelPipeline {
             // Only the built-in RETRY path may speculate. The failed attempt has not been staged or submitted.
             if (conflictResolver != DefaultModelConflictResolver.INSTANCE || maxConflictRetries == 0) { throw conflict; }
             repository.invalidateModels(List.of(conflict.conflict().getModelId()));
+            repository.rememberConflicts(List.of(conflict.conflict().getModelId()));
             if (original == null) { request.message().withoutContext(CommitAttempt.class); }
             else { original.attachTo(request.message()); }
             request.message().putContext(EagerReadBoundary.class, EagerReadBoundary.INSTANCE);
@@ -485,7 +486,8 @@ final class ModelPipeline {
                 boolean direct = request.mode() == Mode.AUTOMATIC
                         ? !retry || batched
                         : DeserializingMessage.getMessageBatchIndex() < 0;
-                yield direct ? evaluate(attempt, request.message())
+                // Only the first evaluation may speculate: its caller repairs a refuted assumption.
+                yield direct ? evaluate(attempt, request.message(), !retry)
                         : evaluate(attempt, request.message(), null);
             }
         };
@@ -883,6 +885,8 @@ final class ModelPipeline {
             CommitModelsResult conflict) {
         repository.invalidateModels(
                 staleEvaluation.readModelIds());
+        repository.rememberConflicts(conflict.getConflicts().stream()
+                .map(io.fluxzero.common.api.modeling.ModelCommitConflict::getModelId).toList());
         long retryStateIndex =
                 retryStateIndex(
                         staleEvaluation,
@@ -908,7 +912,8 @@ final class ModelPipeline {
 
     private CommitAttempt evaluate(
             CommitAttempt attempt,
-            DeserializingMessage initialMessage) {
+            DeserializingMessage initialMessage,
+            boolean mayAssumeAbsent) {
         PrefetchSlot cached = initialMessage.getContext(ExplicitModelTarget.class).isPresent()
                 ? null : prefetch(initialMessage);
         if (cached != null) {
@@ -917,7 +922,47 @@ final class ModelPipeline {
                 return evaluate(attempt, initialMessage, cached);
             }
         }
-        return evaluate(attempt, initialMessage, null);
+        PrefetchSlot absent = mayAssumeAbsent ? assumeAbsent(initialMessage) : null;
+        CommitAttempt evaluation = evaluate(attempt, initialMessage, absent);
+        if (absent != null && evaluation.transitions().stream().noneMatch(
+                change -> change.active() && change.after() != null && change.before() == null
+                          && change.modelId().equals(absent.target.modelId()))) {
+            // Only a commit that creates the Model asserts its absence. Any other outcome, such as a factory that
+            // returned null, could differ for a Model that exists: verify the assumption against storage.
+            absent.assumedAbsent.ensureReadBoundary();
+        }
+        return evaluation;
+    }
+
+    /**
+     * A command that can only create its Model needs no previous value. Assume the Model is absent instead of reading
+     * it: the commit asserts the absence, and a Model that does exist returns the ordinary conflict and reload.
+     */
+    private PrefetchSlot assumeAbsent(DeserializingMessage message) {
+        if (conflictPolicy != ModelConflictPolicy.RETRY || maxConflictRetries == 0
+            || conflictResolver != DefaultModelConflictResolver.INSTANCE
+            || message.getContext(ExplicitModelTarget.class).isPresent()
+            || message.getContext(EagerReadBoundary.class).isPresent()) {
+            return null;
+        }
+        MutationPlan definition = definitionFor(message.getPayloadClass());
+        if (!definition.targets().isDirectSingleTarget() || !definition.reducer().createsWithoutState()) {
+            return null;
+        }
+        MutationPlan.ResolvedModel target = definition.targets().resolveSingle(message);
+        EntityMetadata metadata = EntityMetadata.validate(target.modelType());
+        var configuration = metadata.rootConfiguration().orElseThrow();
+        if (!target.access().writes() || !configuration.eventSourced() || metadata.hasAliases()
+            // A subtype could declare aliases or parent constraints that the declared type does not show.
+            || !Modifier.isFinal(target.modelType().getModifiers())
+            || parentConstraints.requiresStorageBoundary(target.modelType())
+            || definition.reducer().requiresCascadeStorageBoundary(message, target.modelType(), false)
+            || configuration.conflictPolicy() != ModelConflictPolicy.DEFAULT
+               && configuration.conflictPolicy() != ModelConflictPolicy.RETRY) {
+            return null;
+        }
+        CommitAttempt absent = repository.assumeAbsentContext(target);
+        return absent == null ? null : new PrefetchSlot(target, absent);
     }
 
     private CommitAttempt evaluate(
@@ -1236,6 +1281,13 @@ final class ModelPipeline {
             requiresStorageBoundary |= definition.reducer().requiresStorageBoundary();
             permitsDeferredBoundary = substep == directMessage && definition.reducer().permitsDeferredBoundary()
                     && substep.getContext(EagerReadBoundary.class).isEmpty();
+            if (substep == directMessage && prefetched != null && prefetched.assumedAbsent != null
+                && requestedStateIndex == null && stagedValues.isEmpty()) {
+                MutationPlan.ResolvedModel target = prefetched.target;
+                deferredContext = prefetched.assumedAbsent;
+                commitEntities.put(target.modelId(), deferredContext.entity(target.modelId()));
+                return new ModelReducer.ResolvedSubstep(deferredContext, definition.reducer());
+            }
             if (substep == directMessage
                 && prefetched != null
                 && prefetched.entity != null
@@ -1732,6 +1784,7 @@ final class ModelPipeline {
             implements DefaultModelRepository.CurrentModelSink {
         private final MutationPlan.ResolvedModel target;
         private final boolean deferBoundary;
+        private final CommitAttempt assumedAbsent;
         private Entity<?> entity;
         private long stateIndex;
         private long modelStateIndex;
@@ -1739,6 +1792,13 @@ final class ModelPipeline {
         private PrefetchSlot(MutationPlan.ResolvedModel target, boolean deferBoundary) {
             this.target = target;
             this.deferBoundary = deferBoundary;
+            this.assumedAbsent = null;
+        }
+
+        private PrefetchSlot(MutationPlan.ResolvedModel target, CommitAttempt assumedAbsent) {
+            this.target = target;
+            this.deferBoundary = false;
+            this.assumedAbsent = assumedAbsent;
         }
 
         @Override

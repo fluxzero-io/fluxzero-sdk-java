@@ -658,6 +658,18 @@ final class ModelCacheTracker implements AutoCloseable {
     }
 
     /**
+     * Returns the state index through which this tracker has examined every Model update, or {@code null} while it
+     * cannot vouch for one. Never starts tracking.
+     */
+    Long observedBoundary() {
+        if (!started.get() || !healthy || unsupported || closed.get()) {
+            return null;
+        }
+        long observed = cursor;
+        return observed < 0L ? null : observed;
+    }
+
+    /**
      * Returns a boundary through which a direct document is known to be materialized. Callers must obtain this before
      * fetching the document and publish the fetched value with the returned boundary.
      */

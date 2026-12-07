@@ -173,6 +173,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     /** Configures the application default before this repository is used. Namespace views inherit it. */
     public void configureGraphStrict(boolean strict) { documentFallback = !strict; }
+    /** Selects whether a command that can only create a Model is prepared without reading that Model. */
+    public void configureCreateWithoutRead(boolean enabled) { createWithoutRead = enabled; }
+    private volatile boolean createWithoutRead = true;
+    /** Highest state index assigned to a commit of this instance. */
+    private final AtomicLong latestLocalCommit = new AtomicLong(-1L);
+    /** Models that a commit showed to exist after they were assumed absent; these are read like any other. */
+    private final Set<String> refutedAbsence = ConcurrentHashMap.newKeySet();
+    private static final int REFUTED_ABSENCE_MAX_SIZE = 4096;
 
     @Override
     public boolean documentFallbackEnabled() { return documentFallback; }
@@ -310,6 +318,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureAutomaticModelRouting(automaticModelRouting);
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
+        result.configureCreateWithoutRead(createWithoutRead);
         result.configureReplayRestoration(replayRestoration);
         return result;
     }
@@ -1679,6 +1688,38 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return replayCursor.deferredDocumentContext(resolution);
     }
 
+    /**
+     * Internal preparation of a Model that is assumed not to exist, or {@code null} when this instance holds a value
+     * for it, the surrounding message batch has a pending value for it, or no observed state is available.
+     */
+    public CommitAttempt assumeAbsentContext(MutationPlan.ResolvedModel target) {
+        Long observed = modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
+        if (!createWithoutRead || observed == null || refutedAbsence.contains(target.modelId())
+            || modelCache.get(target.modelId()) != null
+            // Only a pending value of this Model matters; asking for it orders this commit after its producer.
+            || ModelBatchScope.currentValue(messageBatchNamespace(), target.modelId(), modelDefinitionCompiler)
+               != null) {
+            return null;
+        }
+        // This instance's own commits may be ahead of what its tracker has examined.
+        return replayCursor.assumedAbsentContext(target, Math.max(observed, latestLocalCommit.get()));
+    }
+
+    /**
+     * Records that storage rejected a commit because of these Models, so that none of them is assumed absent again.
+     * The next command reads the Model, which also makes it resident where its type is cached.
+     */
+    public void rememberConflicts(Collection<String> modelIds) {
+        if (!createWithoutRead) {
+            return;
+        }
+        if (refutedAbsence.size() + modelIds.size() > REFUTED_ABSENCE_MAX_SIZE) {
+            // Forgetting only costs one rejected commit for a Model that is created again while it exists.
+            refutedAbsence.clear();
+        }
+        refutedAbsence.addAll(modelIds);
+    }
+
     private String messageBatchNamespace() {
         DeserializingMessage message =
                 DeserializingMessage.getCurrent();
@@ -1805,8 +1846,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             List<Commit.Outcome> outcomes) {
         LinkedHashMap<String, List<CommittedRevision>> byModel = new LinkedHashMap<>();
         outcomes.stream().flatMap(outcome -> outcome.revisions().stream())
-                .forEach(revision -> byModel.computeIfAbsent(
-                        revision.change().modelId(), ignored -> new ArrayList<>()).add(revision));
+                .forEach(revision -> {
+                    latestLocalCommit.accumulateAndGet(revision.result().getStateIndex(), Math::max);
+                    byModel.computeIfAbsent(
+                            revision.change().modelId(), ignored -> new ArrayList<>()).add(revision);
+                });
         if (byModel.isEmpty()) {
             return;
         }

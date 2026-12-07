@@ -94,6 +94,20 @@ view. `graph.strict(false)` restores ordinary reads even under a strict applicat
 relationships remain pinned; mutations, assertions and replay always stay strict. Read
 `/docs/sdk/models/temporal-graphs` for Runtime compatibility and the complete contract.
 
+
+## Creating Models without a read
+
+`fluxzero.model.createWithoutRead` (`FLUXZERO_MODEL_CREATEWITHOUTREAD`) defaults to true, independently of
+`fluxzero.defaults.version`. A command is committed without first reading its Model when every `@Apply` it has for that
+Model is a factory (a static method, constructor or payload method without a Model parameter), no `@AssertLegal` or
+`@InterceptApply` of the command receives a Model, and the Model type is a final, event-sourced class or record without `@Alias` and without
+constrained or protected parent reference. The commit asserts that the Model does not exist; an evaluation that does not create the Model, such as a
+factory returning null, verifies that against storage first. If it does, the Runtime
+rejects that commit, the SDK reads the Model and evaluates the command again, and the outcome is the one a read-first
+command gives (by default `Entity.ALREADY_EXISTS_EXCEPTION`); that Model is then read first on later commands. The
+path needs the RETRY conflict policy with the default resolver and an instance that already observes Model updates;
+otherwise, and for every other command shape, the Model is read first. Set the property to false to always read first.
+
 ## Document handler scope
 
 `@HandleDocument` infers the searchable node from `Task` and logical root-plus-descendants scope from `Graph<Task>`.
