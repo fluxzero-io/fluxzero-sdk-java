@@ -105,14 +105,20 @@ For wire or persisted formats, also test old-data reads and new-data round trips
   "fix this", "backport this", "use a separate worktree", or "open a PR" do not authorize merging or publication.
 - Merge pull requests, enable auto-merge, push to release branches, create release tags, trigger deployment workflows,
   or publish packages, images, documentation, or releases only when the user explicitly authorizes that action and
-  its target release line. A push or PR merge that automatically starts a release is also a publication action.
-  Successful tests, an approved review, or a completed backlog item do not provide release authorization.
+  its target release line. Successful tests, an approved review, or a completed backlog item do not provide that
+  authorization.
+- The pull request is the release gate. A non-documentation push to `main` or `1.x` starts `Deploy` and publishes
+  the next version of that line. Authorization to merge a pull request therefore also authorizes the release that
+  merge starts; do not ask for release permission separately, and do not hold back an authorized merge because it
+  publishes. When asking for merge approval, say that the merge publishes a release and on which line.
+- Publication outside an authorized merge still needs its own explicit authorization: manual `Deploy` dispatches,
+  release tags, reruns that publish, and edits to existing releases.
 - Apply this boundary equally to the active major and maintenance branches. Preparing a backport does not imply
-  permission to release it, and publication is not required to finish an implementation task unless requested.
+  permission to merge it, and publication is not required to finish an implementation task unless requested.
 - When the user authorizes publication of a fix affecting both the active major and a maintenance line, coordinate
-  those releases: publish the active-major fix first, then the maintenance patch, unless the user explicitly requests
-  a maintenance-only release or a different order. Do not publish 1.x while the corresponding 2.x fix is still only
-  local or in an unmerged PR merely because the maintenance workflow can be triggered independently.
+  those releases: merge the active-major fix first, then the maintenance backport, unless the user explicitly requests
+  a maintenance-only release or a different order. Do not merge to 1.x while the corresponding 2.x fix is still only
+  local or in an unmerged PR merely because the maintenance line releases independently.
 - Existing explicit authorization remains valid within its stated scope; do not ask for the same permission again.
 
 ## Maintenance Releases
@@ -120,16 +126,15 @@ For wire or persisted formats, also test old-data reads and new-data round trips
 - For every bug fix on `main`, explicitly assess whether the same defect affects supported `1.x` behavior.
   If it does, prepare and qualify the narrow backport locally or in a separate PR, without copying unrelated 2.x
   features or defaults. Record the applicability decision and the local commit or PR reference in the owning backlog
-  dossier. Publish only within the explicit authorization described above.
+  dossier. Merge only within the explicit authorization described above.
 - A request to fix or backport an issue on `1.x` normally ends with verified local commits or a PR, just like work on
-  `main`. It does not by itself authorize merging the backport or publishing a maintenance patch.
-- The following release steps apply only after the user has authorized maintenance publication.
+  `main`. It does not by itself authorize merging the backport; an authorized merge releases it.
 - Keep `.github/release-major` at `1` on `1.x`. The release workflow chooses the next patch after the highest
   reachable 1.x tag; explicit manual dispatch versions must also be 1.x patches. Preserve protected-branch checks
   and release only the merged, qualified commit.
-- A non-documentation push to `1.x` starts `Deploy`. Obtain the release authorization required above before merging
-  or pushing to `1.x`; the automatic trigger does not grant that authorization. Run the release version and
-  publication policy checks, including validation of any existing tag on reruns.
+- A non-documentation push to `1.x` starts `Deploy` and publishes that patch. Authorization to merge covers this
+  release; no separate release authorization is needed. Run the release version and publication policy checks,
+  including validation of any existing tag on reruns.
 - Maintenance releases use package channel `1.x` and Javadoc destination `javadoc/1.x`. Never move the main
   `latest` image channel, mark a maintenance release as GitHub Latest, or dispatch the public SDK website update.
 - Verify the completed workflow, immutable tag, artifacts and release contents before reporting publication.
@@ -181,7 +186,7 @@ For wire or persisted formats, also test old-data reads and new-data round trips
   graph and archive checks. Source resources, fixtures, scripts, configuration and mixed changes keep full SDK
   qualification. `.github/scripts/classify-changes.py` owns the exact boundary.
 - Documentation-only pushes to `1.x` validate without publishing or refreshing the stable website. Versioned
-  documentation and legacy ZIPs incorporate edits at the next explicitly authorized maintenance release; existing
+  documentation and legacy ZIPs incorporate edits at the next maintenance release; existing
   artifacts stay immutable.
 - Use Conventional Commits with a clear domain scope for human-authored commits.
 - Format: `<type>(<domain>): <short imperative summary>`.
