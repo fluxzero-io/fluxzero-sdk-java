@@ -61,6 +61,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "currentWorker",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.currentWorker",
+    "type" : "java.lang.ThreadLocal<io.fluxzero.sdk.tracking.client.DefaultTracker>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "disconnectGuarantee",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.disconnectGuarantee",
     "type" : "io.fluxzero.common.Guarantee",
@@ -330,6 +338,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "currentTracker",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#currentTracker",
+    "returnType" : "java.util.Optional<io.fluxzero.common.Registration>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns a registration for the tracker that runs on the calling thread, or empty outside a tracker thread.\n <p>\n Cancelling it stops only that tracker: it fetches no further batch, a batch that is already processing\n finishes and keeps its position, and the caller does not wait for the tracker thread. Other trackers,\n including other threads of the same consumer, keep running. The registration may be cancelled from any thread.\n"
   }, {
     "name" : "disconnect",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#disconnect",
@@ -727,6 +746,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Starts one or more trackers that consume messages using the provided trackingClient and process them using the\n provided consumer. Each tracker operates in its own thread, and their positions are managed automatically upon\n processing the messages.\n"
+  }, {
+    "name" : "stopWithoutWaiting",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#stopWithoutWaiting",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "storeClientControlledPosition",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#storeClientControlledPosition",
