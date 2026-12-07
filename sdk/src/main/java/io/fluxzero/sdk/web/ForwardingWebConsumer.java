@@ -21,6 +21,7 @@ import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
@@ -40,10 +41,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.newWorkerExecutor;
@@ -117,28 +120,43 @@ public class ForwardingWebConsumer implements AutoCloseable {
     public void start(Fluxzero fluxzero) {
         close();
         GatewayClient gatewayClient = responseGateway(fluxzero);
-        BiConsumer<SerializedMessage, SerializedMessage> gateway = (request, response) -> {
+        BiFunction<SerializedMessage, SerializedMessage, CompletableFuture<Void>> gateway = (request, response) -> {
             response.setTarget(request.getSource());
             response.setRequestId(request.getRequestId());
             response.setMetadata(response.getMetadata().with(currentCorrelationData()));
-            gatewayClient.append(Guarantee.NONE, response);
+            return gatewayClient.append(Guarantee.NONE, response);
         };
         Consumer<List<SerializedMessage>> consumer = messages -> messages.forEach(m -> {
             Map<String, String> correlationData = getCorrelationData(m);
             try {
                 HttpRequest request = createRequest(m);
                 ThreadLocalContext.Snapshot context = ThreadLocalContext.capture();
-                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
-                        .whenCompleteAsync(context.wrap((r, e) -> {
-                            if (e == null && r.statusCode() == 404 && localServerConfig.isIgnore404()) {
-                                return;
-                            }
-                            gateway.accept(m, e == null ? toMessage(r, correlationData) : toMessage(e, correlationData));
-                        }), HTTP_EXECUTOR);
+                var response = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+                if (AsyncCompletionScope.isObserved()) {
+                    // Observe completion without changing normal batching, cursor or write-wait policies.
+                    var completion = response.handleAsync((r, e) -> context.supply(() -> {
+                        if (e == null && r.statusCode() == 404 && localServerConfig.isIgnore404()) {
+                            return CompletableFuture.<Void>completedFuture(null);
+                        }
+                        return gateway.apply(m, e == null ? toMessage(r, correlationData) : toMessage(e, correlationData));
+                    }), HTTP_EXECUTOR).thenCompose(Function.identity());
+                    AsyncCompletionScope.observeFuture(completion);
+                } else {
+                    response.whenCompleteAsync(context.wrap((r, e) -> {
+                        if (e == null && r.statusCode() == 404 && localServerConfig.isIgnore404()) {
+                            return;
+                        }
+                        gateway.apply(m, e == null ? toMessage(r, correlationData) : toMessage(e, correlationData));
+                    }), HTTP_EXECUTOR);
+                }
             } catch (Exception e) {
                 try {
-                    gateway.accept(m, toMessage(e, correlationData));
+                    var publication = gateway.apply(m, toMessage(e, correlationData));
+                    if (AsyncCompletionScope.isObserved()) { AsyncCompletionScope.observeFuture(publication); }
                 } catch (Exception e2) {
+                    if (AsyncCompletionScope.isObserved()) {
+                        AsyncCompletionScope.observeFuture(CompletableFuture.failedFuture(e2));
+                    }
                     log.error("Failed to create response message from exception", e2);
                 }
             }

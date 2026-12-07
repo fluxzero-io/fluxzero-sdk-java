@@ -19,9 +19,12 @@ import io.fluxzero.common.Registration;
 import io.fluxzero.common.handling.HandlerFilter;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.AllArgsConstructor;
+import lombok.SneakyThrows;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Interface for registering and invoking local message handlers.
@@ -244,10 +247,36 @@ public interface HandlerRegistry extends HasLocalHandlers {
      * Combines two {@link HandlerRegistry} instances into one.
      * <p>
      * Useful for layering or composing registries programmatically.
+     * Lifecycle hooks visit both delegates even on failure, preserving the first throwable unchanged and attaching
+     * later failures as suppressed exceptions when supported by the original throwable.
      */
     @AllArgsConstructor
     class MergedHandlerRegistry implements HandlerRegistry {
         protected final HandlerRegistry first, second;
+
+        @Override
+        public void prepareLocalHandlerTeardown() {
+            visit(HasLocalHandlers::prepareLocalHandlerTeardown);
+        }
+
+        @Override
+        public void retireLocalHandlers() {
+            visit(HasLocalHandlers::retireLocalHandlers);
+        }
+
+        @SneakyThrows
+        private void visit(Consumer<HandlerRegistry> action) {
+            Throwable failure = null;
+            for (HandlerRegistry registry : List.of(first, second)) {
+                try {
+                    action.accept(registry);
+                } catch (Throwable e) {
+                    if (failure == null) { failure = e; }
+                    else if (failure != e) { failure.addSuppressed(e); }
+                }
+            }
+            if (failure != null) { throw failure; }
+        }
 
         @Override
         public Optional<CompletableFuture<Object>> handle(DeserializingMessage message) {
@@ -284,7 +313,13 @@ public interface HandlerRegistry extends HasLocalHandlers {
 
         @Override
         public Registration registerHandler(Object target) {
-            return first.registerHandler(target).merge(second.registerHandler(target));
+            Registration acquired = first.registerHandler(target);
+            try {
+                return acquired.merge(second.registerHandler(target));
+            } catch (RuntimeException | Error failure) {
+                rollback(acquired, failure);
+                throw failure;
+            }
         }
 
         @Override
@@ -300,7 +335,23 @@ public interface HandlerRegistry extends HasLocalHandlers {
 
         @Override
         public Registration registerHandler(Object target, HandlerFilter handlerFilter) {
-            return first.registerHandler(target, handlerFilter).merge(second.registerHandler(target, handlerFilter));
+            Registration acquired = first.registerHandler(target, handlerFilter);
+            try {
+                return acquired.merge(second.registerHandler(target, handlerFilter));
+            } catch (RuntimeException | Error failure) {
+                rollback(acquired, failure);
+                throw failure;
+            }
+        }
+
+        private static void rollback(Registration acquired, Throwable failure) {
+            try {
+                acquired.cancel();
+            } catch (Throwable cleanupFailure) {
+                if (cleanupFailure != failure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
         }
     }
 

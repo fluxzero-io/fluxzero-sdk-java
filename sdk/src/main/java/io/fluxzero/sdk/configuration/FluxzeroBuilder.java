@@ -26,9 +26,9 @@ import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.client.Client;
-import io.fluxzero.sdk.modeling.ModelConflictResolver;
 import io.fluxzero.sdk.modeling.AutomaticModelHandling;
 import io.fluxzero.sdk.modeling.GraphProjectionCompletion;
+import io.fluxzero.sdk.modeling.ModelConflictResolver;
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ErrorGateway;
@@ -46,8 +46,8 @@ import io.fluxzero.sdk.tracking.handling.validation.Validator;
 import io.fluxzero.sdk.tracking.metrics.host.HostMetricsConfiguration;
 import io.fluxzero.sdk.web.LocalServerConfig;
 import io.fluxzero.sdk.web.WebResponseMapper;
-
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -390,6 +390,18 @@ public interface FluxzeroBuilder extends FluxzeroConfiguration {
      * Prevents registration of a shutdown hook.
      */
     FluxzeroBuilder disableShutdownHook();
+
+    /**
+     * Sets one drain budget for close, the JVM hook and managed Spring instances. Overrides the ISO-8601 property
+     * {@code fluxzero.shutdown.timeout} ({@code FLUXZERO_SHUTDOWN_TIMEOUT}). Zero requests immediate forced cleanup.
+     * With neither setting, {@link Fluxzero#close()} uses the existing stop waits. Late matches for retired active local handlers fail.
+     */
+    default FluxzeroBuilder shutdownTimeout(Duration timeout) {
+        throw new UnsupportedOperationException("Bounded shutdown is not supported by this builder");
+    }
+
+    /** Optional application shutdown budget. Environment: {@code FLUXZERO_SHUTDOWN_TIMEOUT}. */
+    String SHUTDOWN_TIMEOUT_PROPERTY = "fluxzero.shutdown.timeout";
 
     /**
      * Disables automatic message correlation.

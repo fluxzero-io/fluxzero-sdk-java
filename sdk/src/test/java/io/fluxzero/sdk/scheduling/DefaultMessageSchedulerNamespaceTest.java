@@ -36,6 +36,21 @@ import static org.mockito.Mockito.when;
 class DefaultMessageSchedulerNamespaceTest {
 
     @Test
+    void explicitConstructorGuaranteeReachesTheSchedulingClient() {
+        var client = mock(Client.class);
+        var transport = mock(SchedulingClient.class);
+        when(client.getSchedulingClient()).thenReturn(transport);
+        when(transport.cancelSchedule("deadline", Guarantee.SENT)).thenReturn(CompletableFuture.completedFuture(null));
+        var scheduler = new DefaultMessageScheduler(client, Guarantee.SENT, new JacksonSerializer(),
+                DispatchInterceptor.noOp, DispatchInterceptor.noOp, java.util.function.UnaryOperator.identity(),
+                mock(TaskScheduler.class), mock(HandlerRegistry.class));
+
+        scheduler.cancelSchedule("deadline");
+
+        verify(transport).cancelSchedule("deadline", Guarantee.SENT);
+    }
+
+    @Test
     void customNamespaceSchedulesLocalDelivery() {
         Client applicationClient = mock(Client.class);
         Client customClient = mock(Client.class);

@@ -25,6 +25,8 @@ import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
+import io.fluxzero.sdk.configuration.ShutdownOutcome;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
@@ -40,6 +42,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -93,6 +96,87 @@ class DefaultMessageSchedulerDeadlineTest {
     }
     CommitModelsResult accepted(long index) {
         return CommitModelsResult.acceptedSingleTarget(index, "commit" + index, index, null, "owner", index, true);
+    }
+
+    @Test void drainingRejectsDueLocalDeliveryBeforeItsDurableCancellation() throws Exception {
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(() -> {}, () -> {}, () -> {});
+        subject.withShutdownCoordinator(shutdown);
+        when(timer.clock()).thenReturn(Clock.fixed(due, java.time.ZoneOffset.UTC));
+        reserve("managed").accept(accepted(1));
+        var durableSchedule = schedule("managed");
+        stored.set(durableSchedule);
+        var pending = new CompletableFuture<Void>();
+        shutdown.handleLocal(() -> pending, java.util.function.Function.identity());
+        var stopping = shutdown.shutdown().toCompletableFuture();
+        try {
+            timers.getFirst().fire();
+            assertSame(durableSchedule, stored.get());
+            verify(transport, never()).cancelSchedule(anyString(), any());
+            verify(handlers, never()).handle(any());
+            pending.complete(null);
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            pending.complete(null);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedAcceptedCancellationIsReportedOnlyIfPendingAtShutdown(boolean duringDrain) throws Exception {
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(() -> {}, () -> {}, () -> {});
+        subject.withShutdownCoordinator(shutdown);
+        when(timer.clock()).thenReturn(Clock.fixed(due, java.time.ZoneOffset.UTC));
+        reserve("managed").accept(accepted(1));
+        var durable = schedule("managed");
+        stored.set(durable);
+        var cancellation = new CompletableFuture<Void>();
+        var started = new CountDownLatch(1);
+        doAnswer(call -> {
+            started.countDown();
+            return cancellation;
+        }).when(transport).cancelSchedule("public", Guarantee.STORED);
+        var failure = new IllegalStateException("cancel failed");
+        try (var delivery = new TestTask(timers.getFirst()::fire, () -> cancellation.completeExceptionally(failure))) {
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            var stopping = duringDrain ? shutdown.shutdown() : null;
+            cancellation.completeExceptionally(failure);
+            var thrown = assertThrows(ExecutionException.class, () -> delivery.awaitCompletion(Duration.ofSeconds(5)));
+            assertInstanceOf(SchedulerException.class, thrown.getCause());
+            assertSame(failure, thrown.getCause().getCause().getCause());
+            var outcome = (duringDrain ? stopping : shutdown.shutdown()).toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(duringDrain ? ShutdownOutcome.Result.FAILED : ShutdownOutcome.Result.COMPLETED, outcome.result());
+            assertEquals(duringDrain ? List.of(SchedulerException.class.getName()) : List.of(), outcome.failureTypes());
+            assertEquals(0, outcome.status().pendingActivities());
+            assertSame(durable, stored.get());
+            verify(handlers, never()).handle(any());
+        }
+    }
+
+    @Test void acceptedLocalDeliveryFinishesBeforeDrainClosesItsDependencies() throws Exception {
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        var closed = new java.util.concurrent.atomic.AtomicBoolean();
+        shutdown.configure(() -> closed.set(true), () -> {}, () -> {});
+        subject.withShutdownCoordinator(shutdown);
+        when(timer.clock()).thenReturn(Clock.fixed(due, java.time.ZoneOffset.UTC));
+        reserve("managed").accept(accepted(1));
+        stored.set(schedule("managed"));
+        var pending = new CompletableFuture<Object>();
+        when(handlers.handle(any())).thenReturn(Optional.of(pending));
+        try (var delivery = new TestTask(timers.getFirst()::fire, () -> pending.complete(null))) {
+            delivery.awaitBlockedIn(DefaultMessageScheduler.class, "handleLocally", Duration.ofSeconds(5));
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            assertFalse(stopping.isDone());
+            assertFalse(closed.get());
+            verify(transport).cancelSchedule("public", Guarantee.STORED);
+            pending.complete(null);
+            delivery.awaitCompletion(Duration.ofSeconds(5));
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+            assertTrue(closed.get());
+        }
     }
 
     @Test void explicitCancellationClearsManagedTimerAndFinishedReservations() {

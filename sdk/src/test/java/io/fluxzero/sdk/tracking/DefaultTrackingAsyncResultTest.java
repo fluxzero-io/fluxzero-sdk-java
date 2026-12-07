@@ -28,10 +28,13 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.TechnicalException;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
+import io.fluxzero.sdk.configuration.ShutdownOutcome;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DefaultResultGateway;
@@ -48,6 +51,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -139,14 +143,137 @@ class DefaultTrackingAsyncResultTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void nestedUnawaitedFailureStopsOriginalTracker(boolean budget, boolean publicationFails) {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var publication = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(publication);
+        var tracking = tracking(gateway, serializer);
+        if (budget) {
+            tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+        }
+        var originalStops = new AtomicInteger();
+        var otherStops = new AtomicInteger();
+        var invocation = new CompletableFuture<Object>();
+        var result = new CompletableFuture<String>();
+        try {
+            tracking.boundTracker = originalStops::incrementAndGet;
+            var batchResult = tracking.report(invocation, descriptor(), message(serializer),
+                                              ConsumerConfiguration.builder().name("web").build());
+            assertTrue(batchResult.toCompletableFuture().isDone());
+            tracking.boundTracker = otherStops::incrementAndGet;
+            invocation.complete(result);
+            if (publicationFails) {
+                result.complete("ok");
+                publication.completeExceptionally(new IllegalStateException("publication failed"));
+            } else {
+                result.completeExceptionally(new IllegalStateException("handler failed"));
+                assertEquals(1, originalStops.get(), "An open error reply must not keep the tracker fetching");
+                publication.complete(null);
+            }
+            assertEquals(1, originalStops.get());
+            assertEquals(0, otherStops.get());
+        } finally {
+            publication.complete(null);
+            tracking.close();
+        }
+    }
+
+    @Test
+    void completedNestedFailureKeepsOriginalWorkerAndWaitsForItsErrorReply() throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var reply = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(reply);
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        try (var tracking = tracking(gateway, serializer)) {
+            tracking.withShutdownCoordinator(shutdown);
+            shutdown.configure(tracking::close, () -> {}, () -> {});
+            var stops = new AtomicInteger();
+            tracking.boundTracker = stops::incrementAndGet;
+            var invocation = new CompletableFuture<Object>();
+            shutdown.handleLocal(() -> tracking.report(invocation, descriptor(), message(serializer),
+                    ConsumerConfiguration.builder().name("web").build()), ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            tracking.boundTracker = () -> { throw new AssertionError("Unexpected tracker stop"); };
+            invocation.complete(CompletableFuture.failedFuture(new IllegalStateException("handler failed")));
+            try {
+                assertEquals(1, stops.get());
+                verify(gateway).respond(any(), eq("benchmark-app"), eq(7));
+                assertFalse(stopping.isDone());
+            } finally {
+                reply.complete(null);
+            }
+            assertEquals(ShutdownOutcome.Result.FAILED, stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, shutdown.status().pendingActivities());
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void failedDeferredErrorReplyRetainsCompletionAndStopsWorkerOnce(boolean stopThrows) throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var reply = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(reply);
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        var tracking = tracking(gateway, serializer);
+        tracking.withShutdownCoordinator(shutdown);
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        var stops = new AtomicInteger();
+        tracking.boundTracker = () -> {
+            stops.incrementAndGet();
+            if (stopThrows) { throw new IllegalStateException("stop failed"); }
+        };
+        var result = new CompletableFuture<String>();
+        var beforeReply = new CompletableFuture<Void>();
+        var message = message(serializer);
+        Invocation.awaitBeforeResultPublication(message, beforeReply);
+        try {
+            shutdown.handleLocal(() -> tracking.report(result, descriptor(), message,
+                    ConsumerConfiguration.builder().name("web").build()), ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            result.completeExceptionally(new IllegalStateException("handler failed"));
+            assertEquals(1, stops.get());
+            beforeReply.complete(null);
+            assertFalse(stopping.isDone());
+            reply.completeExceptionally(new IllegalStateException("reply failed"));
+            assertEquals(ShutdownOutcome.Result.FAILED, stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, shutdown.status().pendingActivities());
+            assertEquals(1, stops.get());
+        } finally {
+            beforeReply.complete(null);
+            reply.complete(null);
+            tracking.close();
+        }
+    }
+
     @Test
     @Timeout(10)
     void unhandledAsyncFailureStopsBatchAtFirstFailedMessage() throws Exception {
+        assertFirstFailedMessage(false);
+    }
+
+    @Test
+    @Timeout(10)
+    void boundedTrackingStopsItsAwaitedBatchAtFirstFailedMessage() throws Exception {
+        assertFirstFailedMessage(true);
+    }
+
+    private void assertFirstFailedMessage(boolean budget) throws Exception {
         var serializer = new JacksonSerializer();
         var gateway = mock(ResultGateway.class);
         when(gateway.forNamespace(null)).thenReturn(gateway);
         when(gateway.respond(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
         var tracking = tracking(gateway, serializer);
+        if (budget) {
+            tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+        }
         DeserializingMessage first = message(serializer, "first", null);
         DeserializingMessage second = message(serializer, "second", null);
         DeserializingMessage third = message(serializer, "third", null);
@@ -449,6 +576,38 @@ class DefaultTrackingAsyncResultTest {
                 eq("ok"), eq("benchmark-app"), eq(7),
                 any(DefaultResultGateway.ResultPreparationErrorHandler.class));
         tracking.close();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void onlyRealPublicationsReachTheShutdownObserver(boolean drainEnabled, boolean awaitResults) {
+        var serializer = new JacksonSerializer();
+        var resultGateway = mock(ResultGateway.class);
+        when(resultGateway.forNamespace(null)).thenReturn(resultGateway);
+        var failure = new IllegalStateException("publication failed");
+        var delivered = CompletableFuture.<Void>completedFuture(null);
+        var publication = CompletableFuture.<Void>failedFuture(failure);
+        when(resultGateway.respond("ok", "benchmark-app", 7)).thenReturn(delivered).thenReturn(publication);
+        try (var tracking = tracking(resultGateway, serializer)) {
+            if (drainEnabled) {
+                tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+            }
+            var config = ConsumerConfiguration.builder().name("web").awaitAsyncResults(awaitResults).build();
+            var observed = new ArrayList<CompletableFuture<?>>();
+            var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+            var completion = AsyncCompletionScope.observe(observed::add, () -> {
+                tracking.report(null, descriptor(), event, config);
+                tracking.report("ok", descriptor(), message(serializer), config);
+                return tracking.report("ok", descriptor(), message(serializer), config);
+            });
+            assertEquals(drainEnabled ? List.of(delivered, publication) : List.of(), observed);
+            if (awaitResults) {
+                assertSame(publication, completion);
+                assertSame(failure, assertThrows(CompletionException.class, publication::join).getCause());
+            } else {
+                assertNull(completion.toCompletableFuture().join());
+            }
+        }
     }
 
     @Test
@@ -1405,6 +1564,462 @@ class DefaultTrackingAsyncResultTest {
         verify(resultGateway).respond(response.capture(), eq("benchmark-app"), eq(7));
         assertInstanceOf(TechnicalException.class, response.getValue());
         tracking.close();
+    }
+
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+    void foreignHandlerResultRegistrationSettlesAfterItsSingleReply(boolean awaitResults, boolean callbackFirst)
+            throws Exception {
+        var registrationFailure = new IllegalArgumentException("callback registration failed");
+        var staleInputWaits = new AtomicInteger();
+        var input = new CompletableFuture<String>() {
+            @Override
+            public CompletableFuture<String> whenComplete(
+                    java.util.function.BiConsumer<? super String, ? super Throwable> callback) {
+                super.whenComplete(callback);
+                if (callbackFirst) { complete("ok"); }
+                throw registrationFailure;
+            }
+
+            @Override
+            public String get(long timeout, TimeUnit unit) {
+                staleInputWaits.incrementAndGet();
+                throw new AssertionError("Close waited on an input whose outcome was already selected");
+            }
+        };
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var reply = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(reply);
+        var serializer = new JacksonSerializer();
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        try (var tracking = tracking(gateway, serializer)) {
+            tracking.withShutdownCoordinator(shutdown);
+            shutdown.configure(tracking::close, () -> {}, () -> {});
+            var stops = new AtomicInteger();
+            tracking.boundTracker = () -> {
+                stops.incrementAndGet();
+                tracking.close();
+            };
+            var message = message(serializer);
+            message.getSerializedObject().setIndex(42L);
+            try {
+                var reported = shutdown.handleLocal(() -> tracking.report(input, descriptor(), message,
+                        ConsumerConfiguration.builder().name("web").awaitAsyncResults(awaitResults).build()),
+                        ignored -> null).toCompletableFuture();
+                var stopping = shutdown.shutdown().toCompletableFuture();
+                assertEquals(!awaitResults && !callbackFirst ? 1 : 0, stops.get());
+                assertFalse(stopping.isDone());
+                assertEquals(!awaitResults, reported.isDone());
+                reply.complete(null);
+                if (awaitResults && !callbackFirst) {
+                    var stopped = assertInstanceOf(BatchProcessingException.class,
+                            assertThrows(CompletionException.class, reported::join).getCause());
+                    assertEquals(42L, stopped.getMessageIndex());
+                    assertSame(registrationFailure, stopped.getCause());
+                } else {
+                    reported.join();
+                }
+                assertEquals(callbackFirst ? ShutdownOutcome.Result.COMPLETED : ShutdownOutcome.Result.FAILED,
+                             stopping.get(5, TimeUnit.SECONDS).result());
+                input.complete("late");
+                var published = ArgumentCaptor.forClass(Object.class);
+                verify(gateway).respond(published.capture(), eq("benchmark-app"), eq(7));
+                if (callbackFirst) { assertEquals("ok", published.getValue()); }
+                else {
+                    var error = assertInstanceOf(TechnicalException.class, published.getValue());
+                    assertSame(registrationFailure, error.getCause());
+                }
+                assertEquals(!awaitResults && !callbackFirst ? 1 : 0, stops.get());
+                assertEquals(0, staleInputWaits.get());
+                assertEquals(0, shutdown.status().pendingActivities());
+            } finally {
+                reply.complete(null);
+                input.complete("late");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+    void foreignPublicationRegistrationFailureSettlesExactlyOnce(boolean completedInput, boolean invokesFirst)
+            throws Exception {
+        var serializer = new JacksonSerializer();
+        var publication = new CompletableFuture<Void>() {
+            @Override
+            public CompletableFuture<Void> whenComplete(java.util.function.BiConsumer<? super Void, ? super Throwable> action) {
+                if (invokesFirst) { action.accept(null, null); }
+                throw new IllegalArgumentException("callback registration failed");
+            }
+            @Override
+            public CompletableFuture<Void> toCompletableFuture() { throw new UnsupportedOperationException(); }
+        };
+        var tracking = new TestTracking(MessageType.WEBREQUEST, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                return result instanceof CompletionStage<?> ? super.reportResult(result, handler, message, config)
+                        : publication;
+            }
+        };
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var anchor = new CompletableFuture<Void>();
+        var result = new CompletableFuture<String>();
+        if (completedInput) { result.complete("ok"); }
+        try {
+            shutdown.handleLocal(() -> {
+                AsyncCompletionScope.register(anchor);
+                tracking.handleBatch(List.of(message(serializer)), List.of(handler(result)),
+                                     ConsumerConfiguration.builder().name("custom").awaitAsyncResults(false).build(), true);
+                return null;
+            }, ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            result.complete("ok");
+            anchor.complete(null);
+            assertEquals(invokesFirst ? io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED
+                                       : io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, shutdown.status().pendingActivities());
+        } finally {
+            anchor.complete(null);
+            result.complete("ok");
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+    void nestedCustomPublicationRetainsAcceptedWork(boolean completedInput, boolean fails) throws Exception {
+        var serializer = new JacksonSerializer();
+        var publication = new CompletableFuture<Void>();
+        var tracking = new TestTracking(MessageType.WEBREQUEST, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                return result instanceof CompletionStage<?> ? super.reportResult(result, handler, message, config)
+                        : publication;
+            }
+        };
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var result = new CompletableFuture<String>();
+        if (completedInput) { result.complete("ok"); }
+        try {
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message(serializer)), List.of(handler(result)),
+                                     ConsumerConfiguration.builder().name("custom").awaitAsyncResults(false).build(), true);
+                return null;
+            }, ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            result.complete("ok");
+            assertFalse(stopping.isDone());
+            if (fails) { publication.completeExceptionally(new IllegalStateException("publication")); }
+            else { publication.complete(null); }
+            assertEquals(fails ? io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED
+                                 : io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            result.complete("ok");
+            publication.complete(null);
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void pendingEventResultWithoutReplySettlesItsAcceptedWork(boolean budget) throws Exception {
+        assertPendingEventResultSettles(budget, false);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void awaitedEventResultWithoutReplySettlesItsAcceptedWork(boolean budget) throws Exception {
+        assertPendingEventResultSettles(budget, true);
+    }
+
+    private void assertPendingEventResultSettles(boolean budget, boolean awaitAsyncResults) throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        var tracking = tracking(MessageType.EVENT, gateway, serializer);
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        var cleanups = new AtomicInteger();
+        shutdown.configure(() -> { cleanups.incrementAndGet(); tracking.close(); }, () -> {}, () -> {});
+        if (budget) { tracking.withShutdownCoordinator(shutdown); }
+        var pending = new CompletableFuture<String>();
+        var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        var config = ConsumerConfiguration.builder().name("event").awaitAsyncResults(awaitAsyncResults).build();
+        try {
+            CompletionStage<Void> reported = budget
+                    ? shutdown.handleLocal(() -> tracking.report(pending, descriptor(), event, config), ignored -> null)
+                    : tracking.report(pending, descriptor(), event, config);
+            assertEquals(!awaitAsyncResults, reported.toCompletableFuture().isDone());
+            var stopping = budget ? shutdown.shutdown().toCompletableFuture() : null;
+            if (budget) {
+                assertEquals(1, shutdown.status().pendingActivities());
+                assertFalse(stopping.isDone());
+                assertEquals(0, cleanups.get());
+            }
+            assertTrue(pending.complete("done"));
+            assertFalse(pending.complete("duplicate"));
+            assertNull(reported.toCompletableFuture().get(5, TimeUnit.SECONDS));
+            if (budget) {
+                assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+                assertEquals(0, shutdown.status().pendingActivities());
+                assertEquals(1, cleanups.get());
+            }
+            org.mockito.Mockito.verifyNoInteractions(gateway);
+        } finally {
+            pending.complete("done");
+            if (budget) { shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS); }
+            else { tracking.close(); }
+        }
+    }
+
+    @Test
+    void failingEventSettlementDoesNotAlterTheOriginalFailure() {
+        var serializer = new JacksonSerializer();
+        var tracking = tracking(MessageType.EVENT, mock(ResultGateway.class), serializer);
+        var pending = new CompletableFuture<String>();
+        var handler = descriptor();
+        var originalFailure = new IllegalArgumentException("handler failed");
+        var descriptorFailure = new IllegalStateException("descriptor failed");
+        when(handler.getMethod()).thenThrow(descriptorFailure);
+        var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        try {
+            tracking.report(pending, handler, event,
+                    ConsumerConfiguration.builder().name("event").awaitAsyncResults(true).build());
+            assertTrue(pending.completeExceptionally(originalFailure));
+            assertSame(originalFailure, assertThrows(CompletionException.class, pending::join).getCause());
+            assertEquals(0, originalFailure.getSuppressed().length);
+        } finally {
+            pending.completeExceptionally(originalFailure);
+            tracking.close();
+        }
+    }
+
+    @Test
+    void eventResultSettlementRestoresCapturedContextAfterReportingOverride() {
+        var serializer = new JacksonSerializer();
+        var context = ThreadLocalContext.<String>create();
+        var settledContext = new AtomicReference<String>();
+        var settledFailure = new AtomicReference<Throwable>();
+        var reservations = new AtomicInteger();
+        var settlements = new AtomicInteger();
+        var observations = new AtomicInteger();
+        var observer = new AsyncCompletionScope.CompletionObserver() {
+            @Override
+            public void accept(CompletableFuture<?> future) {
+                observations.incrementAndGet();
+            }
+
+            @Override
+            public AsyncCompletionScope.Completion reserveCompletion() {
+                reservations.incrementAndGet();
+                return failure -> {
+                    settledContext.set(context.get());
+                    settledFailure.set(failure);
+                    settlements.incrementAndGet();
+                };
+            }
+        };
+        var tracking = new TestTracking(MessageType.EVENT, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                var publication = super.reportResult(result, handler, message, config);
+                if (!(result instanceof CompletionStage<?>)) { context.set("reporting override"); }
+                return publication;
+            }
+        };
+        tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+        var pending = new CompletableFuture<String>();
+        var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        try {
+            context.set("accepted work");
+            AsyncCompletionScope.observe(observer, () -> tracking.report(pending, descriptor(), event,
+                    ConsumerConfiguration.builder().name("event").awaitAsyncResults(false).build()));
+            assertEquals(1, reservations.get());
+            assertEquals(0, settlements.get());
+            context.set("completion caller");
+            pending.complete("done");
+            assertEquals(1, settlements.get());
+            assertEquals("accepted work", settledContext.get());
+            assertNull(settledFailure.get());
+            assertEquals("completion caller", context.get());
+            assertEquals(0, observations.get());
+        } finally {
+            pending.complete("done");
+            context.remove();
+            tracking.close();
+        }
+    }
+
+    @Test
+    void drainRetainsANestedEventResultAfterItsBatchHasReturned() throws Exception {
+        var serializer = new JacksonSerializer();
+        var tracking = tracking(MessageType.EVENT, mock(ResultGateway.class), serializer);
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var pending = new CompletableFuture<String>();
+        var invoker = mock(HandlerInvoker.class);
+        when(invoker.invoke()).thenReturn(CompletableFuture.completedFuture(pending));
+        var message = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        try {
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message), List.of(handlerInvoker(invoker)),
+                                     ConsumerConfiguration.builder().name("event").awaitAsyncResults(false).build(), false);
+                return null;
+            }, ignored -> null);
+            assertEquals(1, shutdown.status().pendingActivities(), "The nested result still belongs to accepted work");
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            pending.complete("done");
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+        } finally {
+            pending.complete("done");
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void asyncEventBodyCanReturnAndNextBatchProgressWhileDrainRetainsItsResult(boolean awaitWrites) throws Exception {
+        var serializer = new JacksonSerializer();
+        var tracking = tracking(MessageType.EVENT, mock(ResultGateway.class), serializer);
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        var dependencyClosed = new AtomicBoolean();
+        shutdown.configure(() -> { dependencyClosed.set(true); tracking.close(); }, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var pending = new CompletableFuture<String>();
+        var followerEntered = new CountDownLatch(1);
+        var config = ConsumerConfiguration.builder().name("event").handlingMode(ConsumerHandlingMode.ASYNC)
+                .awaitAsyncResults(false).awaitOutgoingWrites(awaitWrites).build();
+        var message = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        try {
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message), List.of(handler(pending)), config, false);
+                return null;
+            }, ignored -> null);
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message), List.of(handler(followerEntered::countDown)), config, false);
+                return null;
+            }, ignored -> null);
+            assertTrue(followerEntered.await(5, TimeUnit.SECONDS), "Normal batch progress must remain independent");
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            assertFalse(stopping.isDone());
+            assertFalse(dependencyClosed.get());
+            pending.complete("done");
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+            assertTrue(dependencyClosed.get());
+        } finally {
+            pending.complete("done");
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void customPublicationCompletionIsObservedWithoutBlockingNormalBatches(boolean fails) throws Exception {
+        var serializer = new JacksonSerializer();
+        var publication = new CompletableFuture<Void>();
+        var reports = new AtomicInteger();
+        var tracking = new TestTracking(MessageType.WEBREQUEST, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                return reports.getAndIncrement() == 0 ? publication : CompletableFuture.completedFuture(null);
+            }
+        };
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var config = ConsumerConfiguration.builder().name("custom").awaitAsyncResults(false).build();
+        var follower = new AtomicBoolean();
+        try {
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message(serializer)), List.of(handler(() -> {})), config, true);
+                return null;
+            }, ignored -> null);
+            assertEquals(1, shutdown.status().pendingActivities(), "The custom publication is still pending");
+            shutdown.handleLocal(() -> {
+                tracking.handleBatch(List.of(message(serializer)), List.of(handler(() -> follower.set(true))), config, true);
+                return null;
+            }, ignored -> null);
+            assertTrue(follower.get());
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            if (fails) { publication.completeExceptionally(new IllegalArgumentException("publication")); }
+            else { publication.complete(null); }
+            var result = stopping.get(5, TimeUnit.SECONDS);
+            assertEquals(fails ? io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED
+                                 : io.fluxzero.sdk.configuration.ShutdownOutcome.Result.COMPLETED, result.result());
+            if (fails) { assertEquals(List.of(IllegalArgumentException.class.getName()), result.failureTypes()); }
+        } finally {
+            publication.complete(null);
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void customErrorPublicationRetainsItsBatchAfterSynchronousHandlerFailure(
+            boolean directMethod, boolean awaitResults) throws Exception {
+        var serializer = new JacksonSerializer();
+        var publication = new CompletableFuture<Void>();
+        var frame = mock(io.fluxzero.common.handling.HandlerMethod.class);
+        var tracking = new TestTracking(MessageType.WEBREQUEST, mock(ResultGateway.class), serializer) {
+            @Override
+            protected io.fluxzero.common.handling.HandlerMethod<? super DeserializingMessage> getHandlerMethodOrNull(
+                    DeserializingMessage message, Handler<DeserializingMessage> handler, ConsumerConfiguration config) {
+                return directMethod ? frame : null;
+            }
+            @Override
+            protected Object handle(DeserializingMessage message, HandlerInvoker method,
+                                    Handler<DeserializingMessage> handler, ConsumerConfiguration config) {
+                throw new IllegalStateException("handler infrastructure failed");
+            }
+            @Override
+            protected Object handle(DeserializingMessage message,
+                                    io.fluxzero.common.handling.HandlerMethod<? super DeserializingMessage> method,
+                                    Handler<DeserializingMessage> handler, ConsumerConfiguration config) {
+                throw new IllegalStateException("handler infrastructure failed");
+            }
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                return publication;
+            }
+        };
+        var shutdown = new io.fluxzero.sdk.configuration.ShutdownCoordinator(Duration.ofSeconds(10));
+        var closed = new AtomicBoolean();
+        shutdown.configure(() -> { closed.set(true); tracking.close(); }, () -> {}, () -> {});
+        tracking.withShutdownCoordinator(shutdown);
+        var tracker = shutdown.registerTracker(false, () -> {});
+        var config = ConsumerConfiguration.builder().name("custom").awaitAsyncResults(awaitResults).build();
+        try {
+            assertThrows(BatchProcessingException.class, () -> tracker.handleBatch(() -> tracking.handleBatch(
+                    List.of(message(serializer)), List.of(handler(() -> {})), config, true)));
+            assertEquals(1, shutdown.status().pendingActivities(), "The error response still belongs to this batch");
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            tracker.workFinished().whenComplete((ignored, error) -> tracker.terminated(error));
+            assertFalse(stopping.isDone());
+            assertFalse(closed.get());
+            publication.complete(null);
+            assertEquals(io.fluxzero.sdk.configuration.ShutdownOutcome.Result.FAILED,
+                         stopping.get(5, TimeUnit.SECONDS).result());
+            assertTrue(closed.get());
+        } finally {
+            publication.complete(null);
+            tracker.terminated(null);
+            shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
     }
 
     private static TestTracking tracking(ResultGateway resultGateway, JacksonSerializer serializer) {
