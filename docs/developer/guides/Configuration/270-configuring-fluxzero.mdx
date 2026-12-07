@@ -141,7 +141,7 @@ These methods disable internal features as needed:
 | Method                               | Disables                                                           |
 |--------------------------------------|--------------------------------------------------------------------|
 | `disableErrorReporting()`            | Suppresses error publishing to `ErrorGateway`                      |
-| `disableShutdownHook()`              | Prevents the JVM shutdown hook                                     |
+| `disableShutdownHook()`              | Prevents the JVM shutdown hook (always off for the instance that the Spring configuration builds) |
 | `disableMessageCorrelation()`        | Skips automatic correlation ID injection                           |
 | `disablePayloadValidation()`         | Turns off payload type validation                                  |
 | `disableDataProtection()`            | Disables `@ProtectData` and `@DropProtectedData` filtering         |
