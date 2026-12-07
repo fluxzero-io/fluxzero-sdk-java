@@ -181,6 +181,37 @@ class DefaultTrackingAsyncResultTest {
         }
     }
 
+    @Test
+    void completedNestedFailureKeepsOriginalWorkerAndWaitsForItsErrorReply() throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var reply = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(reply);
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        try (var tracking = tracking(gateway, serializer)) {
+            tracking.withShutdownCoordinator(shutdown);
+            shutdown.configure(tracking::close, () -> {}, () -> {});
+            var stops = new AtomicInteger();
+            tracking.boundTracker = stops::incrementAndGet;
+            var invocation = new CompletableFuture<Object>();
+            shutdown.handleLocal(() -> tracking.report(invocation, descriptor(), message(serializer),
+                    ConsumerConfiguration.builder().name("web").build()), ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            tracking.boundTracker = () -> { throw new AssertionError("Unexpected tracker stop"); };
+            invocation.complete(CompletableFuture.failedFuture(new IllegalStateException("handler failed")));
+            try {
+                assertEquals(1, stops.get());
+                verify(gateway).respond(any(), eq("benchmark-app"), eq(7));
+                assertFalse(stopping.isDone());
+            } finally {
+                reply.complete(null);
+            }
+            assertEquals(ShutdownOutcome.Result.FAILED, stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, shutdown.status().pendingActivities());
+        }
+    }
+
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void failedDeferredErrorReplyRetainsCompletionAndStopsWorkerOnce(boolean stopThrows) throws Exception {

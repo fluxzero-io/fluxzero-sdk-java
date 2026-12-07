@@ -128,7 +128,7 @@ public class DefaultTracker implements Runnable, Registration {
     private volatile boolean processing;
     private volatile boolean exiting;
 
-    private static final ThreadLocal<DefaultTracker> currentWorker = new ThreadLocal<>();
+    private static final ThreadLocal<Registration> currentWorker = new ThreadLocal<>();
 
     /**
      * Returns a registration for the tracker that runs on the calling thread, or empty outside a tracker thread.
@@ -138,8 +138,7 @@ public class DefaultTracker implements Runnable, Registration {
      * including other threads of the same consumer, keep running. The registration may be cancelled from any thread.
      */
     public static Optional<Registration> currentTracker() {
-        DefaultTracker worker = currentWorker.get();
-        return worker == null ? Optional.empty() : Optional.of(worker::stopWithoutWaiting);
+        return Optional.ofNullable(currentWorker.get());
     }
 
     private void stopWithoutWaiting() {
@@ -488,7 +487,7 @@ public class DefaultTracker implements Runnable, Registration {
                 return;
             }
             Tracker.current.set(tracker);
-            currentWorker.set(this);
+            currentWorker.set(this::stopWithoutWaiting);
             thread.set(currentThread());
             try {
                 if (maxIndexExclusive != null && IndexUtils.timestampFromIndex(maxIndexExclusive).isBefore(
