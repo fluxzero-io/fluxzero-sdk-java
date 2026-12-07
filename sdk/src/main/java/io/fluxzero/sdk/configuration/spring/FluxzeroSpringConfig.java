@@ -60,12 +60,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import static io.fluxzero.common.ObjectUtils.newWorkerPool;
 import static io.fluxzero.common.reflection.ReflectionUtils.ifClass;
 
 /**
@@ -183,6 +184,8 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
      * and waits, within the existing bounded grace periods of {@link Tracking#close()}, for accepted work to
      * finish. Local handlers are removed only afterwards, so follow-up requests of that work are still handled
      * locally by beans that Spring has not destroyed yet. Work that outlives the grace periods is not awaited.
+     * Closing tracking also stops handlers that the application registered on this instance itself, for example
+     * with {@link Fluxzero#registerHandlers(Object...)}; before, those kept tracking until the instance was closed.
      * <p>
      * An externally provided Fluxzero instance is owned by the application: only the handler registration is
      * cancelled, and the owner decides when tracking closes.
@@ -292,7 +295,10 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
                     .reduce((first, second) -> b -> second.customize(first.customize(b)))
                     .orElse(b -> b);
 
-            Fluxzero result = customizer.customize(builder).disableShutdownHook().build(client);
+            FluxzeroBuilder customized = customizer.customize(builder);
+            // The Spring context owns this instance, whichever builder the application supplied.
+            customized.disableShutdownHook();
+            Fluxzero result = customized.build(client);
             managedFluxzero.set(result);
             return result;
         });
@@ -325,28 +331,39 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     }
 
     /**
-     * Closes tracking of all message types concurrently, like a regular Fluxzero shutdown does, so the grace
-     * periods of the message types overlap instead of adding up.
+     * Closes tracking of all message types concurrently on the same kind of worker pool as a regular Fluxzero
+     * shutdown, so the grace periods of the message types overlap instead of adding up.
      */
     private static void closeTracking(Fluxzero fluxzero) {
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (MessageType messageType : MessageType.values()) {
-                Tracking tracking;
-                try {
-                    tracking = fluxzero.tracking(messageType);
-                } catch (TrackingException e) {
-                    continue; // This Fluxzero instance does not track the message type.
-                }
-                if (tracking != null) {
-                    executor.execute(() -> {
-                        try {
-                            tracking.close();
-                        } catch (Throwable e) {
-                            log.error("Failed to close {} tracking before removing handlers", messageType, e);
-                        }
-                    });
-                }
+        List<Callable<Void>> tasks = new ArrayList<>();
+        for (MessageType messageType : MessageType.values()) {
+            Tracking tracking;
+            try {
+                tracking = fluxzero.tracking(messageType);
+            } catch (TrackingException e) {
+                continue; // This Fluxzero instance does not track the message type.
             }
+            if (tracking != null) {
+                tasks.add(() -> {
+                    try {
+                        tracking.close();
+                    } catch (Throwable e) {
+                        log.error("Failed to close {} tracking before removing handlers", messageType, e);
+                    }
+                    return null;
+                });
+            }
+        }
+        if (tasks.isEmpty()) {
+            return;
+        }
+        ExecutorService shutdownPool = newWorkerPool("fluxzero-shutdown-pool", tasks.size());
+        try {
+            shutdownPool.invokeAll(tasks);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            shutdownPool.shutdownNow();
         }
     }
 

@@ -41,9 +41,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
@@ -91,13 +93,14 @@ class SpringShutdownOrderTest {
     private void assertAcceptedWorkFinishesLocally(AnnotationConfigApplicationContext context, Runnable beforeClose)
             throws Exception {
         Thread continuation;
+        Work work;
         CompletableFuture<String> answer = new CompletableFuture<>();
         List<MessageType> remoteDispatches = new CopyOnWriteArrayList<>();
         try {
             context.register(Config.class);
             context.refresh();
             Fluxzero fluxzero = context.getBean(Fluxzero.class);
-            Work work = context.getBean(Work.class);
+            work = context.getBean(Work.class);
 
             fluxzero.commandGateway().sendAndForget(new StartWork());
             assertTrue(work.accepted.await(10, TimeUnit.SECONDS), "The command was not handled");
@@ -131,6 +134,7 @@ class SpringShutdownOrderTest {
         context.close();
 
         assertTrue(continuation.join(Duration.ofSeconds(30)), "Shutdown never awaited the accepted work");
+        assertFalse(work.shutdownWaitTimedOut.get(), "Shutdown stopped waiting before the accepted work finished");
         assertEquals(List.of(), remoteDispatches, "The follow-up query left the application");
         assertTrue(answer.isDone(), "Shutdown did not wait for the follow-up query of accepted work");
         assertEquals("dependency available", answer.get());
@@ -211,28 +215,36 @@ class SpringShutdownOrderTest {
      */
     static class PendingResult<T> extends CompletableFuture<T> {
         private final CountDownLatch awaited;
+        private final AtomicBoolean timedOut;
 
-        PendingResult(CountDownLatch awaited) {
+        PendingResult(CountDownLatch awaited, AtomicBoolean timedOut) {
             this.awaited = awaited;
+            this.timedOut = timedOut;
         }
 
         @Override
         public T get(long timeout, TimeUnit unit)
                 throws InterruptedException, ExecutionException, TimeoutException {
             awaited.countDown();
-            return super.get(timeout, unit);
+            try {
+                return super.get(timeout, unit);
+            } catch (TimeoutException e) {
+                timedOut.set(true);
+                throw e;
+            }
         }
 
         @Override
         public <U> CompletableFuture<U> newIncompleteFuture() {
-            return new PendingResult<>(awaited);
+            return new PendingResult<>(awaited, timedOut);
         }
     }
 
     static class Work {
         final CountDownLatch accepted = new CountDownLatch(1);
         final CountDownLatch shutdownAwaitsResult = new CountDownLatch(1);
-        final PendingResult<String> result = new PendingResult<>(shutdownAwaitsResult);
+        final AtomicBoolean shutdownWaitTimedOut = new AtomicBoolean();
+        final PendingResult<String> result = new PendingResult<>(shutdownAwaitsResult, shutdownWaitTimedOut);
     }
 
     static class Dependency implements DisposableBean {
