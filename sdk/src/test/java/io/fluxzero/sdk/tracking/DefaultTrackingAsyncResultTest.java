@@ -1732,6 +1732,16 @@ class DefaultTrackingAsyncResultTest {
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void pendingEventResultWithoutReplySettlesItsAcceptedWork(boolean budget) throws Exception {
+        assertPendingEventResultSettles(budget, false);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void awaitedEventResultWithoutReplySettlesItsAcceptedWork(boolean budget) throws Exception {
+        assertPendingEventResultSettles(budget, true);
+    }
+
+    private void assertPendingEventResultSettles(boolean budget, boolean awaitAsyncResults) throws Exception {
         var serializer = new JacksonSerializer();
         var gateway = mock(ResultGateway.class);
         var tracking = tracking(MessageType.EVENT, gateway, serializer);
@@ -1741,12 +1751,12 @@ class DefaultTrackingAsyncResultTest {
         if (budget) { tracking.withShutdownCoordinator(shutdown); }
         var pending = new CompletableFuture<String>();
         var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
-        var config = ConsumerConfiguration.builder().name("event").awaitAsyncResults(false).build();
+        var config = ConsumerConfiguration.builder().name("event").awaitAsyncResults(awaitAsyncResults).build();
         try {
             CompletionStage<Void> reported = budget
                     ? shutdown.handleLocal(() -> tracking.report(pending, descriptor(), event, config), ignored -> null)
                     : tracking.report(pending, descriptor(), event, config);
-            assertTrue(reported.toCompletableFuture().isDone(), "Ordinary handling does not await this result");
+            assertEquals(!awaitAsyncResults, reported.toCompletableFuture().isDone());
             var stopping = budget ? shutdown.shutdown().toCompletableFuture() : null;
             if (budget) {
                 assertEquals(1, shutdown.status().pendingActivities());
@@ -1755,6 +1765,7 @@ class DefaultTrackingAsyncResultTest {
             }
             assertTrue(pending.complete("done"));
             assertFalse(pending.complete("duplicate"));
+            assertNull(reported.toCompletableFuture().get(5, TimeUnit.SECONDS));
             if (budget) {
                 assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
                 assertEquals(0, shutdown.status().pendingActivities());
