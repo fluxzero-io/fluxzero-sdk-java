@@ -909,6 +909,9 @@ public class DefaultFluxzero implements Fluxzero {
 
         @Override
         public Fluxzero build(@NonNull Client client) {
+            boolean aggregateConsumerMetrics = !disableTrackingMetrics
+                    && propertySource.getBoolean(AggregatingMetricsGateway.ENABLED_PROPERTY);
+            Duration metricsInterval = aggregateConsumerMetrics ? AggregatingMetricsGateway.interval(propertySource) : null;
             var deliveryGuarantee = ApplicationProperties.getDefaultDeliveryGuarantee(propertySource);
             PropertySource shutdownProperties = propertySource;
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.
@@ -1042,7 +1045,8 @@ public class DefaultFluxzero implements Fluxzero {
             if (!disableTrackingMetrics) {
                 BatchInterceptor batchInterceptor = new TrackerMonitor();
                 HandlerMonitor handlerMonitor = new HandlerMonitor();
-                EnumSet.complementOf(EnumSet.of(METRICS)).forEach(type -> {
+                (aggregateConsumerMetrics ? EnumSet.allOf(MessageType.class)
+                        : EnumSet.complementOf(EnumSet.of(METRICS))).forEach(type -> {
                     internalBatchInterceptors.computeIfAbsent(type, t -> new ArrayList<>()).add(batchInterceptor);
                     handlerChains.compute(type, (t, i) -> handlerMonitor.andThen(i));
                 });
@@ -1280,12 +1284,19 @@ public class DefaultFluxzero implements Fluxzero {
                             runtimeParameterResolvers, handlerRepositorySupplier,
                             repositorySupplier, defaultResponseMapper)));
 
-            MetricsGateway metricsGateway =
+            MetricsGateway directMetricsGateway =
                     new DefaultMetricsGateway(configureDelivery.apply(createRequestGateway(
                             client, METRICS, null, defaultRequestHandler,
                             dispatchChains, handlerChains,
                             runtimeParameterResolvers, handlerRepositorySupplier,
                             repositorySupplier, defaultResponseMapper)));
+
+            AggregatingMetricsGateway aggregatingMetricsGateway = aggregateConsumerMetrics
+                    ? new AggregatingMetricsGateway(directMetricsGateway, metricsInterval,
+                                                    propertySource.getBoolean(AggregatingMetricsGateway.STDOUT_PROPERTY),
+                                                    clock) : null;
+            MetricsGateway metricsGateway = aggregatingMetricsGateway == null
+                    ? directMetricsGateway : aggregatingMetricsGateway;
 
             RequestHandler webRequestHandler = new DefaultRequestHandler(client, WEBRESPONSE)
                     .withShutdownTimeout(() -> requestShutdownTimeout(shutdownProperties));
@@ -1418,6 +1429,10 @@ public class DefaultFluxzero implements Fluxzero {
 
             if (!disableScheduledCommandHandler) {
                 fluxzero.registerHandlers(new ScheduledCommandHandler());
+            }
+
+            if (aggregatingMetricsGateway != null) {
+                aggregatingMetricsGateway.start(fluxzero);
             }
 
             //start host metrics collection if enabled

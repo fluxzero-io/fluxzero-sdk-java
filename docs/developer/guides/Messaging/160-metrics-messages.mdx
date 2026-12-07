@@ -417,3 +417,40 @@ This is useful if you want to temporarily suppress metric logging within a speci
 <Aside type="note">
 Metrics messages offer low-overhead insight into runtime behavior—use them to light up your observability stack.
 </Aside>
+
+## Monitoring metrics consumers
+
+Metrics consumers do not emit per-message processing metrics by default, to avoid a feedback loop. Applications can
+opt into local aggregation of the existing `ProcessBatchEvent`, `HandleMessageEvent`, and `CompleteMessageEvent`
+observations for `MessageType.METRICS`:
+
+```properties
+fluxzero.metrics.consumerMonitoring.enabled=true
+fluxzero.metrics.consumerMonitoring.interval=PT1M
+fluxzero.metrics.consumerMonitoring.logToStdout=true
+```
+
+The interval defaults to one minute and accepts ISO-8601 durations of at least one second. Standard-output logging is
+optional and defaults to `false`. These settings use the application's existing property source. Calling
+`disableTrackingMetrics()` takes precedence over the opt-in.
+
+An `AggregatingMetricsGateway` collects these observations in memory and periodically publishes a
+`ConsumerMetricsSummary` through the normal metrics gateway. Processing a summary only updates the local counters;
+it cannot immediately publish another summary. Custom metrics and processing metrics for other message types retain
+their existing publication behavior. No Runtime upgrade or new protocol operation is required.
+
+Each summary contains cumulative counts, total and maximum durations, and observation timestamps, grouped by consumer,
+topic, and namespace. Compute rates from differences between successive snapshots with the same `startedAt` value.
+Handler invocations and asynchronous completions are separate populations. Batch message counts describe observed
+batches, not successful handler executions or committed checkpoints. This adds no new instrumentation: a batch that
+has not returned, an idle read, or time spent inside an external OpenSearch client is not measured separately.
+
+Publication runs off the consumer and timer threads, with at most one round outstanding. If delivery stalls, later
+network rounds are skipped while counters continue accumulating; optional JSON lines on standard output still expose
+the latest snapshots. Summaries are best effort (`Guarantee.SENT`), so cumulative totals also tolerate missing rounds.
+Explicitly published metrics with stronger guarantees retain their normal gateway behavior.
+
+The collector retains at most 256 consumer/topic/namespace groups per application, without payloads, handler names,
+tracker IDs, or arbitrary metadata. Observations for additional groups are discarded and reported by the
+application-wide `droppedObservations` counter in each summary. Counters reset on application restart. Shutdown cancels
+the timer and publication worker; it does not flush a final summary.
