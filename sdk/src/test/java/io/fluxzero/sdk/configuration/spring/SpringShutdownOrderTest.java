@@ -18,11 +18,14 @@ package io.fluxzero.sdk.configuration.spring;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.FluxzeroBuilder;
+import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -42,6 +45,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.spy;
 
 /**
  * Verifies that a Spring-managed application finishes accepted work while its local handlers and their dependencies
@@ -164,6 +170,34 @@ class SpringShutdownOrderTest {
             ExternalConfig.fluxzero.remove();
             fluxzero.close();
         }
+    }
+
+    @Test
+    void applicationSuppliedBuilderGetsNoJvmShutdownHook() {
+        FluxzeroBuilder builder = spy(DefaultFluxzero.builder());
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(FluxzeroBuilder.class, () -> builder);
+            context.register(FluxzeroSpringConfig.class);
+            context.refresh();
+            context.getBean(Fluxzero.class);
+        }
+        InOrder order = inOrder(builder);
+        order.verify(builder).disableShutdownHook();
+        order.verify(builder).build(any(Client.class));
+    }
+
+    @Test
+    void builderReplacedByCustomizerGetsNoJvmShutdownHook() {
+        FluxzeroBuilder replacement = spy(DefaultFluxzero.builder());
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(FluxzeroCustomizer.class, () -> ignored -> replacement);
+            context.register(FluxzeroSpringConfig.class);
+            context.refresh();
+            context.getBean(Fluxzero.class);
+        }
+        InOrder order = inOrder(replacement);
+        order.verify(replacement).disableShutdownHook();
+        order.verify(replacement).build(any(Client.class));
     }
 
     record StartWork() {

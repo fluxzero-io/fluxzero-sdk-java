@@ -98,6 +98,7 @@ public class FluxzeroSpringConfigTest {
                 "fluxzero.namespace", "spring-namespace")));
         var builder = mock(FluxzeroBuilder.class);
         when(builder.propertySource()).thenReturn(new SpringPropertySource(environment));
+        when(builder.disableShutdownHook()).thenReturn(builder);
         var result = mock(Fluxzero.class);
         var selected = new java.util.concurrent.atomic.AtomicReference<Client>();
         when(builder.build(any(Client.class))).thenAnswer(invocation -> {
@@ -447,6 +448,7 @@ public class FluxzeroSpringConfigTest {
                 return null;
             }).when(fluxzero).close();
             FluxzeroBuilder builder = mock(FluxzeroBuilder.class);
+            when(builder.disableShutdownHook()).thenReturn(builder);
             when(builder.build(any(Client.class))).thenReturn(fluxzero);
             return builder;
         }

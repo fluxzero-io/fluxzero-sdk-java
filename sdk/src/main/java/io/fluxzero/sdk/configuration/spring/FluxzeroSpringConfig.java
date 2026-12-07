@@ -259,6 +259,12 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
      * Constructs the {@link Fluxzero} instance if no Fluxzero bean exists, preferring a user-provided
      * {@link Client} or falling back to either a {@link WebSocketClient} or {@link LocalClient} depending on presence
      * of configuration properties.
+     * <p>
+     * The Spring context owns the lifecycle of this instance: it is closed when the context closes. The instance
+     * therefore never registers its own JVM shutdown hook, also when the application supplies the
+     * {@link FluxzeroBuilder} or a {@link FluxzeroCustomizer} replaces it. A separate hook would close Fluxzero
+     * concurrently with the context when the JVM exits. Applications that do not use Spring Boot are responsible
+     * for closing the context on JVM exit, for example with {@code registerShutdownHook()}.
      */
     @Bean(destroyMethod = "")
     @ConditionalOnMissingBean
@@ -286,7 +292,7 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
                     .reduce((first, second) -> b -> second.customize(first.customize(b)))
                     .orElse(b -> b);
 
-            Fluxzero result = customizer.customize(builder).build(client);
+            Fluxzero result = customizer.customize(builder).disableShutdownHook().build(client);
             managedFluxzero.set(result);
             return result;
         });
