@@ -50,6 +50,15 @@
         </repository>
     </repositories>
 
+    <!-- This project does not inherit the SDK parent, so it declares the plugin registry itself. -->
+    <pluginRepositories>
+        <pluginRepository>
+            <id>fluxzero-plugins</id>
+            <url>https://packages.fluxzero.io/maven</url>
+            <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+    </pluginRepositories>
+
     <dependencyManagement>
         <dependencies>
             <dependency>
