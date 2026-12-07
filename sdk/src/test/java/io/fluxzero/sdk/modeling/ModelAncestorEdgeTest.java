@@ -640,6 +640,9 @@ class ModelAncestorEdgeTest {
             return (EventStoreClient) Proxy.newProxyInstance(
                     EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
                     (proxy, method, arguments) -> {
+                        // The cache tracker refreshes changed entries on its own thread, at any moment. Those
+                        // reads belong to no reconstruction that a test measures.
+                        boolean refresh = Thread.currentThread().getName().startsWith("fluxzero-model-cache-refresh");
                         if (method.getName().equals("getModelGraph")
                             && ((GetModelGraph) arguments[0]).getMaxDepth() < 0) {
                             // Only Graph navigation traverses without a depth limit, at its pinned boundary.
@@ -649,7 +652,9 @@ class ModelAncestorEdgeTest {
                             // Replaying a stored event resolves its ancestors at that event's own boundary.
                             currentGraphRequests.incrementAndGet();
                         } else if (method.getName().equals("getModelGraph")) {
-                            replayGraphRequests.incrementAndGet();
+                            if (!refresh) {
+                                replayGraphRequests.incrementAndGet();
+                            }
                             if (ignoreRelationshipPeriods) {
                                 arguments[0] = ((GetModelGraph) arguments[0]).withSinceStateIndex(null);
                             }
@@ -657,7 +662,7 @@ class ModelAncestorEdgeTest {
                         if (method.getName().equals("getModelEvents")) {
                             eventRequests.incrementAndGet();
                         }
-                        if (method.getName().equals("getModelEvents")
+                        if (method.getName().equals("getModelEvents") && !refresh
                                    && ((GetModelEvents) arguments[0]).getRequests().stream()
                                            .anyMatch(request -> request.getMaxSize() != 0)) {
                             valueRequests.incrementAndGet();
