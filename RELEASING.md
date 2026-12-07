@@ -8,8 +8,8 @@ and publication destinations, including existing tags on reruns.
 
 ## Maintenance patches
 
-A non-documentation push to `1.x` automatically publishes the next patch after the release workflow succeeds. A
-merge or push to `1.x` therefore requires explicit authorization for the resulting maintenance release. Assess each
+A non-documentation push to `1.x` automatically publishes the next patch after the release workflow succeeds. The
+pull request is the release gate: authorization to merge into `1.x` also authorizes that maintenance release. Assess each
 bug fix on `main` for the same defect in supported 1.x behavior; qualify applicable backports and keep unrelated 2.x
 features and defaults out of the maintenance patch.
 
