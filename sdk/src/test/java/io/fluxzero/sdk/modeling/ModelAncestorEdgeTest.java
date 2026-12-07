@@ -452,6 +452,76 @@ class ModelAncestorEdgeTest {
         assertEquals(2, client.valueRequests.get(), "A parent that is needed once must not be read ahead");
     }
 
+    @Test
+    void childValuesAreReadTogetherOnceMoreThanOneIsAskedFor() throws Exception {
+        for (int i = 2; i <= 8; i++) {
+            commit(new CreateChild("c" + i, "root"));
+        }
+        List<Child> expected = app.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
+                .children(Child.class).stream().map(Graph::get).toList());
+        assertEquals(8, expected.size());
+        emptyOtherInstanceCache();
+        assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
+                .children(Child.class).stream().map(Graph::get).toList()));
+        assertEquals(4, client.valueRequests.get(), "1, 2, 4 and then 1 children must be read together");
+    }
+
+    @Test
+    void oneChildValueIsReadAlone() throws Exception {
+        for (int i = 2; i <= 8; i++) {
+            commit(new CreateChild("c" + i, "root"));
+        }
+        emptyOtherInstanceCache();
+        List<Graph<Child>> children = otherInstance.apply(
+                fc -> Fluxzero.loadCurrentGraph("root", Root.class).children(Child.class));
+        client.valueRequests.set(0);
+        otherInstance.apply(fc -> children.getFirst().get());
+        assertEquals(1, client.valueRequests.get());
+        // A value that was read along with another one is not read again.
+        otherInstance.apply(fc -> children.get(1).get());
+        assertEquals(2, client.valueRequests.get());
+        otherInstance.apply(fc -> children.get(2).get());
+        assertEquals(2, client.valueRequests.get());
+    }
+
+    @Test
+    void childThatCannotBeReplayedOnlyFailsItsOwnRead() throws Exception {
+        commit(new CreateChild("c2", "root"));
+        commit(new CreateFragileChild("fragile", "root"));
+        commit(new CreateChild("c3", "root"));
+        emptyOtherInstanceCache();
+        FragileChild.replayFails = true;
+        try {
+            otherInstance.execute(fc -> {
+                Graph<Root> root = Fluxzero.loadCurrentGraph("root", Root.class);
+                assertEquals(List.of("c1", "c2", "c3"), root.children(Child.class).stream()
+                        .map(child -> child.get().childId()).toList());
+                assertThrows(RuntimeException.class,
+                             () -> root.children(FragileChild.class).getFirst().get());
+            });
+        } finally {
+            FragileChild.replayFails = false;
+        }
+    }
+
+    private void emptyOtherInstanceCache() throws Exception {
+        client.awaitTrackersAtHead();
+        var cleared = new CompletableFuture<Void>();
+        var registration = otherInstance.cache().registerEvictionListener(event -> {
+            if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
+                cleared.complete(null);
+            }
+        });
+        try {
+            otherInstance.cache().clear();
+            cleared.get(5, TimeUnit.SECONDS);
+        } finally {
+            registration.cancel();
+        }
+        client.valueRequests.set(0);
+        client.replayGraphRequests.set(0);
+    }
+
     /** Loads a Model in the instance that changed nothing, after emptying its cache: every stored event is replayed. */
     private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
         client.awaitTrackersAtHead();
@@ -651,6 +721,22 @@ class ModelAncestorEdgeTest {
 
     record RefreshChild(String childId) {
         @Apply Child apply(Child child, Root root) { return new Child(childId, child.rootId(), root.value()); }
+    }
+
+    @Model(searchable = false, name = "AncestorEdgeFragileChild")
+    record FragileChild(@EntityId String childId,
+                        @Parent(value = Root.class, pathInParent = "children", deleteOnParentDeletion = false)
+                        String rootId) {
+        static volatile boolean replayFails;
+    }
+
+    record CreateFragileChild(String childId, String rootId) {
+        @Apply FragileChild apply() {
+            if (FragileChild.replayFails) {
+                throw new IllegalStateException("This child cannot be replayed");
+            }
+            return new FragileChild(childId, rootId);
+        }
     }
 
     record AppendParentValue(String childId) {

@@ -2048,6 +2048,7 @@ final class ModelReplayCursor {
             });
         }
         Map<String, ModelGraphResolver.ModelNode> nodes = new LinkedHashMap<>();
+        GraphValues values = new GraphValues(stateIndex, historical, cacheTracker);
         for (String id : selected) {
             Entity<?> overlay = staged.get(id);
             ModelHeadState head = heads.get(id);
@@ -2062,6 +2063,10 @@ final class ModelReplayCursor {
                 // A recursive metadata closure may contain contracts outside the eventual cascade.
                 if (type != null && !recursive) {
                     EntityMetadata.validate(type);
+                    if (direction == ModelRelationshipRead.Direction.CHILDREN && !roots.contains(id)
+                        && !boundary.before()) {
+                        values.siblings.put(id, new GraphValues.Sibling(type, head));
+                    }
                 }
                 nodes.put(id, new ModelGraphResolver.ModelNode(id, name, type,
                         new ModelGraphResolver.HeadValue() {
@@ -2107,16 +2112,7 @@ final class ModelReplayCursor {
                                         return cached.entity();
                                     }
                                 }
-                                Map<String, ModelCache.Stamp> publications = tracked ? new LinkedHashMap<>() : null;
-                                Entity<?> entity = reconstructProjection(List.of(target), Map.of(id, head), stateIndex,
-                                                                         historical, publications).get(id);
-                                if (tracked && publications.get(id) != null && entity instanceof ModelRoot<?> root
-                                    && id.equals(entity.id().toString())
-                                    && root.sequenceNumber() == head.getSequenceNumber()
-                                    && root.stateIndex() == head.getStateIndex()) {
-                                    // Only this exact pinned reconstruction's publication proves the cache reusable.
-                                    cacheTracker.loaded(id, valueType, stateIndex, publications.get(id));
-                                }
+                                Entity<?> entity = values.get(target, head, tracked);
                                 return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
                             }
                         }));
@@ -2136,6 +2132,109 @@ final class ModelReplayCursor {
             complete.retainAll(selected);
         }
         return new ModelGraphResolver.Relations(pinned, nodes, edges, complete, historical);
+    }
+
+    /**
+     * Reconstructs the values of the Models in one Graph relationship read. The first value is read alone. Each
+     * later read also takes as many sibling children as values were read before, so a caller that asks for every
+     * child causes a number of reads that grows with the logarithm of their count, and a caller that asks for a few
+     * never causes more than twice as many values to be read.
+     */
+    private final class GraphValues {
+        private record Sibling(Class<?> type, ModelHeadState head) {
+        }
+
+        private static final int MAX_BATCH = 256;
+
+        private final long stateIndex;
+        private final boolean historical;
+        private final ModelCacheTracker cacheTracker;
+        /** Children whose value has not been read, in relationship order. */
+        private final Map<String, Sibling> siblings = new LinkedHashMap<>();
+        private final Map<String, Entity<?>> ahead = new HashMap<>();
+        private int read;
+
+        private GraphValues(long stateIndex, boolean historical, ModelCacheTracker cacheTracker) {
+            this.stateIndex = stateIndex;
+            this.historical = historical;
+            this.cacheTracker = cacheTracker;
+        }
+
+        private Entity<?> get(MutationPlan.ResolvedModel target, ModelHeadState head, boolean tracked) {
+            String id = target.modelId();
+            List<MutationPlan.ResolvedModel> targets = new ArrayList<>();
+            Map<String, ModelHeadState> heads = new LinkedHashMap<>();
+            targets.add(target);
+            heads.put(id, head);
+            synchronized (this) {
+                Entity<?> known = ahead.get(id);
+                if (known != null) {
+                    return known;
+                }
+                boolean sibling = siblings.remove(id) != null;
+                if (sibling && requiresReplay(target, historical, head)) {
+                    var candidates = siblings.entrySet().iterator();
+                    for (int extra = Math.min(read, MAX_BATCH - 1); extra > 0 && candidates.hasNext(); ) {
+                        Map.Entry<String, Sibling> candidate = candidates.next();
+                        Class<?> type = candidate.getValue().type();
+                        ModelHeadState candidateHead = candidate.getValue().head();
+                        var metadata = EntityMetadata.validate(type);
+                        var candidateTarget = new MutationPlan.ResolvedModel(
+                                candidate.getKey(), type, MutationPlan.Access.READ_ONLY,
+                                List.of(metadata.entityId().orElseThrow().name()));
+                        boolean candidateTracked = cacheTracker != null && !historical
+                                                   && metadata.rootConfiguration().orElseThrow().eventSourced();
+                        // Only siblings that this read would treat exactly as the requested Model join it.
+                        if (candidateTracked != tracked || !requiresReplay(candidateTarget, historical, candidateHead)) {
+                            continue;
+                        }
+                        candidates.remove();
+                        if (tracked && cacheTracker.peekCurrentVersion(candidate.getKey(), type)
+                                instanceof ModelCacheTracker.CurrentModel cached
+                            && matchesRevision(cached.entity(), type, candidateHead)) {
+                            // Its own read finds the cached value.
+                            continue;
+                        }
+                        targets.add(candidateTarget);
+                        heads.put(candidate.getKey(), candidateHead);
+                        extra--;
+                    }
+                }
+                read += targets.size();
+            }
+            Map<String, ModelCache.Stamp> publications = tracked ? new LinkedHashMap<>() : null;
+            Map<String, Entity<?>> entities;
+            try {
+                entities = reconstructProjection(targets, heads, stateIndex, historical, publications);
+            } catch (RuntimeException failure) {
+                if (targets.size() == 1) {
+                    throw failure;
+                }
+                // A sibling that cannot be read must only fail the caller that asks for that sibling.
+                targets.subList(1, targets.size()).clear();
+                if (publications != null) {
+                    publications.clear();
+                }
+                entities = reconstructProjection(targets, Map.of(id, head), stateIndex, historical, publications);
+            }
+            for (MutationPlan.ResolvedModel loaded : targets) {
+                Entity<?> entity = entities.get(loaded.modelId());
+                ModelHeadState loadedHead = heads.get(loaded.modelId());
+                if (tracked && publications.get(loaded.modelId()) != null && entity instanceof ModelRoot<?> root
+                    && loaded.modelId().equals(entity.id().toString())
+                    && root.sequenceNumber() == loadedHead.getSequenceNumber()
+                    && root.stateIndex() == loadedHead.getStateIndex()) {
+                    // Only this exact pinned reconstruction's publication proves the cache reusable.
+                    cacheTracker.loaded(loaded.modelId(), loaded.modelType(), stateIndex, publications.get(loaded.modelId()));
+                }
+                if (loaded != target && entity != null) {
+                    synchronized (this) {
+                        ahead.put(loaded.modelId(), entity);
+                    }
+                }
+            }
+            return entities.get(id);
+        }
     }
 
     /** Resolves and reconstructs one Graph projection through this cursor and its pinned replay session. */
