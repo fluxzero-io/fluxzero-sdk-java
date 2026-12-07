@@ -351,6 +351,24 @@ class ModelAncestorEdgeTest {
         assertEquals(child(), replayed("c1", Child.class));
         assertEquals(3, client.valueRequests.get(),
                      "A parent that is needed again must be read once for the remaining events");
+        assertEquals(1, client.replayGraphRequests.get(),
+                     "The relationships at every remaining read boundary must be read once");
+    }
+
+    @Test
+    void replayAgainstAStoreWithoutRelationshipPeriodsReadsEachBoundary() throws Exception {
+        client.ignoreRelationshipPeriods = true;
+        for (int i = 0; i < 5; i++) {
+            commit(new IncrementRoot("root"));
+            commit(new AppendParentValue("c1"));
+        }
+        commit(new MoveChild("c1", "other"));
+        commit(new AppendParentValue("c1"));
+        assertEquals(234561, child().observed());
+        assertEquals(child(), replayed("c1", Child.class));
+        assertEquals(6, client.replayGraphRequests.get(), "Each read boundary must be read once");
+        assertEquals(child(), replayed("c1", Child.class));
+        assertEquals(6, client.replayGraphRequests.get(), "A period must not be requested again");
     }
 
     @Test
@@ -450,6 +468,7 @@ class ModelAncestorEdgeTest {
             registration.cancel();
         }
         client.valueRequests.set(0);
+        client.replayGraphRequests.set(0);
         return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
     }
 
@@ -502,6 +521,10 @@ class ModelAncestorEdgeTest {
         final AtomicInteger navigationRequests = new AtomicInteger();
         /** Event reads that return a Model value, as opposed to the reads that only pin a state boundary. */
         final AtomicInteger valueRequests = new AtomicInteger();
+        /** Relationship reads at the read boundary of a stored event that is being replayed. */
+        final AtomicInteger replayGraphRequests = new AtomicInteger();
+        /** Answers as a store that does not know relationship periods: with the relationships at the boundary. */
+        volatile boolean ignoreRelationshipPeriods;
         final AtomicInteger commits = new AtomicInteger();
         /** Runs once, after the next commit was prepared and before it reaches the store. */
         final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
@@ -526,6 +549,11 @@ class ModelAncestorEdgeTest {
                             && !((GetModelGraph) arguments[0]).getBoundary().historical()) {
                             // Replaying a stored event resolves its ancestors at that event's own boundary.
                             currentGraphRequests.incrementAndGet();
+                        } else if (method.getName().equals("getModelGraph")) {
+                            replayGraphRequests.incrementAndGet();
+                            if (ignoreRelationshipPeriods) {
+                                arguments[0] = ((GetModelGraph) arguments[0]).withSinceStateIndex(null);
+                            }
                         } else if (method.getName().equals("getModelEvents")
                                    && ((GetModelEvents) arguments[0]).getRequests().stream()
                                            .anyMatch(request -> request.getMaxSize() != 0)) {

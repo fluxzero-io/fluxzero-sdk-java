@@ -172,6 +172,78 @@ class TestServerWebsocketContractTest {
                         io.fluxzero.sdk.Fluxzero.loadGraph("alias-code", AliasCompanion.class).get()));
     }
 
+    @Test
+    void replayReadsTheAncestorRelationshipsOfAPeriodOverWebsocket() throws Exception {
+        String namespace = "contract-ancestor-period-" + UUID.randomUUID();
+        var writer = io.fluxzero.sdk.configuration.DefaultFluxzero.builder().disableShutdownHook()
+                .build(client("ancestor-period-writer", namespace));
+        var reader = io.fluxzero.sdk.configuration.DefaultFluxzero.builder().disableShutdownHook()
+                .build(client("ancestor-period-reader", namespace));
+        try {
+            java.util.function.Consumer<Object> commit = command -> writer.apply(
+                    fc -> fc.executeModelCommit(new io.fluxzero.sdk.common.Message(command)).join());
+            commit.accept(new CreatePeriodRoot("root"));
+            commit.accept(new CreatePeriodRoot("other"));
+            commit.accept(new CreatePeriodChild("child", "root"));
+            for (int i = 0; i < 3; i++) {
+                commit.accept(new IncrementPeriodRoot("root"));
+                commit.accept(new AppendPeriodRootValue("child"));
+            }
+            commit.accept(new MovePeriodChild("child", "other"));
+            commit.accept(new AppendPeriodRootValue("child"));
+            PeriodChild expected = writer.apply(
+                    fc -> io.fluxzero.sdk.Fluxzero.loadModel("child", PeriodChild.class).get());
+            assertEquals(2341, expected.observed());
+
+            var relationships = reader.client().getEventStoreClient().getModelGraph(
+                    io.fluxzero.common.api.modeling.GetModelGraph.ancestors(
+                            List.of("child"), io.fluxzero.common.api.modeling.ModelReadBoundary.current(),
+                            8, 100, 0, 0L).withSinceStateIndex(0L));
+            assertEquals(0L, relationships.getSinceStateIndex());
+            assertEquals(java.util.Set.of("root", "other"), relationships.getEdges().stream()
+                    .map(io.fluxzero.common.api.modeling.ModelGraphEdge::getParentId)
+                    .collect(java.util.stream.Collectors.toSet()));
+
+            // The reading instance learns the parent contract, then replays every event of the child.
+            reader.apply(fc -> io.fluxzero.sdk.Fluxzero.loadModel("root", PeriodRoot.class).get());
+            assertEquals(expected, reader.apply(
+                    fc -> io.fluxzero.sdk.Fluxzero.loadModel("child", PeriodChild.class).get()));
+        } finally {
+            reader.close();
+            writer.close();
+        }
+    }
+
+    @io.fluxzero.sdk.modeling.Model(searchable = false, name = "ContractPeriodRoot")
+    record PeriodRoot(@io.fluxzero.sdk.modeling.EntityId String rootId, int value) {}
+    @io.fluxzero.sdk.modeling.Model(searchable = false, name = "ContractPeriodChild")
+    record PeriodChild(@io.fluxzero.sdk.modeling.EntityId String childId,
+                       @io.fluxzero.sdk.modeling.Parent(value = PeriodRoot.class, pathInParent = "children")
+                       String rootId, int observed) {}
+    record CreatePeriodRoot(String rootId) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply PeriodRoot apply() { return new PeriodRoot(rootId, 1); }
+    }
+    record IncrementPeriodRoot(String rootId) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply PeriodRoot apply(PeriodRoot root) {
+            return new PeriodRoot(rootId, root.value() + 1);
+        }
+    }
+    record CreatePeriodChild(String childId, String rootId) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply PeriodChild apply() {
+            return new PeriodChild(childId, rootId, 0);
+        }
+    }
+    record MovePeriodChild(String childId, String rootId) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply PeriodChild apply(PeriodChild child) {
+            return new PeriodChild(childId, rootId, child.observed());
+        }
+    }
+    record AppendPeriodRootValue(String childId) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply PeriodChild apply(PeriodChild child, PeriodRoot root) {
+            return new PeriodChild(childId, child.rootId(), child.observed() * 10 + root.value());
+        }
+    }
+
     static final class AliasParentId extends io.fluxzero.sdk.modeling.Id<AliasParent> {
         AliasParentId(String value) { super(value, "alias-parent-"); }
     }

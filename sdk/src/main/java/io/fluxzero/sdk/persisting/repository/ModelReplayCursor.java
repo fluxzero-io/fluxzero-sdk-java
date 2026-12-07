@@ -117,6 +117,8 @@ final class ModelReplayCursor {
             new Settings(32_768, 131_072, 128, 64L * 1_024L * 1_024L);
 
     private final EventStoreClient eventStoreClient;
+    /** Set once the store answered a relationship-period request with the relationships at its boundary only. */
+    private volatile boolean relationshipPeriodsUnsupported;
     private final boolean primaryOnly;
     // Candidate identities only: every hit still validates the original spelling against storage.
     private final Map<String, AliasCandidate> aliasCandidates = Collections.synchronizedMap(
@@ -2901,6 +2903,8 @@ final class ModelReplayCursor {
                         return size() > 256;
                     }
                 };
+        /** Ancestor relationships of replayed targets over a period of read boundaries, by traversal roots. */
+        private final Map<Set<String>, AncestryPeriod> ancestryPeriods = new HashMap<>();
         private final ConcurrentMap<PayloadKey, List<DeserializingMessage>>
                 deserializedEvents = new ConcurrentHashMap<>();
         private final Map<ReplayAncestorKey, MutationPlan.Resolution>
@@ -3862,6 +3866,11 @@ final class ModelReplayCursor {
                     resolution =
                             replayAncestorResolutions.computeIfAbsent(
                                     key, ignored -> {
+                                        MutationPlan.Resolution known = !firstSubstep || owner == null ? null
+                                                : ancestorsDuringReplay(directResolution, relationshipBoundary, owner);
+                                        if (known != null) {
+                                            return known;
+                                        }
                                         AncestorResult ancestors =
                                                 resolveAncestors(
                                                         directResolution,
@@ -3944,6 +3953,76 @@ final class ModelReplayCursor {
                                 event, context, definition));
             }
             return withMembership(result, storedEvent, begin);
+        }
+
+        /**
+         * Selects the ancestors that a replayed event observed at its read boundary from one read of the
+         * relationships over all remaining read boundaries of the page being replayed. Returns {@code null} to read
+         * the relationships at this boundary alone: when the store does not return periods, when this is the last
+         * boundary, or when the selection fails and the ordinary read must report why.
+         */
+        private MutationPlan.Resolution ancestorsDuringReplay(
+                MutationPlan.Resolution resolution, long readStateIndex, MutableReconstruction owner) {
+            LinkedHashSet<String> roots = new LinkedHashSet<>();
+            resolution.models().forEach(target -> roots.add(target.modelId()));
+            AncestryPeriod period = ancestryPeriods.get(roots);
+            if (period == AncestryPeriod.UNAVAILABLE) {
+                return null;
+            }
+            if (period == null || readStateIndex < period.first() || readStateIndex > period.last()) {
+                if (relationshipPeriodsUnsupported) {
+                    return null;
+                }
+                long[] boundaries = owner.readBoundaries();
+                int first = Arrays.binarySearch(boundaries, readStateIndex);
+                if (first < 0 || first == boundaries.length - 1) {
+                    return null;
+                }
+                long last = boundaries[boundaries.length - 1];
+                GetModelGraphResult graph;
+                try {
+                    graph = getModelGraph(GetModelGraph.ancestors(
+                                    List.copyOf(roots), ModelReadBoundary.at(last),
+                                    COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS, 0, 0L)
+                                                  .withSinceStateIndex(readStateIndex));
+                } catch (RuntimeException unavailable) {
+                    // The relationships of the whole period may exceed limits that those of one boundary respect.
+                    ancestryPeriods.put(roots, AncestryPeriod.UNAVAILABLE);
+                    return null;
+                }
+                if (graph.getEvents().getStateIndex() != last) {
+                    ancestryPeriods.put(roots, AncestryPeriod.UNAVAILABLE);
+                    return null;
+                }
+                Map<String, ModelHeadState> heads = new LinkedHashMap<>();
+                graph.getEvents().getStreams().forEach(stream -> {
+                    if (stream.getHead() != null) {
+                        heads.put(stream.getModelId(), stream.getHead());
+                    }
+                });
+                boolean covered = Objects.equals(graph.getSinceStateIndex(), readStateIndex);
+                // A store without periods answered with the relationships at the last boundary: keep those.
+                period = new AncestryPeriod(covered ? readStateIndex : last, last, graph.getEdges(), heads);
+                ancestryPeriods.put(roots, period);
+                if (!covered) {
+                    relationshipPeriodsUnsupported = true;
+                    return null;
+                }
+            }
+            List<ModelGraphEdge> edges = new ArrayList<>();
+            for (ModelGraphEdge edge : period.edges()) {
+                if (edge.getValidFrom() <= readStateIndex
+                    && (edge.getValidUntil() == null || readStateIndex < edge.getValidUntil())) {
+                    edges.add(edge);
+                }
+            }
+            try {
+                return selectAncestors(
+                        resolution, roots, edges, period.heads(), Map.of(), readStateIndex, true, false, false,
+                        COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS).resolution();
+            } catch (RuntimeException unresolved) {
+                return null;
+            }
         }
 
         private List<PreparedReplay> prepareReplay(
@@ -4367,6 +4446,15 @@ final class ModelReplayCursor {
     }
 
     /** Ancestor relationships and heads of one Model as stored at {@code stateIndex}. */
+    /**
+     * Every ancestor relationship that was valid at any state from {@code first} through {@code last}, with the
+     * Model heads at {@code last}.
+     */
+    private record AncestryPeriod(
+            long first, long last, List<ModelGraphEdge> edges, Map<String, ModelHeadState> heads) {
+        private static final AncestryPeriod UNAVAILABLE = new AncestryPeriod(0L, -1L, List.of(), Map.of());
+    }
+
     record Ancestry(long stateIndex, List<ModelGraphEdge> edges, Map<String, ModelHeadState> heads) {
     }
 
