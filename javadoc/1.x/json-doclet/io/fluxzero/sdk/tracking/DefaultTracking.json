@@ -411,6 +411,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "currentTracker",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#currentTracker",
+    "returnType" : "java.util.Optional<io.fluxzero.common.Registration>",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the registration that stops only the tracker running on the calling thread, if any. "
+  }, {
     "name" : "defaultConsumerConfiguration",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#defaultConsumerConfiguration",
     "returnType" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
@@ -1586,6 +1597,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "unawaitedFailureStop",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#unawaitedFailureStop",
+    "returnType" : "io.fluxzero.common.Registration",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "h",
+      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Captures how to stop after a failure that no batch awaits: only the tracker that handles the current message.\n Outside a tracker thread there is no tracker to stop, so tracking as a whole is closed.\n"
+  }, {
     "name" : "unconfiguredHandlerConsumerMode",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#unconfiguredHandlerConsumerMode",
     "returnType" : "io.fluxzero.sdk.tracking.DefaultTracking.UnconfiguredHandlerConsumerMode",
@@ -1595,6 +1627,32 @@
     "parameters" : [ {
       "name" : "propertySource",
       "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "unhandledResultFailure",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#unhandledResultFailure",
+    "returnType" : "io.fluxzero.sdk.tracking.BatchProcessingException",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "h",
+      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resultFailure",
+      "type" : "java.lang.Throwable",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
