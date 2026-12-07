@@ -165,6 +165,7 @@ public class DefaultTracking implements Tracking {
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private volatile Thread closingThread;
     private final Set<ChunkedDeserializingMessage> incompleteMessages = ConcurrentHashMap.newKeySet();
+    private final ScopedValue<UnawaitedReport> composingResult = ScopedValue.newInstance();
     private final Set<CompletableFuture<?>> outstandingRequests = ConcurrentHashMap.newKeySet();
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
@@ -1457,7 +1458,48 @@ public class DefaultTracking implements Tracking {
             return completedReport;
         }
         publicationObserver.accept(completion);
-        return config.awaitAsyncResults() ? completion : completedReport;
+        // An asynchronous report owns its publication even when the batch has already advanced.
+        return config.awaitAsyncResults() || !(result instanceof CompletionStage<?>) && currentReport(message) != null
+                ? completion : completedReport;
+    }
+
+    private final class UnawaitedReport {
+        final DeserializingMessage message;
+        private Registration worker;
+
+        UnawaitedReport(DeserializingMessage message, Registration worker) {
+            this.message = message;
+            this.worker = worker;
+        }
+
+        void stop() {
+            Registration target;
+            synchronized (this) {
+                target = worker;
+                worker = null;
+            }
+            if (target != null) {
+                try {
+                    target.cancel();
+                } catch (Throwable failure) {
+                    if (shutdownCoordinator != null) { shutdownCoordinator.recordFailure(failure); }
+                    log.error("Failed to stop the tracker for message at index {}", message.getIndex(), failure);
+                }
+            }
+        }
+    }
+
+    private UnawaitedReport currentReport(DeserializingMessage message) {
+        return composingResult.isBound() && composingResult.get().message == message ? composingResult.get() : null;
+    }
+
+    private UnawaitedReport unawaitedReport(ConsumerConfiguration config, HandlerDescriptor handler,
+                                           DeserializingMessage message) {
+        if (config.awaitAsyncResults()) {
+            return null;
+        }
+        UnawaitedReport owner = currentReport(message);
+        return owner == null ? new UnawaitedReport(message, unawaitedFailureStop(handler, message)) : owner;
     }
 
     private CompletionStage<Void> reportDrainResult(Object result, HandlerDescriptor h, DeserializingMessage message,
@@ -1470,31 +1512,29 @@ public class DefaultTracking implements Tracking {
                     || shutdownCoordinator != null && s.getClass() != CompletableFuture.class
                     ? new ResultCompletion() : shutdownCoordinator != null && !resultFuture.isDone()
                     ? AsyncCompletionScope.reserveCompletion() : null;
-            Registration unawaitedFailure = config.awaitAsyncResults() ? null : unawaitedFailureStop(h, message);
+            UnawaitedReport owner = unawaitedReport(config, h, message);
             outstandingRequests.add(resultFuture);
             var context = message.captureContext();
             s.whenComplete(context.wrap((r, e) -> {
                 CompletionStage<Void> publication;
                 try {
-                    publication = reportResult(
-                            Optional.<Object>ofNullable(e).orElse(r),
-                            h, message, config);
-                } catch (Throwable t) {
-                    finishAsyncResult(
-                            resultFuture, completion, unawaitedFailure, h, message, e, t);
-                    return;
+                    Object response = e == null ? r : e;
+                    // Nested stages can resolve on another thread. They retain the original worker.
+                    publication = owner == null ? reportResult(response, h, message, config)
+                            : ScopedValue.where(composingResult, owner).call(() -> reportResult(response, h, message, config));
+                } catch (Throwable failure) {
+                    publication = CompletableFuture.failedFuture(failure);
                 }
-                if (shutdownCoordinator == null) {
-                    publication.whenComplete(context.wrap((ignored, failure) ->
-                            finishAsyncResult(resultFuture, completion, unawaitedFailure, h, message, e, failure)));
-                } else {
-                    // A protected override can supply a publication without going through the base observer.
-                    var retained = completion == null && !(publication.getClass() == CompletableFuture.class
-                                    && publication.toCompletableFuture().isDone())
-                            ? AsyncCompletionScope.reserveCompletion() : completion;
-                    finishPublication(publication, context.wrap((ignored, failure) ->
-                            finishAsyncResult(resultFuture, retained, unawaitedFailure, h, message, e, failure)));
+                if (e != null && owner != null) {
+                    // Stop reading as soon as the handler failure is known, even if its reply is still publishing.
+                    owner.stop();
                 }
+                // A protected override can supply a publication without going through the base observer.
+                var retained = shutdownCoordinator != null && completion == null
+                        && !(publication.getClass() == CompletableFuture.class && publication.toCompletableFuture().isDone())
+                        ? AsyncCompletionScope.reserveCompletion() : completion;
+                finishPublication(publication, context.wrap((ignored, failure) ->
+                        finishAsyncResult(resultFuture, retained, owner, h, message, e, failure)));
             }));
             return completion instanceof ResultCompletion future ? future : completedReport;
         } else {
@@ -1510,7 +1550,7 @@ public class DefaultTracking implements Tracking {
             }
             AsyncCompletionScope.Completion completion = config.awaitAsyncResults() ? new ResultCompletion()
                     : shutdownCoordinator == null ? null : AsyncCompletionScope.reserveCompletion();
-            Registration unawaitedFailure = config.awaitAsyncResults() ? null : unawaitedFailureStop(h, message);
+            UnawaitedReport owner = unawaitedReport(config, h, message);
             Object response = result;
             var context = message.captureContext();
             postHandlerCompletion.whenComplete(context.wrap((ignored, error) -> {
@@ -1518,17 +1558,10 @@ public class DefaultTracking implements Tracking {
                 try {
                     CompletionStage<Void> publication = sendResult(
                             error == null ? response : unwrapException(error), h, message, config);
-                    if (completion != null) {
-                        finishPublication(publication, (published, publicationError) -> completion.complete(
-                                publicationError == null ? null : unwrapException(publicationError)));
-                    }
+                    finishPublication(publication, (published, failure) ->
+                            finishResultPublication(completion, owner, failure));
                 } catch (Throwable t) {
-                    if (completion != null) {
-                        completion.complete(t);
-                    }
-                    if (unawaitedFailure != null) {
-                        unawaitedFailure.cancel();
-                    }
+                    finishResultPublication(completion, owner, t);
                 }
             }));
             return completion instanceof ResultCompletion future ? future : completedReport;
@@ -1537,21 +1570,28 @@ public class DefaultTracking implements Tracking {
 
     private void finishAsyncResult(
             CompletableFuture<?> resultFuture, AsyncCompletionScope.Completion completion,
-            Registration unawaitedFailure, HandlerDescriptor handler, DeserializingMessage message,
+            UnawaitedReport owner, HandlerDescriptor handler, DeserializingMessage message,
             Throwable resultFailure, Throwable publicationFailure) {
         try {
-            Throwable failure = resultFailure == null ? publicationFailure
-                    : unhandledResultFailure(handler, message, resultFailure);
-            if (completion != null) {
-                completion.complete(failure);
-            } else if (failure != null && shutdownCoordinator != null) {
-                AsyncCompletionScope.observeFuture(CompletableFuture.failedFuture(failure));
+            Throwable failure = resultFailure == null ? publicationFailure : resultFailure;
+            if (resultFailure != null && owner == null) {
+                failure = unhandledResultFailure(handler, message, resultFailure);
             }
-            if (failure != null && unawaitedFailure != null) {
-                unawaitedFailure.cancel();
-            }
+            finishResultPublication(completion, resultFailure == null ? owner : null, failure);
         } finally {
             outstandingRequests.remove(resultFuture);
+        }
+    }
+
+    private void finishResultPublication(AsyncCompletionScope.Completion completion, UnawaitedReport owner,
+                                         Throwable failure) {
+        if (completion != null) {
+            completion.complete(failure);
+        } else if (failure != null && shutdownCoordinator != null) {
+            AsyncCompletionScope.observeFuture(CompletableFuture.failedFuture(failure));
+        }
+        if (failure != null && owner != null) {
+            owner.stop();
         }
     }
 

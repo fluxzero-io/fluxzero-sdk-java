@@ -147,8 +147,10 @@ redelivery. The same fence applies before a configured shutdown reports forced t
 requests release of its trackers while abandoned callback work unwinds, including on an externally owned transport.
 Redelivery can overlap effects from that abandoned work; the external transport remains owned by its caller.
 
-This does not undo an earlier checkpoint or change `awaitAsyncResults=false`: that setting may already have allowed
-a checkpoint before an async handler result finishes. Manual position updates remain owned by the application.
+With `awaitAsyncResults=true`, an unhandled asynchronous handler failure stops its tracker at the failed message.
+The tracker can store the position of preceding messages. With `awaitAsyncResults=false`, the batch may already
+have advanced its position when the failure stops the originating tracker. Other trackers can continue in either
+case. The application owns manual position updates.
 Ordinary partial handler deregistration retains its existing behavior for a consumer that stays active.
 
 ## Stop without an application budget

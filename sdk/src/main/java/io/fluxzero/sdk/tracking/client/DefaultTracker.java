@@ -518,6 +518,7 @@ public class DefaultTracker implements Runnable, Registration {
                 exiting = true;
                 if (shutdownHandle != null) {
                     thread.set(null);
+                    currentWorker.remove();
                     Tracker.current.remove();
                     shutdownHandle.workFinished().whenComplete((ignored, workFailure) -> {
                         disconnect(Guarantee.STORED);
@@ -531,16 +532,16 @@ public class DefaultTracker implements Runnable, Registration {
                         });
                     });
                 } else {
-                // A canceled consumer may leave the rest of its client connected. Release its reservation only
-                // after the entire processing/interceptor stack has unwound, using reconnect-safe delivery.
-                try {
-                    disconnect(Guarantee.STORED);
-                } finally {
-                    thread.set(null);
-                    currentWorker.remove();
-                    Tracker.current.remove();
-                    termination.complete(null);
-                }
+                    // A canceled consumer may leave the rest of its client connected. Release its reservation only
+                    // after the entire processing/interceptor stack has unwound, using reconnect-safe delivery.
+                    try {
+                        disconnect(Guarantee.STORED);
+                    } finally {
+                        thread.set(null);
+                        currentWorker.remove();
+                        Tracker.current.remove();
+                        termination.complete(null);
+                    }
                 }
             }
         }

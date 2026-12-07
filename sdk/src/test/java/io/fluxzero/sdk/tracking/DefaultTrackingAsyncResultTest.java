@@ -33,6 +33,7 @@ import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.ShutdownCoordinator;
+import io.fluxzero.sdk.configuration.ShutdownOutcome;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DefaultResultGateway;
@@ -141,14 +142,106 @@ class DefaultTrackingAsyncResultTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void nestedUnawaitedFailureStopsOriginalTracker(boolean budget, boolean publicationFails) {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var publication = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(publication);
+        var tracking = tracking(gateway, serializer);
+        if (budget) {
+            tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+        }
+        var originalStops = new AtomicInteger();
+        var otherStops = new AtomicInteger();
+        var invocation = new CompletableFuture<Object>();
+        var result = new CompletableFuture<String>();
+        try {
+            tracking.boundTracker = originalStops::incrementAndGet;
+            var batchResult = tracking.report(invocation, descriptor(), message(serializer),
+                                              ConsumerConfiguration.builder().name("web").build());
+            assertTrue(batchResult.toCompletableFuture().isDone());
+            tracking.boundTracker = otherStops::incrementAndGet;
+            invocation.complete(result);
+            if (publicationFails) {
+                result.complete("ok");
+                publication.completeExceptionally(new IllegalStateException("publication failed"));
+            } else {
+                result.completeExceptionally(new IllegalStateException("handler failed"));
+                assertEquals(1, originalStops.get(), "An open error reply must not keep the tracker fetching");
+                publication.complete(null);
+            }
+            assertEquals(1, originalStops.get());
+            assertEquals(0, otherStops.get());
+        } finally {
+            publication.complete(null);
+            tracking.close();
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void failedDeferredErrorReplyRetainsCompletionAndStopsWorkerOnce(boolean stopThrows) throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var reply = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(reply);
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        var tracking = tracking(gateway, serializer);
+        tracking.withShutdownCoordinator(shutdown);
+        shutdown.configure(tracking::close, () -> {}, () -> {});
+        var stops = new AtomicInteger();
+        tracking.boundTracker = () -> {
+            stops.incrementAndGet();
+            if (stopThrows) { throw new IllegalStateException("stop failed"); }
+        };
+        var result = new CompletableFuture<String>();
+        var beforeReply = new CompletableFuture<Void>();
+        var message = message(serializer);
+        Invocation.awaitBeforeResultPublication(message, beforeReply);
+        try {
+            shutdown.handleLocal(() -> tracking.report(result, descriptor(), message,
+                    ConsumerConfiguration.builder().name("web").build()), ignored -> null);
+            var stopping = shutdown.shutdown().toCompletableFuture();
+            result.completeExceptionally(new IllegalStateException("handler failed"));
+            assertEquals(1, stops.get());
+            beforeReply.complete(null);
+            assertFalse(stopping.isDone());
+            reply.completeExceptionally(new IllegalStateException("reply failed"));
+            assertEquals(ShutdownOutcome.Result.FAILED, stopping.get(5, TimeUnit.SECONDS).result());
+            assertEquals(0, shutdown.status().pendingActivities());
+            assertEquals(1, stops.get());
+        } finally {
+            beforeReply.complete(null);
+            reply.complete(null);
+            tracking.close();
+        }
+    }
+
     @Test
     @Timeout(10)
     void unhandledAsyncFailureStopsBatchAtFirstFailedMessage() throws Exception {
+        assertFirstFailedMessage(false);
+    }
+
+    @Test
+    @Timeout(10)
+    void boundedTrackingStopsItsAwaitedBatchAtFirstFailedMessage() throws Exception {
+        assertFirstFailedMessage(true);
+    }
+
+    private void assertFirstFailedMessage(boolean budget) throws Exception {
         var serializer = new JacksonSerializer();
         var gateway = mock(ResultGateway.class);
         when(gateway.forNamespace(null)).thenReturn(gateway);
         when(gateway.respond(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
         var tracking = tracking(gateway, serializer);
+        if (budget) {
+            tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+        }
         DeserializingMessage first = message(serializer, "first", null);
         DeserializingMessage second = message(serializer, "second", null);
         DeserializingMessage third = message(serializer, "third", null);
