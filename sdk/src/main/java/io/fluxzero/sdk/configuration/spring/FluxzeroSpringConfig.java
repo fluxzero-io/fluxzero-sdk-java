@@ -185,7 +185,7 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
      * finish. Local handlers are removed only afterwards, so follow-up requests of that work are still handled
      * locally by beans that Spring has not destroyed yet. Work that outlives the grace periods is not awaited.
      * Closing tracking also stops handlers that the application registered on this instance itself, for example
-     * with {@link Fluxzero#registerHandlers(Object...)}; before, those kept tracking until the instance was closed.
+     * with {@link Fluxzero#registerHandlers(Object...)}.
      * <p>
      * An externally provided Fluxzero instance is owned by the application: only the handler registration is
      * cancelled, and the owner decides when tracking closes.
