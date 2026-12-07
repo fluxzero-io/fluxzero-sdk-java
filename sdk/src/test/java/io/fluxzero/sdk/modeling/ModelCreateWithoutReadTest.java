@@ -58,7 +58,7 @@ class ModelCreateWithoutReadTest {
     /** Starts two instances that both observe the store, so neither needs a read to know a recent state. */
     private void start(boolean createWithoutRead) throws Exception {
         app = application(createWithoutRead);
-        otherInstance = application(createWithoutRead);
+        otherInstance = application(createWithoutRead, client.uncounted());
         commit(app, new CreateItem("seed", 1));
         commit(otherInstance, new CreateItem("other-seed", 1));
         commit(app, new CreateGroup("group"));
@@ -74,6 +74,10 @@ class ModelCreateWithoutReadTest {
     }
 
     private Fluxzero application(boolean createWithoutRead) {
+        return application(createWithoutRead, client);
+    }
+
+    private static Fluxzero application(boolean createWithoutRead, CountingClient client) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().disableTrackingMetrics()
                 .addPropertySource(new SimplePropertySource(Map.of(
                         ApplicationProperties.MODEL_CREATE_WITHOUT_READ_PROPERTY, Boolean.toString(createWithoutRead))))
@@ -288,18 +292,36 @@ class ModelCreateWithoutReadTest {
         application.apply(fc -> fc.executeModelCommit(new Message(command)).join());
     }
 
-    /** Counts the reads and commits that reach the shared in-memory store. */
+    /**
+     * Counts the reads and commits that the instance under test sends to the in-memory store. The other instance
+     * uses that store through {@link #uncounted()}: it refreshes its own cache in the background whenever the
+     * instance under test commits, and those reads say nothing about the command being measured.
+     */
     private static final class CountingClient extends LocalClient {
         /** Every read of events or relationships. */
         final AtomicInteger reads = new AtomicInteger();
         final AtomicInteger commits = new AtomicInteger();
         /** Runs once, after the next commit was prepared and before it reaches the store. */
         final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
-        private final List<Long> trackingPositions = new ArrayList<>();
+        private final List<Long> trackingPositions;
+        private final CountingClient counted;
         private EventStoreClient storage;
 
         CountingClient() {
             super(null);
+            counted = null;
+            trackingPositions = new ArrayList<>();
+        }
+
+        private CountingClient(CountingClient counted) {
+            super(null);
+            this.counted = counted;
+            trackingPositions = counted.trackingPositions;
+        }
+
+        /** A client for another instance on the same store whose requests are not counted. */
+        CountingClient uncounted() {
+            return new CountingClient(this);
         }
 
         void reset() {
@@ -309,12 +331,21 @@ class ModelCreateWithoutReadTest {
 
         @Override
         protected EventStoreClient createEventStoreClient() {
-            storage = super.createEventStoreClient();
+            if (counted == null) {
+                storage = super.createEventStoreClient();
+            } else {
+                counted.getEventStoreClient();
+                storage = counted.storage;
+            }
             return (EventStoreClient) Proxy.newProxyInstance(
                     EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
                     (proxy, method, arguments) -> {
                         switch (method.getName()) {
-                            case "getModelEvents", "getModelGraph" -> reads.incrementAndGet();
+                            case "getModelEvents", "getModelGraph" -> {
+                                if (counted == null) {
+                                    reads.incrementAndGet();
+                                }
+                            }
                             case "trackModelUpdates" -> {
                                 if (((TrackModelUpdates) arguments[0]).getMaxWaitMillis() > 0) {
                                     synchronized (trackingPositions) {
@@ -324,10 +355,18 @@ class ModelCreateWithoutReadTest {
                                 }
                             }
                             case "commitModels" -> {
-                                commits.incrementAndGet();
-                                Runnable intervening = beforeNextCommit.getAndSet(null);
-                                if (intervening != null) {
-                                    intervening.run();
+                                if (counted == null) {
+                                    commits.incrementAndGet();
+                                    Runnable intervening = beforeNextCommit.getAndSet(null);
+                                    if (intervening != null) {
+                                        intervening.run();
+                                    }
+                                }
+                            }
+                            case "close" -> {
+                                if (counted != null) {
+                                    // The store belongs to the counted client, which closes it.
+                                    return null;
                                 }
                             }
                             default -> {
