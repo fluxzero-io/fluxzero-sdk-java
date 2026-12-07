@@ -1129,6 +1129,7 @@ final class ModelReplayCursor {
                     : null;
             if (current == null) {
                 MutationPlan.ResolvedModel only = replayTargets.size() == 1 ? replayTargets.getFirst() : null;
+                ModelReadBoundary pinned = boundary;
                 boolean aliasRead = modelAliasRead && !primaryOnly && !historicalBoundary && !migration
                         && !forceStorageBoundary && stagedValues.isEmpty() && pendingAncestor == null
                         && !resolution.hasAncestorDependencies() && documentTargets.isEmpty()
@@ -1140,6 +1141,11 @@ final class ModelReplayCursor {
                         ? session().reconstructResolved(replayTargets, ReplayWindow.complete(boundary), cacheAtReadBoundary,
                                 probe, resolvedTypes.heads(), resolvedTypeReads)
                         : aliasRead ? reconstructAliasRead(only, boundary, probe)
+                        : observedAncestry != null && !historicalBoundary && !migration && probe == null
+                        // The relationship read already returned these heads at its boundary. A resident
+                        // revision that matches its head needs no events; only the others are read.
+                        ? reuseRetained(replayTargets, observedAncestry.heads(), ancestorStateIndex, true,
+                                missing -> session().reconstruct(missing, ReplayWindow.complete(pinned), false, null))
                         : session().reconstruct(replayTargets, ReplayWindow.complete(boundary), !boundary.historical(), probe);
                 stateIndex = batch.stateIndex();
                 loaded.putAll(batch.entities());
@@ -4544,7 +4550,6 @@ final class ModelReplayCursor {
             Ancestry ancestry) {
     }
 
-    /** Ancestor relationships and heads of one Model as stored at {@code stateIndex}. */
     /**
      * Every ancestor relationship that was valid at any state from {@code first} through {@code last}, with the
      * Model heads at {@code last}.
@@ -4554,6 +4559,7 @@ final class ModelReplayCursor {
         private static final AncestryPeriod UNAVAILABLE = new AncestryPeriod(0L, -1L, List.of(), Map.of());
     }
 
+    /** Ancestor relationships and heads of one Model as stored at {@code stateIndex}. */
     record Ancestry(long stateIndex, List<ModelGraphEdge> edges, Map<String, ModelHeadState> heads) {
     }
 

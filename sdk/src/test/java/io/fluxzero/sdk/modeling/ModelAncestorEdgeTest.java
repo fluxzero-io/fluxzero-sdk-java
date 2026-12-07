@@ -152,6 +152,33 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
+    void firstAncestorCommandTakesResidentValuesFromTheRelationshipRead() {
+        client.currentGraphRequests.set(0);
+        client.eventRequests.set(0);
+        commit(new RefreshChild("c1"));
+        assertEquals(1, child().observed());
+        assertEquals(1, client.currentGraphRequests.get());
+        assertEquals(0, client.eventRequests.get(),
+                     "The relationship read already proves that the resident values are current");
+    }
+
+    @Test
+    void firstAncestorCommandReadsAParentChangedByAnotherInstance() {
+        commit(otherInstance, new IncrementRoot("root"));
+        commit(new RefreshChild("c1"));
+        assertEquals(2, child().observed());
+    }
+
+    @Test
+    void firstAncestorCommandReadsAChildMovedByAnotherInstance() {
+        commit(otherInstance, new IncrementRoot("other"));
+        commit(otherInstance, new MoveChild("c1", "other"));
+        commit(new RefreshChild("c1"));
+        assertEquals(2, child().observed());
+        assertEquals("other", child().rootId());
+    }
+
+    @Test
     void parentChangedByAnotherInstanceIsObserved() throws Exception {
         commit(new RefreshChild("c1"));
         commit(otherInstance, new IncrementRoot("root"));
@@ -591,6 +618,8 @@ class ModelAncestorEdgeTest {
         final AtomicInteger navigationRequests = new AtomicInteger();
         /** Event reads that return a Model value, as opposed to the reads that only pin a state boundary. */
         final AtomicInteger valueRequests = new AtomicInteger();
+        /** Every event read, including the ones that only prove that a resident value is current. */
+        final AtomicInteger eventRequests = new AtomicInteger();
         /** Relationship reads at the read boundary of a stored event that is being replayed. */
         final AtomicInteger replayGraphRequests = new AtomicInteger();
         /** Answers as a store that does not know relationship periods: with the relationships at the boundary. */
@@ -624,7 +653,11 @@ class ModelAncestorEdgeTest {
                             if (ignoreRelationshipPeriods) {
                                 arguments[0] = ((GetModelGraph) arguments[0]).withSinceStateIndex(null);
                             }
-                        } else if (method.getName().equals("getModelEvents")
+                        }
+                        if (method.getName().equals("getModelEvents")) {
+                            eventRequests.incrementAndGet();
+                        }
+                        if (method.getName().equals("getModelEvents")
                                    && ((GetModelEvents) arguments[0]).getRequests().stream()
                                            .anyMatch(request -> request.getMaxSize() != 0)) {
                             valueRequests.incrementAndGet();
