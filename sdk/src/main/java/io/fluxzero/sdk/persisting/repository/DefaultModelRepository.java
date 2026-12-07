@@ -178,6 +178,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private volatile boolean createWithoutRead = true;
     /** Highest state index assigned to a commit of this instance. */
     private final AtomicLong latestLocalCommit = new AtomicLong(-1L);
+    /**
+     * Counts the mutations, commits, rejected commits and deletions of this instance; a Graph shared within a message
+     * predates none of them.
+     */
+    private final AtomicLong localChanges = new AtomicLong();
+    private static final int MAX_SHARED_CURRENT_GRAPHS = 64;
     /** Models that a commit showed to exist after they were assumed absent; these are read like any other. */
     private final Set<String> refutedAbsence = ConcurrentHashMap.newKeySet();
     private static final int REFUTED_ABSENCE_MAX_SIZE = 4096;
@@ -545,6 +551,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return client.getEventStoreClient()
                 .deleteModel(request)
                 .thenApply(result -> {
+                    localChanges.incrementAndGet();
                     if (result.getCascade()
                         == ModelDeletionCascade.DESCENDANTS) {
                         if (modelCacheTracker != null) {
@@ -1028,6 +1035,64 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         modelName(rootType);
         return replayCursor.graphAtBoundary(rootId, rootType, Graph.Options.DEFAULT, boundary.withoutMessageBatch(),
                                             messageBatchNamespace(), Map.of(), historical, resolvedRoot);
+    }
+
+    /**
+     * Shares one deliberately current Graph per Model within a message. The Graph resolved first is handed out again
+     * until this instance starts a mutation, commits or deletes a Model, has a commit rejected, or until its tracker
+     * has observed a newer Model update. Without a message or a healthy tracker there is nothing to notice such a
+     * change with, and every call loads.
+     */
+    @Override
+    public <T> Graph<T> currentGraphInMessage(Object modelId, Class<T> modelType, boolean applyAffixes,
+                                              Supplier<Graph<T>> loader) {
+        DeserializingMessage message = DeserializingMessage.getCurrent();
+        Long observed = message == null || modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
+        if (observed == null) {
+            return loader.get();
+        }
+        // Read both markers before loading: a change during the load must not be mistaken for one the Graph includes.
+        long changes = localChanges.get();
+        CurrentGraphs shared = message.computeContextIfAbsent(CurrentGraphs.class, ignored -> new CurrentGraphs());
+        var key = new CurrentGraphs.Key(this, modelId, modelType, applyAffixes);
+        CurrentGraphs.Resolved known = shared.graphs.get(key);
+        if (known != null && known.observed() == observed && known.localChanges() == changes) {
+            @SuppressWarnings("unchecked") Graph<T> graph = (Graph<T>) known.graph();
+            return graph;
+        }
+        Graph<T> graph = loader.get();
+        if (known != null || shared.graphs.size() < MAX_SHARED_CURRENT_GRAPHS) {
+            shared.graphs.put(key, new CurrentGraphs.Resolved(graph, observed, changes));
+        }
+        return graph;
+    }
+
+    /**
+     * Internal: makes the next deliberately current Graph load resolve again instead of returning a Graph shared
+     * earlier in the same message.
+     */
+    public void endCurrentGraphSharing() {
+        localChanges.incrementAndGet();
+    }
+
+    /** The current Graphs resolved while one message is handled; kept in that message's context. */
+    private static final class CurrentGraphs {
+        private final Map<Key, Resolved> graphs = new ConcurrentHashMap<>();
+
+        private record Key(Object repository, Object modelId, Class<?> modelType, boolean applyAffixes) {
+            @Override
+            public boolean equals(Object other) {
+                return other instanceof Key key && repository == key.repository && modelId.equals(key.modelId)
+                       && modelType == key.modelType && applyAffixes == key.applyAffixes;
+            }
+
+            @Override
+            public int hashCode() {
+                return Objects.hash(System.identityHashCode(repository), modelId, modelType, applyAffixes);
+            }
+        }
+
+        private record Resolved(Graph<?> graph, long observed, long localChanges) {}
     }
 
     @Override
@@ -1844,6 +1909,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
      */
     public void updateAfterCommit(
             List<Commit.Outcome> outcomes) {
+        localChanges.incrementAndGet();
         LinkedHashMap<String, List<CommittedRevision>> byModel = new LinkedHashMap<>();
         outcomes.stream().flatMap(outcome -> outcome.revisions().stream())
                 .forEach(revision -> {
@@ -2380,7 +2446,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     ? committed.thenApply(Optional::of)
                     : committed.thenCompose(result -> result.isAccepted()
                             ? processCommits(List.of(prepared.accepted(result))).thenApply(ignored -> Optional.of(result))
-                            : CompletableFuture.completedFuture(Optional.of(result)));
+                            : CompletableFuture.completedFuture(Optional.of(rejected(result))));
             if (deadlineCompletion != null) {
                 var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
                 java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> activate = context.wrap((result, failure) ->
@@ -2394,6 +2460,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 return activated.thenApply(java.util.function.Function.identity());
             }
             return completion;
+        }
+
+        /** A rejected commit proves that a Model is newer than this instance read it, before its tracker says so. */
+        private CommitModelsResult rejected(CommitModelsResult result) {
+            endCurrentGraphSharing();
+            return result;
         }
 
         private CompletableFuture<Void> processCommitResults(
@@ -2416,6 +2488,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 CommitModelsResult result = results.get(index);
                 if (result.isAccepted()) {
                     committed.add(prepared.accepted(result));
+                } else {
+                    rejected(result);
                 }
             }
             return committed.isEmpty()

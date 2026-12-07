@@ -184,6 +184,16 @@ public interface ModelGraphResolver {
         return resolveCurrentGraphIdentity(id, resolution.exact(), type, snapshot);
     }
 
+    /**
+     * Returns the deliberately current Graph of one Model for the message being handled. A resolver may hand out the
+     * Graph it resolved earlier during the same message instead of invoking {@code loader} again, as long as it knows
+     * of no newer Model change. The default always loads.
+     */
+    default <T> Graph<T> currentGraphInMessage(Object id, Class<T> type, boolean applyAffixes,
+                                               Supplier<Graph<T>> loader) {
+        return loader.get();
+    }
+
     /** Loads deliberately current state with optional ID conversion and affixes. */
     default Value loadCurrentGraphValue(Object id, Class<?> type, boolean applyAffixes) {
         if (!applyAffixes) { throw literalLookupUnsupported(); }

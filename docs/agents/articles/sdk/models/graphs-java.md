@@ -336,6 +336,10 @@ changes when values are reconstructed, not their authoritative persistence/repla
 
 Outside a mutation, `loadCurrentGraph` establishes a fresh storage boundary even when the root is cached;
 an older root observation cannot prove unchanged relationships. Event-sourced root values remain lazy.
+While one message is handled, a repeated `loadCurrentGraph` of the same Model returns the Graph resolved first,
+until this application instance starts a Model mutation, commits or deletes a Model, or its Model update tracking
+reports a newer change. A change made by another instance can be missing from that repeated call for a brief
+moment; `graph.current()` always resolves again.
 For a DOCUMENT-only root, the factory resolves its head and document coherently before returning and retains
 that value: subsequent replacement or deletion cannot change the returned root. Relationships and descendants
 remain lazy; this does not create historical document versions.

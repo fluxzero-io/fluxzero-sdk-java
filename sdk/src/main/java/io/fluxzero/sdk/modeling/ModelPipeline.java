@@ -159,6 +159,8 @@ final class ModelPipeline {
     public CompletableFuture<Void> assertAndApply(Message update) {
         requireNoAtomicCallback();
         requireReplayableGraph(update);
+        // The mutation may read a newer state than a current Graph that was shared earlier in this message.
+        repository.endCurrentGraphSharing();
         if (update.getPayload() instanceof AtomicGraphUpdate<?> operation) {
             return atomicGraphUpdate(operation, update);
         }
