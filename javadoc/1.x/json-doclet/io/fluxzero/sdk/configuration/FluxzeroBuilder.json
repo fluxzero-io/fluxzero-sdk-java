@@ -435,7 +435,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Prevents registration of a shutdown hook.\n"
+    "documentation" : " Prevents registration of a JVM shutdown hook that closes the Fluxzero instance when the JVM exits.\n <p>\n An instance created by the Spring configuration never registers this hook, because the Spring context closes\n it.\n"
   }, {
     "name" : "disableTrackingMetrics",
     "qualifiedName" : "io.fluxzero.sdk.configuration.FluxzeroBuilder#disableTrackingMetrics",
