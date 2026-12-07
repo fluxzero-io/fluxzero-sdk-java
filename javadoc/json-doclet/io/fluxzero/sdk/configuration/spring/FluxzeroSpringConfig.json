@@ -90,16 +90,21 @@
     "varArgs" : false,
     "documentation" : " Exposes this Fluxzero instance's aggregate repository as a Spring bean when no overriding bean exists.\n"
   }, {
-    "name" : "cancelHandlerRegistration",
-    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#cancelHandlerRegistration",
+    "name" : "closeTracking",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#closeTracking",
     "returnType" : "void",
-    "modifiers" : [ "private" ],
+    "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "fluxzero",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " Closes tracking of all message types concurrently on the same kind of worker pool as a regular Fluxzero\n shutdown, so the grace periods of the message types overlap instead of adding up.\n"
   }, {
     "name" : "commandGateway",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#commandGateway",
@@ -230,7 +235,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Constructs the {@link Fluxzero} instance if no Fluxzero bean exists, preferring a user-provided\n {@link Client} or falling back to either a {@link WebSocketClient} or {@link LocalClient} depending on presence\n of configuration properties.\n"
+    "documentation" : " Constructs the {@link Fluxzero} instance if no Fluxzero bean exists, preferring a user-provided\n {@link Client} or falling back to either a {@link WebSocketClient} or {@link LocalClient} depending on presence\n of configuration properties.\n <p>\n The Spring context owns the lifecycle of this instance: it is closed when the context closes. The instance\n therefore never registers its own JVM shutdown hook, also when the application supplies the\n {@link FluxzeroBuilder} or a {@link FluxzeroCustomizer} replaces it. A separate hook would close Fluxzero\n concurrently with the context when the JVM exits. Applications that do not use Spring Boot are responsible\n for closing the context on JVM exit, for example with {@code registerShutdownHook()}.\n"
   }, {
     "name" : "fluxzeroBuilder",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#fluxzeroBuilder",
@@ -279,6 +284,20 @@
     "varArgs" : false,
     "documentation" : " Provides a default {@link FluxzeroBuilder}, configured using Spring-provided components such as\n {@link UserProvider}, {@link Cache}, and {@link WebResponseMapper}. Automatically uses application properties via\n {@link SpringPropertySource}.\n"
   }, {
+    "name" : "fluxzeroContextClosedListener",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#fluxzeroContextClosedListener",
+    "returnType" : "org.springframework.context.ApplicationListener<org.springframework.context.event.ContextClosedEvent>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "org.springframework.context.annotation.Bean",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Delivers the context-closed event to {@link #handle(ContextClosedEvent)} on the thread that closes the\n context. Handlers must be stopped before Spring starts destroying beans, so this listener opts out of\n asynchronous delivery by an application event multicaster that has a task executor.\n"
+  }, {
     "name" : "getBean",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#getBean",
     "returnType" : "java.util.Optional<T>",
@@ -299,10 +318,7 @@
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#handle",
     "returnType" : "void",
     "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "org.springframework.context.event.EventListener",
-      "values" : {}
-    } ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "event",
@@ -312,7 +328,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Stops handler tracking as soon as the owning application context starts closing, while Fluxzero and the\n Spring-managed handlers are still available.\n"
+    "documentation" : " Stops handler tracking as soon as the owning application context starts closing, while Fluxzero and the\n Spring-managed handlers are still available.\n <p>\n For the Fluxzero instance created by this configuration, tracking is closed first. That stops message intake\n and waits, within the existing bounded grace periods of {@link Tracking#close()}, for accepted work to\n finish. Local handlers are removed only afterwards, so follow-up requests of that work are still handled\n locally by beans that Spring has not destroyed yet. Work that outlives the grace periods is not awaited.\n Closing tracking also stops handlers that the application registered on this instance itself, for example\n with {@link Fluxzero#registerHandlers(Object...)}.\n <p>\n An externally provided Fluxzero instance is owned by the application: only the handler registration is\n cancelled, and the owner decides when tracking closes.\n"
   }, {
     "name" : "handle",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#handle",
@@ -525,6 +541,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Registers the {@link StatefulPostProcessor}, enabling discovery of stateful handler types within the\n application's component-scan scope.\n\n @see io.fluxzero.sdk.tracking.handling.Stateful\n"
+  }, {
+    "name" : "stopHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#stopHandlers",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "trackSelfPostProcessor",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#trackSelfPostProcessor",
