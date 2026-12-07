@@ -106,7 +106,7 @@ For wire or persisted formats, also test old-data reads and new-data round trips
 - Merge pull requests, enable auto-merge, push to release branches, create release tags, trigger deployment workflows,
   or publish packages, images, documentation, or releases only when the user explicitly authorizes that action and
   its target release line. Successful tests, an approved review, or a completed backlog item do not provide that
-  authorization.
+  authorization. The one exception is the release started by an authorized merge, described next.
 - The pull request is the release gate. A non-documentation push to `main` or `1.x` starts `Deploy` and publishes
   the next version of that line. Authorization to merge a pull request therefore also authorizes the release that
   merge starts; do not ask for release permission separately, and do not hold back an authorized merge because it
