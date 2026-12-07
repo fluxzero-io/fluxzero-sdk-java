@@ -44,6 +44,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
@@ -64,7 +65,7 @@ import static io.fluxzero.sdk.tracking.IndexUtils.indexFromTimestamp;
  * matching local handler, a {@link TaskScheduler} task wakes up at the deadline and invokes the local handler in-process.
  */
 @lombok.extern.slf4j.Slf4j
-@AllArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler>
         implements MessageScheduler, HasLocalHandlers {
 
@@ -72,13 +73,18 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
                                    DispatchInterceptor deferredCommandDispatchInterceptor,
                                    UnaryOperator<DeserializingMessage> parentDataRestoration,
                                    TaskScheduler taskScheduler, HandlerRegistry localHandlerRegistry) {
-        this.client = client;
-        this.serializer = serializer;
-        this.dispatchInterceptor = dispatchInterceptor;
-        this.deferredCommandDispatchInterceptor = deferredCommandDispatchInterceptor;
-        this.parentDataRestoration = parentDataRestoration;
-        this.taskScheduler = taskScheduler;
-        this.localHandlerRegistry = localHandlerRegistry;
+        this(client, Guarantee.STORED, serializer, dispatchInterceptor, deferredCommandDispatchInterceptor,
+             parentDataRestoration, taskScheduler, localHandlerRegistry);
+    }
+
+    /** Creates a scheduler with an explicit default delivery guarantee for its transport operations. */
+    public DefaultMessageScheduler(Client client, Guarantee defaultGuarantee, Serializer serializer,
+                                   DispatchInterceptor dispatchInterceptor,
+                                   DispatchInterceptor deferredCommandDispatchInterceptor,
+                                   UnaryOperator<DeserializingMessage> parentDataRestoration,
+                                   TaskScheduler taskScheduler, HandlerRegistry localHandlerRegistry) {
+        this(client, defaultGuarantee, null, serializer, dispatchInterceptor, deferredCommandDispatchInterceptor,
+             parentDataRestoration, taskScheduler, localHandlerRegistry);
     }
 
     @With
