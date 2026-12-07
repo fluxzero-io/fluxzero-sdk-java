@@ -28,6 +28,7 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.TechnicalException;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -1725,6 +1726,124 @@ class DefaultTrackingAsyncResultTest {
             result.complete("ok");
             publication.complete(null);
             shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void pendingEventResultWithoutReplySettlesItsAcceptedWork(boolean budget) throws Exception {
+        var serializer = new JacksonSerializer();
+        var gateway = mock(ResultGateway.class);
+        var tracking = tracking(MessageType.EVENT, gateway, serializer);
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        var cleanups = new AtomicInteger();
+        shutdown.configure(() -> { cleanups.incrementAndGet(); tracking.close(); }, () -> {}, () -> {});
+        if (budget) { tracking.withShutdownCoordinator(shutdown); }
+        var pending = new CompletableFuture<String>();
+        var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        var config = ConsumerConfiguration.builder().name("event").awaitAsyncResults(false).build();
+        try {
+            CompletionStage<Void> reported = budget
+                    ? shutdown.handleLocal(() -> tracking.report(pending, descriptor(), event, config), ignored -> null)
+                    : tracking.report(pending, descriptor(), event, config);
+            assertTrue(reported.toCompletableFuture().isDone(), "Ordinary handling does not await this result");
+            var stopping = budget ? shutdown.shutdown().toCompletableFuture() : null;
+            if (budget) {
+                assertEquals(1, shutdown.status().pendingActivities());
+                assertFalse(stopping.isDone());
+                assertEquals(0, cleanups.get());
+            }
+            assertTrue(pending.complete("done"));
+            assertFalse(pending.complete("duplicate"));
+            if (budget) {
+                assertEquals(ShutdownOutcome.Result.COMPLETED, stopping.get(5, TimeUnit.SECONDS).result());
+                assertEquals(0, shutdown.status().pendingActivities());
+                assertEquals(1, cleanups.get());
+            }
+            org.mockito.Mockito.verifyNoInteractions(gateway);
+        } finally {
+            pending.complete("done");
+            if (budget) { shutdown.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS); }
+            else { tracking.close(); }
+        }
+    }
+
+    @Test
+    void failingEventSettlementDoesNotAlterTheOriginalFailure() {
+        var serializer = new JacksonSerializer();
+        var tracking = tracking(MessageType.EVENT, mock(ResultGateway.class), serializer);
+        var pending = new CompletableFuture<String>();
+        var handler = descriptor();
+        var originalFailure = new IllegalArgumentException("handler failed");
+        var descriptorFailure = new IllegalStateException("descriptor failed");
+        when(handler.getMethod()).thenThrow(descriptorFailure);
+        var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        try {
+            tracking.report(pending, handler, event,
+                    ConsumerConfiguration.builder().name("event").awaitAsyncResults(true).build());
+            assertTrue(pending.completeExceptionally(originalFailure));
+            assertSame(originalFailure, assertThrows(CompletionException.class, pending::join).getCause());
+            assertEquals(0, originalFailure.getSuppressed().length);
+        } finally {
+            pending.completeExceptionally(originalFailure);
+            tracking.close();
+        }
+    }
+
+    @Test
+    void eventResultSettlementRestoresCapturedContextAfterReportingOverride() {
+        var serializer = new JacksonSerializer();
+        var context = ThreadLocalContext.<String>create();
+        var settledContext = new AtomicReference<String>();
+        var settledFailure = new AtomicReference<Throwable>();
+        var reservations = new AtomicInteger();
+        var settlements = new AtomicInteger();
+        var observations = new AtomicInteger();
+        var observer = new AsyncCompletionScope.CompletionObserver() {
+            @Override
+            public void accept(CompletableFuture<?> future) {
+                observations.incrementAndGet();
+            }
+
+            @Override
+            public AsyncCompletionScope.Completion reserveCompletion() {
+                reservations.incrementAndGet();
+                return failure -> {
+                    settledContext.set(context.get());
+                    settledFailure.set(failure);
+                    settlements.incrementAndGet();
+                };
+            }
+        };
+        var tracking = new TestTracking(MessageType.EVENT, mock(ResultGateway.class), serializer) {
+            @Override
+            protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor handler,
+                                                         DeserializingMessage message, ConsumerConfiguration config) {
+                var publication = super.reportResult(result, handler, message, config);
+                if (!(result instanceof CompletionStage<?>)) { context.set("reporting override"); }
+                return publication;
+            }
+        };
+        tracking.withShutdownCoordinator(new ShutdownCoordinator(Duration.ofSeconds(10)));
+        var pending = new CompletableFuture<String>();
+        var event = new DeserializingMessage(new Message("event"), MessageType.EVENT, serializer);
+        try {
+            context.set("accepted work");
+            AsyncCompletionScope.observe(observer, () -> tracking.report(pending, descriptor(), event,
+                    ConsumerConfiguration.builder().name("event").awaitAsyncResults(false).build()));
+            assertEquals(1, reservations.get());
+            assertEquals(0, settlements.get());
+            context.set("completion caller");
+            pending.complete("done");
+            assertEquals(1, settlements.get());
+            assertEquals("accepted work", settledContext.get());
+            assertNull(settledFailure.get());
+            assertEquals("completion caller", context.get());
+            assertEquals(0, observations.get());
+        } finally {
+            pending.complete("done");
+            context.remove();
+            tracking.close();
         }
     }
 

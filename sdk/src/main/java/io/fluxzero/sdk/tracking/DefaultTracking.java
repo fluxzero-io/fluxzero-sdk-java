@@ -1549,6 +1549,12 @@ public class DefaultTracking implements Tracking {
                 if (publication == completedReport && pendingInput == null && completion == null && e == null) {
                     return; // No reply, pending input, completion reservation or failure to settle.
                 }
+                if (publication == completedReport && e == null && s.getClass() == CompletableFuture.class) {
+                    // The standard input stage captures callback exceptions. Restore the captured context before
+                    // settling its bookkeeping, without creating another stage for the SDK's no-reply marker.
+                    context.run(() -> finishAsyncResult(pendingInput, completion, owner, h, message, e, null));
+                    return;
+                }
                 // A protected override can supply a publication without going through the base observer.
                 var retained = shutdownCoordinator != null && completion == null
                         && !(publication.getClass() == CompletableFuture.class && publication.toCompletableFuture().isDone())
