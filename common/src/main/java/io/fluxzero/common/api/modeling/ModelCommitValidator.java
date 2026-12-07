@@ -393,6 +393,15 @@ public final class ModelCommitValidator {
         if (ancestors && request.isComposableOnly()) {
             throw new IllegalArgumentException("Composable-only traversal is only supported for descendant graphs");
         }
+        if (request.getSinceStateIndex() != null) {
+            if (!ancestors || request.getBoundary().before()) {
+                throw new IllegalArgumentException(
+                        "A relationship period is only supported for ancestor graphs at an inclusive boundary");
+            }
+            if (request.getSinceStateIndex() < 0L) {
+                throw new IllegalArgumentException("Model graph sinceStateIndex must be non-negative");
+            }
+        }
         validateGraphBounds(
                 ancestors ? "ancestor" : "graph",
                 request.getMaxDepth(), request.getMaxModels(),

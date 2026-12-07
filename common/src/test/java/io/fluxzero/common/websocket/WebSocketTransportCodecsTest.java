@@ -830,9 +830,16 @@ class WebSocketTransportCodecsTest {
                     ModelReadBoundary.commit("commit-991", 3),
                     decodedRequest.getBoundary());
             assertTrue(decodedRequest.isComposableOnly());
+            assertNull(decodedRequest.getSinceStateIndex());
+            assertEquals(70L, assertInstanceOf(GetModelGraph.class, roundTrip(codec, GetModelGraph.ancestors(
+                    List.of("line-1"), ModelReadBoundary.state(91L, false), 12, 1_000, 0, 0L)
+                    .withSinceStateIndex(70L))).getSinceStateIndex());
 
             GetModelGraphResult decodedResult = assertInstanceOf(
                     GetModelGraphResult.class, roundTrip(codec, result));
+            assertNull(decodedResult.getSinceStateIndex());
+            assertEquals(70L, assertInstanceOf(GetModelGraphResult.class, roundTrip(codec, new GetModelGraphResult(
+                    request.getRequestId(), result.getEdges(), result.getEvents(), 70L))).getSinceStateIndex());
             assertEquals(91L, decodedResult.getEvents().getStateIndex());
             assertEquals("lines", decodedResult.getEdges().getFirst().getPath());
             assertEquals(

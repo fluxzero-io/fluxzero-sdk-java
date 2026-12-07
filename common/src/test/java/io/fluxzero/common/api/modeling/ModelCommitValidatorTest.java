@@ -288,6 +288,20 @@ class ModelCommitValidatorTest {
     }
 
     @Test
+    void validatesRelationshipPeriods() {
+        GetModelGraph ancestors = GetModelGraph.ancestors(
+                List.of("child-1"), ModelReadBoundary.state(9L, false), 16, 10_000, 0, 0L);
+        assertDoesNotThrow(() -> ModelCommitValidator.validate(ancestors.withSinceStateIndex(3L)));
+        assertThrows(IllegalArgumentException.class,
+                     () -> ModelCommitValidator.validate(ancestors.withSinceStateIndex(-1L)));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(GetModelGraph.ancestors(
+                List.of("child-1"), ModelReadBoundary.state(9L, false).asBefore(), 16, 10_000, 0, 0L)
+                .withSinceStateIndex(3L)));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(new GetModelGraph(
+                "root-1", ModelReadBoundary.state(9L, false), 16, 10_000, 0, 0L, false).withSinceStateIndex(3L)));
+    }
+
+    @Test
     void validatesTemporalGraphBoundsAndBoundaries() {
         assertDoesNotThrow(() -> ModelCommitValidator.validate(
                 new GetModelGraph(

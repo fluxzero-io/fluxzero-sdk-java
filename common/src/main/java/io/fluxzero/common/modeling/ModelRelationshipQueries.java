@@ -109,7 +109,30 @@ public final class ModelRelationshipQueries {
             boolean exactBoundary,
             Function<Collection<String>, List<R>> relationships,
             Function<GetModelEvents, GetModelEventsResult> events) {
+        return graph(request, boundary, exactBoundary, relationships, null, events);
+    }
+
+    /**
+     * Resolves a graph for a store that can also select the relationships of a period.
+     * <p>
+     * When the request has a {@link GetModelGraph#getSinceStateIndex() period start}, the traversal uses
+     * {@code relationshipsSince}, which receives a frontier and that start and returns every relationship of the
+     * frontier that was valid at any state from the start through {@code boundary}. The result then repeats the
+     * start. Without {@code relationshipsSince} the period is ignored, as a store without this capability does.
+     */
+    public static <R extends Relationship> GetModelGraphResult graph(
+            GetModelGraph request,
+            long boundary,
+            boolean exactBoundary,
+            Function<Collection<String>, List<R>> relationships,
+            BiFunction<Collection<String>, Long, List<R>> relationshipsSince,
+            Function<GetModelEvents, GetModelEventsResult> events) {
         boolean ancestors = request.getDirection() == GetModelGraph.TraversalDirection.ANCESTORS;
+        Long since = relationshipsSince == null ? null : request.getSinceStateIndex();
+        if (since != null && since > boundary) {
+            throw new IllegalArgumentException(
+                    "Model graph sinceStateIndex %d is newer than its state boundary %d".formatted(since, boundary));
+        }
         ModelRelationshipTraversal.Result graph = ModelRelationshipTraversal.traverse(
                 request.getModelIds(),
                 new ModelRelationshipTraversal.Policy(
@@ -118,7 +141,8 @@ public final class ModelRelationshipQueries {
                                 .formatted(ancestors ? "ancestor" : "descendant", request.getMaxModels()),
                         ancestors ? "Model ancestor graph exceeds maxDepth " + request.getMaxDepth() : null),
                 frontier -> {
-                    var selected = relationships.apply(frontier).stream();
+                    var selected = (since == null ? relationships.apply(frontier)
+                            : relationshipsSince.apply(frontier, since)).stream();
                     return ancestors
                             ? selected.sorted(Comparator.comparing(Relationship::childId)
                                     .thenComparing(Relationship::parentId)
@@ -134,7 +158,8 @@ public final class ModelRelationshipQueries {
                 graph.modelIds().stream().map(id -> new ModelEventStreamRequest(
                         id, -1L, request.getMaxEventsPerModel(), request.isIncludeDocumentVersions())).toList(),
                 ModelReadBoundary.state(boundary, false), request.getMaxBytes(), request.getDocumentVersionTypes()));
-        return new GetModelGraphResult(request.getRequestId(), graph.edges(), page.withExactBoundary(exactBoundary));
+        return new GetModelGraphResult(
+                request.getRequestId(), graph.edges(), page.withExactBoundary(exactBoundary), since);
     }
 
     /** State selected for a read and whether it came from the requested selector rather than an allowed fallback. */

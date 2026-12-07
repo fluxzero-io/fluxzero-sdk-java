@@ -2014,7 +2014,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         var reader = documentVersionReader;
         var events = reader == null ? selected.getEvents() : withDocumentVersions(selected.getEvents(), reader,
                 request.getDocumentVersionTypes(), ignored -> true);
-        return new GetModelGraphResult(request.getRequestId(), selected.getEdges(), events);
+        return new GetModelGraphResult(
+                request.getRequestId(), selected.getEdges(), events, selected.getSinceStateIndex());
     }
 
     private synchronized GetModelGraphResult selectModelGraph(GetModelGraph request) {
@@ -2044,6 +2045,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 frontier -> request.getDirection() == GetModelGraph.TraversalDirection.ANCESTORS
                         ? relationshipsByChildren(frontier, boundary, before)
                         : relationshipsByParents(frontier, boundary, before),
+                (frontier, since) -> relationshipsByChildrenDuring(frontier, since, boundary),
                 this::getModelEvents);
     }
 
@@ -2158,6 +2160,17 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         return modelRelationshipHistory.stream()
                 .filter(relation -> children.contains(relation.childId())
                                     && (before ? relation.isValidBefore(stateIndex) : relation.isValidAt(stateIndex)))
+                .toList();
+    }
+
+    /** Every relationship that was valid at any point from immediately before the first state through the last. */
+    private List<MutableModelRelationship> relationshipsByChildrenDuring(
+            Collection<String> childIds, long firstStateIndex, long lastStateIndex) {
+        Set<String> children = Set.copyOf(childIds);
+        return modelRelationshipHistory.stream()
+                .filter(relation -> children.contains(relation.childId())
+                                    && relation.validFrom <= lastStateIndex
+                                    && (relation.validUntil == null || firstStateIndex <= relation.validUntil))
                 .toList();
     }
 

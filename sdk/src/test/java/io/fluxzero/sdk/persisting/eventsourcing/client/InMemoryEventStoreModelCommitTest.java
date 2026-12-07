@@ -66,6 +66,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -1638,9 +1639,18 @@ class InMemoryEventStoreModelCommitTest {
         assertEquals("parent-1", store.getModelGraph(GetModelGraph.ancestors(
                         List.of("child-1"), ModelReadBoundary.state(2L, false).asBefore(),
                         1, 10, 0, 0L)).getEdges().getFirst().getParentId());
-        assertTrue(store.getModelGraph(GetModelGraph.ancestors(
-                        List.of("child-1"), ModelReadBoundary.state(2L, false),
-                        1, 10, 0, 0L)).getEdges().isEmpty());
+        var closed = GetModelGraph.ancestors(List.of("child-1"), ModelReadBoundary.state(2L, false), 1, 10, 0, 0L);
+        assertTrue(store.getModelGraph(closed).getEdges().isEmpty());
+        assertNull(store.getModelGraph(closed).getSinceStateIndex());
+        // A relationship period also returns the relationship that ended within it, with its validity.
+        var period = store.getModelGraph(closed.withSinceStateIndex(1L));
+        assertEquals(1L, period.getSinceStateIndex());
+        assertEquals(2L, period.getEvents().getStateIndex());
+        assertEquals(1, period.getEdges().size());
+        assertEquals("parent-1", period.getEdges().getFirst().getParentId());
+        assertEquals(1L, period.getEdges().getFirst().getValidFrom());
+        assertEquals(2L, period.getEdges().getFirst().getValidUntil());
+        assertThrows(IllegalArgumentException.class, () -> store.getModelGraph(closed.withSinceStateIndex(3L)));
 
         ModelCommitTarget ordinaryChildUpdate =
                 storedTarget("child-1");
