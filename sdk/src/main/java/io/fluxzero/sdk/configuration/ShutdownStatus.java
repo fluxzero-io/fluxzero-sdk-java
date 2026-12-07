@@ -16,7 +16,9 @@
 package io.fluxzero.sdk.configuration;
 
 /**
- * Local application shutdown state; it does not establish application readiness or transport health.
+ * Local application shutdown state. Application readiness and transport health are evaluated separately.
+ * The default SDK tracks pending work only when a shutdown budget is configured.
+ * Without a budget, both counters are zero, even while work is running.
  *
  * @param phase current application shutdown phase
  * @param pendingActivities accepted operations, including batches with unfinished asynchronous work

@@ -13,7 +13,8 @@ Concurrent calls share one logical outcome and one deadline. Caller cancellation
 or hold the application's shutdown completion.
 
 Phases are `ACTIVE → DRAINING → CLOSING → CLOSED`. `shutdownStatus()` reads local phase and pending activity/tracker
-counts without Runtime I/O. It is not a full startup, health or readiness verdict. A host can withdraw HTTP readiness
+counts without Runtime I/O. With no shutdown budget, both counters always read zero, including while work is running.
+The phase is then the only lifecycle signal. The snapshot does not measure overall application health. A host can withdraw HTTP readiness
 at DRAINING while leaving liveness healthy. HTTP routing and Runtime tracking have independent intake boundaries.
 
 At DRAINING the SDK atomically fences new business batches, root local dispatch and registrations. It retains local
@@ -59,7 +60,8 @@ read cycles and independently requests terminal tracker release without waiting 
 still runs at actual worker exit to settle reads admitted before the fence but registered after the early release.
 This preserves an honest pending-work status and does not imply termination of user code or external I/O. Redelivery
 can overlap abandoned effects; network/Runtime availability still determines remote takeover timing. Timely completed
-batches keep normal checkpoints. Already initiated stores may finish; manual updates remain caller-owned. This does
+batches keep normal checkpoints. A store already sent may finish. A retry waiting for backoff checks the fence
+again before sending. Manual updates remain caller-owned. This does
 not undo earlier acknowledgement allowed by `awaitAsyncResults=false`, promise async drain without a budget, or keep
 all local dependencies alive after manual combined registration cancellation.
 

@@ -142,7 +142,7 @@ public class DefaultTracker implements Runnable, Registration {
     }
 
     private void stopWithoutWaiting() {
-        requestCancellation();
+        requestNonBlockingCancellation();
         // Batch interceptors learn that this tracker left only after its processing stack has unwound.
         termination.thenRun(this::completeCancellation);
     }
@@ -432,7 +432,7 @@ public class DefaultTracker implements Runnable, Registration {
         if (shutdown != null) {
             shutdownDisconnect = new CompletableFuture<>();
             shutdownHandle = shutdown.registerTracker(tracker.getConfiguration().shutdownContinuation(),
-                                                     this::requestCancellation, () -> forceAbandon(shutdown));
+                                                     this::requestNonBlockingCancellation, () -> forceAbandon(shutdown));
             Consumer<MessageBatch> original = processor;
             processor = batch -> shutdownHandle.handleBatch(() -> original.accept(batch));
         }
@@ -441,13 +441,10 @@ public class DefaultTracker implements Runnable, Registration {
 
     private void forceAbandon(ShutdownCoordinator shutdown) {
         autoStorePosition = false;
-        // Fence a concurrently starting run() before making running false; run() can otherwise set it true again.
-        cancellationRequested.set(true);
-        running.set(false);
+        requestNonBlockingCancellation();
         // Do not wait for application code or hold the coordinator lock while calling a custom transport. Keep the
         // ordinary final release separate: a read admitted before this fence may register after the early release.
         Thread.ofVirtual().name("fluxzero-tracker-force-release").start(() -> {
-            interruptFetching();
             try {
                 trackingClient.disconnectTerminatedTracker(tracker.getName(), tracker.getTrackerId(), Guarantee.STORED)
                         .whenComplete((ignored, failure) -> {
@@ -792,6 +789,8 @@ public class DefaultTracker implements Runnable, Registration {
     private void storePositionSynchronously(Long index, int[] segment) {
         retryOnFailure(
                 () -> {
+                    // A forced handoff can revoke this checkpoint while a previous attempt is backing off.
+                    if (!autoStorePosition) { return null; }
                     try {
                         trackingClient.storePosition(tracker.getName(), segment, index).get();
                         return null;
@@ -898,10 +897,24 @@ public class DefaultTracker implements Runnable, Registration {
     }
 
     private void requestCancellation() {
-        if (cancellationRequested.compareAndSet(false, true)) {
-            running.set(false);
+        if (stopFetching()) {
             interruptFetching();
         }
+    }
+
+    private void requestNonBlockingCancellation() {
+        if (stopFetching() && thread.get() != currentThread()) {
+            // Thread.interrupt() can synchronously close a transport's interruptible channel.
+            // Keep tracker-stop callers, the application deadline and forced disconnect independent of it.
+            Thread.ofVirtual().name("fluxzero-tracker-interrupt").start(this::interruptFetching);
+        }
+    }
+
+    private boolean stopFetching() {
+        boolean first = cancellationRequested.compareAndSet(false, true);
+        // Fence reads even if another caller set the request flag and has not yet cleared running.
+        running.set(false);
+        return first;
     }
 
     private void interruptFetching() {

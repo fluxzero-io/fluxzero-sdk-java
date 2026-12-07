@@ -14,9 +14,13 @@
 
 package io.fluxzero.sdk.tracking.client;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
+import io.fluxzero.common.RetryConfiguration;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
@@ -28,19 +32,152 @@ import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.channels.spi.AbstractInterruptibleChannel;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class OwnedTrackerShutdownTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void blockedTransportInterruptCannotHoldShutdownOrForcedRelease(boolean continuation) throws Exception {
+        try (var scenario = new Scenario(true, false, Duration.ZERO, null)) {
+            var channel = new BlockingRead(scenario.tracking);
+            var released = new CompletableFuture<Void>();
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), eq(Guarantee.STORED)))
+                    .thenAnswer(invocation -> { released.complete(null); return CompletableFuture.completedFuture(null); });
+            var config = scenario.config.toBuilder().shutdownContinuation(continuation).build();
+            var registration = DefaultTracker.start(messages -> fail("No batch was returned"), config,
+                                                    scenario.tracking, scenario.app);
+            try {
+                channel.worker.get(5, TimeUnit.SECONDS);
+                var outcome = CompletableFuture.supplyAsync(scenario.app::shutdown).thenCompose(stage -> stage);
+                channel.closing.get(5, TimeUnit.SECONDS);
+                assertEquals(ShutdownOutcome.Result.TIMED_OUT, outcome.get(5, TimeUnit.SECONDS).result());
+                released.get(5, TimeUnit.SECONDS);
+                verify(scenario.tracking, never()).close();
+            } finally {
+                channel.resume.complete(null);
+                registration.cancel();
+                channel.close();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void capturedTrackerStopReturnsWhileItsTransportInterruptIsBlocked(boolean bounded) throws Exception {
+        try (var scenario = new Scenario(bounded, false)) {
+            var channel = new BlockingRead(scenario.tracking);
+            var registration = DefaultTracker.start(messages -> fail("No batch was returned"), scenario.config,
+                                                    scenario.tracking, scenario.app);
+            try {
+                var worker = channel.worker.get(5, TimeUnit.SECONDS);
+                var stopped = CompletableFuture.runAsync(worker::cancel);
+                channel.closing.get(5, TimeUnit.SECONDS);
+                stopped.get(5, TimeUnit.SECONDS);
+                verify(scenario.tracking, never()).disconnectTerminatedTracker(anyString(), anyString(), any());
+            } finally {
+                channel.resume.complete(null);
+                registration.cancel();
+                channel.close();
+            }
+        }
+    }
+
+    private static final class BlockingRead extends AbstractInterruptibleChannel {
+        private final CompletableFuture<Registration> worker = new CompletableFuture<>();
+        private final CompletableFuture<Void> closing = new CompletableFuture<>();
+        private final CompletableFuture<Void> resume = new CompletableFuture<>();
+
+        BlockingRead(TrackingClient tracking) {
+            doAnswer(invocation -> { read(); return null; }).when(tracking).readAndWait(anyString(), any(), any());
+        }
+
+        private void read() throws IOException {
+            begin();
+            try {
+                worker.complete(DefaultTracker.currentTracker().orElseThrow());
+                resume.join();
+            } finally {
+                end(false);
+            }
+        }
+
+        @Override
+        protected void implCloseChannel() {
+            // NIO runs this transport callback on the thread that interrupts the reader.
+            closing.complete(null);
+            resume.join();
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void forcedReleasePreventsAnAlreadyScheduledCheckpointRetry() throws Exception {
+        try (var scenario = new Scenario(true, false, Duration.ZERO)) {
+            var attempts = new AtomicInteger();
+            var worker = new AtomicReference<Thread>();
+            when(scenario.tracking.storePosition(anyString(), any(), anyLong())).thenAnswer(invocation -> {
+                worker.set(Thread.currentThread());
+                return attempts.incrementAndGet() == 1
+                        ? CompletableFuture.failedFuture(new IllegalStateException("store failed"))
+                        : CompletableFuture.completedFuture(null);
+            });
+            var firstRelease = new CountDownLatch(1);
+            var finalRelease = new CountDownLatch(1);
+            when(scenario.tracking.disconnectTerminatedTracker(anyString(), anyString(), eq(Guarantee.STORED)))
+                    .thenAnswer(invocation -> {
+                        if (firstRelease.getCount() > 0) { firstRelease.countDown(); }
+                        else { finalRelease.countDown(); }
+                        return CompletableFuture.completedFuture(null);
+                    });
+            // The retry notification is issued after the decision to retry and before the next transport call.
+            var retrySelected = new CountDownLatch(1);
+            var resumeRetry = new CompletableFuture<Void>();
+            var appender = new AppenderBase<ILoggingEvent>() {
+                @Override
+                protected void append(ILoggingEvent event) {
+                    if (Thread.currentThread() == worker.get() && event.getThrowableProxy() != null) {
+                        retrySelected.countDown();
+                        resumeRetry.join();
+                    }
+                }
+            };
+            var logger = (Logger) LoggerFactory.getLogger(RetryConfiguration.class);
+            appender.start();
+            logger.addAppender(appender);
+            try {
+                var registration = DefaultTracker.start(messages -> {}, scenario.config, scenario.tracking, scenario.app);
+                try {
+                    assertTrue(retrySelected.await(5, TimeUnit.SECONDS));
+                    assertEquals(ShutdownOutcome.Result.TIMED_OUT,
+                                 scenario.app.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+                    assertTrue(firstRelease.await(5, TimeUnit.SECONDS));
+                    resumeRetry.complete(null);
+                    assertTrue(finalRelease.await(5, TimeUnit.SECONDS));
+                    assertEquals(1, attempts.get());
+                } finally {
+                    resumeRetry.complete(null);
+                    registration.cancel();
+                }
+            } finally {
+                logger.detachAppender(appender);
+                appender.stop();
+            }
+        }
+    }
+
     @org.junit.jupiter.api.Test
     void forcedTimeoutReleasesExternalOwnershipBeforePendingProcessingFinishes() throws Exception {
         verifyForcedRelease(false);

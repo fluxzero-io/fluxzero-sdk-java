@@ -377,18 +377,18 @@ public class DefaultFluxzero implements Fluxzero {
             List<Registration> tracking = new ArrayList<>();
             try {
                 for (Object handler : handlers) {
-                    local.add(commandGateway.registerHandler(handler));
-                    local.add(queryGateway.registerHandler(handler));
-                    local.add(eventGateway.registerHandler(handler));
-                    local.add(eventStore.registerHandler(handler));
-                    local.add(errorGateway.registerHandler(handler));
-                    local.add(webRequestGateway.registerHandler(handler));
+                    local.add(commandGateway().registerHandler(handler));
+                    local.add(queryGateway().registerHandler(handler));
+                    local.add(eventGateway().registerHandler(handler));
+                    local.add(eventStore().registerHandler(handler));
+                    local.add(errorGateway().registerHandler(handler));
+                    local.add(webRequestGateway().registerHandler(handler));
                     for (String topic : ClientUtils.getTopics(CUSTOM, handler)) {
                         local.add(customGateway(topic).registerHandler(handler));
                     }
                 }
-                if (messageScheduler instanceof HasLocalHandlers registry) {
-                    for (Object handler : handlers) {
+                for (Object handler : handlers) {
+                    if (messageScheduler() instanceof HasLocalHandlers registry) {
                         local.add(registry.registerHandler(handler));
                     }
                 }
@@ -1788,16 +1788,7 @@ public class DefaultFluxzero implements Fluxzero {
         private static void closeShutdownResources(ShutdownCoordinator shutdown, List<ThrowingRunnable> resources)
                 throws InterruptedException {
             try (var pool = newWorkerPool("fluxzero-shutdown-pool", 8)) {
-                pool.invokeAll(resources.stream().map(task -> (Callable<Void>) () -> {
-                    try {
-                        shutdown.runCleanup(() -> {
-                            try { task.run(); } catch (Throwable failure) { shutdown.recordFailure(failure); }
-                        });
-                    } catch (Throwable failure) {
-                        shutdown.recordFailure(failure);
-                    }
-                    return null;
-                }).toList());
+                pool.invokeAll(resources.stream().map(shutdown::resourceCleanupTask).toList());
             }
         }
 

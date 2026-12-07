@@ -1530,7 +1530,7 @@ public class DefaultTracking implements Tracking {
             UnawaitedReport owner = unawaitedReport(config, h, message);
             if (pendingInput != null) { outstandingRequests.add(pendingInput); }
             var context = message.captureContext();
-            s.whenComplete(context.wrap((r, e) -> {
+            whenCompleteOnce(s, pendingInput, context.wrap((r, e) -> {
                 CompletionStage<Void> publication;
                 try {
                     Object response = e == null ? r : e;
@@ -1553,7 +1553,7 @@ public class DefaultTracking implements Tracking {
                 var retained = shutdownCoordinator != null && completion == null
                         && !(publication.getClass() == CompletableFuture.class && publication.toCompletableFuture().isDone())
                         ? AsyncCompletionScope.reserveCompletion() : completion;
-                finishPublication(publication, context.wrap((ignored, failure) ->
+                whenCompleteOnce(publication, null, context.wrap((ignored, failure) ->
                         finishAsyncResult(pendingInput, retained, owner, h, message, e, failure)));
             }));
             return completion instanceof ResultCompletion future ? future : completedReport;
@@ -1578,7 +1578,7 @@ public class DefaultTracking implements Tracking {
                 try {
                     CompletionStage<Void> publication = sendResult(
                             error == null ? response : unwrapException(error), h, message, config);
-                    finishPublication(publication, (published, failure) ->
+                    whenCompleteOnce(publication, null, (published, failure) ->
                             finishResultPublication(completion, owner, failure));
                 } catch (Throwable t) {
                     finishResultPublication(completion, owner, t);
@@ -1628,17 +1628,22 @@ public class DefaultTracking implements Tracking {
                         format("Handler %s failed to handle a %s", h.getMethod(), message), cause, message.getIndex());
     }
 
-    private static void finishPublication(CompletionStage<Void> publication, BiConsumer<Void, Throwable> finish) {
-        if (publication.getClass() == CompletableFuture.class) {
-            publication.whenComplete(finish);
+    private <T> void whenCompleteOnce(CompletionStage<T> stage, CompletableFuture<?> pendingInput,
+                                      BiConsumer<T, Throwable> finish) {
+        if (stage.getClass() == CompletableFuture.class) {
+            stage.whenComplete(finish);
         } else {
-            // Foreign stages may throw after invoking their callback inline. Settle a reservation exactly once.
+            // A custom stage can install or invoke its callback before throwing from registration.
             var finished = new AtomicBoolean();
-            BiConsumer<Void, Throwable> once = (ignored, failure) -> {
-                if (finished.compareAndSet(false, true)) { finish.accept(null, failure); }
+            BiConsumer<T, Throwable> once = (value, failure) -> {
+                if (finished.compareAndSet(false, true)) { finish.accept(value, failure); }
             };
-            try { publication.whenComplete(once); }
-            catch (Throwable failure) { once.accept(null, failure); }
+            try { stage.whenComplete(once); }
+            catch (Throwable failure) {
+                // A failed subscription cannot be awaited by legacy close, including a reentrant worker stop.
+                if (pendingInput != null) { outstandingRequests.remove(pendingInput); }
+                once.accept(null, failure);
+            }
         }
     }
 

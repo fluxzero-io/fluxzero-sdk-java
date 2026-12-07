@@ -495,6 +495,42 @@ class ShutdownCoordinatorTest {
                      subject.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void foreignFutureRegistrationSettlesItsActivityOnce(boolean localResult, boolean callbackFirst) throws Exception {
+        var registrationFailure = new IllegalArgumentException("callback registration failed");
+        var foreign = new CompletableFuture<Void>() {
+            @Override
+            public CompletableFuture<Void> whenComplete(
+                    java.util.function.BiConsumer<? super Void, ? super Throwable> callback) {
+                super.whenComplete(callback);
+                if (callbackFirst) { complete(null); }
+                throw registrationFailure;
+            }
+        };
+        var anchor = new CompletableFuture<Void>();
+        subject.handleLocal(() -> {
+            AsyncCompletionScope.observeFuture(anchor);
+            Runnable observe = localResult ? () -> subject.handleLocal(() -> foreign, Function.identity())
+                    : () -> AsyncCompletionScope.observeFuture(foreign);
+            if (callbackFirst) { observe.run(); }
+            else { assertSame(registrationFailure, assertThrows(IllegalArgumentException.class, observe::run)); }
+            return null;
+        }, ignored -> null);
+
+        var stopping = subject.shutdown().toCompletableFuture();
+        assertEquals(1, subject.status().pendingActivities(), "The independent write still owns this activity");
+        assertFalse(stopping.isDone());
+        anchor.complete(null);
+        assertEquals(0, subject.status().pendingActivities(), "Failed registration cannot retain the activity");
+        var outcome = stopping.get(5, TimeUnit.SECONDS);
+        assertEquals(callbackFirst ? ShutdownOutcome.Result.COMPLETED : ShutdownOutcome.Result.FAILED, outcome.result());
+        assertEquals(callbackFirst ? java.util.List.of() : java.util.List.of(IllegalArgumentException.class.getName()),
+                     outcome.failureTypes());
+        foreign.complete(null);
+        assertEquals(0, subject.status().pendingActivities());
+    }
+
     @Test
     void timeoutRetainsTheKnownFailureOfAnAcceptedOperationThatNeverFinishes() throws Exception {
         var pending = new CompletableFuture<Void>();

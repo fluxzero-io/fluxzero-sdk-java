@@ -1568,6 +1568,80 @@ class DefaultTrackingAsyncResultTest {
 
     @ParameterizedTest
     @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+    void foreignHandlerResultRegistrationSettlesAfterItsSingleReply(boolean awaitResults, boolean callbackFirst)
+            throws Exception {
+        var registrationFailure = new IllegalArgumentException("callback registration failed");
+        var staleInputWaits = new AtomicInteger();
+        var input = new CompletableFuture<String>() {
+            @Override
+            public CompletableFuture<String> whenComplete(
+                    java.util.function.BiConsumer<? super String, ? super Throwable> callback) {
+                super.whenComplete(callback);
+                if (callbackFirst) { complete("ok"); }
+                throw registrationFailure;
+            }
+
+            @Override
+            public String get(long timeout, TimeUnit unit) {
+                staleInputWaits.incrementAndGet();
+                throw new AssertionError("Close waited on an input whose outcome was already selected");
+            }
+        };
+        var gateway = mock(ResultGateway.class);
+        when(gateway.forNamespace(null)).thenReturn(gateway);
+        var reply = new CompletableFuture<Void>();
+        when(gateway.respond(any(), any(), any())).thenReturn(reply);
+        var serializer = new JacksonSerializer();
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        try (var tracking = tracking(gateway, serializer)) {
+            tracking.withShutdownCoordinator(shutdown);
+            shutdown.configure(tracking::close, () -> {}, () -> {});
+            var stops = new AtomicInteger();
+            tracking.boundTracker = () -> {
+                stops.incrementAndGet();
+                tracking.close();
+            };
+            var message = message(serializer);
+            message.getSerializedObject().setIndex(42L);
+            try {
+                var reported = shutdown.handleLocal(() -> tracking.report(input, descriptor(), message,
+                        ConsumerConfiguration.builder().name("web").awaitAsyncResults(awaitResults).build()),
+                        ignored -> null).toCompletableFuture();
+                var stopping = shutdown.shutdown().toCompletableFuture();
+                assertEquals(!awaitResults && !callbackFirst ? 1 : 0, stops.get());
+                assertFalse(stopping.isDone());
+                assertEquals(!awaitResults, reported.isDone());
+                reply.complete(null);
+                if (awaitResults && !callbackFirst) {
+                    var stopped = assertInstanceOf(BatchProcessingException.class,
+                            assertThrows(CompletionException.class, reported::join).getCause());
+                    assertEquals(42L, stopped.getMessageIndex());
+                    assertSame(registrationFailure, stopped.getCause());
+                } else {
+                    reported.join();
+                }
+                assertEquals(callbackFirst ? ShutdownOutcome.Result.COMPLETED : ShutdownOutcome.Result.FAILED,
+                             stopping.get(5, TimeUnit.SECONDS).result());
+                input.complete("late");
+                var published = ArgumentCaptor.forClass(Object.class);
+                verify(gateway).respond(published.capture(), eq("benchmark-app"), eq(7));
+                if (callbackFirst) { assertEquals("ok", published.getValue()); }
+                else {
+                    var error = assertInstanceOf(TechnicalException.class, published.getValue());
+                    assertSame(registrationFailure, error.getCause());
+                }
+                assertEquals(!awaitResults && !callbackFirst ? 1 : 0, stops.get());
+                assertEquals(0, staleInputWaits.get());
+                assertEquals(0, shutdown.status().pendingActivities());
+            } finally {
+                reply.complete(null);
+                input.complete("late");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "true,true", "false,false", "false,true"})
     void foreignPublicationRegistrationFailureSettlesExactlyOnce(boolean completedInput, boolean invokesFirst)
             throws Exception {
         var serializer = new JacksonSerializer();

@@ -25,6 +25,8 @@ import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.ShutdownCoordinator;
+import io.fluxzero.sdk.configuration.ShutdownOutcome;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
@@ -40,6 +42,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -116,6 +119,39 @@ class DefaultMessageSchedulerDeadlineTest {
                          stopping.get(5, TimeUnit.SECONDS).result());
         } finally {
             pending.complete(null);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedAcceptedCancellationIsReportedOnlyIfPendingAtShutdown(boolean duringDrain) throws Exception {
+        var shutdown = new ShutdownCoordinator(Duration.ofSeconds(10));
+        shutdown.configure(() -> {}, () -> {}, () -> {});
+        subject.withShutdownCoordinator(shutdown);
+        when(timer.clock()).thenReturn(Clock.fixed(due, java.time.ZoneOffset.UTC));
+        reserve("managed").accept(accepted(1));
+        var durable = schedule("managed");
+        stored.set(durable);
+        var cancellation = new CompletableFuture<Void>();
+        var started = new CountDownLatch(1);
+        doAnswer(call -> {
+            started.countDown();
+            return cancellation;
+        }).when(transport).cancelSchedule("public", Guarantee.STORED);
+        var failure = new IllegalStateException("cancel failed");
+        try (var delivery = new TestTask(timers.getFirst()::fire, () -> cancellation.completeExceptionally(failure))) {
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            var stopping = duringDrain ? shutdown.shutdown() : null;
+            cancellation.completeExceptionally(failure);
+            var thrown = assertThrows(ExecutionException.class, () -> delivery.awaitCompletion(Duration.ofSeconds(5)));
+            assertInstanceOf(SchedulerException.class, thrown.getCause());
+            assertSame(failure, thrown.getCause().getCause().getCause());
+            var outcome = (duringDrain ? stopping : shutdown.shutdown()).toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(duringDrain ? ShutdownOutcome.Result.FAILED : ShutdownOutcome.Result.COMPLETED, outcome.result());
+            assertEquals(duringDrain ? List.of(SchedulerException.class.getName()) : List.of(), outcome.failureTypes());
+            assertEquals(0, outcome.status().pendingActivities());
+            assertSame(durable, stored.get());
+            verify(handlers, never()).handle(any());
         }
     }
 

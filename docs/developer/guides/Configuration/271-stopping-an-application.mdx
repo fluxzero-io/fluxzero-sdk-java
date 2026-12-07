@@ -82,6 +82,10 @@ result publication. It includes earlier batches whose async results are still pe
 the existing captured message context when they move to another thread. Detached background work is outside this
 completion contract. Incomplete streamed input is explicitly failed; a fully received body remains usable.
 
+A due local schedule that the application has already accepted also participates. If its Runtime cancellation fails
+during drain, shutdown reports `FAILED`. A timer reaching its deadline after intake closes leaves the schedule
+available for Runtime delivery.
+
 New incoming business work stops, while outgoing SDK gateway requests from accepted work can finish, including
 their reply correlation. This covers custom topics and both proxy-routed and native HTTP requests. Forwarding incoming
 web requests to a local HTTP server also retains HTTP processing and response publication. Fire-and-forget sends keep
@@ -174,8 +178,9 @@ use the configured drain when accepted work must complete before dependencies di
 
 ## Readiness and stop signals
 
-`app.shutdownStatus()` exposes local `ACTIVE`, `DRAINING`, `CLOSING` and `CLOSED` phases and pending counts. A readiness
-check may stop routing HTTP requests at `DRAINING`. Readiness alone does not stop Fluxzero Runtime tracking, and a
+With a shutdown budget, `app.shutdownStatus()` reports `ACTIVE`, `DRAINING`, `CLOSING` or `CLOSED` and counts pending activities and trackers.
+Without a budget, it reports the phase only. Both counters read zero even while handlers or trackers are active.
+A readiness check may stop routing HTTP requests at `DRAINING`. Readiness alone does not stop Fluxzero Runtime tracking, and a
 healthy draining process need not fail liveness checks. This status is not a full application-health assessment.
 
 Ensure the platform's stop signal reaches Java, for example with `CMD ["java", "-jar", "/app.jar"]`. SIGKILL and abrupt

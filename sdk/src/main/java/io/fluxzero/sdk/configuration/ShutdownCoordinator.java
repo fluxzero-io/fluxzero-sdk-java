@@ -15,6 +15,7 @@
 
 package io.fluxzero.sdk.configuration;
 
+import io.fluxzero.common.ThrowingRunnable;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import java.time.Duration;
@@ -24,16 +25,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
+import static io.fluxzero.common.ObjectUtils.asRunnable;
 import static io.fluxzero.sdk.configuration.ShutdownStatus.Phase.*;
 
 /**
@@ -124,6 +128,19 @@ public final class ShutdownCoordinator {
     /** Executes owned cleanup so a callback can request close without waiting for itself. */
     public void runCleanup(Runnable task) {
         runCleanup(task, lifecycle.get());
+    }
+
+    /** Retains the submitting cleanup's owners when a resource closes on another thread. */
+    Callable<Void> resourceCleanupTask(ThrowingRunnable task) {
+        LifecycleScope ancestors = lifecycle.get();
+        return () -> {
+            try {
+                runCleanup(asRunnable(task), ancestors);
+            } catch (Throwable failure) {
+                recordFailure(failure);
+            }
+            return null;
+        };
     }
 
     private void runCleanup(Runnable task, LifecycleScope ancestors) {
@@ -444,7 +461,15 @@ public final class ShutdownCoordinator {
             activity = new Activity(null, false);
             activeActivities++;
         }
-        run(activity, () -> { operation.run(); return null; }, currentActivity());
+        run(activity, () -> {
+            try {
+                operation.run();
+                return null;
+            } catch (RuntimeException | Error failure) {
+                recordFailure(activity, failure);
+                throw failure;
+            }
+        }, currentActivity());
         return true;
     }
 
@@ -640,25 +665,26 @@ public final class ShutdownCoordinator {
         }
 
         private void track(CompletableFuture<?> future, boolean reportFailure) {
-            if (future.isDone()) {
-                if (reportFailure && future.isCompletedExceptionally()) {
-                    synchronized (ShutdownCoordinator.this) {
-                        if (isSupersededObserver()) { return; }
-                        if (references == 0) {
-                            throw new IllegalStateException("Accepted activity has already completed");
-                        }
-                    }
-                    future.whenComplete((ignored, error) -> recordFailure(this, error));
-                }
+            if (future.isDone() && (!reportFailure || !future.isCompletedExceptionally())) {
                 return;
             }
             if (!retain(reportFailure)) { return; }
-            future.whenComplete((ignored, error) -> {
-                if (error != null && reportFailure) {
-                    recordFailure(this, error);
+            if (future.getClass() == CompletableFuture.class) {
+                future.whenComplete((ignored, error) -> complete(reportFailure ? error : null));
+                return;
+            }
+            // A custom future can install or invoke its callback before throwing from registration.
+            var settled = new AtomicBoolean();
+            try {
+                future.whenComplete((ignored, error) -> {
+                    if (settled.compareAndSet(false, true)) { complete(reportFailure ? error : null); }
+                });
+            } catch (Throwable registrationFailure) {
+                if (settled.compareAndSet(false, true)) {
+                    complete(registrationFailure);
+                    throw registrationFailure;
                 }
-                release();
-            });
+            }
         }
 
         @Override

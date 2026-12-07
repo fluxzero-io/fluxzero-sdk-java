@@ -20,6 +20,9 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.publishing.CommandGateway;
+import io.fluxzero.sdk.scheduling.MessageScheduler;
+import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
@@ -47,19 +50,68 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class GracefulShutdownTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void registrationUsesTheApplicationsGatewayAndScheduler(boolean bounded) {
+        var builder = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive().makeApplicationInstance(false)
+                .disableScheduledCommandHandler();
+        if (bounded) { builder.shutdownTimeout(Duration.ofSeconds(10)); }
+        try (var app = spy((DefaultFluxzero) builder.build(LocalClient.newInstance(null)))) {
+            var handler = new Object();
+            var gateway = mock(CommandGateway.class);
+            var scheduler = mock(MessageScheduler.class, withSettings().extraInterfaces(HasLocalHandlers.class));
+            var schedulerHandlers = (HasLocalHandlers) scheduler;
+            var gatewayCancelled = new AtomicBoolean();
+            var schedulerCancelled = new AtomicBoolean();
+            doReturn(gateway).when(app).commandGateway();
+            doReturn(scheduler).when(app).messageScheduler();
+            when(gateway.registerHandler(handler)).thenReturn(() -> gatewayCancelled.set(true));
+            when(schedulerHandlers.registerHandler(handler)).thenReturn(() -> schedulerCancelled.set(true));
+
+            var registration = app.registerHandlers(handler);
+            verify(gateway).registerHandler(handler);
+            verify(schedulerHandlers).registerHandler(handler);
+            registration.cancel();
+            assertTrue(gatewayCancelled.get());
+            assertTrue(schedulerCancelled.get());
+        }
+    }
+
     @Test
     void recursiveApplicationCleanupRetainsAncestorOwnershipAcrossCleanupThreads() throws Exception {
-        Fluxzero first = quietApplication();
-        Fluxzero second = quietApplication();
+        verifyRecursiveCleanup(false);
+    }
+
+    @Test
+    void resourceCloseRetainsTheAncestorApplicationOnTheCleanupWorker() throws Exception {
+        verifyRecursiveCleanup(true);
+    }
+
+    private void verifyRecursiveCleanup(boolean fromResource) throws Exception {
+        Fluxzero first = quietApplication(LocalClient.newInstance(null));
+        var client = spy(LocalClient.newInstance(null));
+        Fluxzero second = quietApplication(client);
         first.beforeShutdown(second::close);
-        second.beforeShutdown(first::close);
+        if (fromResource) {
+            doAnswer(invocation -> { first.close(); return invocation.callRealMethod(); }).when(client).shutDown();
+        } else {
+            second.beforeShutdown(first::close);
+        }
         try {
             assertEquals(ShutdownOutcome.Result.COMPLETED,
                          first.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
             assertEquals(ShutdownOutcome.Result.COMPLETED,
                          second.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS).result());
+            verify(client).shutDown();
         } finally {
             ((DefaultFluxzero) first).shutdownCoordinator().abort(new IllegalStateException("test cleanup"));
             ((DefaultFluxzero) second).shutdownCoordinator().abort(new IllegalStateException("test cleanup"));
@@ -68,11 +120,11 @@ class GracefulShutdownTest {
         }
     }
 
-    private Fluxzero quietApplication() {
+    private Fluxzero quietApplication(LocalClient client) {
         return DefaultFluxzero.builder().shutdownTimeout(Duration.ofSeconds(10)).disableShutdownHook()
                 .makeApplicationInstance(false).disableKeepalive().disableScheduledCommandHandler()
                 .disableApplicationLifecycleMetrics().disableCacheEvictionMetrics().disableTrackingMetrics()
-                .build(LocalClient.newInstance(null));
+                .build(client);
     }
 
     @ParameterizedTest
@@ -205,7 +257,7 @@ class GracefulShutdownTest {
         var failure = assertThrows(java.util.concurrent.CompletionException.class,
                                    () -> app.shutdown().toCompletableFuture().join());
         assertInstanceOf(IllegalStateException.class, failure.getCause());
-        assertEquals(ShutdownStatus.Phase.ACTIVE, app.shutdownStatus().phase());
+        assertEquals(new ShutdownStatus(ShutdownStatus.Phase.ACTIVE, 0, 0), app.shutdownStatus());
     }
 
     @Test
