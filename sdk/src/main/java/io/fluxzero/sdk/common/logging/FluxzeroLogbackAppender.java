@@ -35,10 +35,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.fluxzero.common.ObjectUtils.newWorkerPool;
 import static java.lang.String.format;
@@ -54,6 +58,10 @@ import static io.fluxzero.common.ObjectUtils.stackTrace;
  * or {@link ConsoleError} messages to the Fluxzero error gateway, along with detailed metadata such as stack traces, logger
  * name, and message content. Web request metadata is limited to its method and bounded path without the origin,
  * query or fragment. Correlation data and explicit application diagnostics remain available.
+ * <p>
+ * Reporting to a Fluxzero instance stops when that instance starts shutting down: the appender registers a
+ * {@link Fluxzero#beforeShutdown(Runnable)} task the first time it reports to an instance. Warnings and errors that
+ * are logged while or after the instance closes are still handled by the other configured appenders.
  *
  * @see ConsoleWarning
  * @see ConsoleError
@@ -63,6 +71,11 @@ import static io.fluxzero.common.ObjectUtils.stackTrace;
 public class FluxzeroLogbackAppender extends AppenderBase<ILoggingEvent> {
     private final ExecutorService executor = newWorkerPool("FluxzeroLogbackAppender", 8);
     private final boolean async;
+    /**
+     * Fluxzero instances this appender has reported to, with a flag that their shutdown has started. The flag is set
+     * from a {@link Fluxzero#beforeShutdown(Runnable)} task, so reporting stops before the instance closes.
+     */
+    private final Map<Fluxzero, AtomicBoolean> shutdownStarted = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * Attaches this appender to the root logger in the Logback logging context.
@@ -153,6 +166,12 @@ public class FluxzeroLogbackAppender extends AppenderBase<ILoggingEvent> {
                 log.debug(ClientUtils.ignoreMarker, "Skipping console error publication because Fluxzero is not set");
                 return;
             }
+            AtomicBoolean shuttingDown = shutdownState(fluxzero.get());
+            if (shuttingDown.get()) {
+                log.debug(ClientUtils.ignoreMarker,
+                          "Skipping console error publication because Fluxzero is shutting down");
+                return;
+            }
             // Handler and invocation on the triggering message describe its publisher. Only a currently active
             // invocation may attribute the log event to a handler; currentCorrelationData restores it below.
             Metadata metadata = ofNullable(DeserializingMessage.getCurrent())
@@ -184,9 +203,9 @@ public class FluxzeroLogbackAppender extends AppenderBase<ILoggingEvent> {
             Message message = new Message(event.getLevel() == Level.WARN ? new ConsoleWarning() : new ConsoleError(),
                                           metadata);
             if (async) {
-                executor.execute(() -> publishReport(fluxzero.get(), message));
+                executor.execute(() -> publishReport(fluxzero.get(), message, shuttingDown));
             } else {
-                publishReport(fluxzero.get(), message);
+                publishReport(fluxzero.get(), message, shuttingDown);
             }
         } catch (Throwable e) {
             log.info(ClientUtils.ignoreMarker, "Failed to publish console error", e);
@@ -205,7 +224,18 @@ public class FluxzeroLogbackAppender extends AppenderBase<ILoggingEvent> {
                                    ? null : WebRequest.getPathForLogging(metadata));
     }
 
-    private void publishReport(Fluxzero fluxzero, Message message) {
+    private AtomicBoolean shutdownState(Fluxzero fluxzero) {
+        return shutdownStarted.computeIfAbsent(fluxzero, f -> {
+            AtomicBoolean started = new AtomicBoolean();
+            f.beforeShutdown(() -> started.set(true));
+            return started;
+        });
+    }
+
+    private void publishReport(Fluxzero fluxzero, Message message, AtomicBoolean shuttingDown) {
+        if (shuttingDown.get()) {
+            return;
+        }
         try {
             fluxzero.execute(fc -> fc.errorGateway().report(Guarantee.NONE, message));
         } catch (Throwable e) {
