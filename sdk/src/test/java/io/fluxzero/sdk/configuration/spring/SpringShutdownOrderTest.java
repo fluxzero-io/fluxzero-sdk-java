@@ -15,6 +15,7 @@
 
 package io.fluxzero.sdk.configuration.spring;
 
+import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
@@ -53,7 +55,7 @@ import static org.mockito.Mockito.spy;
 
 /**
  * Verifies that a Spring-managed application finishes accepted work while its local handlers and their dependencies
- * are still available, and only then removes those handlers and lets Spring destroy the beans.
+ * are still available, then shuts Fluxzero down, and only then lets Spring destroy the beans.
  */
 class SpringShutdownOrderTest {
 
@@ -141,15 +143,49 @@ class SpringShutdownOrderTest {
     }
 
     @Test
-    void beanDestructionCanStillPublishThroughTheManagedInstance() {
+    void beforeShutdownTaskCanStillPublishAndUseLocalHandlers() {
         List<MessageType> published = new CopyOnWriteArrayList<>();
+        AtomicReference<Object> answer = new AtomicReference<>();
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(Config.class);
+            context.refresh();
+            Fluxzero fluxzero = context.getBean(Fluxzero.class);
+            fluxzero.client().getGatewayClient(MessageType.EVENT)
+                    .registerMonitor(messages -> published.add(MessageType.EVENT));
+            fluxzero.beforeShutdown(() -> {
+                answer.set(fluxzero.queryGateway().sendAndWait(new GetAnswer()));
+                fluxzero.eventGateway().publish("cleanup");
+            });
+        }
+        assertEquals("dependency available", answer.get());
+        assertEquals(List.of(MessageType.EVENT), published);
+    }
+
+    @Test
+    void messagesAfterShutdownAreRejectedInsteadOfLeavingTheApplication() {
+        List<MessageType> remoteDispatches = new CopyOnWriteArrayList<>();
+        CleanupBean cleanup;
         try (var context = new AnnotationConfigApplicationContext()) {
             context.register(Config.class, CleanupConfig.class);
             context.refresh();
-            context.getBean(Fluxzero.class).client().getGatewayClient(MessageType.EVENT)
-                    .registerMonitor(messages -> published.add(MessageType.EVENT));
+            cleanup = context.getBean(CleanupBean.class);
+            Client client = context.getBean(Fluxzero.class).client();
+            for (MessageType type : List.of(MessageType.QUERY, MessageType.EVENT)) {
+                client.getGatewayClient(type).registerMonitor(messages -> remoteDispatches.add(type));
+            }
         }
-        assertEquals(List.of(MessageType.EVENT), published);
+        assertEquals(List.of(), remoteDispatches, "A message left the application after shutdown");
+        assertInstanceOf(IllegalStateException.class, cleanup.requestFailure.get(),
+                         "A request after shutdown was not rejected");
+        assertInstanceOf(IllegalStateException.class, rootCause(cleanup.publicationFailure.get()),
+                         "A publication after shutdown was not rejected");
+    }
+
+    private static Throwable rootCause(Throwable error) {
+        while (error != null && error.getCause() != null) {
+            error = error.getCause();
+        }
+        return error;
     }
 
     @Test
@@ -295,9 +331,24 @@ class SpringShutdownOrderTest {
             this.fluxzero = fluxzero;
         }
 
+        final AtomicReference<Throwable> requestFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> publicationFailure = new AtomicReference<>();
+
         @Override
         public void destroy() {
-            fluxzero.eventGateway().publish("cleanup");
+            // Spring has not destroyed the query handler's dependency yet, but Fluxzero has already shut down.
+            try {
+                fluxzero.queryGateway().send(new GetAnswer()).get(10, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                requestFailure.set(e.getCause());
+            } catch (Throwable e) {
+                requestFailure.set(e);
+            }
+            try {
+                fluxzero.eventGateway().publish(Guarantee.SENT, "cleanup").get(10, TimeUnit.SECONDS);
+            } catch (Throwable e) {
+                publicationFailure.set(e);
+            }
         }
     }
 
