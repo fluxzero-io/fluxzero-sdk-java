@@ -34,7 +34,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -149,7 +149,13 @@ class ModelCreateWithoutReadTest {
         start(createWithoutRead);
         commit(otherInstance, new CreateItem("reused", 1));
         commit(otherInstance, new DeleteItem("reused"));
+        // Without this the instance under test may still assume a state from before the deletion.
+        client.awaitTrackersAtHead();
+        client.reset();
         commit(app, new CreateItem("reused", 2));
+        assertEquals(1, client.reads.get(), "A Model that was deleted still has a history to read");
+        assertEquals(createWithoutRead ? 2 : 1, client.commits.get(),
+                     "Only the assumption that the Model is absent may cost a rejected commit");
         assertEquals(new Item("reused", 2), item(app, "reused"));
         // The other instance holds the deleted Model and learns of the new one through its tracker.
         client.awaitTrackersAtHead();
@@ -303,14 +309,15 @@ class ModelCreateWithoutReadTest {
         final AtomicInteger commits = new AtomicInteger();
         /** Runs once, after the next commit was prepared and before it reaches the store. */
         final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
-        private final List<Long> trackingPositions;
+        /** Per instance, the state boundary after which its tracker last asked for updates. */
+        private final Map<CountingClient, Long> trackingPositions;
         private final CountingClient counted;
         private EventStoreClient storage;
 
         CountingClient() {
             super(null);
             counted = null;
-            trackingPositions = new ArrayList<>();
+            trackingPositions = new HashMap<>();
         }
 
         private CountingClient(CountingClient counted) {
@@ -349,7 +356,7 @@ class ModelCreateWithoutReadTest {
                             case "trackModelUpdates" -> {
                                 if (((TrackModelUpdates) arguments[0]).getMaxWaitMillis() > 0) {
                                     synchronized (trackingPositions) {
-                                        trackingPositions.add(((TrackModelUpdates) arguments[0]).getLastStateIndex());
+                                        trackingPositions.put(this, ((TrackModelUpdates) arguments[0]).getLastStateIndex());
                                         trackingPositions.notifyAll();
                                     }
                                 }
@@ -380,14 +387,17 @@ class ModelCreateWithoutReadTest {
                     });
         }
 
-        /** Returns once both instances have requested the updates after the current state boundary. */
+        /**
+         * Returns once the tracker of every started instance has requested the updates after the current state
+         * boundary. A tracker only asks from a boundary after it has applied every update through it.
+         */
         void awaitTrackersAtHead() throws Exception {
             long boundary = storage.trackModelUpdates(new TrackModelUpdates(-1L, 1, 0L))
                     .get(5, TimeUnit.SECONDS).getCurrentStateIndex();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             synchronized (trackingPositions) {
-                // A tracker at the head issues exactly one request from there and then waits for the next update.
-                while (trackingPositions.stream().filter(position -> position >= boundary).count() < 2) {
+                while (trackingPositions.size() < 2
+                       || trackingPositions.values().stream().anyMatch(position -> position < boundary)) {
                     long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                     assertTrue(remaining > 0, "The Model cache trackers did not reach state boundary " + boundary);
                     trackingPositions.wait(remaining);
