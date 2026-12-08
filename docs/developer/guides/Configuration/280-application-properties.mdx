@@ -115,14 +115,6 @@ relationships and proven absence. Set it to `true` for exact historical reads, o
 `graph.strict(false)` restores ordinary reads for that view. This property is independent of `fluxzero.defaults.version`;
 assertions, applies and replay remain strict. See [Temporal Graphs](/docs/guides/modeling-and-persistence/temporal-graphs).
 
-## Creating Models without a read
-
-`fluxzero.model.createWithoutRead` (`FLUXZERO_MODEL_CREATEWITHOUTREAD`) defaults to `true`. A command whose only
-`@Apply` for its Model creates that Model is committed without first reading the Model; the commit itself asserts that
-the Model does not exist. When it does exist, the SDK reads it and the command is rejected as before, at the cost of
-one extra request. Set the property to `false` to read every Model before it is created. This property is independent
-of `fluxzero.defaults.version`.
-
 ## Versioned defaults
 
 `fluxzero.defaults.version` lets new applications opt into newer SDK defaults while existing applications keep

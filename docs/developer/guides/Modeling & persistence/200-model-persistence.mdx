@@ -743,7 +743,10 @@ Direct model commits are optimized around IDs:
 - JDBC writes are byte-bounded and batched rather than issued once per target;
 - payload sharing is adaptive and used only when physical amplification justifies it;
 - current and historical graph loads batch nodes by storage segment;
-- ordinary direct loads do no relationship work.
+- ordinary direct loads do no relationship work;
+- a command whose only `@Apply` for its Model creates that Model is committed without first reading the Model. The
+  commit itself asserts that the Model does not exist; when it does, the SDK reads it and the command is rejected as
+  usual, at the cost of one extra request.
 
 Use plain value objects for details owned entirely by one Model. Independent child lifecycles belong in separate Models.
 Split independently changing or searchable children into their own models.

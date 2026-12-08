@@ -1210,8 +1210,6 @@ public class DefaultFluxzero implements Fluxzero {
                             ApplicationProperties.modelAliasTargets(propertySource));
             commandModelRepository.configureReplayRestoration(modelReplayRestoration);
             commandModelRepository.configureGraphStrict(ApplicationProperties.graphStrict(propertySource));
-            commandModelRepository.configureCreateWithoutRead(
-                    ApplicationProperties.modelCreateWithoutRead(propertySource));
             graphRepository.set(commandModelRepository);
             modelCommitHandlerRegistry = new ModelCommitHandlerRegistry(
                     commandModelRepository, client.getEventStoreClient(),

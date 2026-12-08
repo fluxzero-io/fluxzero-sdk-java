@@ -190,19 +190,6 @@ public class ApplicationProperties {
                 : Boolean.parseBoolean(configured.trim());
     }
 
-    /**
-     * Whether a command that can only create a Model is evaluated without first reading that Model; environment
-     * variable {@code FLUXZERO_MODEL_CREATEWITHOUTREAD}. Enabled unless set to {@code false}. The commit asserts that
-     * the Model does not exist, so the outcome is the same either way; only the number of requests differs.
-     */
-    public static final String MODEL_CREATE_WITHOUT_READ_PROPERTY = "fluxzero.model.createWithoutRead";
-
-    /** Resolves whether creating commands skip the read of their Model, from the application's own property source. */
-    public static boolean modelCreateWithoutRead(PropertySource propertySource) {
-        String configured = propertySource.get(MODEL_CREATE_WITHOUT_READ_PROPERTY);
-        return configured == null || Boolean.parseBoolean(configured.trim());
-    }
-
     /** Property-aware Model identity selection override. Requires a Runtime advertising identity selection version 1. */
     public static final String MODEL_ALIAS_TARGETS_PROPERTY = "fluxzero.model.aliasTargets";
     private static final LocalDate MODEL_ALIAS_TARGETS_DEFAULTS_VERSION = LocalDate.of(2026, 10, 18);

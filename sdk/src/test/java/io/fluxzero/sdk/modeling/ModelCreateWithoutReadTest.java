@@ -17,10 +17,8 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
-import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
-import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
@@ -29,8 +27,6 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -48,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A command that can only create its Model is evaluated without reading that Model. Every outcome must equal the
- * outcome of the same command when the Model is read first; only the requests differ.
+ * outcome a command gives that reads the Model first; only the requests differ.
  */
 class ModelCreateWithoutReadTest {
     private final CountingClient client = new CountingClient();
@@ -56,9 +52,9 @@ class ModelCreateWithoutReadTest {
     private Fluxzero otherInstance;
 
     /** Starts two instances that both observe the store, so neither needs a read to know a recent state. */
-    private void start(boolean createWithoutRead) throws Exception {
-        app = application(createWithoutRead);
-        otherInstance = application(createWithoutRead, client.uncounted());
+    private void start() throws Exception {
+        app = application(client);
+        otherInstance = application(client.uncounted());
         commit(app, new CreateItem("seed", 1));
         commit(otherInstance, new CreateItem("other-seed", 1));
         commit(app, new CreateGroup("group"));
@@ -73,20 +69,14 @@ class ModelCreateWithoutReadTest {
         if (app != null) { app.close(); }
     }
 
-    private Fluxzero application(boolean createWithoutRead) {
-        return application(createWithoutRead, client);
-    }
-
-    private static Fluxzero application(boolean createWithoutRead, CountingClient client) {
+    private static Fluxzero application(CountingClient client) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().disableTrackingMetrics()
-                .addPropertySource(new SimplePropertySource(Map.of(
-                        ApplicationProperties.MODEL_CREATE_WITHOUT_READ_PROPERTY, Boolean.toString(createWithoutRead))))
                 .build(client);
     }
 
     @Test
     void newModelIsCreatedWithoutReadingIt() throws Exception {
-        start(true);
+        start();
         commit(app, new CreateItem("new", 7));
         assertEquals(0, client.reads.get(), "A command that can only create must not read its Model");
         assertEquals(1, client.commits.get());
@@ -95,30 +85,21 @@ class ModelCreateWithoutReadTest {
     }
 
     @Test
-    void newModelIsReadFirstWhenDisabled() throws Exception {
-        start(false);
-        commit(app, new CreateItem("new", 7));
-        assertEquals(1, client.reads.get());
-        assertEquals(new Item("new", 7), item(app, "new"));
-    }
-
-    @Test
     void instanceThatObservedNoStateReadsFirst() {
-        app = application(true);
+        app = application(client);
         commit(app, new CreateItem("first", 1));
         assertEquals(1, client.reads.get(), "Without an observed state there is no boundary to record on the event");
         assertEquals(new Item("first", 1), item(app, "first"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void existingModelIsNotOverwritten(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void existingModelIsNotOverwritten() throws Exception {
+        start();
         commit(otherInstance, new CreateItem("taken", 1));
         client.reset();
 
         assertAlreadyExists(() -> commit(app, new CreateItem("taken", 2)));
-        assertEquals(createWithoutRead ? 1 : 0, client.commits.get(),
+        assertEquals(1, client.commits.get(),
                      "Only the assumption that the Model is absent may cost a rejected commit");
         assertEquals(new Item("taken", 1), item(otherInstance, "taken"));
 
@@ -133,20 +114,18 @@ class ModelCreateWithoutReadTest {
         assertEquals(new Item("taken", 1), item(app, "taken"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void modelCreatedByAnotherInstanceDuringTheCommitIsNotOverwritten(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void modelCreatedByAnotherInstanceDuringTheCommitIsNotOverwritten() throws Exception {
+        start();
         client.beforeNextCommit.set(() -> commit(otherInstance, new CreateItem("raced", 1)));
         assertAlreadyExists(() -> commit(app, new CreateItem("raced", 2)));
         assertEquals(new Item("raced", 1), item(app, "raced"));
         assertEquals(new Item("raced", 1), item(otherInstance, "raced"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void deletedModelIsCreatedAgain(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void deletedModelIsCreatedAgain() throws Exception {
+        start();
         commit(otherInstance, new CreateItem("reused", 1));
         commit(otherInstance, new DeleteItem("reused"));
         // Without this the instance under test may still assume a state from before the deletion.
@@ -154,7 +133,7 @@ class ModelCreateWithoutReadTest {
         client.reset();
         commit(app, new CreateItem("reused", 2));
         assertEquals(1, client.reads.get(), "A Model that was deleted still has a history to read");
-        assertEquals(createWithoutRead ? 2 : 1, client.commits.get(),
+        assertEquals(2, client.commits.get(),
                      "Only the assumption that the Model is absent may cost a rejected commit");
         assertEquals(new Item("reused", 2), item(app, "reused"));
         // The other instance holds the deleted Model and learns of the new one through its tracker.
@@ -162,10 +141,9 @@ class ModelCreateWithoutReadTest {
         assertEquals(new Item("reused", 2), item(otherInstance, "reused"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void createdModelAcceptsFurtherCommands(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void createdModelAcceptsFurtherCommands() throws Exception {
+        start();
         commit(app, new CreateItem("next", 1));
         client.reset();
         commit(app, new IncrementItem("next"));
@@ -176,23 +154,19 @@ class ModelCreateWithoutReadTest {
         assertEquals(new Item("next", 4), item(app, "next"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void createdChildJoinsItsParent(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void createdChildJoinsItsParent() throws Exception {
+        start();
         commit(app, new CreateMember("m1", "group"));
-        if (createWithoutRead) {
-            assertEquals(0, client.reads.get(), "A plain parent reference needs no read to be created");
-        }
+        assertEquals(0, client.reads.get(), "A plain parent reference needs no read to be created");
         commit(app, new CreateMember("m2", "group"));
         assertEquals(List.of("m1", "m2"), otherInstance.apply(fc -> Fluxzero.loadCurrentGraph("group", Group.class)
                 .children(Member.class).stream().map(member -> member.get().memberId()).sorted().toList()));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void commandThatMayAlsoUpdateReadsItsModel(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void commandThatMayAlsoUpdateReadsItsModel() throws Exception {
+        start();
         commit(otherInstance, new CreateItem("upserted", 5));
         client.reset();
         commit(app, new PutItem("upserted"));
@@ -206,19 +180,17 @@ class ModelCreateWithoutReadTest {
         assertEquals(new Item("fresh", 0), item(app, "fresh"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void commandThatAssertsOnItsModelReadsIt(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void commandThatAssertsOnItsModelReadsIt() throws Exception {
+        start();
         commit(app, new CreateGuardedItem("guarded", 1));
         assertEquals(1, client.reads.get(), "An assertion that receives the Model must see its stored value");
         assertEquals(new Item("guarded", 1), item(app, "guarded"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void factoryThatReturnsNullDeletesTheExistingModel(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void factoryThatReturnsNullDeletesTheExistingModel() throws Exception {
+        start();
         commit(otherInstance, new CreateItem("removed", 1));
         commit(app, new PutOrRemoveItem("removed", true));
         assertNull(item(app, "removed"));
@@ -229,19 +201,17 @@ class ModelCreateWithoutReadTest {
         assertNull(item(app, "never-there"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void modelTypeThatCanBeExtendedIsReadFirst(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void modelTypeThatCanBeExtendedIsReadFirst() throws Exception {
+        start();
         commit(app, new CreateOpenItem("open"));
         assertEquals(1, client.reads.get(), "A subtype may declare what the declared type does not show");
         assertEquals("open", app.apply(fc -> Fluxzero.loadModel("open", OpenItem.class).get().getItemId()));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void createThatReadsAnotherModelObservesItsCurrentValue(boolean createWithoutRead) throws Exception {
-        start(createWithoutRead);
+    @Test
+    void createThatReadsAnotherModelObservesItsCurrentValue() throws Exception {
+        start();
         commit(otherInstance, new CreateItem("source", 4));
         commit(otherInstance, new IncrementItem("source"));
         commit(app, new CopyItem("copy", "source"));
@@ -254,12 +224,9 @@ class ModelCreateWithoutReadTest {
         assertEquals(new Item("copy", 5), item(app, "copy"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void trackedCommandsCreateOnceAndRejectTheRepeat(boolean createWithoutRead) {
-        TestFixture fixture = TestFixture.createAsync(DefaultFluxzero.builder().addPropertySource(
-                new SimplePropertySource(Map.of(ApplicationProperties.MODEL_CREATE_WITHOUT_READ_PROPERTY,
-                                                Boolean.toString(createWithoutRead)))));
+    @Test
+    void trackedCommandsCreateOnceAndRejectTheRepeat() {
+        TestFixture fixture = TestFixture.createAsync();
         fixture.givenCommands(new CreateItem("warm-up", 1), new CreateItem("second", 1), new CreateItem("third", 1),
                               new IncrementItem("third"))
                 .whenCommand(new CreateItem("tracked", 2))
