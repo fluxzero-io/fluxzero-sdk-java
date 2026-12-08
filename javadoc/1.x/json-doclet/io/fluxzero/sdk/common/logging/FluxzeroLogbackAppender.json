@@ -8,7 +8,7 @@
     "annotationType" : "lombok.extern.slf4j.Slf4j",
     "values" : {}
   } ],
-  "documentation" : " A Logback-compatible appender that automatically publishes warning and error-level log events to the Fluxzero\n Runtime.\n <p>\n This appender inspects log messages for severity {@code WARN} or higher and forwards them as {@link ConsoleWarning}\n or {@link ConsoleError} messages to the Fluxzero error gateway, along with detailed metadata such as stack traces, logger\n name, and message content. Web request metadata is limited to its method and bounded path without the origin,\n query or fragment. Correlation data and explicit application diagnostics remain available.\n\n @see ConsoleWarning\n @see ConsoleError\n @see Fluxzero#errorGateway()\n",
+  "documentation" : " A Logback-compatible appender that automatically publishes warning and error-level log events to the Fluxzero\n Runtime.\n <p>\n This appender inspects log messages for severity {@code WARN} or higher and forwards them as {@link ConsoleWarning}\n or {@link ConsoleError} messages to the Fluxzero error gateway, along with detailed metadata such as stack traces, logger\n name, and message content. Web request metadata is limited to its method and bounded path without the origin,\n query or fragment. Correlation data and explicit application diagnostics remain available.\n <p>\n Reporting to a Fluxzero instance stops when that instance starts shutting down: the appender registers a\n {@link Fluxzero#beforeShutdown(Runnable)} task the first time it reports to an instance. Warnings and errors that\n are logged while or after the instance closes are still handled by the other configured appenders.\n\n @see ConsoleWarning\n @see ConsoleError\n @see Fluxzero#errorGateway()\n",
   "typeParameters" : [ ],
   "superClass" : "ch.qos.logback.core.AppenderBase<ch.qos.logback.classic.spi.ILoggingEvent>",
   "interfaces" : [ ],
@@ -27,6 +27,14 @@
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "shutdownStarted",
+    "qualifiedName" : "io.fluxzero.sdk.common.logging.FluxzeroLogbackAppender.shutdownStarted",
+    "type" : "java.util.Map<io.fluxzero.sdk.Fluxzero,java.util.concurrent.atomic.AtomicBoolean>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : " Fluxzero instances this appender has reported to, with a flag that their shutdown has started. The flag is set\n from a {@link Fluxzero#beforeShutdown(Runnable)} task, so reporting stops before the instance closes.\n",
     "constantValue" : null
   } ],
   "constructors" : [ {
@@ -170,6 +178,27 @@
     }, {
       "name" : "message",
       "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "shuttingDown",
+      "type" : "java.util.concurrent.atomic.AtomicBoolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "shutdownState",
+    "qualifiedName" : "io.fluxzero.sdk.common.logging.FluxzeroLogbackAppender#shutdownState",
+    "returnType" : "java.util.concurrent.atomic.AtomicBoolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "fluxzero",
+      "type" : "io.fluxzero.sdk.Fluxzero",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

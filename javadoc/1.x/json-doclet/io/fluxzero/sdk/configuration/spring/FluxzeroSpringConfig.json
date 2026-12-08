@@ -140,7 +140,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Stops Spring-managed handlers before closing the Fluxzero instance created by this configuration. The\n configuration is a {@link BeanPostProcessor} and is therefore instantiated before regular application beans;\n Spring destroys it after those beans. This keeps Fluxzero available while their destruction callbacks run.\n"
+    "documentation" : " Shuts Fluxzero down if the context-closed event did not already do so, for example when bean creation\n failed before the context was refreshed.\n"
   }, {
     "name" : "documentStore",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#documentStore",
@@ -235,7 +235,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Constructs the {@link Fluxzero} instance if no Fluxzero bean exists, preferring a user-provided\n {@link Client} or falling back to either a {@link WebSocketClient} or {@link LocalClient} depending on presence\n of configuration properties.\n <p>\n The Spring context owns the lifecycle of this instance: it is closed when the context closes. The instance\n therefore never registers its own JVM shutdown hook, also when the application supplies the\n {@link FluxzeroBuilder} or a {@link FluxzeroCustomizer} replaces it. A separate hook would close Fluxzero\n concurrently with the context when the JVM exits. Applications that do not use Spring Boot are responsible\n for closing the context on JVM exit, for example with {@code registerShutdownHook()}.\n"
+    "documentation" : " Constructs the {@link Fluxzero} instance if no Fluxzero bean exists, preferring a user-provided\n {@link Client} or falling back to either a {@link WebSocketClient} or {@link LocalClient} depending on presence\n of configuration properties.\n <p>\n The Spring context owns the lifecycle of this instance: it is closed when the context starts closing, before\n Spring destroys any bean; see {@link #handle(ContextClosedEvent)}. The instance\n therefore never registers its own JVM shutdown hook, also when the application supplies the\n {@link FluxzeroBuilder} or a {@link FluxzeroCustomizer} replaces it. A separate hook would close Fluxzero\n concurrently with the context when the JVM exits. Applications that do not use Spring Boot are responsible\n for closing the context on JVM exit, for example with {@code registerShutdownHook()}.\n"
   }, {
     "name" : "fluxzeroBuilder",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#fluxzeroBuilder",
@@ -296,7 +296,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Delivers the context-closed event to {@link #handle(ContextClosedEvent)} on the thread that closes the\n context. Handlers must be stopped before Spring starts destroying beans, so this listener opts out of\n asynchronous delivery by an application event multicaster that has a task executor.\n"
+    "documentation" : " Delivers the context-closed event to {@link #handle(ContextClosedEvent)} on the thread that closes the\n context. Fluxzero must be shut down before Spring starts destroying beans, so this listener opts out of\n asynchronous delivery by an application event multicaster that has a task executor.\n"
   }, {
     "name" : "getBean",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#getBean",
@@ -328,7 +328,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Stops handler tracking as soon as the owning application context starts closing, while Fluxzero and the\n Spring-managed handlers are still available.\n <p>\n For the Fluxzero instance created by this configuration, tracking is closed first. That stops message intake\n and waits, within the existing bounded grace periods of {@link Tracking#close()}, for accepted work to\n finish. Local handlers are removed only afterwards, so follow-up requests of that work are still handled\n locally by beans that Spring has not destroyed yet. Work that outlives the grace periods is not awaited.\n Closing tracking also stops handlers that the application registered on this instance itself, for example\n with {@link Fluxzero#registerHandlers(Object...)}.\n <p>\n An externally provided Fluxzero instance is owned by the application: only the handler registration is\n cancelled, and the owner decides when tracking closes.\n"
+    "documentation" : " Shuts Fluxzero down as soon as the owning application context starts closing, before Spring destroys any\n bean.\n <p>\n For the Fluxzero instance created by this configuration, shutdown proceeds in this order:\n <ol>\n   <li>Tracking is closed. That stops message intake and waits, within the existing bounded grace periods\n   of {@link Tracking#close()}, for accepted work to finish. Local handlers and the beans they depend on are\n   still available, so follow-up requests of that work are handled as usual. This also stops handlers that\n   the application registered on this instance itself, for example with\n   {@link Fluxzero#registerHandlers(Object...)}.</li>\n   <li>The instance is closed with {@link Fluxzero#close()}: tasks registered with\n   {@link Fluxzero#beforeShutdown(Runnable)} run first and can still publish and reach local handlers, after\n   which the gateways and the {@link Client} are closed.</li>\n   <li>The Spring-managed handlers are removed.</li>\n </ol>\n Only afterwards Spring stops its lifecycle components, such as scheduled tasks and an embedded web server,\n and destroys the beans. From then on the instance rejects requests and dispatched messages instead of\n sending them to Fluxzero Runtime: work that outlived the grace periods fails explicitly, and so does a bean\n that publishes from a destruction callback. Register cleanup that needs Fluxzero with\n {@link Fluxzero#beforeShutdown(Runnable)} instead of in a destruction callback.\n <p>\n An externally provided Fluxzero instance is owned by the application: only the handler registration is\n cancelled, and the owner decides when tracking and the instance close.\n"
   }, {
     "name" : "handle",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#handle",
@@ -500,6 +500,17 @@
     "varArgs" : false,
     "documentation" : " Optionally provides a default {@link Serializer} implementation based on Jackson, automatically detecting and\n registering upcasters and downcasters from Spring-managed beans.\n <p>\n This method is only invoked if no other {@link Serializer} bean is defined.\n <p>\n If a custom serializer is provided by the application, upcasters and downcasters must be registered explicitly.\n\n @return a {@link Serializer} configured with discovered casting logic\n"
   }, {
+    "name" : "shutDown",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#shutDown",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "socketEndpointPostProcessor",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#socketEndpointPostProcessor",
     "returnType" : "io.fluxzero.sdk.configuration.spring.SocketEndpointPostProcessor",
@@ -527,17 +538,6 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Registers the {@link StatefulPostProcessor}, enabling discovery of stateful handler types within the\n application's component-scan scope.\n\n @see io.fluxzero.sdk.tracking.handling.Stateful\n"
-  }, {
-    "name" : "stopHandlers",
-    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#stopHandlers",
-    "returnType" : "void",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
   }, {
     "name" : "trackSelfPostProcessor",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig#trackSelfPostProcessor",
