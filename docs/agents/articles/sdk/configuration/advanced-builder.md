@@ -128,3 +128,15 @@ responses arriving during graceful shutdown. Request timeouts, timeout metadata 
 
 When tracking closes, incomplete chunked payloads fail so their handlers cannot remain blocked waiting for missing
 input. A fully received body remains readable, and ordinary asynchronous handler results retain their shutdown grace.
+
+## Consumer shutdown timeout
+
+`fluxzero.shutdown.trackingTimeoutMillis` (`FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS`) sets how long consumers
+get to finish when the application shuts down. When it is set, all consumers stop fetching at once and share this
+one budget: batches that are already being handled may finish and store their position, and the time that is left
+is available for outstanding asynchronous results. `0` does not wait.
+
+Without the property each consumer gets one second, followed by two seconds for outstanding results. Choose a value
+below the termination grace period of your platform. A batch that is still running when the budget ends continues
+while the application closes its client, so its remaining work can fail. Cancelling a single handler registration
+in a running application is not affected.

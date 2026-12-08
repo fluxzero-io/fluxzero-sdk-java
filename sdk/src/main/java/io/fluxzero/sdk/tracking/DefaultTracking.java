@@ -139,6 +139,22 @@ import static java.util.stream.Collectors.toSet;
  */
 @Slf4j
 public class DefaultTracking implements Tracking {
+    /**
+     * Total time, in milliseconds, that tracking of a message type gets to finish when the application shuts down.
+     * Configure {@code fluxzero.shutdown.trackingTimeoutMillis} (environment variable
+     * {@code FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS}).
+     * <p>
+     * When set, all consumers stop fetching at once and share this one budget: batches that are already processing
+     * may finish and store their position, and the remaining time is available for outstanding asynchronous results.
+     * Zero does not wait. Tracking of the different message types closes concurrently, so the value is in practice the
+     * time the application waits for its consumers.
+     * <p>
+     * When absent, each consumer gets its own wait of one second, followed by two seconds for outstanding results.
+     * Cancelling a single handler registration while the application keeps running always uses the one-second wait.
+     * Resolved by the application builder.
+     */
+    public static final String SHUTDOWN_TIMEOUT_PROPERTY = "fluxzero.shutdown.trackingTimeoutMillis";
+
     private static final LocalDate PER_HANDLER_DEFAULTS_VERSION = LocalDate.of(2026, 5, 20);
     private static final LocalDate PER_PACKAGE_DEFAULTS_VERSION = LocalDate.of(2026, 7, 27);
     private static final CompletionStage<Void> completedReport = CompletableFuture.completedFuture(null);
@@ -152,6 +168,7 @@ public class DefaultTracking implements Tracking {
     private final Serializer serializer;
     private final HandlerFactory handlerFactory;
     private final BiConsumer<Object, ConsumerConfiguration> handlerInitializer;
+    private final Duration shutdownTimeout;
 
     private final Map<ConsumerConfiguration, List<Handler<DeserializingMessage>>> startedHandlers =
             new LinkedHashMap<>();
@@ -183,6 +200,26 @@ public class DefaultTracking implements Tracking {
                            List<ConsumerConfiguration> defaultConfigurations, Serializer serializer,
                            HandlerFactory handlerFactory,
                            BiConsumer<Object, ConsumerConfiguration> handlerInitializer) {
+        this(messageType, resultGateway, customConfigurations, defaultConfigurations, serializer, handlerFactory,
+             handlerInitializer, null);
+    }
+
+    /**
+     * Creates tracking with an optional shutdown timeout.
+     *
+     * @param shutdownTimeout total time {@link #close()} gives batches that are already processing and outstanding
+     *                        asynchronous results to finish; {@code null} keeps the fixed waits. See
+     *                        {@link #SHUTDOWN_TIMEOUT_PROPERTY}.
+     */
+    public DefaultTracking(MessageType messageType, ResultGateway resultGateway,
+                           List<ConsumerConfiguration> customConfigurations,
+                           List<ConsumerConfiguration> defaultConfigurations, Serializer serializer,
+                           HandlerFactory handlerFactory,
+                           BiConsumer<Object, ConsumerConfiguration> handlerInitializer, Duration shutdownTimeout) {
+        if (shutdownTimeout != null && shutdownTimeout.isNegative()) {
+            throw new IllegalArgumentException("Shutdown timeout must not be negative");
+        }
+        this.shutdownTimeout = shutdownTimeout;
         this.messageType = messageType;
         this.resultGateway = resultGateway;
         this.customConfigurations = customConfigurations;
@@ -760,6 +797,12 @@ public class DefaultTracking implements Tracking {
 
         private TopicTracker(Registration registration) {
             this.registration = registration;
+        }
+
+        void stopFetching() {
+            if (registration instanceof DefaultTracker.TrackerRegistration trackers) {
+                trackers.stopFetching();
+            }
         }
 
         void retain() {
@@ -1596,9 +1639,18 @@ public class DefaultTracking implements Tracking {
             incompleteMessages.removeAll(abandoned);
             // Release incomplete bodies before joining trackers: awaitAsyncResults consumers may be waiting on them.
             abandoned.forEach(DefaultTracking::failIncompleteMessage);
-            shutdown.merge(() -> waitForResults(Duration.ofSeconds(2), outstandingRequests))
-                    .merge(messageHandlerExecutor::shutdown)
-                    .cancel();
+            if (shutdownTimeout == null) {
+                shutdown.merge(() -> waitForResults(Duration.ofSeconds(2), outstandingRequests))
+                        .merge(messageHandlerExecutor::shutdown)
+                        .cancel();
+            } else {
+                // One budget for all consumers of this message type: nobody fetches more work while others finish.
+                long deadline = System.nanoTime() + Math.min(shutdownTimeout.toNanos(), Long.MAX_VALUE / 2);
+                stopFetching();
+                DefaultTracker.cancelBefore(deadline, shutdown.merge(() -> waitForResults(
+                                Duration.ofNanos(Math.max(0L, deadline - System.nanoTime())), outstandingRequests))
+                        .merge(messageHandlerExecutor::shutdown)::cancel);
+            }
             closed.complete(null);
         } catch (RuntimeException | Error e) {
             closed.completeExceptionally(e);
@@ -1606,6 +1658,11 @@ public class DefaultTracking implements Tracking {
         } finally {
             closingThread = null;
         }
+    }
+
+    @Synchronized
+    private void stopFetching() {
+        startedTopics.values().forEach(topics -> topics.values().forEach(TopicTracker::stopFetching));
     }
 
     @Synchronized

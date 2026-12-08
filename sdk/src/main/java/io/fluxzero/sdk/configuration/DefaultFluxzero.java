@@ -912,6 +912,7 @@ public class DefaultFluxzero implements Fluxzero {
             var deliveryGuarantee = ApplicationProperties.getDefaultDeliveryGuarantee(propertySource);
             PropertySource shutdownProperties = propertySource;
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.
+            Duration trackingShutdownTimeout = trackingShutdownTimeout(shutdownProperties);
             configureTypeAliases();
             TaskScheduler taskScheduler = taskScheduler();
             if (client.unwrap() instanceof LocalClient localClient) {
@@ -1338,7 +1339,8 @@ public class DefaultFluxzero implements Fluxzero {
                                                                 configuration
                                                                         .getNamespace())
                                         : (target, configuration) -> {
-                                        });
+                                        },
+                                trackingShutdownTimeout);
                     }));
 
             //misc
@@ -1757,6 +1759,18 @@ public class DefaultFluxzero implements Fluxzero {
             return configuration.getHandlingMode() == DEFAULT
                     ? configuration.toBuilder().handlingMode(fallbackMode).build()
                     : configuration;
+        }
+
+        private static Duration trackingShutdownTimeout(PropertySource propertySource) {
+            Integer millis = propertySource.getInteger(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY);
+            if (millis == null) {
+                return null;
+            }
+            if (millis < 0) {
+                throw new IllegalArgumentException(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY
+                                                   + " must not be negative");
+            }
+            return Duration.ofMillis(millis);
         }
 
         private static Duration requestShutdownTimeout(PropertySource propertySource) {

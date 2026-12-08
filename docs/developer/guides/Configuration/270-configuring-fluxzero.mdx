@@ -312,3 +312,15 @@ A response handler completes remaining requests exceptionally when it closes.
 
 See [DefaultGenericGateway](https://fluxzero-io.github.io/fluxzero-sdk-java/javadoc/apidocs/io/fluxzero/sdk/publishing/DefaultGenericGateway.html) and <Jdoclink className="DefaultRequestHandler" /> for custom
 shutdown configuration.
+
+## Consumer shutdown timeout
+
+`fluxzero.shutdown.trackingTimeoutMillis` (`FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS`) sets how long consumers
+get to finish when the application shuts down. When it is set, all consumers stop fetching at once and share this
+one budget: batches that are already being handled may finish and store their position, and the time that is left
+is available for outstanding asynchronous results. `0` does not wait.
+
+Without the property each consumer gets one second, followed by two seconds for outstanding results. Choose a value
+below the termination grace period of your platform. A batch that is still running when the budget ends continues
+while the application closes its client, so its remaining work can fail. Cancelling a single handler registration
+in a running application is not affected.
