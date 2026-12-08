@@ -87,6 +87,8 @@ import static java.util.stream.Collectors.toList;
 @Slf4j
 public class DefaultTracker implements Runnable, Registration {
     static final Duration TRACKER_THREAD_STOP_TIMEOUT = Duration.ofSeconds(1);
+    /** Deadline shared by the cancellations that the current thread performs inside {@link #cancelBefore}. */
+    private static final ThreadLocal<Long> sharedStopDeadline = new ThreadLocal<>();
 
 
     private static final ThreadGroup threadGroup = new ThreadGroup("DefaultTracker");
@@ -114,6 +116,8 @@ public class DefaultTracker implements Runnable, Registration {
     private final CompletableFuture<Void> termination = new CompletableFuture<>();
     private volatile Long lastProcessedIndex;
     private volatile boolean processing;
+    /** Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. */
+    private volatile boolean stopBudgetExhausted;
     private volatile boolean exiting;
 
     private static final ThreadLocal<DefaultTracker> currentWorker = new ThreadLocal<>();
@@ -232,6 +236,34 @@ public class DefaultTracker implements Runnable, Registration {
         return new WorkerGroup(trackers);
     }
 
+    /**
+     * Runs the given cancellations with one shared deadline. Every tracker registration that the current thread
+     * cancels inside {@code cancellations} waits until that deadline for a batch that is already processing, instead
+     * of each getting its own one-second wait. Used when an application shuts down with a configured tracking
+     * shutdown timeout.
+     *
+     * @param deadlineNanos the deadline as a {@link System#nanoTime()} value
+     * @param cancellations cancels one or more tracker registrations on the calling thread
+     */
+    public static void cancelBefore(long deadlineNanos, Runnable cancellations) {
+        Long previous = sharedStopDeadline.get();
+        sharedStopDeadline.set(deadlineNanos);
+        try {
+            cancellations.run();
+        } finally {
+            if (previous == null) {
+                sharedStopDeadline.remove();
+            } else {
+                sharedStopDeadline.set(previous);
+            }
+        }
+    }
+
+    private static long threadStopDeadline() {
+        Long shared = sharedStopDeadline.get();
+        return shared != null ? shared : System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos();
+    }
+
     /** Internal marker for batch callbacks whose handler registrations may be released during cancellation. */
     @FunctionalInterface
     public interface HandlerConsumer extends Consumer<List<SerializedMessage>> {}
@@ -240,6 +272,18 @@ public class DefaultTracker implements Runnable, Registration {
     public interface TrackerRegistration extends Registration {
         /** True while all registered tracker workers are running and have not been asked to stop. */
         boolean isRunning();
+
+        /**
+         * Asks the trackers to fetch no further batch, without waiting for them. A batch that is already processing
+         * continues; {@link #cancel()} still waits for it and releases the trackers.
+         */
+        default void stopFetching() {
+        }
+
+        /** True when none of the tracker threads is running anymore. A local query without Runtime I/O. */
+        default boolean hasStopped() {
+            return !isRunning();
+        }
     }
 
     private record WorkerGroup(List<DefaultTracker> trackers) implements TrackerRegistration {
@@ -258,8 +302,24 @@ public class DefaultTracker implements Runnable, Registration {
         public void cancel() {
             // Stop every tracker from fetching another batch before awaiting any batch that is already processing.
             trackers.forEach(DefaultTracker::requestCancellation);
-            long threadStopDeadline = System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos();
+            long threadStopDeadline = threadStopDeadline();
             trackers.forEach(tracker -> tracker.awaitCancellation(threadStopDeadline));
+        }
+
+        @Override
+        public void stopFetching() {
+            trackers.forEach(DefaultTracker::requestCancellation);
+        }
+
+        @Override
+        public boolean hasStopped() {
+            for (var tracker : trackers) {
+                Thread trackerThread = tracker.thread.get();
+                if (trackerThread != null && trackerThread.isAlive()) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -640,7 +700,7 @@ public class DefaultTracker implements Runnable, Registration {
     @Override
     public void cancel() {
         requestCancellation();
-        awaitCancellation(System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos());
+        awaitCancellation(threadStopDeadline());
     }
 
     private void requestCancellation() {
@@ -660,6 +720,10 @@ public class DefaultTracker implements Runnable, Registration {
 
     private void awaitCancellation(long threadStopDeadline) {
         Thread trackerThread = thread.get();
+        if (stopBudgetExhausted) {
+            // The application's shutdown budget is spent: the client closing afterwards must not wait once more.
+            return;
+        }
         try {
             if (trackerThread != null && !currentThread().equals(trackerThread)) {
                 long remainingNanos = threadStopDeadline - System.nanoTime();
@@ -667,9 +731,9 @@ public class DefaultTracker implements Runnable, Registration {
                     trackerThread.join(Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos)));
                 }
                 if (trackerThread.isAlive()) {
-                    log.warn("Tracker thread {} did not stop within {} after cancellation. Continuing shutdown so "
-                             + "the client can release its resources", trackerThread.getName(),
-                             TRACKER_THREAD_STOP_TIMEOUT);
+                    log.warn("Tracker thread {} did not stop in time after cancellation. Continuing shutdown so "
+                             + "the client can release its resources", trackerThread.getName());
+                    stopBudgetExhausted = sharedStopDeadline.get() != null;
                 }
             }
         } catch (InterruptedException e) {

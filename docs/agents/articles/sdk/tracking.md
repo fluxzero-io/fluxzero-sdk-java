@@ -59,7 +59,8 @@ For document rebuilding after search or upcaster changes, increment `@Revision` 
 For monotonic identifiers, model the sequence as a query backed by persisted counter state. Use `@Consumer(singleTracker = true)` only for a global sequence; omit it when routing keys partition independent counters naturally.
 
 Canceling a tracking registration stops fetching new batches and waits at most one second for its tracker threads,
-sharing that budget across parallel trackers. Active batches are not interrupted. When handler tracking is stopped,
+sharing that budget across parallel trackers. Active batches are not interrupted. Closing the Fluxzero instance
+instead gives all consumers together the budget of `fluxzero.shutdown.trackingTimeoutMillis` (default 10000). When handler tracking is stopped,
 in-flight callbacks retain their handlers; partial unregistration from a running consumer retains its existing behavior.
 If cancellation returns with handler processing unfinished, its entire uncertain batch remains eligible for replay,
 even if a later error-handler retry returns normally. Already executed effects may therefore repeat. A checkpoint

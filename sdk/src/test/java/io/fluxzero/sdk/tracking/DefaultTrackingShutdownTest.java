@@ -19,6 +19,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.RetryConfiguration;
 import io.fluxzero.common.TestTask;
+import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
@@ -44,6 +45,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -68,7 +70,11 @@ class DefaultTrackingShutdownTest {
         AtomicBoolean closedBeforeBatchReturned = new AtomicBoolean();
         SlowEventHandler handler = new SlowEventHandler();
         handler.failFirstEvent = handlerFails;
-        TestFixture fixture = TestFixture.createAsync(DefaultFluxzero.builder().configureDefaultConsumer(
+        // A full close shares the application's shutdown budget; keep it short so it ends while the handler blocks.
+        TestFixture fixture = TestFixture.createAsync(DefaultFluxzero.builder()
+                        .addPropertySource(new SimplePropertySource(
+                                Map.of(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY, "1000")))
+                        .configureDefaultConsumer(
                         MessageType.EVENT, c -> c.toBuilder()
                                 .handlingMode(stopMode == StopMode.ASYNC_INTERRUPTED
                                                       ? ConsumerHandlingMode.ASYNC : ConsumerHandlingMode.SYNC)
