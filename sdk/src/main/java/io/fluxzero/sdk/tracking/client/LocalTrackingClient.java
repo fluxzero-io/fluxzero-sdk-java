@@ -94,6 +94,7 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
     private final String topic;
     private final Duration initialPositionLag;
     private final ConsumerFilterUpdates consumerFilters = new ConsumerFilterUpdates();
+    private volatile boolean closed;
 
     @Getter(lazy = true)
     private final TrackingStrategy trackingStrategy =
@@ -186,8 +187,18 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
         return messageStore.registerMonitor(monitor);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Like a connected client, this client rejects messages once it has been {@link #close() closed}.
+     *
+     * @throws IllegalStateException if this client has closed
+     */
     @Override
     public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
+        if (closed) {
+            throw new IllegalStateException("Cannot append messages. This client has closed");
+        }
         return messageStore.append(messages);
     }
 
@@ -289,6 +300,7 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
 
     @Override
     public void close() {
+        closed = true;
         consumerFilters.close();
         messageStore.close();
         getTrackingStrategy().close();
