@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -139,7 +140,7 @@ class AdaptiveObjectCacheTest {
         AdaptiveObjectCache cache = new AdaptiveObjectCache(10, 1, (key, value) -> 1,
                                                             MemoryPressureController.none(), Duration.ofSeconds(10),
                                                             Duration.ofMillis(1), clock);
-        List<CacheEviction> evictions = new ArrayList<>();
+        List<CacheEviction> evictions = new CopyOnWriteArrayList<>();
         cache.registerEvictionListener(evictions::add);
 
         try {

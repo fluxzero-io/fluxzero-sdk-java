@@ -568,8 +568,8 @@ class DefaultTrackingStrategyTest {
         }
 
         @Override
-        protected int[] claimSegmentRange(Tracker tracker) {
-            int[] result = super.claimSegmentRange(tracker);
+        protected int[] claimSegmentRange(Tracker tracker, TrackerRequest<?> request) {
+            int[] result = super.claimSegmentRange(tracker, request);
             if (claimCalls.incrementAndGet() == 1) {
                 firstClaimStarted.countDown();
                 await(releaseFirstClaim);
