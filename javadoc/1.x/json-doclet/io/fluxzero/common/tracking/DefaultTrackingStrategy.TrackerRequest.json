@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "owner",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy$TrackerRequest.owner",
+    "type" : "io.fluxzero.common.tracking.Tracker",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : "The tracker as it sent this request, which tells on which connection the request arrived. ",
+    "constantValue" : null
+  }, {
     "name" : "replaced",
     "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy$TrackerRequest.replaced",
     "type" : "boolean",
@@ -43,6 +51,26 @@
     "parameters" : [ {
       "name" : "mapper",
       "type" : "java.util.function.Function<io.fluxzero.common.api.tracking.MessageBatch,T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "TrackerRequest",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy$TrackerRequest#TrackerRequest",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "mapper",
+      "type" : "java.util.function.Function<io.fluxzero.common.api.tracking.MessageBatch,T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "result",
+      "type" : "java.util.concurrent.CompletableFuture<T>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -121,6 +149,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "settled",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy$TrackerRequest#settled",
+    "returnType" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<T>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "A finished request of the same tracker that no longer refers to this request's result. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

@@ -37,12 +37,12 @@
     "documentation" : null,
     "constantValue" : null
   }, {
-    "name" : "openRequests",
-    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.openRequests",
+    "name" : "latestRequests",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.latestRequests",
     "type" : "java.util.concurrent.ConcurrentHashMap<io.fluxzero.common.tracking.Tracker,io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<?>>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : " The latest request of every tracker, kept after it completes for as long as the tracker is connected. A\n tracker is equal to itself across connections and its requests may arrive on any of them, so this is what\n tells which connection a tracker currently belongs to, and whether work that is underway for a tracker is\n still the tracker's latest. The cluster and the waiting trackers of a tracker only change while holding its\n entry here, and only on behalf of that latest request.\n",
     "constantValue" : null
   }, {
     "name" : "positionStore",
@@ -385,10 +385,15 @@
       "type" : "io.fluxzero.common.tracking.Tracker",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "request",
+      "type" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " Claims a segment range on behalf of the given request.\n\n @return the claimed range, or {@code null} if the request is no longer the tracker's latest: the tracker\n sent a later request, possibly on another connection, or was disconnected\n"
   }, {
     "name" : "close",
     "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#close",
@@ -400,27 +405,6 @@
     } ],
     "typeParameters" : [ ],
     "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "closeOpenRequests",
-    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#closeOpenRequests",
-    "returnType" : "void",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "predicate",
-      "type" : "java.util.function.Predicate<io.fluxzero.common.tracking.Tracker>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "sendFinalEmptyBatch",
-      "type" : "boolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -472,27 +456,6 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "disconnectClosedRequest",
-    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#disconnectClosedRequest",
-    "returnType" : "void",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "tracker",
-      "type" : "io.fluxzero.common.tracking.Tracker",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "request",
-      "type" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<?>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
     "name" : "disconnectTrackers",
     "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#disconnectTrackers",
     "returnType" : "java.util.Set<io.fluxzero.common.tracking.Tracker>",
@@ -537,6 +500,32 @@
     "parameters" : [ {
       "name" : "message",
       "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "expireWaitingRequest",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#expireWaitingRequest",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "tracker",
+      "type" : "io.fluxzero.common.tracking.Tracker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "request",
+      "type" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "emptyBatch",
+      "type" : "io.fluxzero.common.api.tracking.MessageBatch",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -772,7 +761,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " Makes a new request the tracker's latest. From here on nothing can change the cluster or the waiting trackers\n on behalf of the tracker's earlier request, whichever connection that arrived on.\n"
   }, {
     "name" : "position",
     "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#position",
@@ -804,22 +793,6 @@
     "parameters" : [ {
       "name" : "delay",
       "type" : "java.time.Duration",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "removeWaitingTracker",
-    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#removeWaitingTracker",
-    "returnType" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.WaitingTracker",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "tracker",
-      "type" : "io.fluxzero.common.tracking.Tracker",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -862,6 +835,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "settle",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#settle",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "tracker",
+      "type" : "io.fluxzero.common.tracking.Tracker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "request",
+      "type" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Keeps a finished request as the tracker's latest without holding on to its result: the tracker stays known,\n with the connection it last used, while the delivered messages can be reclaimed.\n"
   }, {
     "name" : "waitForMessages",
     "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#waitForMessages",
@@ -992,6 +986,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "whileLatest",
+    "qualifiedName" : "io.fluxzero.common.tracking.DefaultTrackingStrategy#whileLatest",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "tracker",
+      "type" : "io.fluxzero.common.tracking.Tracker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "request",
+      "type" : "io.fluxzero.common.tracking.DefaultTrackingStrategy.TrackerRequest<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "java.lang.Runnable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Runs the update while holding the tracker's entry, if the request is still the tracker's latest. Updates must\n only change the strategy's own maps: completing requests and waking other trackers happens afterwards.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
