@@ -20,6 +20,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker",
     "kind" : "class"
   }, {
+    "file" : "DefaultTracker.HandlerConsumer.json",
+    "name" : "DefaultTracker.HandlerConsumer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$HandlerConsumer",
+    "kind" : "interface"
+  }, {
     "file" : "DefaultTracker.TrackerRegistration.json",
     "name" : "DefaultTracker.TrackerRegistration",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration",

@@ -1,0 +1,21 @@
+{
+  "name" : "HandlerConsumer",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$HandlerConsumer",
+  "packageName" : "io.fluxzero.sdk.tracking.client",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public", "static" ],
+  "annotations" : [ {
+    "annotationType" : "java.lang.FunctionalInterface",
+    "values" : {}
+  } ],
+  "documentation" : "Internal marker for batch callbacks whose handler registrations may be released during cancellation. ",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ "java.util.function.Consumer<java.util.List<io.fluxzero.common.api.SerializedMessage>>" ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

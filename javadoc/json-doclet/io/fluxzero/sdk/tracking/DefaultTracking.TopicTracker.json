@@ -25,6 +25,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "stopped",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$TopicTracker.stopped",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "TopicTracker",
@@ -56,6 +64,17 @@
   }, {
     "name" : "retain",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$TopicTracker#retain",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "stop",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$TopicTracker#stop",
     "returnType" : "void",
     "modifiers" : [ ],
     "annotations" : [ ],

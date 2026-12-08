@@ -32,7 +32,7 @@
     "name" : "autoStorePosition",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.autoStorePosition",
     "type" : "boolean",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private", "volatile" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -254,12 +254,7 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#awaitCancellation",
     "returnType" : "void",
     "modifiers" : [ "private" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.SuppressWarnings",
-      "values" : {
-        "value" : "\"BusyWait\""
-      }
-    } ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "threadStopDeadline",
@@ -887,6 +882,15 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "HandlerConsumer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$HandlerConsumer",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "static" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.FunctionalInterface",
+      "values" : {}
+    } ]
+  }, {
     "name" : "TrackerRegistration",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration",
     "kind" : "interface",
