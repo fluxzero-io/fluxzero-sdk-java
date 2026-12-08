@@ -323,7 +323,10 @@ public interface FluxzeroBuilder extends FluxzeroConfiguration {
     FluxzeroBuilder disableErrorReporting();
 
     /**
-     * Prevents registration of a shutdown hook.
+     * Prevents registration of a JVM shutdown hook that closes the Fluxzero instance when the JVM exits.
+     * <p>
+     * An instance created by the Spring configuration never registers this hook, because the Spring context closes
+     * it.
      */
     FluxzeroBuilder disableShutdownHook();
 
