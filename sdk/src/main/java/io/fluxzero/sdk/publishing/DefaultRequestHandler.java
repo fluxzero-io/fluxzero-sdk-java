@@ -272,6 +272,9 @@ public class DefaultRequestHandler extends AbstractNamespaced<RequestHandler> im
     }
 
     protected void ensureStarted() {
+        if (closed.get()) {
+            throw new IllegalStateException("Request handler has closed");
+        }
         if (started.compareAndSet(false, true)) {
             registration = start(this::handleResults, resultType, ConsumerConfiguration.builder()
                     .name(responseConsumerName)

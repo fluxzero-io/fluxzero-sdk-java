@@ -186,28 +186,39 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     }
 
     /**
-     * Stops handler tracking as soon as the owning application context starts closing, while Fluxzero and the
-     * Spring-managed handlers are still available.
+     * Shuts Fluxzero down as soon as the owning application context starts closing, before Spring destroys any
+     * bean.
      * <p>
-     * For the Fluxzero instance created by this configuration, tracking is closed first. That stops message intake
-     * and waits, within the existing bounded grace periods of {@link Tracking#close()}, for accepted work to
-     * finish. Local handlers are removed only afterwards, so follow-up requests of that work are still handled
-     * locally by beans that Spring has not destroyed yet. Work that outlives the grace periods is not awaited.
-     * Closing tracking also stops handlers that the application registered on this instance itself, for example
-     * with {@link Fluxzero#registerHandlers(Object...)}.
+     * For the Fluxzero instance created by this configuration, shutdown proceeds in this order:
+     * <ol>
+     *   <li>Tracking is closed. That stops message intake and waits, within the existing bounded grace periods
+     *   of {@link Tracking#close()}, for accepted work to finish. Local handlers and the beans they depend on are
+     *   still available, so follow-up requests of that work are handled as usual. This also stops handlers that
+     *   the application registered on this instance itself, for example with
+     *   {@link Fluxzero#registerHandlers(Object...)}.</li>
+     *   <li>The instance is closed with {@link Fluxzero#close()}: tasks registered with
+     *   {@link Fluxzero#beforeShutdown(Runnable)} run first and can still publish and reach local handlers, after
+     *   which the gateways and the {@link Client} are closed.</li>
+     *   <li>The Spring-managed handlers are removed.</li>
+     * </ol>
+     * Only afterwards Spring stops its lifecycle components, such as scheduled tasks and an embedded web server,
+     * and destroys the beans. From then on the instance rejects requests and dispatched messages instead of
+     * sending them to Fluxzero Runtime: work that outlived the grace periods fails explicitly, and so does a bean
+     * that publishes from a destruction callback. Register cleanup that needs Fluxzero with
+     * {@link Fluxzero#beforeShutdown(Runnable)} instead of in a destruction callback.
      * <p>
      * An externally provided Fluxzero instance is owned by the application: only the handler registration is
-     * cancelled, and the owner decides when tracking closes.
+     * cancelled, and the owner decides when tracking and the instance close.
      */
     public void handle(ContextClosedEvent event) {
         if (event.getApplicationContext() == context) {
-            stopHandlers();
+            shutDown();
         }
     }
 
     /**
      * Delivers the context-closed event to {@link #handle(ContextClosedEvent)} on the thread that closes the
-     * context. Handlers must be stopped before Spring starts destroying beans, so this listener opts out of
+     * context. Fluxzero must be shut down before Spring starts destroying beans, so this listener opts out of
      * asynchronous delivery by an application event multicaster that has a task executor.
      */
     @Bean
@@ -272,7 +283,8 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
      * {@link Client} or falling back to either a {@link WebSocketClient} or {@link LocalClient} depending on presence
      * of configuration properties.
      * <p>
-     * The Spring context owns the lifecycle of this instance: it is closed when the context closes. The instance
+     * The Spring context owns the lifecycle of this instance: it is closed when the context starts closing, before
+     * Spring destroys any bean; see {@link #handle(ContextClosedEvent)}. The instance
      * therefore never registers its own JVM shutdown hook, also when the application supplies the
      * {@link FluxzeroBuilder} or a {@link FluxzeroCustomizer} replaces it. A separate hook would close Fluxzero
      * concurrently with the context when the JVM exits. Applications that do not use Spring Boot are responsible
@@ -314,28 +326,29 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     }
 
     /**
-     * Stops Spring-managed handlers before closing the Fluxzero instance created by this configuration. The
-     * configuration is a {@link BeanPostProcessor} and is therefore instantiated before regular application beans;
-     * Spring destroys it after those beans. This keeps Fluxzero available while their destruction callbacks run.
+     * Shuts Fluxzero down if the context-closed event did not already do so, for example when bean creation
+     * failed before the context was refreshed.
      */
     @Override
     public void destroy() {
-        try {
-            stopHandlers();
-        } finally {
-            Optional.ofNullable(managedFluxzero.getAndSet(null)).ifPresent(Fluxzero::close);
-        }
+        shutDown();
     }
 
-    private void stopHandlers() {
+    private void shutDown() {
         Registration registration = handlerRegistration.getAndSet(null);
-        if (registration == null) {
-            return;
-        }
+        Fluxzero fluxzero = managedFluxzero.getAndSet(null);
         try {
-            Optional.ofNullable(managedFluxzero.get()).ifPresent(FluxzeroSpringConfig::closeTracking);
+            if (fluxzero != null) {
+                try {
+                    closeTracking(fluxzero);
+                } finally {
+                    fluxzero.close();
+                }
+            }
         } finally {
-            registration.cancel();
+            if (registration != null) {
+                registration.cancel();
+            }
         }
     }
 
@@ -357,7 +370,7 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
                     try {
                         tracking.close();
                     } catch (Throwable e) {
-                        log.error("Failed to close {} tracking before removing handlers", messageType, e);
+                        log.error("Failed to close {} tracking before closing Fluxzero", messageType, e);
                     }
                     return null;
                 });

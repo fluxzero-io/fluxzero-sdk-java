@@ -311,7 +311,7 @@ public class FluxzeroSpringConfigTest {
     }
 
     @Test
-    void stopsTrackingBeforeClosingSpringBeansAndFluxzero() {
+    void closesFluxzeroAndRemovesHandlersBeforeDestroyingSpringBeans() {
         shutdownOrder.clear();
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(
@@ -319,7 +319,7 @@ public class FluxzeroSpringConfigTest {
             context.register(LifecycleConfig.class);
             context.refresh();
         }
-        assertEquals(List.of("registration", "tracker", "fluxzero"), shutdownOrder);
+        assertEquals(List.of("fluxzero", "registration", "bean"), shutdownOrder);
     }
 
     private void assertRegisteredAsPrototype(Class<?> type) {
@@ -456,7 +456,7 @@ public class FluxzeroSpringConfigTest {
     static class TrackerShutdownProbe implements AutoCloseable {
         @Override
         public void close() {
-            shutdownOrder.add("tracker");
+            shutdownOrder.add("bean");
         }
     }
 

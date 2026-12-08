@@ -226,6 +226,49 @@ If you're using Spring without Spring Boot, be sure to add `@Import(FluxzeroSpri
 
 You can always override or customize behavior via a `FluxzeroCustomizer`.
 
+### Shutdown
+
+When the Spring context closes, Fluxzero shuts down before Spring destroys your beans. Message tracking stops first
+and accepted work gets its usual grace period, so handlers finish while their dependencies are still available. Then
+Fluxzero and its Runtime client close.
+
+After that, publishing a message or sending a request fails with an exception. This already holds while Spring
+stops its own lifecycle components, such as scheduled tasks, and later destroys the beans. Cleanup that needs
+Fluxzero therefore does not belong in `@PreDestroy` or `DisposableBean`. Register it with `beforeShutdown` instead:
+it runs after tracking has stopped, while Fluxzero can still publish. Tracked handlers of this application no
+longer receive messages at that point, so do not wait there for a result they would have to produce.
+
+Warnings and errors that are logged from this point on are no longer reported to Fluxzero by the Logback appender;
+they still reach your other log appenders.
+
+<Tabs>
+  <TabItem label="Java">
+
+  ```java
+  @Component
+  public class InstanceLifecycle {
+      InstanceLifecycle(Fluxzero fluxzero) {
+          fluxzero.beforeShutdown(() -> fluxzero.eventGateway().publish(new InstanceStopped()));
+      }
+  }
+  ```
+  </TabItem>
+  <TabItem label="Kotlin">
+
+  ```kotlin
+  @Component
+  class InstanceLifecycle(fluxzero: Fluxzero) {
+      init {
+          fluxzero.beforeShutdown { fluxzero.eventGateway().publish(InstanceStopped()) }
+      }
+  }
+  ```
+  </TabItem>
+</Tabs>
+
+This applies to the Fluxzero instance that Spring creates. If you provide your own `Fluxzero` bean, you decide when
+it closes.
+
 ### Injectable beans
 
 Fluxzero exposes several core components as Spring beans, making them easy to inject into your application:
