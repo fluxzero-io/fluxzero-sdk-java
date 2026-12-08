@@ -275,6 +275,11 @@ public class DefaultTracker implements Runnable, Registration {
          */
         default void stopFetching() {
         }
+
+        /** True when none of the tracker threads is running anymore. A local query without Runtime I/O. */
+        default boolean hasStopped() {
+            return !isRunning();
+        }
     }
 
     private record WorkerGroup(List<DefaultTracker> trackers) implements TrackerRegistration {
@@ -300,6 +305,17 @@ public class DefaultTracker implements Runnable, Registration {
         @Override
         public void stopFetching() {
             trackers.forEach(DefaultTracker::requestCancellation);
+        }
+
+        @Override
+        public boolean hasStopped() {
+            for (var tracker : trackers) {
+                Thread trackerThread = tracker.thread.get();
+                if (trackerThread != null && trackerThread.isAlive()) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 

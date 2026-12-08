@@ -1762,10 +1762,7 @@ public class DefaultFluxzero implements Fluxzero {
         }
 
         private static Duration trackingShutdownTimeout(PropertySource propertySource) {
-            Integer millis = propertySource.getInteger(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY);
-            if (millis == null) {
-                return null;
-            }
+            int millis = propertySource.getInteger(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY, 10_000);
             if (millis < 0) {
                 throw new IllegalArgumentException(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY
                                                    + " must not be negative");

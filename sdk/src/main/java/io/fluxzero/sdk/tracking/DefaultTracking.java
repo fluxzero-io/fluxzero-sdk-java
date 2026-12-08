@@ -144,14 +144,14 @@ public class DefaultTracking implements Tracking {
      * Configure {@code fluxzero.shutdown.trackingTimeoutMillis} (environment variable
      * {@code FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS}).
      * <p>
-     * When set, all consumers stop fetching at once and share this one budget: batches that are already processing
+     * At shutdown all consumers stop fetching at once and share this one budget: batches that are already processing
      * may finish and store their position, and the remaining time is available for outstanding asynchronous results.
      * Zero does not wait. Tracking of the different message types closes concurrently, so the value is in practice the
      * time the application waits for its consumers.
      * <p>
-     * When absent, each consumer gets its own wait of one second, followed by two seconds for outstanding results.
-     * Cancelling a single handler registration while the application keeps running always uses the one-second wait.
-     * Resolved by the application builder.
+     * The application default is {@code 10000}. Whether all consumers finished in time is logged when tracking
+     * stops. Cancelling a single handler registration while the application keeps running always waits at most one
+     * second. Resolved by the application builder.
      */
     public static final String SHUTDOWN_TIMEOUT_PROPERTY = "fluxzero.shutdown.trackingTimeoutMillis";
 
@@ -797,12 +797,6 @@ public class DefaultTracking implements Tracking {
 
         private TopicTracker(Registration registration) {
             this.registration = registration;
-        }
-
-        void stopFetching() {
-            if (registration instanceof DefaultTracker.TrackerRegistration trackers) {
-                trackers.stopFetching();
-            }
         }
 
         void retain() {
@@ -1645,11 +1639,13 @@ public class DefaultTracking implements Tracking {
                         .cancel();
             } else {
                 // One budget for all consumers of this message type: nobody fetches more work while others finish.
-                long deadline = System.nanoTime() + Math.min(shutdownTimeout.toNanos(), Long.MAX_VALUE / 2);
-                stopFetching();
+                long start = System.nanoTime();
+                long deadline = start + Math.min(shutdownTimeout.toNanos(), Long.MAX_VALUE / 2);
+                Map<String, List<DefaultTracker.TrackerRegistration>> consumers = stopFetching();
                 DefaultTracker.cancelBefore(deadline, shutdown.merge(() -> waitForResults(
                                 Duration.ofNanos(Math.max(0L, deadline - System.nanoTime())), outstandingRequests))
                         .merge(messageHandlerExecutor::shutdown)::cancel);
+                logShutdownOutcome(consumers, Duration.ofNanos(System.nanoTime() - start));
             }
             closed.complete(null);
         } catch (RuntimeException | Error e) {
@@ -1660,9 +1656,39 @@ public class DefaultTracking implements Tracking {
         }
     }
 
+    /** Asks every consumer to fetch no further batch and returns their tracker registrations by consumer name. */
     @Synchronized
-    private void stopFetching() {
-        startedTopics.values().forEach(topics -> topics.values().forEach(TopicTracker::stopFetching));
+    private Map<String, List<DefaultTracker.TrackerRegistration>> stopFetching() {
+        Map<String, List<DefaultTracker.TrackerRegistration>> consumers = new LinkedHashMap<>();
+        startedTopics.forEach((configuration, topics) -> topics.values().forEach(topic -> {
+            if (topic.registration instanceof DefaultTracker.TrackerRegistration trackers) {
+                trackers.stopFetching();
+                consumers.computeIfAbsent(configuration.getName(), name -> new ArrayList<>()).add(trackers);
+            }
+        }));
+        return consumers;
+    }
+
+    private void logShutdownOutcome(Map<String, List<DefaultTracker.TrackerRegistration>> consumers,
+                                    Duration elapsed) {
+        if (consumers.isEmpty()) {
+            return;
+        }
+        List<String> unfinished = consumers.entrySet().stream()
+                .filter(e -> !e.getValue().stream().allMatch(DefaultTracker.TrackerRegistration::hasStopped))
+                .map(Map.Entry::getKey).toList();
+        if (!unfinished.isEmpty()) {
+            log.warn("Stopped {} tracking after {} ms, but {} of {} consumers were still handling a batch when the "
+                     + "shutdown timeout of {} ms ended: {}. These batches continue while the application closes. "
+                     + "Configure {} to allow more time.", messageType, elapsed.toMillis(), unfinished.size(),
+                     consumers.size(), shutdownTimeout.toMillis(), unfinished, SHUTDOWN_TIMEOUT_PROPERTY);
+        } else if (elapsed.compareTo(Duration.ofSeconds(1)) >= 0) {
+            log.info("Stopped {} tracking: {} consumers finished their running batches in {} ms", messageType,
+                     consumers.size(), elapsed.toMillis());
+        } else {
+            log.debug("Stopped {} tracking: {} consumers finished in {} ms", messageType, consumers.size(),
+                      elapsed.toMillis());
+        }
     }
 
     @Synchronized

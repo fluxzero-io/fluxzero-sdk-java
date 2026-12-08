@@ -24,6 +24,8 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.tracking.client.DefaultTracker;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.util.List;
@@ -37,20 +39,21 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TrackingShutdownTimeoutTest {
-    /** The wait each consumer gets when no shutdown timeout is configured. */
+    /** The wait that cancelling a single registration gets. */
     private static final Duration FIXED_WAIT = Duration.ofSeconds(1);
 
-    @Test
-    void configuredTimeoutLetsARunningBatchFinishBeyondTheFixedWait() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shutdownLetsARunningBatchFinishBeyondOneSecond(boolean configured) throws Exception {
         BlockingHandler handler = new BlockingHandler();
-        Fluxzero fluxzero = fluxzero("30000");
+        Fluxzero fluxzero = configured ? fluxzero("30000") : DefaultFluxzero.builder().build(LocalClient.newInstance());
         fluxzero.registerHandlers(handler);
         fluxzero.eventGateway().publish("first");
         handler.awaitStarted();
 
         try (var close = new TestTask(fluxzero.tracking(MessageType.EVENT)::close, handler::release)) {
             close.awaitBlockedIn(DefaultTracker.class, "awaitCancellation", Duration.ofSeconds(1));
-            // Without the setting this wait ends after one second, so it must outlast that to show the budget.
+            // Cancelling a single registration waits one second, so shutdown must outlast that to show its budget.
             Thread.sleep(FIXED_WAIT.plusMillis(300).toMillis());
             close.awaitBlockedIn(DefaultTracker.class, "awaitCancellation", Duration.ofSeconds(1));
             assertEquals(List.of(), handler.completed);

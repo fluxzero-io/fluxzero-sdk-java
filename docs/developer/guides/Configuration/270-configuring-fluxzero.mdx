@@ -315,12 +315,12 @@ shutdown configuration.
 
 ## Consumer shutdown timeout
 
-`fluxzero.shutdown.trackingTimeoutMillis` (`FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS`) sets how long consumers
-get to finish when the application shuts down. When it is set, all consumers stop fetching at once and share this
-one budget: batches that are already being handled may finish and store their position, and the time that is left
-is available for outstanding asynchronous results. `0` does not wait.
+When the application shuts down, all consumers stop fetching at once and share one budget to finish: batches that
+are already being handled may complete and store their position, and the time that is left is available for
+outstanding asynchronous results. The default budget is 10 seconds. Set
+`fluxzero.shutdown.trackingTimeoutMillis` (`FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS`) to change it; `0` does not
+wait. Choose a value below the termination grace period of your platform.
 
-Without the property each consumer gets one second, followed by two seconds for outstanding results. Choose a value
-below the termination grace period of your platform. A batch that is still running when the budget ends continues
-while the application closes its client, so its remaining work can fail. Cancelling a single handler registration
-in a running application is not affected.
+Fluxzero logs a warning naming the consumers that were still handling a batch when the budget ended. Such a batch
+continues while the application closes its client, so its remaining work can fail. Cancelling a single handler
+registration in a running application waits at most one second and is not affected by this setting.
