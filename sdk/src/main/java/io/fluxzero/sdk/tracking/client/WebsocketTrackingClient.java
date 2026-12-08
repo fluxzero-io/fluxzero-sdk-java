@@ -316,6 +316,11 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
     private record PendingRead(String consumer, String tracker, CompletableFuture<MessageBatch> result) {}
 
     @Override
+    protected String logContext() {
+        return super.logContext() + " " + messageType + (topic == null || topic.isEmpty() ? "" : " " + topic);
+    }
+
+    @Override
     public String toString() {
         return "%s-%s%s".formatted(super.toString(), messageType, topic == null ? "" : "_" + topic);
     }

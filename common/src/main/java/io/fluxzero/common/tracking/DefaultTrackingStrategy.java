@@ -76,7 +76,14 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
     private final String traceComponent;
     private final long initialPositionLagMillis;
     private final ConcurrentHashMap<Tracker, WaitingTracker> waitingTrackers = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Tracker, TrackerRequest<?>> openRequests = new ConcurrentHashMap<>();
+    /**
+     * The latest request of every tracker, kept after it completes for as long as the tracker is connected. A
+     * tracker is equal to itself across connections and its requests may arrive on any of them, so this is what
+     * tells which connection a tracker currently belongs to, and whether work that is underway for a tracker is
+     * still the tracker's latest. The cluster and the waiting trackers of a tracker only change while holding its
+     * entry here, and only on behalf of that latest request.
+     */
+    private final ConcurrentHashMap<Tracker, TrackerRequest<?>> latestRequests = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TrackerCluster> clusters = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<FilterScope, FilterState> consumerFilters = new ConcurrentHashMap<>();
     private final AtomicBoolean updateNotificationPending = new AtomicBoolean();
@@ -266,9 +273,9 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
             if (request.isDone()) {
                 return;
             }
-            int[] newSegment = claimSegmentRange(tracker);
-            if (request.isDone()) {
-                disconnectClosedRequest(tracker, request);
+            int[] newSegment = claimSegmentRange(tracker, request);
+            if (newSegment == null || request.isDone()) {
+                // A later request of this tracker or a disconnect took over, and answers this request.
                 return;
             }
             try {
@@ -362,9 +369,9 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
             if (request.isDone()) {
                 return;
             }
-            int[] newSegment = claimSegmentRange(tracker);
-            if (request.isDone()) {
-                disconnectClosedRequest(tracker, request);
+            int[] newSegment = claimSegmentRange(tracker, request);
+            if (newSegment == null || request.isDone()) {
+                // A later request of this tracker or a disconnect took over, and answers this request.
                 return;
             }
             if (newSegment[0] == newSegment[1]) {
@@ -451,18 +458,6 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
             completeRequest(tracker, request, emptyBatch);
             return;
         }
-        var previousCluster = new AtomicReference<TrackerCluster>();
-        var trackerCluster = clusters.computeIfPresent(tracker.getConsumerName(), (p, c) -> {
-            previousCluster.set(c);
-            return c.contains(tracker) ? c.withWaitingTracker(tracker) : c;
-        });
-
-        if (trackerCluster == null || !trackerCluster.contains(tracker)) {
-            // this tracker has already been removed from the cluster
-            cancelRequest(tracker, request);
-            return;
-        }
-
         AtomicBoolean deadlineExpired = new AtomicBoolean();
         Registration scheduleToken = scheduler.schedule(tracker.getDeadline(), () -> {
             deadlineExpired.set(true);
@@ -470,11 +465,35 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
         });
         WaitingTracker waiting = new WaitingTracker(tracker, request, scheduleToken, followUp,
                                                      updateNotificationVersion.get());
-        WaitingTracker existing = waitingTrackers.put(tracker, waiting);
-        if (existing != null) {
+        var previousCluster = new AtomicReference<TrackerCluster>();
+        var trackerCluster = new AtomicReference<TrackerCluster>();
+        var existing = new AtomicReference<WaitingTracker>();
+        boolean registered = whileLatest(tracker, request, () -> {
+            TrackerCluster cluster = clusters.computeIfPresent(tracker.getConsumerName(), (p, c) -> {
+                previousCluster.set(c);
+                return c.contains(tracker) ? c.withWaitingTracker(tracker) : c;
+            });
+            if (cluster != null && cluster.contains(tracker)) {
+                trackerCluster.set(cluster);
+                existing.set(waitingTrackers.put(tracker, waiting));
+            }
+        });
+        if (!registered) {
+            // A later request of this tracker or a disconnect took over, and answers this request.
+            scheduleToken.cancel();
+            return;
+        }
+        if (trackerCluster.get() == null) {
+            // this tracker has already been removed from the cluster
+            scheduleToken.cancel();
+            cancelRequest(tracker, request);
+            return;
+        }
+        if (existing.get() != null) {
             log.warn("Tracker replaced another waiting tracker. This should normally not happen. New tracker: {}",
                      tracker);
-            completeRequest(existing.tracker, existing.request, emptyBatch);
+            existing.get().scheduleToken.cancel();
+            completeRequest(existing.get().tracker, existing.get().request, emptyBatch);
         }
         // A scheduler may run the deadline before schedule() returns or before the waiter is published.
         if (deadlineExpired.get()) {
@@ -490,7 +509,7 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
         // Releasing an active reservation can assign work to peers that already published their waiters.
         // Notify outside the cluster mutation, and only for changed assignments: waking every empty reader here
         // would recursively re-enter the same scan/wait path even when the cluster is stable.
-        wakeReassignedPeers(tracker, previousCluster.get(), trackerCluster);
+        wakeReassignedPeers(tracker, previousCluster.get(), trackerCluster.get());
     }
 
     protected Position position(Tracker tracker, int[] segment) {
@@ -550,16 +569,42 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
                 .map(cluster -> cluster.getTrackers().size() * maxSize).orElse(maxSize);
     }
 
-    protected int[] claimSegmentRange(Tracker tracker) {
+    /**
+     * Claims a segment range on behalf of the given request.
+     *
+     * @return the claimed range, or {@code null} if the request is no longer the tracker's latest: the tracker
+     * sent a later request, possibly on another connection, or was disconnected
+     */
+    protected int[] claimSegmentRange(Tracker tracker, TrackerRequest<?> request) {
         var previousCluster = new AtomicReference<TrackerCluster>();
-        TrackerCluster cluster = clusters.compute(tracker.getConsumerName(), (p, c) -> {
-            previousCluster.set(c);
-            return ofNullable(c).orElseGet(() -> new TrackerCluster(segments)).withActiveTracker(tracker);
-        });
+        var claimed = new AtomicReference<TrackerCluster>();
+        if (!whileLatest(tracker, request, () -> claimed.set(
+                clusters.compute(tracker.getConsumerName(), (p, c) -> {
+                    previousCluster.set(c);
+                    return ofNullable(c).orElseGet(() -> new TrackerCluster(segments)).withActiveTracker(tracker);
+                })))) {
+            return null;
+        }
         // A peer can join between the caller's entry and this claim. Compare the actual atomic transition,
         // then wake reassigned peers outside compute so their follow-up reads can safely claim their ranges.
-        wakeReassignedPeers(tracker, previousCluster.get(), cluster);
-        return cluster.getSegment(tracker);
+        wakeReassignedPeers(tracker, previousCluster.get(), claimed.get());
+        return claimed.get().getSegment(tracker);
+    }
+
+    /**
+     * Runs the update while holding the tracker's entry, if the request is still the tracker's latest. Updates must
+     * only change the strategy's own maps: completing requests and waking other trackers happens afterwards.
+     */
+    private boolean whileLatest(Tracker tracker, TrackerRequest<?> request, Runnable update) {
+        var latest = new AtomicBoolean();
+        latestRequests.computeIfPresent(tracker, (t, current) -> {
+            if (current == request) {
+                update.run();
+                latest.set(true);
+            }
+            return current;
+        });
+        return latest.get();
     }
 
     private void wakeReassignedPeers(Tracker tracker, TrackerCluster previous, TrackerCluster current) {
@@ -621,17 +666,52 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
                 throw new java.util.concurrent.CancellationException("Tracking ownership is being transferred");
             }
             Set<Tracker> removed = new HashSet<>();
-            Set<Tracker> removedAndWaiting = new HashSet<>();
+            MessageBatch finalBatch = finalEmptyBatch();
             Set<TrackerCluster> updatedClusters = new HashSet<>();
-            closeOpenRequests(predicate, sendFinalEmptyBatch);
-            waitingTrackers.forEach((tracker, waitingTracker) -> {
-                if ((predicate.test(tracker) || predicate.test(waitingTracker.tracker))
-                    && waitingTrackers.remove(tracker, waitingTracker)) {
-                    removedAndWaiting.add(waitingTracker.tracker);
+            latestRequests.forEach((tracker, seen) -> {
+                TrackerRequest<?> request = seen;
+                // The tracker may send a new request in the meantime, which is then tested in turn.
+                while (request != null && predicate.test(request.owner)) {
+                    Tracker owner = request.owner;
+                    var waiter = new AtomicReference<WaitingTracker>();
+                    var closed = new AtomicReference<TrackerRequest<?>>();
+                    request = latestRequests.compute(tracker, (t, latest) -> {
+                        if (latest == null || latest.owner != owner) {
+                            return latest;
+                        }
+                        waiter.set(waitingTrackers.remove(t));
+                        clusters.computeIfPresent(t.getConsumerName(), (name, cluster) -> {
+                            TrackerCluster updated = cluster.withoutTracker(t);
+                            if (updated != cluster && !updated.isEmpty()) {
+                                updatedClusters.removeIf(c -> c == cluster);
+                                updatedClusters.add(updated);
+                            }
+                            return updated.isEmpty() ? null : updated;
+                        });
+                        removed.add(owner);
+                        closed.set(latest);
+                        return null;
+                    });
+                    if (waiter.get() != null) {
+                        waiter.get().scheduleToken.cancel();
+                    }
+                    if (closed.get() != null) {
+                        // Answer at once: nothing else will, now that the tracker has no latest request.
+                        try {
+                            if (sendFinalEmptyBatch) {
+                                closed.get().complete(finalBatch);
+                            } else {
+                                closed.get().cancel();
+                            }
+                        } catch (Exception e) {
+                            log.error("Failed to close disconnecting tracker request: {}", owner, e);
+                        }
+                    }
                 }
             });
+            // Claims without a request, such as those restored after a handover, are only known to their cluster.
             clusters.replaceAll((key, cluster) -> {
-                var updatedCluster = cluster.purgeTrackers(predicate);
+                var updatedCluster = cluster.purgeTrackers(t -> !latestRequests.containsKey(t) && predicate.test(t));
                 if (!Objects.equals(updatedCluster, cluster) && !updatedCluster.isEmpty()) {
                     updatedClusters.add(updatedCluster);
                 }
@@ -648,7 +728,6 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
                 }
             }
             updatedClusters.forEach(this::onClusterUpdate);
-            closeOpenRequests(t -> removed.contains(t) || removedAndWaiting.contains(t), sendFinalEmptyBatch);
             return removed;
 
         } finally {
@@ -663,6 +742,7 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
                 if (frozenForHandover) {
                     return;
                 }
+                Set<Tracker> purged = new HashSet<>();
                 clusters.replaceAll((key, cluster) -> {
                     TrackerCluster after = cluster.purgeTrackers(
                             t -> t.getPurgeDelay() != null && cluster.getProcessingDuration(t)
@@ -673,11 +753,15 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
                         if (!removed.isEmpty()) {
                             log.warn("Purged trackers from consumer {} because they have ceased processing: {}", key,
                                      removed);
+                            purged.addAll(removed);
                             return after;
                         }
                     }
                     return cluster;
                 });
+                // A purged tracker that comes back starts over with a new request.
+                purged.forEach(tracker -> latestRequests.computeIfPresent(
+                        tracker, (t, latest) -> latest.isDone() ? null : latest));
                 consumerFilters.keySet().forEach(scope -> consumerFilters.computeIfPresent(scope, (key, state) ->
                         state.admissions == 0 && state.retainUntil <= currentTimeMillis() && !hasFilterScope(key)
                                 ? null : state));
@@ -750,8 +834,9 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
             // A delayed callback from an earlier request must never remove its replacement.
             if (waiting != null && waiting.tracker == tracker && waiting.request == request
                 && waitingTrackers.remove(tracker, waiting) && !request.isDone()) {
-                clusters.compute(tracker.getConsumerName(), (p, cluster) -> cluster != null && cluster.contains(tracker)
-                        ? cluster.withActiveTracker(tracker) : cluster);
+                whileLatest(tracker, request, () -> clusters.compute(
+                        tracker.getConsumerName(), (p, cluster) -> cluster != null && cluster.contains(tracker)
+                                ? cluster.withActiveTracker(tracker) : cluster));
                 completeRequest(tracker, request, emptyBatch);
             }
 
@@ -762,32 +847,47 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
 
     @SuppressWarnings("unchecked")
     private TrackerRequest<MessageBatch> currentOrOpenRequest(Tracker tracker) {
-        TrackerRequest<?> request = openRequests.get(tracker);
-        return request == null ? openRequest(tracker, Function.identity()) : (TrackerRequest<MessageBatch>) request;
+        TrackerRequest<?> request = latestRequests.get(tracker);
+        return request == null || request.isDone()
+                ? openRequest(tracker, Function.identity()) : (TrackerRequest<MessageBatch>) request;
     }
 
+    /**
+     * Makes a new request the tracker's latest. From here on nothing can change the cluster or the waiting trackers
+     * on behalf of the tracker's earlier request, whichever connection that arrived on.
+     */
     private <T> TrackerRequest<T> openRequest(Tracker tracker, Function<MessageBatch, T> mapper) {
         TrackerRequest<T> result = new TrackerRequest<>(mapper);
-        TrackerRequest<?> existing = openRequests.put(tracker, result);
-        if (existing != null) {
-            existing.markReplaced();
-            completeRequest(tracker, existing, finalEmptyBatch());
+        result.owner = tracker;
+        var previous = new AtomicReference<TrackerRequest<?>>();
+        var previousWaiter = new AtomicReference<WaitingTracker>();
+        latestRequests.compute(tracker, (t, latest) -> {
+            previous.set(latest);
+            previousWaiter.set(waitingTrackers.remove(t));
+            return result;
+        });
+        if (previousWaiter.get() != null) {
+            previousWaiter.get().scheduleToken.cancel();
+        }
+        if (previous.get() != null && !previous.get().isDone()) {
+            previous.get().markReplaced();
+            previous.get().complete(finalEmptyBatch());
         }
         return result;
     }
 
-    private void disconnectClosedRequest(Tracker tracker, TrackerRequest<?> request) {
-        if (!request.isReplaced()) {
-            disconnectTrackers(tracker::equals, false);
-        }
-    }
-
     private boolean completeRequest(Tracker tracker, TrackerRequest<?> result, MessageBatch batch) {
         boolean completed = result.complete(batch);
-        if (completed) {
-            openRequests.remove(tracker, result);
-        }
+        settle(tracker, result);
         return completed;
+    }
+
+    /**
+     * Keeps a finished request as the tracker's latest without holding on to its result: the tracker stays known,
+     * with the connection it last used, while the delivered messages can be reclaimed.
+     */
+    private void settle(Tracker tracker, TrackerRequest<?> request) {
+        latestRequests.computeIfPresent(tracker, (t, latest) -> latest == request ? request.settled() : latest);
     }
 
     private FluxzeroJfr.Batch startTrackingBatch(String operation, int itemCount) {
@@ -798,13 +898,13 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
 
     private void cancelRequest(Tracker tracker, TrackerRequest<?> result) {
         result.cancel();
-        openRequests.remove(tracker, result);
+        settle(tracker, result);
     }
 
     private void closeOpenRequests(Predicate<Tracker> predicate, boolean sendFinalEmptyBatch) {
         MessageBatch finalBatch = finalEmptyBatch();
-        openRequests.forEach((tracker, result) -> {
-            if (predicate.test(tracker)) {
+        latestRequests.forEach((tracker, result) -> {
+            if (!result.isDone() && predicate.test(result.owner)) {
                 try {
                     if (sendFinalEmptyBatch) {
                         completeRequest(tracker, result, finalBatch);
@@ -878,12 +978,19 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
     }
 
     protected static class TrackerRequest<T> {
-        private final CompletableFuture<T> result = new CompletableFuture<>();
+        private final CompletableFuture<T> result;
         private final Function<MessageBatch, T> mapper;
         private volatile boolean replaced;
+        /** The tracker as it sent this request, which tells on which connection the request arrived. */
+        private volatile Tracker owner;
 
         protected TrackerRequest(Function<MessageBatch, T> mapper) {
+            this(mapper, new CompletableFuture<>());
+        }
+
+        private TrackerRequest(Function<MessageBatch, T> mapper, CompletableFuture<T> result) {
             this.mapper = mapper;
+            this.result = result;
         }
 
         protected CompletableFuture<T> future() {
@@ -908,6 +1015,14 @@ public class DefaultTrackingStrategy implements TrackingStrategy {
 
         private void cancel() {
             result.cancel(false);
+        }
+
+        /** A finished request of the same tracker that no longer refers to this request's result. */
+        private TrackerRequest<T> settled() {
+            TrackerRequest<T> settled = new TrackerRequest<>(mapper, CompletableFuture.completedFuture(null));
+            settled.owner = owner;
+            settled.replaced = replaced;
+            return settled;
         }
     }
 

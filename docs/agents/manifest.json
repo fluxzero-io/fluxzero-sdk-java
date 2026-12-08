@@ -2087,6 +2087,9 @@
         "Fluxzero.publishEvent(...)",
         "@Consumer",
         "storeOnly",
+        "CorrelatingInterceptor",
+        "ModelEventMetadata",
+        "ModelEventMetadata.IDENTITY_KEYS",
         "Guarantee.DEFAULT",
         "Guarantee.STORED",
         "fluxzero.publishing.defaultGuarantee",
@@ -5468,7 +5471,10 @@
         "FLUXZERO_NAMESPACE",
         "WebSocketClient.ClientConfig",
         "/health",
-        "/ready"
+        "/ready",
+        "fluxzero.base-url",
+        "fluxzero.namespace",
+        "fluxzero.application.name"
       ],
       "links": [
         {
@@ -5510,6 +5516,10 @@
         {
           "description": "Configure bounded reconnect retries and distinguish task identity from unique client identity.",
           "path": "/docs/sdk/configuration/websocket-recovery"
+        },
+        {
+          "description": "Use canonical SDK property names while retaining uppercase and legacy aliases",
+          "path": "/docs/sdk/configuration/property-names"
         }
       ]
     },
@@ -5648,6 +5658,10 @@
         "expectOnlyCustom"
       ],
       "links": [
+        {
+          "description": "Understand request metadata inherited by new events",
+          "path": "/docs/sdk/messages/events"
+        },
         {
           "description": "Choose ordinary built-in application message semantics",
           "path": "/docs/sdk/messages"
@@ -8313,6 +8327,25 @@
         {
           "path": "/docs/sdk/validation/capabilities",
           "description": "Supported validation profile"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/configuration/property-names",
+      "title": "SDK Property Names",
+      "summary": "Canonical names, retained uppercase spellings and legacy precedence for clients, proxy, local test runtime and diagnostics.",
+      "source": "articles/sdk/configuration/property-names.md",
+      "symbols": [
+        "fluxzero.base-url",
+        "fluxzero.namespace",
+        "fluxzero.application.name",
+        "FLUXZERO_PROJECT_ID",
+        "getProperty(String, String, String...)"
+      ],
+      "links": [
+        {
+          "description": "Understand configuration sources and application setup",
+          "path": "/docs/sdk/configuration"
         }
       ]
     }

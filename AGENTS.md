@@ -63,6 +63,30 @@ most messages or requests. For high-risk changes:
 Keep regression tests deterministic, focused on observable contracts, and proportionate in runtime. Do not make the
 suite materially slower or flaky merely to increase coverage.
 
+## SDK And Runtime Compatibility
+
+SDK and Runtime must be independently deployable. Existing functionality must keep working whether the SDK or
+Runtime is upgraded first; do not require coordinated upgrades or a particular rollout order for existing flows.
+This includes SDK 1.x with Runtime 2.x and SDK 2.x with Runtime 1.x, as well as mixed older and newer clients connected
+to the same Runtime. A different major version alone is not grounds to reject a connection or change shared behavior.
+
+- Only the explicit use of new functionality may require a newer peer version. Document that feature's minimum
+  SDK/Runtime requirements and reject unsupported use clearly and safely. Merely upgrading, connecting, or starting
+  an application that does not use the feature must not activate that requirement.
+- New functionality must coexist with existing clients and flows. Isolate new requests, metadata, formats, and
+  storage behavior so they cannot break old readers, unrelated operations, or shared message consumption. Do not
+  silently ignore a requested constraint or weaken guarantees when a peer lacks support; use a compatible fallback
+  only when it preserves the requested semantics, otherwise reject that feature operation.
+- Preserve shared request/response contracts, error handling, serialization, compression, defaults, and persisted
+  data readability across the supported combinations. A local defaults opt-in does not prove that the remote peer
+  supports a new protocol. Use an explicit capability boundary or retain the compatible form for existing flows.
+- For changes to shared protocols or behavior, qualify both upgrade directions with representative released older
+  peers or their real codecs/contracts: new SDK with old Runtime and old SDK with new Runtime, including the 1.x/2.x
+  combinations above when affected. Cover mixed clients and existing data where relevant. Testing only matching
+  newest versions is insufficient; record any unverified combinations explicitly rather than claiming compatibility.
+- This requirement does not backport new features such as `@Model` to peers that never supported them. Their use may
+  require upgrading the relevant peer, but introducing them must leave existing functionality compatible.
+
 ## Versioned Defaults
 
 Use `fluxzero.defaults.version` to introduce a better default without silently changing applications that upgrade the
@@ -115,14 +139,20 @@ For wire or persisted formats, also test old-data reads and new-data round trips
   "fix this", "backport this", "use a separate worktree", or "open a PR" do not authorize merging or publication.
 - Merge pull requests, enable auto-merge, push to release branches, create release tags, trigger deployment workflows,
   or publish packages, images, documentation, or releases only when the user explicitly authorizes that action and
-  its target release line. A push or PR merge that automatically starts a release is also a publication action.
-  Successful tests, an approved review, or a completed backlog item do not provide release authorization.
+  its target release line. Successful tests, an approved review, or a completed backlog item do not provide that
+  authorization. The one exception is the release started by an authorized merge, described next.
+- The pull request is the release gate. A non-documentation push to `main` or `1.x` starts `Deploy` and publishes
+  the next version of that line. Authorization to merge a pull request therefore also authorizes the release that
+  merge starts; do not ask for release permission separately, and do not hold back an authorized merge because it
+  publishes. When asking for merge approval, say that the merge publishes a release and on which line.
+- Publication outside an authorized merge still needs its own explicit authorization: manual `Deploy` dispatches,
+  release tags, reruns that publish, and edits to existing releases.
 - Apply this boundary equally to the active major and maintenance branches. Preparing a backport does not imply
-  permission to release it, and publication is not required to finish an implementation task unless requested.
+  permission to merge it, and publication is not required to finish an implementation task unless requested.
 - When the user authorizes publication of a fix affecting both the active major and a maintenance line, coordinate
-  those releases: publish the active-major fix first, then the maintenance patch, unless the user explicitly requests
-  a maintenance-only release or a different order. Do not publish 1.x while the corresponding 2.x fix is still only
-  local or in an unmerged PR merely because the maintenance workflow can be triggered independently.
+  those releases: merge the active-major fix first, then the maintenance backport, unless the user explicitly requests
+  a maintenance-only release or a different order. Do not merge to 1.x while the corresponding 2.x fix is still only
+  local or in an unmerged PR merely because the maintenance line releases independently.
 - Existing explicit authorization remains valid within its stated scope; do not ask for the same permission again.
 
 ## Maintenance Releases
@@ -130,14 +160,15 @@ For wire or persisted formats, also test old-data reads and new-data round trips
 - For every bug fix on `main`, explicitly assess whether the same defect affects supported `1.x` behavior.
   If it does, prepare and qualify the narrow backport locally or in a separate PR, without copying unrelated 2.x
   features or defaults. Record the applicability decision and the local commit or PR reference in the owning backlog
-  dossier. Publish only within the explicit authorization described above.
+  dossier. Merge only within the explicit authorization described above.
 - A request to fix or backport an issue on `1.x` normally ends with verified local commits or a PR, just like work on
-  `main`. It does not by itself authorize merging the backport or publishing a maintenance patch.
-- The following release steps apply only after the user has authorized maintenance publication.
-- Keep `.github/release-major` at `1` on `1.x`. Choose an unused explicit patch version after inspecting the
-  latest published 1.x tag. Preserve protected-branch checks and release only the merged, qualified commit.
-- Trigger `Deploy` explicitly on `1.x` with that version; ordinary maintenance-branch pushes do not publish.
-  Run the release version and publication policy checks, including validation of any existing tag on reruns.
+  `main`. It does not by itself authorize merging the backport; an authorized merge releases it.
+- Keep `.github/release-major` at `1` on `1.x`. The release workflow chooses the next patch after the highest
+  reachable 1.x tag; explicit manual dispatch versions must also be 1.x patches. Preserve protected-branch checks
+  and release only the merged, qualified commit.
+- A non-documentation push to `1.x` starts `Deploy` and publishes that patch; documentation-only pushes validate
+  without publishing. The 1.x branch owns its workflow and release instructions; read them there before changing
+  maintenance release behavior.
 - Maintenance releases use package channel `1.x` and Javadoc destination `javadoc/1.x`. Never move the main
   `latest` image channel, mark a maintenance release as GitHub Latest, or dispatch the public SDK website update.
 - Verify the completed workflow, immutable tag, artifacts and release contents before reporting publication.

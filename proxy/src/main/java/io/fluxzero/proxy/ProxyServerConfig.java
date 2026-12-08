@@ -65,21 +65,32 @@ public record ProxyServerConfig(
      * Loads proxy settings through application properties. The Runtime URL is taken from {@code
      * FLUXZERO_BASE_URL}, {@code FLUX_BASE_URL}, or {@code FLUX_URL}; absence of all three causes {@link
      * IllegalStateException}.
+     * <p>
+     * The port is selected from {@code fluxzero.proxy.port} ({@code FLUXZERO_PROXY_PORT}), then {@code proxy.port} ({@code PROXY_PORT}),
+     * then {@code 8080}.
+     * Only the selected port value is parsed; malformed selected values are rejected.
      */
     public static ProxyServerConfig fromProperties() {
-        String runtimeBaseUrl = getFirstAvailableProperty("FLUXZERO_BASE_URL", "FLUX_BASE_URL", "FLUX_URL");
+        String runtimeBaseUrl = getFirstAvailableProperty("fluxzero.base-url", "FLUXZERO_BASE_URL", "flux.base-url",
+                "FLUX_BASE_URL", "flux.url", "FLUX_URL");
         if (runtimeBaseUrl == null) {
             throw new IllegalStateException("FLUXZERO_BASE_URL, FLUX_BASE_URL or FLUX_URL property is not set");
         }
         return new ProxyServerConfig(
-                getIntegerProperty("FLUXZERO_PROXY_PORT", getIntegerProperty("PROXY_PORT", 8080)),
+                getConfiguredPort(),
                 runtimeBaseUrl,
-                getProperty("FLUXZERO_APPLICATION_NAME", DEFAULT_APPLICATION_NAME),
-                getFirstAvailableProperty("FLUXZERO_NAMESPACE", "FLUXZERO_PROJECT_ID", "FLUX_PROJECT_ID", "PROJECT_ID"),
-                getBooleanProperty(METRICS_ENABLED_PROPERTY, true),
+                getProperty("fluxzero.application.name", DEFAULT_APPLICATION_NAME, "FLUXZERO_APPLICATION_NAME"),
+                getFirstAvailableProperty("fluxzero.namespace", "FLUXZERO_NAMESPACE", "fluxzero.project.id",
+                        "FLUXZERO_PROJECT_ID", "flux.project.id", "FLUX_PROJECT_ID", "project.id", "PROJECT_ID"),
+                getBooleanProperty("fluxzero.proxy.metrics-enabled", true, METRICS_ENABLED_PROPERTY),
                 ProxyServer.getConfiguredCompressionAlgorithms().orElse(null),
-                getProperty("PROXY_HEALTH_ENDPOINT", DEFAULT_HEALTH_ENDPOINT),
+                getProperty("proxy.health.endpoint", DEFAULT_HEALTH_ENDPOINT, "PROXY_HEALTH_ENDPOINT"),
                 true);
+    }
+
+    static int getConfiguredPort() {
+        return getIntegerProperty("fluxzero.proxy.port", 8080,
+                                  "FLUXZERO_PROXY_PORT", "proxy.port", "PROXY_PORT");
     }
 
     /**

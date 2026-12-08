@@ -188,12 +188,12 @@ class TrackingClusterWakeupTest {
         var positions = new InMemoryPositionStore();
         try (var strategy = new DefaultTrackingStrategy(source, positions, scheduler) {
             @Override
-            protected int[] claimSegmentRange(Tracker tracker) {
+            protected int[] claimSegmentRange(Tracker tracker, TrackerRequest<?> request) {
                 Runnable action = beforeClaim.getAndSet(null);
                 if (action != null) {
                     action.run();
                 }
-                return super.claimSegmentRange(tracker);
+                return super.claimSegmentRange(tracker, request);
             }
         }) {
             Tracker owner = new WebSocketTracker(new Read(MessageType.EVENT, "consumer", "a", 1, 60_000,

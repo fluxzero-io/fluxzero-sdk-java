@@ -232,7 +232,8 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
         var consumer = new ForwardProxyConsumer(
                 client, defaultSettings.getConsumer(),
                 IndexUtils.indexFromTimestamp(Fluxzero.currentTime().minusSeconds(2)), true,
-                getBooleanProperty(METRICS_ENABLED_PROPERTY, true), httpClients, new AtomicBoolean(),
+                getBooleanProperty("fluxzero.proxy.metrics-enabled", true, METRICS_ENABLED_PROPERTY), httpClients,
+                        new AtomicBoolean(),
                 maxConcurrentRequests, configuredMaxOutstandingRequests(maxConcurrentRequests),
                 configuredBatchCompletionGrace());
         try {
@@ -260,7 +261,8 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
 
     static int configuredMaxConcurrentRequests() {
         return requirePositiveMaxConcurrentRequests(getIntegerProperty(
-                MAX_CONCURRENT_REQUESTS_PROPERTY, DEFAULT_MAX_CONCURRENT_REQUESTS));
+                "fluxzero.proxy.forward.max-concurrent-requests", DEFAULT_MAX_CONCURRENT_REQUESTS,
+                MAX_CONCURRENT_REQUESTS_PROPERTY));
     }
 
     static int configuredMaxOutstandingRequests() {
@@ -269,13 +271,15 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
 
     private static int configuredMaxOutstandingRequests(int maxConcurrentRequests) {
         return requireValidMaxOutstandingRequests(
-                getIntegerProperty(MAX_OUTSTANDING_REQUESTS_PROPERTY, DEFAULT_MAX_OUTSTANDING_REQUESTS),
+                getIntegerProperty("fluxzero.proxy.forward.max-outstanding-requests", DEFAULT_MAX_OUTSTANDING_REQUESTS,
+                        MAX_OUTSTANDING_REQUESTS_PROPERTY),
                 maxConcurrentRequests);
     }
 
     static Duration configuredBatchCompletionGrace() {
         return requireNonNegativeBatchCompletionGrace(Duration.ofMillis(getLongProperty(
-                BATCH_COMPLETION_GRACE_MILLIS_PROPERTY, DEFAULT_BATCH_COMPLETION_GRACE.toMillis())));
+                "fluxzero.proxy.forward.batch-completion-grace-millis", DEFAULT_BATCH_COMPLETION_GRACE.toMillis(),
+                BATCH_COMPLETION_GRACE_MILLIS_PROPERTY)));
     }
 
     private static int requirePositiveMaxConcurrentRequests(int value) {

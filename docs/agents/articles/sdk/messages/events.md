@@ -24,6 +24,13 @@ Do not put side effects in `@Apply`. Apply methods must be replayable. If an upd
 
 `Fluxzero.publishEvent(...)` is for explicit side effects and projections. It does not mutate Model state; apply an update for a persisted state transition.
 
+New events published while handling `COMMAND`, `QUERY`, `WEBREQUEST` or `CUSTOM` inherit only the request's
+application metadata (keys without the reserved `$` prefix) and the user entry of the configured `UserProvider`.
+Explicit outgoing values always take precedence. No other `$` entry is inherited, including Model and aggregate
+identity, chunk, schedule, request-timeout and custom `$` keys; use an unprefixed key for application context that
+must reach the event. `$traceId` and `$trace.*` arrive through standard correlation data, as for every message type.
+The incoming message is unchanged.
+
 Use the specialized handlers when the stream is not a normal Model event:
 
 - `@HandleNotification` reacts to published notifications.

@@ -91,6 +91,15 @@ public class SearchModelGraphDocuments extends Request {
                         pathOverrides);
     }
 
+    /** Copies an enveloped request for metrics without changing its type or correlation ID. */
+    SearchModelGraphDocuments(SearchModelGraphDocuments source) {
+        super(source.getRequestId());
+        this.search = source.search.toMetric();
+        this.relations = source.relations;
+        this.composition = source.composition;
+        this.pathOverrides = source.pathOverrides;
+    }
+
     @Override
     public Metric toMetric() {
         return new Metric(

@@ -245,7 +245,7 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 | Metric message | Description |
 |----------------|--------------|
 | **IndexDocuments$Metric** | Indexes one or more documents for search. |
-| **SearchDocuments** | Executes a search query on a document collection. |
+| **SearchDocuments** | Describes a search query; `lastHit` contains only the previous document ID. |
 | **SearchDocumentsResult$Metric** | Reports match count, returned bytes and response time. |
 | **GetDocument** | Retrieves a document by ID. |
 | **GetDocumentResult$Metric** | Reports whether a document was found and its size. |
@@ -264,6 +264,10 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 | **GetSearchHistogram / GetSearchHistogramResult** | Computes a search histogram. |
 | **GetSearchCollections / GetSearchCollectionsResult$Metric** | Lists available search collections. |
 | **SearchModelDocuments$Metric / SearchModelGraphDocuments$Metric** | Searches Model documents or stored Graph projections. |
+
+Search request metrics retain `lastHit` as an object containing only `id`, including in response
+`metadata.request` and collection-search envelopes. Request types and correlation IDs remain unchanged.
+The actual search request retains the full last-hit document; the metric alone cannot reproduce that position.
 
 Model migration and rematerialization operations also emit request/result metrics. See
 [Tracking & updating documents](../Modeling%20&%20persistence/230-tracking-and-updating-documents.mdx)

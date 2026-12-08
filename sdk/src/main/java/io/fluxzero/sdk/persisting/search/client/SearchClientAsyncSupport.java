@@ -17,6 +17,7 @@ package io.fluxzero.sdk.persisting.search.client;
 
 import io.fluxzero.common.application.DefaultPropertySource;
 
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -42,8 +43,11 @@ final class SearchClientAsyncSupport {
 
     private static ThreadPoolExecutor createExecutor() {
         DefaultPropertySource propertySource = DefaultPropertySource.getInstance();
-        int threads = Math.max(1, propertySource.getInteger(THREADS_PROPERTY, DEFAULT_THREADS));
-        int queueSize = Math.max(1, propertySource.getInteger(QUEUE_SIZE_PROPERTY, DEFAULT_QUEUE_SIZE));
+        int threads = Math.max(1, Optional.ofNullable(propertySource.get("fluxzero.search.async.threads"))
+                .map(Integer::valueOf).orElseGet(() -> propertySource.getInteger(THREADS_PROPERTY, DEFAULT_THREADS)));
+        int queueSize = Math.max(1, Optional.ofNullable(propertySource.get("fluxzero.search.async.queue-size"))
+                .map(Integer::valueOf).orElseGet(() -> propertySource.getInteger(QUEUE_SIZE_PROPERTY,
+                        DEFAULT_QUEUE_SIZE)));
         ThreadPoolExecutor result = new ThreadPoolExecutor(
                 threads, threads, 30L, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(queueSize),

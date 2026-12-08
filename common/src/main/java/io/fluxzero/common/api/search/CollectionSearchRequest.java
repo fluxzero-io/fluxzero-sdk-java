@@ -33,4 +33,16 @@ public final class CollectionSearchRequest extends Request {
             throw new IllegalArgumentException("Unsupported collection search request");
         this.search = search;
     }
+
+    /** Reduces nested cursors while preserving the envelope and nested request types and identifiers. */
+    @Override
+    public CollectionSearchRequest toMetric() {
+        Request metric = switch (search) {
+            case SearchDocuments request -> request.toMetric();
+            case SearchModelDocuments request -> new SearchModelDocuments(request);
+            case SearchModelGraphDocuments request -> new SearchModelGraphDocuments(request);
+            default -> search;
+        };
+        return metric == search ? this : new CollectionSearchRequest(metric);
+    }
 }

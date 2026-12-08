@@ -15,13 +15,18 @@
 
 package io.fluxzero.common.api.search;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.fluxzero.common.SearchUtils;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.search.Document.Path;
+import lombok.AccessLevel;
+import lombok.Getter;
 import lombok.Builder;
 import lombok.Builder.Default;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.ToString;
 
 import java.beans.ConstructorProperties;
 import java.util.Collections;
@@ -71,8 +76,15 @@ public class SearchDocuments extends Request {
     @Default
     List<String> pathFilters = Collections.emptyList();
     int skip;
+    @Getter(AccessLevel.NONE)
     SerializedDocument lastHit;
     List<String> documentIds;
+    @Getter(AccessLevel.NONE)
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @JsonIgnore
+    @Default
+    boolean metric = false;
 
     /**
      * Retains the original constructor descriptor for clients compiled before exact document-ID filtering was added.
@@ -86,8 +98,14 @@ public class SearchDocuments extends Request {
             "query", "sorting", "collectionValueSorting", "maxSize", "pathFilters", "skip",
             "lastHit", "documentIds"})
     SearchDocuments(SearchQuery query, List<String> sorting, boolean collectionValueSorting, Integer maxSize,
-                    List<String> pathFilters, int skip, SerializedDocument lastHit,
+                    List<String> pathFilters, int skip, @JsonProperty("lastHit") SerializedDocument lastHit,
                     List<String> documentIds) {
+        this(query, sorting, collectionValueSorting, maxSize, pathFilters, skip, lastHit, documentIds, false);
+    }
+
+    private SearchDocuments(SearchQuery query, List<String> sorting, boolean collectionValueSorting, Integer maxSize,
+                            List<String> pathFilters, int skip, SerializedDocument lastHit,
+                            List<String> documentIds, boolean metric) {
         this.query = query;
         this.sorting = sorting;
         this.collectionValueSorting = collectionValueSorting;
@@ -96,6 +114,49 @@ public class SearchDocuments extends Request {
         this.skip = skip;
         this.lastHit = lastHit;
         this.documentIds = documentIds;
+        this.metric = metric;
+    }
+
+    private SearchDocuments(SearchDocuments source) {
+        super(source.getRequestId());
+        query = source.query;
+        sorting = source.sorting;
+        collectionValueSorting = source.collectionValueSorting;
+        maxSize = source.maxSize;
+        pathFilters = source.pathFilters;
+        skip = source.skip;
+        lastHit = new SerializedDocument(source.lastHit.getId(), null, null, null, null, null,
+                                         Collections.emptySet(), Collections.emptySet());
+        documentIds = source.documentIds;
+        metric = true;
+    }
+
+    /** Returns the previous hit used for pagination, or its ID-only representation in a metric copy. */
+    @JsonIgnore
+    public SerializedDocument getLastHit() {
+        return lastHit;
+    }
+
+    @JsonProperty("lastHit")
+    Object lastHitForSerialization() {
+        return metric && lastHit != null ? Collections.singletonMap("id", lastHit.getId()) : lastHit;
+    }
+
+    /**
+     * Retains the request type and diagnostics, with only the previous hit's ID in {@code lastHit}.
+     * The original request and its full pagination document remain unchanged.
+     */
+    @Override
+    public SearchDocuments toMetric() {
+        return lastHit == null ? this : new SearchDocuments(this);
+    }
+
+    public static class SearchDocumentsBuilder {
+        private SearchDocumentsBuilder metric(boolean value) {
+            metric$value = value;
+            metric$set = true;
+            return this;
+        }
     }
 
     /**
