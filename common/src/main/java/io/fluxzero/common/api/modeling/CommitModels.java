@@ -74,6 +74,24 @@ public class CommitModels extends Command implements RetryAwareRequest {
     Guarantee guarantee;
 
     /**
+     * State index at which each entry of {@link #readModelIds} was observed to be current, parallel to that list.
+     * Empty when every read was observed at {@link #readStateIndex}. A store that understands these values checks
+     * each read Model against its own index; {@link #readStateIndex} is then never newer than any of them, so a
+     * store that ignores this field rejects at least what a store that honors it rejects.
+     */
+    @NonFinal
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    List<Long> readModelStateIndices = List.of();
+
+    /**
+     * State index at which each entry of {@link #getReadRelationships()} was observed, parallel to that list. Empty
+     * when every relationship read was observed at {@link #readStateIndex}.
+     */
+    @NonFinal
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    List<Long> readRelationshipStateIndices = List.of();
+
+    /**
      * Whether this commit id may already have been stored. {@code false} is a proof supplied by the SDK for the first
      * transport attempt of a freshly handled source message; {@code true} requests a durable duplicate lookup.
      */
@@ -143,6 +161,65 @@ public class CommitModels extends Command implements RetryAwareRequest {
     }
 
     /** Whether materialization must preserve the legacy staging contract for this wire request. */
+    /** Sets the state index at which each read Model was observed; see {@link #readModelStateIndices}. */
+    public void setReadModelStateIndices(List<Long> stateIndices) {
+        readModelStateIndices = stateIndices == null ? List.of() : List.copyOf(stateIndices);
+    }
+
+    /** Sets the state index of each relationship read; see {@link #readRelationshipStateIndices}. */
+    public void setReadRelationshipStateIndices(List<Long> stateIndices) {
+        readRelationshipStateIndices = stateIndices == null ? List.of() : List.copyOf(stateIndices);
+    }
+
+    /** Carries the per-read state indices of a commit over to a request derived from it. */
+    protected final void copyReadStateIndices(CommitModels source) {
+        readModelStateIndices = source.readModelStateIndices;
+        if (getReadRelationships().equals(source.getReadRelationships())) {
+            readRelationshipStateIndices = source.readRelationshipStateIndices;
+        }
+    }
+
+    /** State index at which the read Model at this position of {@link #readModelIds} was observed. */
+    public long readModelStateIndex(int position) {
+        return readModelStateIndices.isEmpty() ? readStateIndex : readModelStateIndices.get(position);
+    }
+
+    /**
+     * State index at which this Model was observed: its own index when it is a read Model with one, otherwise
+     * {@link #readStateIndex}.
+     */
+    public long readModelStateIndex(String modelId) {
+        if (readModelStateIndices.isEmpty()) {
+            return readStateIndex;
+        }
+        int position = readModelIds.indexOf(modelId);
+        return position < 0 ? readStateIndex : readModelStateIndices.get(position);
+    }
+
+    /** State index at which the relationship read at this position of {@link #getReadRelationships()} was observed. */
+    public long readRelationshipStateIndex(int position) {
+        return readRelationshipStateIndices.isEmpty() ? readStateIndex : readRelationshipStateIndices.get(position);
+    }
+
+    /** The newest state index any read of this commit was observed at. */
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public long getNewestReadStateIndex() {
+        long result = readStateIndex;
+        for (long stateIndex : readModelStateIndices) {
+            result = Math.max(result, stateIndex);
+        }
+        for (long stateIndex : readRelationshipStateIndices) {
+            result = Math.max(result, stateIndex);
+        }
+        return result;
+    }
+
+    /** Whether any read of this commit carries its own state index. */
+    public boolean hasReadStateIndices() {
+        return !readModelStateIndices.isEmpty() || !readRelationshipStateIndices.isEmpty();
+    }
+
     public boolean stagesMigrationDocuments() {
         return migration;
     }

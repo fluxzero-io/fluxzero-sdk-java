@@ -19,10 +19,12 @@ package io.fluxzero.common.modeling;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
+import io.fluxzero.common.api.modeling.CommitModelsWithRelationships;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelCommitStep;
 import io.fluxzero.common.api.modeling.ModelCommitTarget;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import io.fluxzero.common.api.modeling.ModelRelationshipRead;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -128,6 +130,49 @@ class ModelCommitConflictsTest {
                 commit(ModelConflictPolicy.RETRY, List.of()), conflicts, 20L);
         assertFalse(retry.isRebaseRequired());
         assertTrue(retry.isRetryAllowed());
+    }
+
+    @Test
+    void readModelWithItsOwnStateIndexIsComparedWithThatIndex() {
+        Map<String, Head> heads = Map.of("early", new Head(1L, 12L), "late", new Head(1L, 14L));
+        CommitModels oneBoundary = commit(ModelConflictPolicy.RETRY, List.of("early", "late"));
+        assertEquals(List.of("early", "late"), ModelCommitConflicts.detect(
+                oneBoundary, heads, Head::sequenceNumber, Head::stateIndex, Map.of())
+                .stream().map(ModelCommitConflict::getModelId).toList());
+
+        CommitModels perRead = commit(ModelConflictPolicy.RETRY, List.of("early", "late"));
+        perRead.setReadModelStateIndices(List.of(10L, 14L));
+        assertEquals(List.of(new ModelCommitConflict("early", 12L, -1L)), ModelCommitConflicts.detect(
+                perRead, heads, Head::sequenceNumber, Head::stateIndex, Map.of()));
+    }
+
+    @Test
+    void relationshipSensitiveAliasAndErasedReadsUseTheStateIndexOfTheirModel() {
+        CommitModels commit = commit(ModelConflictPolicy.RETRY, List.of("early", "late"));
+        commit.setReadModelStateIndices(List.of(10L, 14L));
+        Map<String, Head> heads = Map.of("early", new Head(1L, 10L), "late", new Head(1L, 14L));
+
+        assertEquals(List.of(new ModelCommitConflict("early", 10L, 12L)), ModelCommitConflicts.detect(
+                commit, heads, Head::sequenceNumber, Head::stateIndex, Map.of("early", 12L, "late", 12L),
+                List.of("early", "late")));
+        assertEquals(List.of(new ModelCommitConflict("early", 12L, -1L)),
+                     ModelCommitConflicts.detectErasedReads(commit, List.of(), id -> 12L));
+        assertEquals(10L, commit.readModelStateIndex("unread"), "A Model without its own index uses the boundary");
+    }
+
+    @Test
+    void relationshipReadWithItsOwnStateIndexIsComparedWithThatIndex() {
+        var early = new ModelRelationshipRead("early", ModelRelationshipRead.Direction.CHILDREN, null);
+        var late = new ModelRelationshipRead("late", ModelRelationshipRead.Direction.CHILDREN, null);
+        CommitModels oneBoundary = new CommitModelsWithRelationships(
+                commit(ModelConflictPolicy.RETRY, List.of()), List.of(early, late));
+        assertEquals(2, ModelCommitConflicts.detectRelationships(oneBoundary, List.of(), read -> 12L).size());
+
+        CommitModels perRead = new CommitModelsWithRelationships(
+                commit(ModelConflictPolicy.RETRY, List.of()), List.of(early, late));
+        perRead.setReadRelationshipStateIndices(List.of(10L, 12L));
+        assertEquals(List.of(new ModelCommitConflict("early", -1L, 12L)),
+                     ModelCommitConflicts.detectRelationships(perRead, List.of(), read -> 12L));
     }
 
     private static CommitModels commit(

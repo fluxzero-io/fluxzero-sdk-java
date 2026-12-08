@@ -44,6 +44,7 @@ public final class CommitModelsWithLiveMigrationDocuments extends CommitModels {
         if (!commit.getDeadlineUpdates().isEmpty() || !commit.getAliasObservations().isEmpty()) {
             throw new IllegalArgumentException("Historical migrations cannot carry deadline effects or identity observations");
         }
+        copyReadStateIndices(commit);
     }
 
     @ConstructorProperties({"requestId", "commitId", "readStateIndex", "readModelIds", "substeps", "conflictPolicy",

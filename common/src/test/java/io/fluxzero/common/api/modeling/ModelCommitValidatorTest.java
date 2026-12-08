@@ -375,6 +375,33 @@ class ModelCommitValidatorTest {
                                 1_025, 100_000, 100)));
     }
 
+    @Test
+    void perReadStateIndicesMatchTheirReadsAndAreNeverOlderThanTheBoundary() {
+        CommitModels valid = commit(List.of("model-1"), target("model-1"));
+        valid.setReadModelStateIndices(List.of(4L));
+        ModelCommitValidator.validate(valid);
+
+        CommitModels wrongSize = commit(List.of("model-1"), target("model-1"));
+        wrongSize.setReadModelStateIndices(List.of(4L, 5L));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(wrongSize));
+
+        CommitModels olderThanBoundary = commit(List.of("model-1"), target("model-1"));
+        olderThanBoundary.setReadModelStateIndices(List.of(-2L));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(olderThanBoundary));
+
+        CommitModels withoutRelationshipReads = commit(List.of("model-1"), target("model-1"));
+        withoutRelationshipReads.setReadRelationshipStateIndices(List.of(4L));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(withoutRelationshipReads));
+    }
+
+    @Test
+    void derivedRequestsKeepThePerReadStateIndices() {
+        CommitModels commit = commit(List.of("model-1"), target("model-1"));
+        commit.setReadModelStateIndices(List.of(4L));
+        assertEquals(List.of(4L), new CommitModelsWithDocumentProjections(commit).getReadModelStateIndices());
+        assertEquals(List.of(4L), commit.withDeadlineUpdates(List.of()).getReadModelStateIndices());
+    }
+
     private static CommitModels commit(
             List<String> readModelIds,
             ModelCommitTarget target) {

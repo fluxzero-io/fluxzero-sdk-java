@@ -325,6 +325,34 @@ class WebSocketTransportCodecsTest {
     }
 
     @Test
+    void modelCommitRoundTripPreservesPerReadStateIndices() throws Exception {
+        CommitModels commit = new CommitModels(
+                "commit-with-read-state-indices", 3L, List.of("order-1", "customer-1"),
+                List.of(ModelCommitStep.builder()
+                                .event(serializedMessage())
+                                .publishEvent(true)
+                                .targets(List.of(ModelCommitTarget.builder()
+                                                         .modelId("order-1")
+                                                         .modelType("example.Order")
+                                                         .expectedSequenceNumber(0L)
+                                                         .storeEvent(true)
+                                                         .updateState(true)
+                                                         .relationships(List.of())
+                                                         .build()))
+                                .build()),
+                ModelConflictPolicy.RETRY, Guarantee.STORED, false);
+        commit.setReadModelStateIndices(List.of(3L, 7L));
+
+        for (WebSocketTransportCodec codec : List.of(jsonCodec, cborCodec, binaryCodec)) {
+            CommitModels decoded = assertInstanceOf(CommitModels.class, roundTrip(codec, commit));
+            assertEquals(List.of(3L, 7L), decoded.getReadModelStateIndices());
+        }
+        String json = JsonUtils.asJson(new CommitModels("plain", 3L, List.of("order-1"), commit.getSubsteps(),
+                                                        ModelConflictPolicy.RETRY, Guarantee.STORED, false));
+        assertFalse(json.contains("StateIndices"), "A commit with one boundary keeps its existing wire form");
+    }
+
+    @Test
     void cborRoundTripsReadResultAndMessageBatch() throws Exception {
         MessageBatch batch = new MessageBatch(new int[]{0, 7}, List.of(serializedMessage()), 99L, null, true);
         ReadResult result = new ReadResult(123L, batch);

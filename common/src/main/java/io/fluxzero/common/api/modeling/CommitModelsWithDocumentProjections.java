@@ -39,6 +39,7 @@ public final class CommitModelsWithDocumentProjections extends CommitModels {
         this(commit.getRequestId(), commit.getCommitId(), commit.getReadStateIndex(), commit.getReadModelIds(),
              commit.getSubsteps(), commit.getConflictPolicy(), commit.getGuarantee(), commit.isPossibleDuplicate(),
              commit.isMigration(), commit.getReadRelationships());
+        copyReadStateIndices(commit);
     }
 
     @ConstructorProperties({"requestId", "commitId", "readStateIndex", "readModelIds", "substeps", "conflictPolicy",

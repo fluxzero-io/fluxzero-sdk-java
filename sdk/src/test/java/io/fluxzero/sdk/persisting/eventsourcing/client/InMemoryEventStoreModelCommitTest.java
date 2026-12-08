@@ -2147,6 +2147,61 @@ class InMemoryEventStoreModelCommitTest {
                                 0L)));
     }
 
+    /** Commits "target" after reading "early", "late" and "target" itself, with the oldest read as the boundary. */
+    private static CommitModels threeReads(String commitId, long boundary, List<Long> readModelStateIndices) {
+        CommitModels commit = new CommitModels(
+                commitId, boundary, List.of("early", "late", "target"),
+                List.of(ModelCommitStep.builder().event(event(commitId)).targets(List.of(storedTarget("target")))
+                                .build()),
+                ModelConflictPolicy.RETRY, Guarantee.STORED, true);
+        commit.setReadModelStateIndices(readModelStateIndices);
+        return commit;
+    }
+
+    private static long stateAfter(InMemoryEventStore store, String commitId, String modelId, long readStateIndex) {
+        return store.commitModels(commit(commitId, readStateIndex, ModelConflictPolicy.RETRY,
+                        ModelCommitStep.builder().event(event(commitId)).targets(List.of(storedTarget(modelId))).build()))
+                .join().getUpdates().getFirst().getStateIndex();
+    }
+
+    @Test
+    void readsObservedAtDifferentStatesAreEachCheckedAgainstTheirOwnState() {
+        var store = denseStore();
+        long early = stateAfter(store, "early", "early", -1L);
+        long late = stateAfter(store, "late-2", "late", stateAfter(store, "late-1", "late", early));
+
+        var oneBoundary = store.commitModels(threeReads("one-boundary", early, List.of())).join();
+        assertEquals(List.of("late"), oneBoundary.getConflicts().stream().map(c -> c.getModelId()).toList(),
+                     "One boundary cannot express that \"late\" was read at a later state than \"early\"");
+
+        var perRead = store.commitModels(threeReads("per-read", early, List.of(early, late, late))).join();
+        assertTrue(perRead.getConflicts().isEmpty());
+        long committed = perRead.getUpdates().getFirst().getStateIndex();
+        assertEquals(committed - 1L, modelStream(store, "target").getMemberships().getFirst().getReadStateIndex(),
+                     "A replay reads the dependencies as they were just before the commit");
+    }
+
+    @Test
+    void readThatChangedAfterItsOwnStateIsAConflict() {
+        var store = denseStore();
+        long early = stateAfter(store, "early", "early", -1L);
+        long staleLate = stateAfter(store, "late-1", "late", early);
+        long late = stateAfter(store, "late-2", "late", staleLate);
+
+        var stale = store.commitModels(threeReads("stale", early, List.of(early, staleLate, late))).join();
+        assertEquals(List.of("late"), stale.getConflicts().stream().map(c -> c.getModelId()).toList());
+        assertEquals(null, modelStream(store, "target").getHead());
+    }
+
+    @Test
+    void readStateNewerThanTheStoreIsRejected() {
+        var store = denseStore();
+        long early = stateAfter(store, "early", "early", -1L);
+        var failure = assertThrows(Exception.class, () -> store.commitModels(
+                threeReads("future", early, List.of(early, early + 9L, early))).join());
+        assertTrue(failure.toString().contains("newer than visible stateIndex"), failure::toString);
+    }
+
     private static CommitModels commit(String commitId, ModelCommitStep... substeps) {
         return commit(commitId, -1L, ModelConflictPolicy.ACCEPT, substeps);
     }
