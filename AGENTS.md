@@ -179,6 +179,14 @@ For wire or persisted formats, also test old-data reads and new-data round trips
 - Use `.github/scripts/set-release-title.py` for authorized title changes; preserve the original publication date
   on edits and reruns. The helper changes only the title, leaving notes, tags, assets and release flags intact.
 
+## Language
+
+- Write everything that leaves the conversation in English, whatever language the user speaks with you: issue and
+  pull request titles, descriptions, comments and reviews, commit messages, release notes, code, Javadoc and
+  documentation.
+- Before posting a comment or closing note, check that it is in English. Answer the user in their own language; that
+  does not carry over to anything written to GitHub or published.
+
 ## Commit Messages
 
 - Use ordinary Conventional Commit messages for documentation; do not add `[skip ci]`. Markdown/MDX, similar
