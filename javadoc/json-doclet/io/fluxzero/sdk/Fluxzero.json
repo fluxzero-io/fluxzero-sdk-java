@@ -278,7 +278,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Register a task to run before this Fluxzero instance is closed.\n"
+    "documentation" : " Register a task to run before this Fluxzero instance is closed.\n <p>\n Tasks run while the instance can still publish messages and send requests. Once the instance has closed,\n requests and dispatched messages are rejected. In a Spring application the instance closes before Spring destroys the\n beans, so cleanup that needs Fluxzero belongs here and not in a bean destruction callback.\n\n @param task the task to run when shutdown starts\n @return a registration that removes the task again\n"
   }, {
     "name" : "bulkUpdate",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#bulkUpdate",

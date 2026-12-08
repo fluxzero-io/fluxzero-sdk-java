@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "closed",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.LocalTrackingClient.closed",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "consumerFilters",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.LocalTrackingClient.consumerFilters",
     "type" : "io.fluxzero.sdk.tracking.client.ConsumerFilterUpdates",
@@ -320,7 +328,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : true,
-    "documentation" : null
+    "documentation" : " {@inheritDoc}\n <p>\n Like a connected client, this client rejects messages once it has been {@link #close() closed}.\n\n @throws IllegalStateException if this client has closed\n"
   }, {
     "name" : "claimSegment",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.LocalTrackingClient#claimSegment",
