@@ -357,6 +357,14 @@ cadence: use the existing development preview and hot reload to inspect changes,
   version/date heading, category lists and expandable details; verify tags, assets and release flags are unchanged.
   See RELEASING.md for the local generation command. Editing notes does not authorize a new release or Deploy rerun.
 
+## Language
+
+- Write everything that leaves the conversation in English, whatever language the user speaks with you: issue and
+  pull request titles, descriptions, comments and reviews, commit messages, release notes, code, Javadoc and
+  documentation.
+- Before posting a comment or closing note, check that it is in English. Answer the user in their own language; that
+  does not carry over to anything written to GitHub or published.
+
 ## Commit Messages
 
 - Use ordinary Conventional Commit messages for documentation; do not add `[skip ci]`. Markdown/MDX, similar
