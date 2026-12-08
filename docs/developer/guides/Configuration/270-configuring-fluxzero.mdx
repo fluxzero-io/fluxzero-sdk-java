@@ -233,6 +233,9 @@ Fluxzero therefore does not belong in `@PreDestroy` or `DisposableBean`. Registe
 it runs after tracking has stopped, while Fluxzero can still publish. Tracked handlers of this application no
 longer receive messages at that point, so do not wait there for a result they would have to produce.
 
+Warnings and errors that are logged from this point on are no longer reported to Fluxzero by the Logback appender;
+they still reach your other log appenders.
+
 <Tabs>
   <TabItem label="Java">
 
