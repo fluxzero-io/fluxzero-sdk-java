@@ -65,6 +65,20 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "hasStopped",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#hasStopped",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "hashCode",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#hashCode",
     "returnType" : "int",
@@ -79,6 +93,20 @@
     "name" : "isRunning",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#isRunning",
     "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "stopFetching",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#stopFetching",
+    "returnType" : "void",
     "modifiers" : [ "public" ],
     "annotations" : [ {
       "annotationType" : "java.lang.Override",

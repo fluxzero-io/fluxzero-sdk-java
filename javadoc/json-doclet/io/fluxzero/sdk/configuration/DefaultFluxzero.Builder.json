@@ -2296,6 +2296,22 @@
     "varArgs" : false,
     "documentation" : " Returns the configured scheduler, creating the default only when requested or used by a build.\n Merely configuring a builder or installing a replacement must not start an unused polling thread.\n"
   }, {
+    "name" : "trackingShutdownTimeout",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#trackingShutdownTimeout",
+    "returnType" : "java.time.Duration",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "propertySource",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "withAggregateCache",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#withAggregateCache",
     "returnType" : "io.fluxzero.sdk.configuration.FluxzeroBuilder",

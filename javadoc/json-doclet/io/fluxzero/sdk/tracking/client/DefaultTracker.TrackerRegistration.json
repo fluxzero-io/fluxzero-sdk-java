@@ -12,6 +12,17 @@
   "fields" : [ ],
   "constructors" : [ ],
   "methods" : [ {
+    "name" : "hasStopped",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration#hasStopped",
+    "returnType" : "boolean",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "True when none of the tracker threads is running anymore. A local query without Runtime I/O. "
+  }, {
     "name" : "isRunning",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration#isRunning",
     "returnType" : "boolean",
@@ -22,6 +33,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "True while all registered tracker workers are running and have not been asked to stop. "
+  }, {
+    "name" : "stopFetching",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration#stopFetching",
+    "returnType" : "void",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Asks the trackers to fetch no further batch, without waiting for them. A batch that is already processing\n continues; {@link #cancel()} still waits for it and releases the trackers.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

@@ -29,6 +29,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "SHUTDOWN_TIMEOUT_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Total time, in milliseconds, that tracking of a message type gets to finish when the application shuts down.\n Configure {@code fluxzero.shutdown.trackingTimeoutMillis} (environment variable\n {@code FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS}).\n <p>\n At shutdown all consumers stop fetching at once and share this one budget: batches that are already processing\n may finish and store their position, and the remaining time is available for outstanding asynchronous results.\n Zero does not wait. Tracking of the different message types closes concurrently, so the value is in practice the\n time the application waits for its consumers.\n <p>\n The application default is {@code 10000}. Whether all consumers finished in time is logged when tracking\n stops. Cancelling a single handler registration while the application keeps running always waits at most one\n second. Resolved by the application builder.\n",
+    "constantValue" : "fluxzero.shutdown.trackingTimeoutMillis"
+  }, {
     "name" : "batchHandlerQueue",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.batchHandlerQueue",
     "type" : "java.lang.ThreadLocal<io.fluxzero.sdk.tracking.DefaultTracking.SegmentedBatchHandlerQueue>",
@@ -197,6 +205,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "shutdownTimeout",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.shutdownTimeout",
+    "type" : "java.time.Duration",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "startedHandlers",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.startedHandlers",
     "type" : "java.util.Map<io.fluxzero.sdk.tracking.ConsumerConfiguration,java.util.List<io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>>>",
@@ -298,6 +314,56 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "DefaultTracking",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#DefaultTracking",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageType",
+      "type" : "io.fluxzero.common.MessageType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resultGateway",
+      "type" : "io.fluxzero.sdk.publishing.ResultGateway",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "customConfigurations",
+      "type" : "java.util.List<io.fluxzero.sdk.tracking.ConsumerConfiguration>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "defaultConfigurations",
+      "type" : "java.util.List<io.fluxzero.sdk.tracking.ConsumerConfiguration>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "serializer",
+      "type" : "io.fluxzero.sdk.common.serialization.Serializer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handlerFactory",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerFactory",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handlerInitializer",
+      "type" : "java.util.function.BiConsumer<java.lang.Object,io.fluxzero.sdk.tracking.ConsumerConfiguration>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "shutdownTimeout",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Creates tracking with an optional shutdown timeout.\n\n @param shutdownTimeout total time {@link #close()} gives batches that are already processing and outstanding\n                        asynchronous results to finish; {@code null} keeps the fixed waits. See\n                        {@link #SHUTDOWN_TIMEOUT_PROPERTY}.\n"
   } ],
   "methods" : [ {
     "name" : "assignHandlersToConsumers",
@@ -1272,6 +1338,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "logShutdownOutcome",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#logShutdownOutcome",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "consumers",
+      "type" : "java.util.Map<java.lang.String,java.util.List<io.fluxzero.sdk.tracking.client.DefaultTracker.TrackerRegistration>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "elapsed",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "logSkippedContinuation",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#logSkippedContinuation",
     "returnType" : "void",
@@ -2002,6 +2089,20 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "stopFetching",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#stopFetching",
+    "returnType" : "java.util.Map<java.lang.String,java.util.List<io.fluxzero.sdk.tracking.client.DefaultTracker.TrackerRegistration>>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Synchronized",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Asks every consumer to fetch no further batch and returns their tracker registrations by consumer name. "
   }, {
     "name" : "stopTracker",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#stopTracker",

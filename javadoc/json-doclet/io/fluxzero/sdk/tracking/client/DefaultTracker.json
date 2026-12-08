@@ -165,6 +165,22 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "sharedStopDeadline",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.sharedStopDeadline",
+    "type" : "java.lang.ThreadLocal<java.lang.Long>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Deadline shared by the cancellations that the current thread performs inside {@link #cancelBefore}. ",
+    "constantValue" : null
+  }, {
+    "name" : "stopBudgetExhausted",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.stopBudgetExhausted",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : "Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. ",
+    "constantValue" : null
+  }, {
     "name" : "suspendedPollDelay",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.suspendedPollDelay",
     "type" : "java.time.Duration",
@@ -295,6 +311,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "cancelBefore",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#cancelBefore",
+    "returnType" : "void",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "deadlineNanos",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cancellations",
+      "type" : "java.lang.Runnable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Runs the given cancellations with one shared deadline. Every tracker registration that the current thread\n cancels inside {@code cancellations} waits until that deadline for a batch that is already processing, instead\n of each getting its own one-second wait. Used when an application shuts down with a configured tracking\n shutdown timeout.\n\n @param deadlineNanos the deadline as a {@link System#nanoTime()} value\n @param cancellations cancels one or more tracker registrations on the calling thread\n"
   }, {
     "name" : "causedByInterruption",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#causedByInterruption",
@@ -833,6 +870,17 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "threadStopDeadline",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#threadStopDeadline",
+    "returnType" : "long",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
