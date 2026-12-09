@@ -29,13 +29,13 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 | A Model that belongs to several others, such as a task in a project and in a sprint | One `@Parent` field per owner | `/docs/sdk/entities/relationships` |
 | Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/entities/relationships` |
 | Descriptive data of one Model, such as a name and address | A plain value record as a field of the Model, without annotation | `/docs/sdk/models/state-java` |
-| Create, change or delete a Model | `@Apply` in the command; no command handler | `/docs/sdk/reference/apply` |
-| Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with `ModelErrors.NOT_FOUND_EXCEPTION` when it does not | `/docs/sdk/reference/apply` |
-| Create or update with one command, or use a Model that may not exist | `@Nullable` on the Model parameter | `/docs/sdk/reference/apply` |
+| Create, change or delete a Model | `@Apply` in the command; no command handler | `/docs/sdk/manuals/apply` |
+| Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with `ModelErrors.NOT_FOUND_EXCEPTION` when it does not | `/docs/sdk/manuals/apply` |
+| Create or update with one command, or use a Model that may not exist | `@Nullable` on the Model parameter | `/docs/sdk/manuals/apply` |
 | Change several Models in one atomic step | Several `@Apply` methods in the same command | `/docs/sdk/models/actions-java` |
-| Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter; one method per rule, each throwing its own error | `/docs/sdk/entities/assert-legal` |
-| A rule that several commands share | `@AssertLegal` on the Model, with the command or an interface of those commands as parameter | `/docs/sdk/entities/assert-legal` |
-| One rule that guards a Model and everything below it | `@AssertLegal(cascade = true)` on the Model | `/docs/sdk/models/actions-java` |
+| Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter; one method per rule, each throwing its own error | `/docs/sdk/manuals/assert-legal` |
+| A rule that several commands share | `@AssertLegal` on the Model, with the command or an interface of those commands as parameter | `/docs/sdk/manuals/assert-legal` |
+| One rule that guards a Model and everything below it | `@AssertLegal(cascade = true)` on the Model | `/docs/sdk/manuals/assert-legal` |
 | Read a Model in a handler, `@Apply` or `@AssertLegal` | A parameter of the Model type; it is found by the ID in the message; no load call | `/docs/sdk/models/graphs-java` |
 | Read a parent or other ancestor of that Model | A parameter of the ancestor's type; it is found through the `@Parent` fields | `/docs/sdk/models/graphs-java` |
 | Use the children of a Model in a rule or handler | A `Graph<T>` parameter; only when a Model parameter does not give what is needed | `/docs/sdk/models/graphs-java` |
@@ -70,7 +70,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| An event for every Model change | Nothing; an applied command is published as event, and only when it changed a Model | `/docs/sdk/reference/apply` |
+| An event for every Model change | Nothing; an applied command is published as event, and only when it changed a Model | `/docs/sdk/manuals/apply` |
 | The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/entities/graph-events` |
 | Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/entities/graph-events` |
 | An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/handlers/specialized` |
@@ -124,7 +124,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | More than the sender's ID, such as the role | A `Sender` parameter in `@AssertLegal` or a handler method; in `@Apply` use only the ID, so that rebuilding a Model never needs the user | `/docs/sdk/authentication/authorization` |
 | Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/validation` |
 | Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/authentication/authorization` |
-| Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/entities/assert-legal` |
+| Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/manuals/assert-legal` |
 | Leave parts out of a result depending on the user | `@FilterContent` | `/docs/sdk/validation` |
 
 ## Versioning
@@ -176,8 +176,8 @@ does ask for one.
 | A second identifier that also finds the Model | `@Alias` on the field | `/docs/sdk/entities/ids` |
 | A child that must have a live parent, a maximum number of children, or a parent that cannot be deleted while children exist | `required`, `maxChildren`, `preventParentDeletion` on `@Parent` | `/docs/sdk/entities/relationships` |
 | A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/entities/relationships` |
-| A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/entities/assert-legal` |
-| A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/entities/assert-legal` |
+| A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
+| A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
 | Ignore, replace or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/entities/intercept-apply` |
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
 | Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |

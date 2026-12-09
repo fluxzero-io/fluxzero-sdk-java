@@ -8494,8 +8494,12 @@
           "description": "Model state and lifecycle (Java)"
         },
         {
-          "path": "/docs/sdk/reference/apply",
+          "path": "/docs/sdk/manuals/apply",
           "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
         },
         {
           "path": "/docs/sdk/models/actions-java",
@@ -8748,10 +8752,42 @@
       ]
     },
     {
-      "path": "/docs/sdk/reference/apply",
+      "path": "/docs/sdk/manuals/assert-legal",
+      "title": "@AssertLegal",
+      "summary": "Reference manual for @AssertLegal: the purpose of business rules, a rule in the command, injectable parameters, shared and cascading rules on the Model, rules on the result, rules on a field or returned value, and edge cases.",
+      "source": "articles/sdk/manuals/assert-legal.md",
+      "symbols": [
+        "AssertLegal",
+        "@AssertLegal",
+        "io.fluxzero.sdk.modeling.AssertLegal",
+        "business rule",
+        "afterHandler",
+        "cascade",
+        "allowedClasses",
+        "priority",
+        "Fluxzero.assertLegal",
+        "IllegalCommandException"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/apply",
       "title": "@Apply",
       "summary": "Reference for @Apply: signatures for create, update, upsert and delete, injectable parameters, rules and options.",
-      "source": "articles/sdk/reference/apply.md",
+      "source": "articles/sdk/manuals/apply.md",
       "symbols": [
         "Apply",
         "io.fluxzero.sdk.persisting.eventsourcing.Apply",
