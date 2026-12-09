@@ -4,8 +4,20 @@ The standard way to build each part of a Fluxzero application. Every row names o
 documents it. Where several routes would work, use the one listed here. The tables up to "Less common" are the
 standard for every application; "Less common" lists what exists for needs that come up less often.
 
-Before writing the first class of a kind, read `/docs/sdk/essentials/example-app`: one small application with a
-complete Model, command, query, handler, stateful handler, web endpoint and test.
+Fluxzero does the messaging, storage, scheduling, search and distribution over instances. The application code
+holds only the customer's domain: Models, the commands and queries on them, and handlers that react. A handler can
+run on another instance and later than the message was sent, so nothing is shared in memory and a sender never knows
+where its message is handled.
+
+Stay inside the SDK and keep it simple. When a requirement seems to need a technical construct of your own, such as
+idempotency handling, a retry mechanism, a workflow engine or a cache, look on this page again. When Fluxzero does
+not offer it or has a defect, do not stop: create an issue in the SDK repository on GitHub when you can, and continue
+with the nearest standard construct. A small temporary workaround is fine. Do not implement the missing edge cases
+yourself; what belongs in the SDK or the Runtime is not built for one application unless there is truly no other
+way.
+
+Before writing the first class of a kind, read `/docs/sdk/essentials/example-app`: one small application with the
+package layout and a complete Model, command, query, handler, stateful handler, web endpoint and test.
 
 ## Domain modelling
 
@@ -18,11 +30,15 @@ complete Model, command, query, handler, stateful handler, web endpoint and test
 | Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/entities/relationships` |
 | Descriptive data of one Model, such as a name and address | A plain value record as a field of the Model, without annotation | `/docs/sdk/models/state-java` |
 | Create, change or delete a Model | `@Apply` in the command; no command handler | `/docs/sdk/reference/apply` |
+| Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with `ModelErrors.NOT_FOUND_EXCEPTION` when it does not | `/docs/sdk/reference/apply` |
+| Create or update with one command, or use a Model that may not exist | `@Nullable` on the Model parameter | `/docs/sdk/reference/apply` |
 | Change several Models in one atomic step | Several `@Apply` methods in the same command | `/docs/sdk/models/actions-java` |
-| Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter | `/docs/sdk/entities/assert-legal` |
+| Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter; one method per rule, each throwing its own error | `/docs/sdk/entities/assert-legal` |
+| A rule that several commands share | `@AssertLegal` on the Model, with the command or an interface of those commands as parameter | `/docs/sdk/entities/assert-legal` |
 | One rule that guards a Model and everything below it | `@AssertLegal(cascade = true)` on the Model | `/docs/sdk/models/actions-java` |
-| Use a Model's parents or children in a rule or handler | A `Graph<T>` parameter | `/docs/sdk/models/graphs-java` |
-| Read a Model in a handler, `@Apply` or `@AssertLegal` | A parameter of the Model type; it is found by the ID in the message, and a parent through the `@Parent` of that Model; no load call | `/docs/sdk/models/graphs-java` |
+| Read a Model in a handler, `@Apply` or `@AssertLegal` | A parameter of the Model type; it is found by the ID in the message; no load call | `/docs/sdk/models/graphs-java` |
+| Read a parent or other ancestor of that Model | A parameter of the ancestor's type; it is found through the `@Parent` fields | `/docs/sdk/models/graphs-java` |
+| Use the children of a Model in a rule or handler | A `Graph<T>` parameter; only when a Model parameter does not give what is needed | `/docs/sdk/models/graphs-java` |
 | One nested document of an owner with its children, for a screen or API | Return `Fluxzero.loadGraph(id)`; children appear under the `pathInParent` of their `@Parent` | `/docs/sdk/models/graphs-java` |
 
 ## Requests: commands and queries
@@ -32,10 +48,15 @@ complete Model, command, query, handler, stateful handler, web endpoint and test
 | Check that a command or query is well-formed | JSR 380 annotations (`@NotNull`, `@NotBlank`, `@Valid`, `@AssertTrue`) on fields and methods | `/docs/sdk/validation` |
 | Define a query and the type of its result | A payload that implements `Request<T>` | `/docs/sdk/messages/queries` |
 | Answer a query | `@HandleQuery` inside the query payload | `/docs/sdk/messages/queries/self-handling` |
-| Handle a command that does not change a Model, such as a call to another system | `@HandleCommand` inside the command payload | `/docs/sdk/messages/commands/self-handling` |
-| Call an external HTTP API | `Fluxzero.sendWebRequestAndWait(...)` inside such a command or query | `/docs/sdk/web/outbound-requests` |
+| Handle a command that does not change a Model, such as sending an email | `@HandleCommand` in a handler class; the command is in the command log and can be handled by another application | `/docs/sdk/handlers` |
+| Call an external HTTP API | A command or query that only carries the request, with `@HandleCommand` or `@HandleQuery` inside the payload calling `Fluxzero.sendWebRequestAndWait(...)`; it is handled in the sending instance and is not in the command log | `/docs/sdk/web/outbound-requests` |
 
 ## Sending and handling messages
+
+Every kind of message has its own handler annotation: `@HandleCommand`, `@HandleQuery`, `@HandleEvent`,
+`@HandleNotification`, `@HandleSchedule`, `@HandleError`, `@HandleResult`, `@HandleMetrics`, `@HandleDocument`,
+`@HandleCustom`, and for web `@HandleGet`, `@HandlePost` and the other methods, `@HandleSocketMessage` and the other
+socket events, and `@HandleWebResponse`. The tables say which one is the standard for a need.
 
 | Need | Use | Reference |
 | --- | --- | --- |
@@ -43,12 +64,13 @@ complete Model, command, query, handler, stateful handler, web endpoint and test
 | Announce a fact that is not a Model change | `Fluxzero.publishEvent(...)` | `/docs/sdk/messages/events` |
 | React after something happened | `@HandleEvent` in a handler class; an applied command arrives as the event | `/docs/sdk/handlers` |
 | Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/tracking` |
-| React when a handler failed | `@HandleError` | `/docs/sdk/handlers/error-corrections` |
+| React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/handlers/error-corrections` |
 
 ## Reacting to Model changes
 
 | Need | Use | Reference |
 | --- | --- | --- |
+| An event for every Model change | Nothing; an applied command is published as event, and only when it changed a Model | `/docs/sdk/reference/apply` |
 | The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/entities/graph-events` |
 | Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/entities/graph-events` |
 | An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/handlers/specialized` |
@@ -98,7 +120,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Know who sent the message | A `Sender` parameter; never a user ID in the payload | `/docs/sdk/authentication/authorization` |
+| Know who sent the message | A `Sender` parameter in `@Apply`, `@AssertLegal` or any handler method; never a user ID in the payload | `/docs/sdk/authentication/authorization` |
 | Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/validation` |
 | Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/authentication/authorization` |
 | Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/entities/assert-legal` |
@@ -111,12 +133,26 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Mark that the stored shape of a type changed | `@Revision` on the type | `/docs/sdk/serialization` |
 | Read data that was stored in an older shape | `@Upcast` | `/docs/sdk/serialization` |
 
+## Testing
+
+| Need | Use | Reference |
+| --- | --- | --- |
+| Test behavior with given, when and expect | `TestFixture.create()` | `/docs/sdk/testing` |
+| A command, event, result, request body or anything else that a test gives or expects | A JSON file under `src/test/resources`, passed by its absolute resource path, such as `"/ordering/place-order.json"`, to any given, when or expect method | `/docs/sdk/testing/json-fixtures` |
+| A query in a test | Its constructor | `/docs/sdk/essentials/example-app` |
+| An expected error | The constant from the domain's errors interface: `expectExceptionalResult(OrderErrors.notPaid)` | `/docs/sdk/essentials/example-app` |
+| A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/testing/json-fixtures` |
+| Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/testing/scenario-phases` |
+| Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/testing/http-authentication` |
+| Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/testing/http-stubs` |
+
 ## In every application: do not write your own
 
 Every application needs these. Use what Fluxzero provides instead of a utility, wrapper or convention of your own.
 
 | Need | Use | Reference |
 | --- | --- | --- |
+| Where a class goes | One package per domain: payloads, typed IDs and errors in `<domain>.api`, Models in `<domain>.api.model`, handlers and endpoints in `<domain>` | `/docs/sdk/essentials/example-app` |
 | A type for identifiers | A class that extends `Id<T>`, such as `OrderId extends Id<Order>` | `/docs/sdk/entities/ids` |
 | A new unique identifier | `Fluxzero.generateId(OrderId.class)` where the command is created | `/docs/sdk/entities/ids` |
 | The current time | `Fluxzero.currentTime()`, or an `Instant` parameter for the time of the message | `/docs/sdk/scheduling` |
@@ -126,16 +162,7 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/models/conflicts` |
 | Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/validation` |
 | An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/models/actions-java` |
-
-## Testing
-
-| Need | Use | Reference |
-| --- | --- | --- |
-| Test behavior with given, when and expect | `TestFixture.create()` | `/docs/sdk/testing` |
-| Test input and expected output from files | A string ending in `.json` as argument of any given, when or expect method | `/docs/sdk/testing/json-fixtures` |
-| Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/testing/scenario-phases` |
-| Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, command)` | `/docs/sdk/testing/http-authentication` |
-| Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/testing/http-stubs` |
+| The errors of a domain | One interface per domain with each error as a constant, such as `OrderErrors.notPaid`; a static method when the message needs a value. Rules throw them and tests expect them | `/docs/sdk/essentials/example-app` |
 
 ## Less common: only when a requirement asks for it
 
@@ -148,6 +175,8 @@ does ask for one.
 | A second identifier that also finds the Model | `@Alias` on the field | `/docs/sdk/entities/ids` |
 | A child that must have a live parent, a maximum number of children, or a parent that cannot be deleted while children exist | `required`, `maxChildren`, `preventParentDeletion` on `@Parent` | `/docs/sdk/entities/relationships` |
 | A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/entities/relationships` |
+| A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/entities/assert-legal` |
+| A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/entities/assert-legal` |
 | Ignore, replace or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/entities/intercept-apply` |
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
 | Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |
@@ -190,18 +219,25 @@ does ask for one.
 | Do not | Instead |
 | --- | --- |
 | Put a list of child objects in a Model, or keep adding state to one root Model | A separate `@Model` per child with a `@Parent`; a nested view comes from `Graph<T>` |
+| Put `@HandleCommand` inside a command that another application could handle or that belongs in the audit trail | `@HandleCommand` in a handler class; a self-handling command is handled locally and is not logged |
 | Write a `@HandleCommand` that loads a Model and applies the command | Put `@Apply` in the command; it is handled automatically |
-| Load, search, call services, read the clock or generate IDs inside `@Apply` | Pass the value in the command or inject it; `@Apply` runs again on replay |
+| Load, search, send a query, call services, read the clock or generate IDs inside `@Apply`, or do expensive work there | Pass the value in the command or take it from an injected Model, `Sender` or `Instant`; `@Apply` runs again each time the Model is rebuilt from its events |
 | Check business rules in an endpoint or handler | `@AssertLegal` in the command |
+| Put several business rules in one `@AssertLegal` method | One method per rule, each with its own error |
+| Write an `@AssertLegal` that checks whether the Model exists | Nothing; `@Apply` checks it |
+| Write assertion utilities or helper classes for rules | A rule that commands share goes on the Model as `@AssertLegal` |
+| Write a utility, service or repository class that fetches or computes data | A query |
 | Call `Fluxzero.schedule` or `cancelSchedule` for work a Model owns | `@Deadline` on the Model |
 | Put the sender's user ID in a command or query | Inject `Sender` |
-| Inject a service bean that calls an external API | A self-handling command or query |
+| Inject a bean or service into a handler or payload | Send a query or command; a call to an external API is a self-handling command or query |
 | Add `@TrackSelf` or `@LocalHandler` to a self-handling payload by default, or `@Consumer` to the payload instead of a handler class | Leave the payload without them; it is handled locally until it must go through the message log |
 | Fetch everything and filter, sort or count in Java | Put the constraints in `Fluxzero.search` |
 | Use `@Stateful` for business facts | A `@Model` |
 | Use `@Aggregate` for new state | `@Model`; `@Aggregate` is legacy |
 | Use `Instant.now()` | `Fluxzero.currentTime()` |
 | Mock Fluxzero with Mockito | `TestFixture` |
+| Build commands, events or expected results with constructors in a test | A JSON file; only a query uses its constructor |
+| Build a technical construct of your own, such as idempotency handling, a workflow engine, a retry mechanism or a cache | Keep it simple: the nearest standard construct, and an issue in the SDK repository for what is missing |
 
 ## Guides
 

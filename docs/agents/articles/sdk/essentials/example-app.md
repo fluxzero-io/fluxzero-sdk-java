@@ -5,8 +5,30 @@ classes. In Kotlin, use data classes with `copy(...)` and the same annotations; 
 `/docs/sdk/entities/kotlin-models`.
 
 A shop with two domains. `ordering` owns orders and shipments. `payments` connects an order to an external payment
-provider. Payloads and typed IDs are in `<domain>.api`, Models in `<domain>.api.model`, and separate handlers and
-endpoints in `<domain>`. `Sender`, `Role` and `@RequiresRole` come from the starter app.
+provider. `Sender`, `Role` and `@RequiresRole` come from the starter app.
+
+## Packages
+
+One package per domain. What other domains and the frontend may use is in `api`; everything else stays in the domain
+package.
+
+```text
+com.example.shop
+├── authentication        Sender, Role, @RequiresRole, UserId
+├── ordering
+│   ├── api               commands, queries, typed IDs, OrderErrors
+│   │   └── model         Models and their value records
+│   ├── OrderEndpoint     handlers, stateful handlers and endpoints
+│   ├── OrderNotifications
+│   ├── CustomerNotifier
+│   └── CarrierStatistics
+└── payments
+    ├── api
+    └── PaymentProcess
+```
+
+Tests are in the package of what they test. Their JSON files are under `src/test/resources`, in a folder per domain,
+such as `/ordering/place-order.json`.
 
 ## Model
 
@@ -118,7 +140,23 @@ public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails 
 }
 ```
 
-Update: the current Model is a parameter. `@AssertLegal` refuses the command.
+A second `PlaceOrder` for the same `orderId` is rejected with `ModelErrors.ALREADY_EXISTS_EXCEPTION`, and an update
+of a missing Model with `ModelErrors.NOT_FOUND_EXCEPTION`. Do not write an `@AssertLegal` for either.
+
+Update: the current Model is a parameter. `@AssertLegal` refuses the command, one rule per method. The errors of a
+domain are constants in one interface, so the rule and its test use the same value. Use a static method there when
+the message needs a value.
+
+```java
+package com.example.shop.ordering.api;
+
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+
+public interface OrderErrors {
+    IllegalCommandException notAwaitingPayment = new IllegalCommandException("This order is not awaiting payment"),
+            notPaid = new IllegalCommandException("Only a paid order can be shipped");
+}
+```
 
 ```java
 package com.example.shop.ordering.api;
@@ -127,14 +165,13 @@ import com.example.shop.ordering.api.model.Order;
 import com.example.shop.ordering.api.model.OrderStatus;
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.validation.constraints.NotNull;
 
 public record MarkOrderPaid(@NotNull OrderId orderId) {
     @AssertLegal
     void assertAwaitingPayment(Order order) {
         if (order.status() != OrderStatus.AWAITING_PAYMENT) {
-            throw new IllegalCommandException("This order is not awaiting payment");
+            throw OrderErrors.notAwaitingPayment;
         }
     }
 
@@ -157,7 +194,6 @@ import com.example.shop.ordering.api.model.OrderStatus;
 import com.example.shop.ordering.api.model.Shipment;
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
@@ -166,7 +202,7 @@ public record ShipOrder(@NotNull ShipmentId shipmentId, @NotNull OrderId orderId
     @AssertLegal
     void assertPaid(Order order) {
         if (order.status() != OrderStatus.PAID) {
-            throw new IllegalCommandException("Only a paid order can be shipped");
+            throw OrderErrors.notPaid;
         }
     }
 
@@ -201,9 +237,49 @@ public record ExpireOrder(@NotNull OrderId orderId) {
 }
 ```
 
-## Standalone command
+## Commands that do not change a Model
 
-A command that does not change a Model handles itself. `NotifyCustomer`, used below, has the same shape.
+A command that does not change a Model is handled in a handler class. It is in the command log, and another
+application could handle it instead.
+
+```java
+package com.example.shop.ordering.api;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+public record NotifyCustomer(@NotNull OrderId orderId, @NotBlank String message) {
+}
+```
+
+```java
+package com.example.shop.ordering;
+
+import com.example.shop.ordering.api.NotifyCustomer;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.web.WebRequest;
+import org.springframework.stereotype.Component;
+
+@Component
+class CustomerNotifier {
+    @HandleCommand
+    void handle(NotifyCustomer command) {
+        var response = Fluxzero.sendWebRequestAndWait(
+                WebRequest.post(ApplicationProperties.requireProperty("notifications.url"))
+                        .contentType("application/json")
+                        .body(command)
+                        .build());
+        if (response.getStatus() >= 300) {
+            throw new IllegalStateException("Notification service returned HTTP " + response.getStatus());
+        }
+    }
+}
+```
+
+Only a command that merely carries one web request handles itself. It is handled in the sending instance and is not
+in the command log.
 
 ```java
 package com.example.shop.payments.api;
@@ -433,10 +509,61 @@ class OrderEndpoint {
 
 ## Tests
 
-Every test is given, when, expect on a `TestFixture`. The `...ByUser` variants set the sender; the starter app's
-user provider must be able to resolve it.
+Every test is given, when, expect on a `TestFixture`. Commands, events, results and request bodies are JSON files:
+a string that ends in `.json` is loaded as a resource. The path starts with `/`, so it does not depend on the package
+of the test class. Only a query is created with its
+constructor, and an expected error is the constant from the errors interface. The `...ByUser` variants set the
+sender; the starter app's user provider must be able to resolve it.
 
-Commands, deadlines, roles and queries:
+`@class` names the type by its simple name; the starter app registers the types of the application for that. A file that differs from another in a few fields extends it with `@extends` and states only
+those fields; nested objects are merged.
+
+`/ordering/place-order.json`:
+
+```json
+{
+  "@class": "PlaceOrder",
+  "orderId": "order",
+  "details": {
+    "deliveryAddress": "Main Street 1",
+    "amount": 10
+  }
+}
+```
+
+`/ordering/place-order-without-address.json`:
+
+```json
+{
+  "@extends": "/ordering/place-order.json",
+  "details": {
+    "deliveryAddress": ""
+  }
+}
+```
+
+`/ordering/orders.json`, an expected result. The fixture runs at a fixed time so that `paymentDueAt` is known:
+
+```json
+[
+  {
+    "@class": "Order",
+    "orderId": "order",
+    "customerId": "customer",
+    "details": {
+      "deliveryAddress": "Main Street 1",
+      "amount": 10
+    },
+    "status": "AWAITING_PAYMENT",
+    "paymentDueAt": "2026-01-01T12:30:00Z"
+  }
+]
+```
+
+The other files have the same shape: `mark-order-paid.json`, `ship-order.json`, `expire-order.json`,
+`order-details.json`, and in `/payments` `payment-received.json` and `payment-processes.json`.
+
+Commands, validation, deadlines, roles and queries:
 
 ```java
 package com.example.shop.ordering;
@@ -444,86 +571,91 @@ package com.example.shop.ordering;
 import com.example.shop.authentication.Role;
 import com.example.shop.authentication.Sender;
 import com.example.shop.authentication.UserId;
-import com.example.shop.ordering.api.ExpireOrder;
 import com.example.shop.ordering.api.FindOrders;
-import com.example.shop.ordering.api.MarkOrderPaid;
-import com.example.shop.ordering.api.OrderId;
-import com.example.shop.ordering.api.PlaceOrder;
-import com.example.shop.ordering.api.ShipOrder;
-import com.example.shop.ordering.api.ShipmentId;
-import com.example.shop.ordering.api.model.Order;
-import com.example.shop.ordering.api.model.OrderDetails;
+import com.example.shop.ordering.api.OrderErrors;
+import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
 class OrderTest {
     final Sender customer = new Sender(new UserId("customer"), Role.CUSTOMER);
     final Sender manager = new Sender(new UserId("manager"), Role.MANAGER);
-    final OrderId orderId = new OrderId("order");
-    final PlaceOrder placeOrder = new PlaceOrder(orderId, new OrderDetails("Main Street 1", BigDecimal.TEN));
-    final ShipOrder shipOrder = new ShipOrder(new ShipmentId("shipment"), orderId, "postal");
 
-    final TestFixture fixture = TestFixture.create();
+    final TestFixture fixture = TestFixture.create().atFixedTime(Instant.parse("2026-01-01T12:00:00Z"));
+
+    @Test
+    void orderNeedsADeliveryAddress() {
+        fixture.whenCommandByUser(customer, "/ordering/place-order-without-address.json")
+                .expectExceptionalResult(ValidationException.class);
+    }
+
+    @Test
+    void orderCannotBePlacedTwice() {
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .whenCommandByUser(customer, "/ordering/place-order.json")
+                .expectExceptionalResult(ModelErrors.ALREADY_EXISTS_EXCEPTION);
+    }
 
     @Test
     void unpaidOrderCannotBeShipped() {
-        fixture.givenCommandsByUser(customer, placeOrder)
-                .whenCommandByUser(manager, shipOrder)
-                .expectExceptionalResult(IllegalCommandException.class);
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .whenCommandByUser(manager, "/ordering/ship-order.json")
+                .expectExceptionalResult(OrderErrors.notPaid);
     }
 
     @Test
     void paidOrderCanBeShipped() {
-        fixture.givenCommandsByUser(customer, placeOrder)
-                .givenCommands(new MarkOrderPaid(orderId))
-                .whenCommandByUser(manager, shipOrder)
-                .expectEvents(shipOrder);
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .givenCommands("/ordering/mark-order-paid.json")
+                .whenCommandByUser(manager, "/ordering/ship-order.json")
+                .expectEvents("/ordering/ship-order.json");
     }
 
     @Test
     void unpaidOrderExpires() {
-        fixture.givenCommandsByUser(customer, placeOrder)
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
                 .whenTimeElapses(Duration.ofMinutes(30))
-                .expectEvents(new ExpireOrder(orderId));
+                .expectEvents("/ordering/expire-order.json");
     }
 
     @Test
     void paymentCancelsTheDeadline() {
-        fixture.givenCommandsByUser(customer, placeOrder)
-                .whenCommand(new MarkOrderPaid(orderId))
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .whenCommand("/ordering/mark-order-paid.json")
                 .expectOnlyActiveScheduledCommands();
     }
 
     @Test
     void onlyCustomersPlaceOrders() {
-        fixture.whenCommandByUser(manager, placeOrder)
+        fixture.whenCommandByUser(manager, "/ordering/place-order.json")
                 .expectExceptionalResult(UnauthorizedException.class);
     }
 
     @Test
     void customersFindOnlyTheirOwnOrders() {
         Sender otherCustomer = new Sender(new UserId("other"), Role.CUSTOMER);
-        fixture.givenCommandsByUser(customer, placeOrder)
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
                 .whenQueryByUser(otherCustomer, new FindOrders(null, 10))
                 .expectResult(List.of());
     }
 
     @Test
     void managersFindAllOrders() {
-        fixture.givenCommandsByUser(customer, placeOrder)
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
                 .whenQueryByUser(manager, new FindOrders(null, 10))
-                .expectResult((List<Order> orders) -> orders.size() == 1);
+                .expectResult("/ordering/orders.json");
     }
 }
 ```
 
-Endpoints. Register the endpoint class in the fixture and call it by path:
+Endpoints. Register the endpoint class in the fixture and call it by path. The endpoint generates the shipment ID,
+so that test expects the event by type:
 
 ```java
 package com.example.shop.ordering;
@@ -531,44 +663,38 @@ package com.example.shop.ordering;
 import com.example.shop.authentication.Role;
 import com.example.shop.authentication.Sender;
 import com.example.shop.authentication.UserId;
-import com.example.shop.ordering.api.MarkOrderPaid;
-import com.example.shop.ordering.api.OrderId;
 import com.example.shop.ordering.api.PlaceOrder;
 import com.example.shop.ordering.api.ShipOrder;
 import com.example.shop.ordering.api.model.Order;
-import com.example.shop.ordering.api.model.OrderDetails;
 import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
 import java.util.List;
 
 class OrderEndpointTest {
     final Sender customer = new Sender(new UserId("customer"), Role.CUSTOMER);
     final Sender manager = new Sender(new UserId("manager"), Role.MANAGER);
-    final OrderId orderId = new OrderId("order");
-    final OrderDetails details = new OrderDetails("Main Street 1", BigDecimal.TEN);
 
     final TestFixture fixture = TestFixture.create(new OrderEndpoint());
 
     @Test
     void placeOrder() {
-        fixture.whenPostByUser(customer, "/api/orders", details)
+        fixture.whenPostByUser(customer, "/api/orders", "/ordering/order-details.json")
                 .expectEvents(PlaceOrder.class);
     }
 
     @Test
     void shipOrder() {
-        fixture.givenCommandsByUser(customer, new PlaceOrder(orderId, details))
-                .givenCommands(new MarkOrderPaid(orderId))
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .givenCommands("/ordering/mark-order-paid.json")
                 .whenPostByUser(manager, "/api/orders/order/shipments?carrier=postal", null)
                 .expectEvents(ShipOrder.class);
     }
 
     @Test
     void findPaidOrders() {
-        fixture.givenCommandsByUser(customer, new PlaceOrder(orderId, details))
-                .givenCommands(new MarkOrderPaid(orderId))
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .givenCommands("/ordering/mark-order-paid.json")
                 .whenGetByUser(customer, "/api/orders?status=PAID")
                 .expectResult((List<Order> orders) -> orders.size() == 1);
     }
@@ -576,7 +702,7 @@ class OrderEndpointTest {
 ```
 
 A stateful handler and an external API. Register the `@Stateful` class and a stub that answers the outgoing request;
-`whenSearching` reads the stored instances:
+`whenSearching` reads the stored instances. A file of another domain is reached with a relative path:
 
 ```java
 package com.example.shop.payments;
@@ -584,45 +710,37 @@ package com.example.shop.payments;
 import com.example.shop.authentication.Role;
 import com.example.shop.authentication.Sender;
 import com.example.shop.authentication.UserId;
-import com.example.shop.ordering.api.MarkOrderPaid;
-import com.example.shop.ordering.api.OrderId;
-import com.example.shop.ordering.api.PlaceOrder;
-import com.example.shop.ordering.api.model.OrderDetails;
-import com.example.shop.payments.api.PaymentReceived;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.web.HandlePost;
 import io.fluxzero.sdk.web.WebResponse;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 
 class PaymentProcessTest {
     final Sender customer = new Sender(new UserId("customer"), Role.CUSTOMER);
-    final OrderId orderId = new OrderId("order");
-    final PlaceOrder placeOrder = new PlaceOrder(orderId, new OrderDetails("Main Street 1", BigDecimal.TEN));
 
     final TestFixture fixture = TestFixture.create(PaymentProcess.class, new PaymentProviderStub())
             .withProperty("payments.url", "https://payments.example/payments");
 
     @Test
     void placingAnOrderRequestsPayment() {
-        fixture.givenCommandsByUser(customer, placeOrder)
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
                 .whenSearching(PaymentProcess.class, search -> search)
-                .expectResult(List.of(new PaymentProcess(orderId, "payment-1")));
+                .expectResult("/payments/payment-processes.json");
     }
 
     @Test
     void receivedPaymentMarksTheOrderPaid() {
-        fixture.givenCommandsByUser(customer, placeOrder)
-                .whenEvent(new PaymentReceived("payment-1"))
-                .expectEvents(new MarkOrderPaid(orderId));
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .whenEvent("/payments/payment-received.json")
+                .expectEvents("/ordering/mark-order-paid.json");
     }
 
     @Test
     void processEndsWhenTheOrderExpires() {
-        fixture.givenCommandsByUser(customer, placeOrder)
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
                 .givenElapsedTime(Duration.ofMinutes(30))
                 .whenSearching(PaymentProcess.class, search -> search)
                 .expectResult(List.of());

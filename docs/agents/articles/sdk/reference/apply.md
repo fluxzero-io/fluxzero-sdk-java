@@ -4,7 +4,8 @@
 
 Creates, changes or deletes a Model. Put the method in the command payload. Fluxzero handles such a command
 automatically: it resolves the Model from the command's typed ID, runs the command's `@AssertLegal` checks, calls
-`@Apply`, commits the result and publishes the command as event.
+`@Apply`, commits the result and publishes the command as event. A command that leaves every Model unchanged
+publishes no event.
 
 **Use for:** every Model change. **Goes on:** a method in the command payload (default), or a method on the Model
 when several commands share the same transition.
