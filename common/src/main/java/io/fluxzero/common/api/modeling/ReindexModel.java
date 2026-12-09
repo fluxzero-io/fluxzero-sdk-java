@@ -44,15 +44,19 @@ public class ReindexModel extends Request {
         }
     }
 
-    /** Returns operational measurements without Model identifiers, proofs or payloads. */
+    /** Returns operational measurements without proofs or payloads. */
     @Override
     public Metric toMetric() {
-        return new Metric(document.bytes(), cutoff != null);
+        return new Metric(expectedHead.getModelId(), expectedHead.getModelType(), document.bytes(), cutoff != null);
     }
 
     /** Payload-free reindex measurements. */
     @Value
     public static class Metric {
+        /** Identifier of the reindexed Model. */
+        String modelId;
+        /** Type of the reindexed Model. */
+        String modelType;
         long documentBytes;
         boolean bounded;
     }

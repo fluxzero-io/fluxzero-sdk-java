@@ -178,15 +178,19 @@ public class GetModelGraph extends Request {
     @Override
     public Metric toMetric() {
         return new Metric(
-                modelIds == null ? 0 : modelIds.size(), boundary, maxDepth, maxModels,
-                maxEventsPerModel, maxBytes, direction, composableOnly);
+                modelIds == null ? 0 : modelIds.size(), ModelMetricSample.of(modelIds), boundary, maxDepth,
+                maxModels, maxEventsPerModel, maxBytes, direction, composableOnly, sinceStateIndex);
     }
 
     public enum TraversalDirection { DESCENDANTS, ANCESTORS }
 
+    /** Payload-free measurements of one Model Graph read. */
     @Value
     public static class Metric {
+        /** Number of requested root Models. */
         int rootCount;
+        /** Requested root Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> modelIds;
         ModelReadBoundary boundary;
         int maxDepth;
         int maxModels;
@@ -194,5 +198,7 @@ public class GetModelGraph extends Request {
         long maxBytes;
         TraversalDirection direction;
         boolean composableOnly;
+        /** Start of the requested relationship period, or null for a read at one boundary. */
+        Long sinceStateIndex;
     }
 }

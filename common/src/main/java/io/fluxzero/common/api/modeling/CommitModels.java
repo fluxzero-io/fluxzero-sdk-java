@@ -244,6 +244,8 @@ public class CommitModels extends Command implements RetryAwareRequest {
         long eventBytes = 0L;
         long directDocumentBytes = 0L;
         long snapshotBytes = 0L;
+        ModelMetricSample targetModelIds = new ModelMetricSample();
+        ModelMetricSample targetModelTypes = new ModelMetricSample();
         for (ModelCommitStep substep : substeps) {
             targetCount += substep.getTargets().size();
             storedTargetCount += substep.getStoredTargetCount();
@@ -253,6 +255,8 @@ public class CommitModels extends Command implements RetryAwareRequest {
                     eventBytes, substep.getBytes());
             for (ModelCommitTarget target :
                     substep.getTargets()) {
+                targetModelIds.add(target.getModelId());
+                targetModelTypes.add(target.getModelType());
                 if (target.getDocument() != null) {
                     directDocumentCount++;
                     directDocumentBytes = addSaturated(
@@ -274,7 +278,8 @@ public class CommitModels extends Command implements RetryAwareRequest {
             }
         }
         return new Metric(
-                readModelIds.size(), substeps.size(), targetCount, storedTargetCount,
+                readModelIds.size(), ModelMetricSample.of(readModelIds), substeps.size(), targetCount,
+                targetModelIds.count(), targetModelIds.values(), targetModelTypes.values(), storedTargetCount,
                 relationCount, directDocumentCount,
                 snapshotCount, publishedEventCount,
                 eventBytes, directDocumentBytes,
@@ -293,9 +298,19 @@ public class CommitModels extends Command implements RetryAwareRequest {
      */
     @Value
     public static class Metric {
+        /** Number of Models whose state the commit read. */
         int readModelCount;
+        /** Read Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> readModelIds;
         int substepCount;
+        /** Number of targets over all substeps; a Model changed by several substeps is counted once per substep. */
         int targetCount;
+        /** Number of distinct Models the commit changes. */
+        int targetModelCount;
+        /** Changed Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> targetModelIds;
+        /** Distinct types of the changed Models, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> targetModelTypes;
         int storedTargetCount;
         int relationCount;
         int directDocumentCount;

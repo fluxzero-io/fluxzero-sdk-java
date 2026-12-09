@@ -436,7 +436,7 @@ public final class ModelCommitWireCodec {
         @Override
         public Object toMetric() {
             return new CommitModelsResult.Metric(
-                    1, 1, 0, false, false, false, timestamp);
+                    1, 1, 0, List.of(), false, false, false, timestamp);
         }
     }
 

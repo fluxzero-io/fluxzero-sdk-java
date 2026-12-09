@@ -214,7 +214,7 @@ public class CommitModelsResult extends AbstractRequestResult {
     }
 
     /**
-     * Returns a target-ID-free metric representation.
+     * Returns a payload-free metric representation.
      */
     @Override
     public Metric toMetric() {
@@ -222,8 +222,12 @@ public class CommitModelsResult extends AbstractRequestResult {
         for (ModelUpdate update : updates) {
             targetCount += update.getTargets().size();
         }
+        ModelMetricSample conflictModelIds = new ModelMetricSample();
+        for (ModelCommitConflict conflict : conflicts) {
+            conflictModelIds.add(conflict.getModelId());
+        }
         return new Metric(
-                updates.size(), targetCount, conflicts.size(), retryAllowed,
+                updates.size(), targetCount, conflicts.size(), conflictModelIds.values(), retryAllowed,
                 duplicate, isRebaseRequired(), timestamp);
     }
 
@@ -235,6 +239,8 @@ public class CommitModelsResult extends AbstractRequestResult {
         int substepCount;
         int targetCount;
         int conflictCount;
+        /** Identifiers of the Models whose read state was stale, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> conflictModelIds;
         boolean retryAllowed;
         boolean duplicate;
         boolean rebaseRequired;

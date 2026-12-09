@@ -103,7 +103,7 @@ public class ModelDeletionPlan extends AbstractRequestResult {
                 externallySharedModelCount,
                 storedEventMembershipCount,
                 publishedEventCount,
-                sampleModelIds.size(), timestamp);
+                sampleModelIds.size(), ModelMetricSample.of(sampleModelIds), timestamp);
     }
 
     @Value
@@ -117,6 +117,8 @@ public class ModelDeletionPlan extends AbstractRequestResult {
         long storedEventMembershipCount;
         long publishedEventCount;
         int sampleSize;
+        /** Selected Model identifiers from the plan's sample, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> sampleModelIds;
         long timestamp;
     }
 }

@@ -77,12 +77,15 @@ public class DeleteModel extends Command {
     @Override
     public Metric toMetric() {
         return new Metric(
-                cascade, maxDepth, maxModels,
+                modelId, cascade, maxDepth, maxModels,
                 guarantee);
     }
 
+    /** Payload-free measurements of one Model deletion request. */
     @Value
     public static class Metric {
+        /** Identifier of the Model to erase. */
+        String modelId;
         ModelDeletionCascade cascade;
         int maxDepth;
         int maxModels;

@@ -67,12 +67,15 @@ public class PlanModelDeletion extends Request {
     @Override
     public Metric toMetric() {
         return new Metric(
-                cascade, maxDepth, maxModels,
+                modelId, cascade, maxDepth, maxModels,
                 maxSampleSize);
     }
 
+    /** Payload-free measurements of one Model deletion dry run. */
     @Value
     public static class Metric {
+        /** Identifier of the root Model. */
+        String modelId;
         ModelDeletionCascade cascade;
         int maxDepth;
         int maxModels;

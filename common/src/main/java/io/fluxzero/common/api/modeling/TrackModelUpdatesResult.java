@@ -56,14 +56,18 @@ public class TrackModelUpdatesResult extends AbstractRequestResult {
     public Metric toMetric() {
         int targetCount = 0;
         int publishedCount = 0;
+        ModelMetricSample modelIds = new ModelMetricSample();
         for (ModelUpdate update : updates) {
             targetCount += update.getTargets().size();
+            for (ModelCommitTargetResult target : update.getTargets()) {
+                modelIds.add(target.getModelId());
+            }
             if (update.getEventIndex() != null) {
                 publishedCount++;
             }
         }
         return new Metric(
-                updates.size(), targetCount, publishedCount,
+                updates.size(), targetCount, modelIds.count(), modelIds.values(), publishedCount,
                 lastStateIndex, currentStateIndex,
                 materializedStateIndex, timestamp);
     }
@@ -71,7 +75,12 @@ public class TrackModelUpdatesResult extends AbstractRequestResult {
     @Value
     public static class Metric {
         int updateCount;
+        /** Number of targets over all updates; a Model changed by several updates is counted once per update. */
         int targetCount;
+        /** Number of distinct Models the updates changed. */
+        int modelCount;
+        /** Changed Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> modelIds;
         int publishedCount;
         long lastStateIndex;
         long currentStateIndex;
