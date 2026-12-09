@@ -20,8 +20,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
 import io.fluxzero.common.api.RetryAwareRequest;
+import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.With;
 import lombok.experimental.NonFinal;
 
 import java.beans.ConstructorProperties;
@@ -374,10 +376,11 @@ public class CommitModels extends Command implements RetryAwareRequest {
      * Payload-free model commit metrics.
      */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         /** Number of Models whose state the commit read. */
         int readModelCount;
         /** Read Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
         List<String> readModelIds;
         int substepCount;
         /** Number of targets over all substeps; a Model changed by several substeps is counted once per substep. */
@@ -385,6 +388,7 @@ public class CommitModels extends Command implements RetryAwareRequest {
         /** Number of distinct Models the commit changes. */
         int targetModelCount;
         /** Changed Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
         List<String> targetModelIds;
         /** Distinct types of the changed Models, at most {@link ModelMetricSample#MAX_VALUES}. */
         List<String> targetModelTypes;
@@ -398,5 +402,9 @@ public class CommitModels extends Command implements RetryAwareRequest {
         long snapshotBytes;
         ModelConflictPolicy conflictPolicy;
 
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withReadModelIds(null).withTargetModelIds(null);
+        }
     }
 }

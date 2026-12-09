@@ -14,8 +14,10 @@ package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.search.SerializedDocument;
+import lombok.AccessLevel;
 import lombok.NonNull;
 import lombok.Value;
+import lombok.With;
 
 /**
  * Refreshes one canonical source at an unchanged authoritative Model head. The Model store owns the head guard;
@@ -52,12 +54,18 @@ public class ReindexModel extends Request {
 
     /** Payload-free reindex measurements. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         /** Identifier of the reindexed Model. */
+        @With(AccessLevel.PRIVATE)
         String modelId;
         /** Type of the reindexed Model. */
         String modelType;
         long documentBytes;
         boolean bounded;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelId(null);
+        }
     }
 }

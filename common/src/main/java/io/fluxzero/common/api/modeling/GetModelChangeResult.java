@@ -17,7 +17,9 @@
 package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.api.AbstractRequestResult;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.util.List;
 
@@ -46,15 +48,21 @@ public class GetModelChangeResult extends AbstractRequestResult {
 
     /** Payload-free metric representation. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         int substep;
         long stateIndex;
         Long eventIndex;
         int targetCount;
         /** Changed Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
         List<String> modelIds;
         /** Distinct types of the changed Models, at most {@link ModelMetricSample#MAX_VALUES}. */
         List<String> modelTypes;
         long timestamp;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelIds(null);
+        }
     }
 }

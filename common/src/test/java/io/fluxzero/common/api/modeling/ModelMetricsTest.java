@@ -165,6 +165,38 @@ class ModelMetricsTest {
         assertFalse(json.contains("commit-1"), json);
     }
 
+    @Test
+    void metricsWithoutModelIdentifiersKeepCountsAndTypes() throws Exception {
+        var commit = new CommitModels(
+                "commit-1", 4L, List.of("order-1"), List.of(step(target("order-1", "Order"),
+                                                                 target("line-1", "OrderLine"))),
+                ModelConflictPolicy.RETRY, Guarantee.STORED, false).toMetric();
+        var anonymous = commit.withoutModelIdentifiers();
+        assertNull(anonymous.getReadModelIds());
+        assertNull(anonymous.getTargetModelIds());
+        assertEquals(commit.getReadModelCount(), anonymous.getReadModelCount());
+        assertEquals(2, anonymous.getTargetModelCount());
+        assertEquals(List.of("Order", "OrderLine"), anonymous.getTargetModelTypes());
+
+        var tracked = new TrackModelUpdatesResult(1L, 6L, 6L, 6L, List.of(update(5L, "order-1", "line-1")))
+                .toMetric().withoutModelIdentifiers();
+        assertNull(tracked.getModelIds());
+        assertEquals(2, tracked.getModelCount());
+
+        List<ModelIdentifierMetric> named = List.of(
+                commit, tracked,
+                DeleteModel.builder().deletionId("deletion-1").modelId("order-1")
+                        .cascade(ModelDeletionCascade.NONE).build().toMetric(),
+                new PlanModelDeletion("order-1", ModelDeletionCascade.DESCENDANTS).toMetric(),
+                new GetModelChangeResult(1L, "commit-1", 0, 5L, null, List.of(
+                        new ModelChangeTarget("order-1", "Order"), new ModelChangeTarget("line-1", "OrderLine")))
+                        .toMetric());
+        for (ModelIdentifierMetric metric : named) {
+            String json = JsonUtils.writer.writeValueAsString(metric.withoutModelIdentifiers());
+            assertFalse(json.contains("order-1") || json.contains("line-1"), json);
+        }
+    }
+
     private static List<String> ids(int count) {
         return IntStream.range(0, count).mapToObj(i -> "model-" + i).toList();
     }

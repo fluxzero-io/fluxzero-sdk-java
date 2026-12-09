@@ -35,6 +35,7 @@ import io.fluxzero.common.api.RequestBatch;
 import io.fluxzero.common.api.RequestResult;
 import io.fluxzero.common.api.RetryAwareRequest;
 import io.fluxzero.common.api.ResultBatch;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.jfr.FluxzeroJfr;
@@ -161,6 +162,15 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             RuntimeIngressController.MessageDispatch.admitted(COMPLETED_RUNTIME_MESSAGE);
     static final String TRANSPORT_METRICS_ENABLED_PROPERTY =
             "fluxzero.websocket.transportMetrics.enabled";
+    /**
+     * Whether metrics of Model requests name the Models by identifier. Defaults to {@code true}; set it to
+     * {@code false} (environment variable {@code FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED}) for an application whose
+     * metrics log must not keep the identifier of a Model, for example after that Model is erased. Counts and Model
+     * types remain. The property applies to metrics that implement {@link ModelIdentifierMetric}; a request that is
+     * published whole as its own metric keeps the identifiers it names.
+     */
+    public static final String MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY =
+            "fluxzero.metrics.modelIdentifiers.enabled";
     static final String RECONNECT_BACKOFF_ENABLED_PROPERTY =
             "fluxzero.websocket.reconnectBackoff.enabled";
     static final LocalDate RECONNECT_BACKOFF_DEFAULTS_VERSION = LocalDate.of(2026, 9, 9);
@@ -262,6 +272,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     private final boolean allowMetrics;
     private final boolean transportMetricsEnabled;
     private final boolean reconnectBackoffEnabled;
+    private final boolean modelIdentifierMetricsEnabled;
     private final boolean monitorRuntimeIngressProgress;
     private final WebsocketResultDiagnostics resultDiagnostics;
     private final SdkRuntimeWebsocketEndpoint sdkRuntimeEndpoint = new SdkRuntimeWebsocketEndpoint(this);
@@ -331,6 +342,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         this.transportMetricsEnabled = allowMetrics && !clientConfig.isDisableMetrics()
                                        && transportMetricsEnabled(propertySource);
         this.reconnectBackoffEnabled = reconnectBackoffEnabled(propertySource);
+        this.modelIdentifierMetricsEnabled = modelIdentifierMetricsEnabled(propertySource);
         this.monitorRuntimeIngressProgress = transportMetricsEnabled
                                              || !clientConfig.getRuntimeIngressStallCloseTimeout().isZero();
         this.inFlightWebSocketBytes = new Semaphore(Math.max(1, clientConfig.getMaxInFlightWebSocketBytes()));
@@ -346,7 +358,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 createConnectionRetryConfiguration(endpointUri, reconnectDelay)));
     }
 
-    private static TaskScheduler createPingScheduler(AbstractWebsocketClient client, int numberOfSessions) {
+    static TaskScheduler createPingScheduler(AbstractWebsocketClient client, int numberOfSessions) {
         return new InMemoryTaskScheduler(client + "-pingScheduler",
                                          ObjectUtils.newWorkerPool(client + "-ping",
                                                                    Math.max(1, numberOfSessions)));
@@ -1306,7 +1318,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         Metadata metadata = applyCorrelationData(baseMetadata, webSocketRequest.correlationData)
                 .with("batchId", batchId)
                 .with("sessionId", sessionId)
-                .with("request", webSocketRequest.request.toMetric());
+                .with("request", metricOf(webSocketRequest.request));
         Fluxzero.getOptionally().or(() -> ofNullable(webSocketRequest.fluxzero))
                 .ifPresent(fc -> fc.execute(f -> ofNullable(webSocketRequest.adhocMetricsInterceptor)
                         .ifPresentOrElse(
@@ -1662,12 +1674,18 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         }
     }
 
+    private Object metricOf(JsonType message) {
+        Object metric = message.toMetric();
+        return !modelIdentifierMetricsEnabled && metric instanceof ModelIdentifierMetric named
+                ? named.withoutModelIdentifiers() : metric;
+    }
+
     protected void tryPublishMetrics(JsonType message, Metadata metadata) {
         if (!metricsEnabled()) {
             return;
         }
         try {
-            Object metric = message.toMetric();
+            Object metric = metricOf(message);
             if (metric != null) {
                 Fluxzero.getOptionally().ifPresentOrElse(
                         f -> publishCorrelatedMetric(metric, metadata),
@@ -1969,6 +1987,11 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
 
     static boolean transportMetricsEnabled(PropertySource propertySource) {
         return propertySource.getBoolean(TRANSPORT_METRICS_ENABLED_PROPERTY);
+    }
+
+    static boolean modelIdentifierMetricsEnabled(PropertySource propertySource) {
+        String configured = propertySource.get(MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY);
+        return configured == null || configured.isBlank() || Boolean.parseBoolean(configured.trim());
     }
 
     static boolean reconnectBackoffEnabled(PropertySource propertySource) {

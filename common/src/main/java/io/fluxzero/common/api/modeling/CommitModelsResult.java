@@ -17,7 +17,9 @@
 package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.api.AbstractRequestResult;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 import java.beans.Transient;
@@ -235,16 +237,22 @@ public class CommitModelsResult extends AbstractRequestResult {
      * Payload-free commit-result metrics.
      */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         int substepCount;
         int targetCount;
         int conflictCount;
         /** Identifiers of the Models whose read state was stale, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
         List<String> conflictModelIds;
         boolean retryAllowed;
         boolean duplicate;
         boolean rebaseRequired;
         long timestamp;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withConflictModelIds(null);
+        }
     }
 
 }

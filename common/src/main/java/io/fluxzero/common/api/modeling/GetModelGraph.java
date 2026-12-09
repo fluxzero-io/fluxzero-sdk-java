@@ -18,7 +18,9 @@ package io.fluxzero.common.api.modeling;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.api.Request;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 import java.util.List;
@@ -186,10 +188,11 @@ public class GetModelGraph extends Request {
 
     /** Payload-free measurements of one Model Graph read. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         /** Number of requested root Models. */
         int rootCount;
         /** Requested root Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
         List<String> modelIds;
         ModelReadBoundary boundary;
         int maxDepth;
@@ -200,5 +203,10 @@ public class GetModelGraph extends Request {
         boolean composableOnly;
         /** Start of the requested relationship period, or null for a read at one boundary. */
         Long sinceStateIndex;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelIds(null);
+        }
     }
 }
