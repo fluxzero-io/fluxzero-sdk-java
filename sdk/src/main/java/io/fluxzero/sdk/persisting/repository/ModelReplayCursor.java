@@ -2897,7 +2897,9 @@ final class ModelReplayCursor {
             latestModelStateIndex = Math.max(latestModelStateIndex, model.modelStateIndex());
         }
         // The tracker has classified every update through its cursor; a value proven beyond it has not been.
-        if (latestModelStateIndex > validThrough || validThrough > observedCursor) {
+        // Relationships observed after the boundary of the values could pair a later ancestry with earlier values.
+        if (latestModelStateIndex > validThrough || validThrough > observedCursor
+            || ancestry.stateIndex() > validThrough) {
             return null;
         }
         for (String modelId : ancestryIds) {
@@ -3025,6 +3027,8 @@ final class ModelReplayCursor {
                         return size() > 256;
                     }
                 };
+        /** Replay dependencies whose read through later boundaries failed; each boundary is read on its own. */
+        private final Set<ModelKey> unbatchedDependencies = new java.util.HashSet<>();
         /** Ancestor relationships of replayed targets over a period of read boundaries, by traversal roots. */
         private final Map<Set<String>, AncestryPeriod> ancestryPeriods = new HashMap<>();
         private final ConcurrentMap<PayloadKey, List<DeserializingMessage>>
@@ -3685,6 +3689,9 @@ final class ModelReplayCursor {
                 return null;
             }
             ModelKey key = new ModelKey(target.modelId(), target.modelType());
+            if (unbatchedDependencies.contains(key)) {
+                return null;
+            }
             NavigableMap<Long, Entity<?>> known = replayedDependencies.get(key);
             if (known == null) {
                 replayedDependencies.put(key, new TreeMap<>());
@@ -3703,12 +3710,21 @@ final class ModelReplayCursor {
             ViewRecorder recorder = new ViewRecorder(Arrays.copyOfRange(boundaries, first, boundaries.length));
             // Continue from the latest known view at or before this boundary; read the events through the last one.
             Map.Entry<Long, Entity<?>> earlier = known.floorEntry(readStateIndex);
-            ReconstructionBatch loaded = reconstruct(
-                    List.of(target), new ReplayWindow(ModelReadBoundary.at(last), readStateIndex, null, -1),
-                    false, null, null, null, null, earlier == null ? null : Map.of(key, earlier.getValue()), recorder);
+            ReconstructionBatch loaded;
+            try {
+                loaded = reconstruct(
+                        List.of(target), new ReplayWindow(ModelReadBoundary.at(last), readStateIndex, null, -1),
+                        false, null, null, null, null, earlier == null ? null : Map.of(key, earlier.getValue()),
+                        recorder);
+            } catch (RuntimeException unavailable) {
+                // The later boundaries may lie beyond any event that needs this dependency, where its history need
+                // not be readable. The ordinary read reports a failure that affects this boundary.
+                unbatchedDependencies.add(key);
+                return null;
+            }
             if (loaded.stateIndex() != last) {
-                throw new EventSourcingException(
-                        "Historical model load moved from state index %d to %d".formatted(last, loaded.stateIndex()));
+                unbatchedDependencies.add(key);
+                return null;
             }
             known.putAll(recorder.finish(loaded.entities().get(target.modelId())));
             while (known.size() > 1_024) {

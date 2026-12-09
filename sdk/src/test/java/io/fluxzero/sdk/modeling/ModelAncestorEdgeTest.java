@@ -480,6 +480,23 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
+    void replayDoesNotReadAParentBeyondTheEventsThatNeedItWhenThatFails() throws Exception {
+        commit(new AppendParentValue("c1"));
+        commit(new AppendParentValue("c1"));
+        commit(new FragileRootChange("root"));
+        commit(new TouchChild("c1"));
+        commit(new TouchChild("c1"));
+        Child expected = child();
+        FragileRootChange.replayFails = true;
+        try {
+            assertEquals(expected, replayed("c1", Child.class),
+                         "A later parent event that no replayed event needs must not fail the child");
+        } finally {
+            FragileRootChange.replayFails = false;
+        }
+    }
+
+    @Test
     void childValuesAreReadTogetherOnceMoreThanOneIsAskedFor() throws Exception {
         for (int i = 2; i <= 8; i++) {
             commit(new CreateChild("c" + i, "root"));
@@ -774,6 +791,17 @@ class ModelAncestorEdgeTest {
                 throw new IllegalStateException("This child cannot be replayed");
             }
             return new FragileChild(childId, rootId);
+        }
+    }
+
+    record FragileRootChange(String rootId) {
+        static volatile boolean replayFails;
+
+        @Apply Root apply(Root root) {
+            if (replayFails) {
+                throw new IllegalStateException("This parent event cannot be replayed");
+            }
+            return new Root(rootId, root.value() + 1);
         }
     }
 
