@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class DeliveryDefaultTransportTest {
     @Test
     void storedDefaultCompletesTransportAndRemainsReadableAfterClientRestart() throws Exception {
-        var server = TestServer.startServer(0);
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         String namespace = "delivery-" + UUID.randomUUID();
         try {
@@ -65,7 +65,7 @@ class DeliveryDefaultTransportTest {
     @Test
     @EnabledIfSystemProperty(named = "delivery.benchmark", matches = "true")
     void compareExplicitAndDefaultStoredInBatches() throws Exception {
-        var server = TestServer.startServer(0);
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         try (Fluxzero sender = application(port, "delivery-benchmark-" + UUID.randomUUID())) {
             // Both variants use the same transport/durability, with ABBA ordering after warm-up.
@@ -107,7 +107,7 @@ class DeliveryDefaultTransportTest {
 
     private static Fluxzero application(int port, String namespace) {
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(namespace).name("delivery")
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(namespace).name("delivery")
                 .id(UUID.randomUUID().toString()).disableMetrics(true).build());
         return DefaultFluxzero.builder().disableShutdownHook().disableTrackingMetrics()
                 .replacePropertySource(ignored -> new SimplePropertySource(

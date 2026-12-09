@@ -52,8 +52,8 @@ class ModelMigrationDocumentationTest {
 
     @Test
     void readsLegacySchemasAndReindexesCanonicalNodesAndStoredGraphs() throws Exception {
-        var server = TestServer.startServer(0);
-        String url = "ws://localhost:" + server.getURI().getPort();
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
+        String url = "ws://127.0.0.1:" + server.getURI().getPort();
         String namespace = "migration-" + UUID.randomUUID();
         try {
             // TestServer creates document update logs lazily. Activate this collection before the legacy writer;
