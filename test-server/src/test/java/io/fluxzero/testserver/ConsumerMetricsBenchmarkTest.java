@@ -53,7 +53,7 @@ class ConsumerMetricsBenchmarkTest {
     @Test
     void measuresEmittedMetricsForSelectiveConsumers() throws Exception {
         var observed = new java.util.concurrent.atomic.AtomicReference<Consumer<WebSocketTracker>>(ignored -> {});
-        var server = TestServer.startServer(0, tracker -> observed.get().accept(tracker));
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0), tracker -> observed.get().accept(tracker));
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         try {
             for (boolean filtered : List.of(false, true)) {
@@ -87,7 +87,7 @@ class ConsumerMetricsBenchmarkTest {
         int consumers = 8;
         var secondShortReads = new CountDownLatch(consumers);
         Map<String, Integer> readCounts = new ConcurrentHashMap<>();
-        var server = TestServer.startServer(0, tracker -> {
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0), tracker -> {
             if (tracker.getConsumerName().startsWith("idle-short-")
                 && readCounts.merge(tracker.getConsumerName(), 1, Integer::sum) == 2) secondShortReads.countDown();
         });
@@ -147,7 +147,7 @@ class ConsumerMetricsBenchmarkTest {
     private static Fluxzero application(int port, String prefix, int consumers, boolean filtered, Duration wait,
                                        CountDownLatch readMetrics) {
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(UUID.randomUUID().toString())
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(UUID.randomUUID().toString())
                 .name("metric-counts").disableMetrics(false).build());
         var builder = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive();
         List<Object> handlers = new ArrayList<>();

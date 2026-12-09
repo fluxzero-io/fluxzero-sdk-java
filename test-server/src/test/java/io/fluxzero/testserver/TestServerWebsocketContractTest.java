@@ -143,7 +143,7 @@ class TestServerWebsocketContractTest {
 
     @BeforeAll
     static void beforeAll() {
-        server = TestServer.startServer(0, TestServerWebsocketContractTest::onTrackerRequest);
+        server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0), TestServerWebsocketContractTest::onTrackerRequest);
         port = localPort(server);
     }
 
@@ -893,7 +893,7 @@ class TestServerWebsocketContractTest {
                                                              List<CompressionAlgorithm> compressionAlgorithms) {
         String uniqueId = testName + "-" + UUID.randomUUID();
         var builder = WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port)
+                .runtimeBaseUrl("ws://127.0.0.1:" + port)
                 .namespace(namespace)
                 .name("TestServer contract " + testName)
                 .id("contract-client-" + uniqueId)

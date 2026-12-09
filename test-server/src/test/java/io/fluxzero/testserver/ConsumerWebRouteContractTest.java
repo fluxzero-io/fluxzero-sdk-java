@@ -54,12 +54,12 @@ class ConsumerWebRouteContractTest {
     @MethodSource("modes")
     void filtersStaticAndHttpRoutesBeforeDeliveryAndKeepsSocketExpansionEligible(
             WebSocketTransportFormat format, boolean mounted) throws Exception {
-        var server = TestServer.startServer(0);
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         var delivered = new LinkedBlockingQueue<String>();
         var configuration = new AtomicReference<ConsumerConfiguration>();
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(UUID.randomUUID().toString())
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(UUID.randomUUID().toString())
                 .name("web-route-contract").id(UUID.randomUUID().toString())
                 .disableMetrics(true).supportedTransportFormats(List.of(format)).build());
         try (Fluxzero app = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive().disableTrackingMetrics()
