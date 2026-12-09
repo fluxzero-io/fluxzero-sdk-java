@@ -1673,7 +1673,11 @@
         "Entity.get()",
         "withProductionUserProvider()",
         "UserProvider.defaultUserProvider",
-        "@ForbidsAnyRole"
+        "@ForbidsAnyRole",
+        "@SenderId",
+        "UserProvider.getUserId",
+        "fluxzero.model.replayActiveUserFallback",
+        "fluxzero.aggregate.replayActiveUserFallback"
       ],
       "links": [
         {

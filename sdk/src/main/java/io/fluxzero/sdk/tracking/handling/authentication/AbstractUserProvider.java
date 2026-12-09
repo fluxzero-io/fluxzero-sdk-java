@@ -115,6 +115,32 @@ public abstract class AbstractUserProvider implements UserProvider {
     }
 
     /**
+     * Reads the sender's {@link User#id()} from the metadata without resolving the user by ID. A stored user ID is
+     * returned as is, {@link #SYSTEM_USER_ID} yields the ID of {@link #getSystemUser()}, and a serialized user object
+     * written with compatibility defaults is deserialized to obtain its ID.
+     * <p>
+     * Metadata without a user entry is passed to {@link #fromMessage(HasMessage)}, so a subclass that identifies
+     * users from another part of the message, such as a web request header, yields the same ID as the user it
+     * resolves. A subclass that maps the stored entry itself to another user should override this method as well.
+     */
+    @Override
+    public String getUserId(HasMessage message) {
+        Metadata metadata = message.getMetadata();
+        if (!metadata.containsKey(metadataKey)) {
+            return UserProvider.super.getUserId(message);
+        }
+        Object value = metadata.<Object>get(metadataKey, userClass, id -> id);
+        if (value instanceof User user) {
+            return user.id();
+        }
+        if (SYSTEM_USER_ID.equals(value)) {
+            User systemUser = getSystemUser();
+            return systemUser == null ? null : systemUser.id();
+        }
+        return (String) value;
+    }
+
+    /**
      * Returns {@code true} if the metadata contains a user entry under the configured key.
      *
      * @param metadata the metadata to inspect
