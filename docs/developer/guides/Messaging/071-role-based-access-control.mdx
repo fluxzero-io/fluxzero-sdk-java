@@ -386,6 +386,73 @@ JSON; requiring `id()` does not change that wire format or add an automatic JSON
 accept complete-user metadata. If an application's stable ID changes, its provider must explicitly resolve
 earlier identity values while old messages remain in flight; the SDK does not infer identities from display names.
 
+### Injecting only the sender's ID
+
+A handler, `@Apply`, `@AssertLegal` or `@InterceptApply` method that only needs to know who sent the message can
+receive the sender's `User.id()` instead of the complete user. Annotate your ID class with `@SenderId` to declare that
+it identifies senders; parameters of that type are then injected.
+
+<Tabs>
+<TabItem value="Java" label="Java">
+```java
+@SenderId
+public class UserId extends Id<UserProfile> {
+    public UserId(String value) { super(value); }
+}
+
+public record CreateProject(ProjectId projectId) {
+    @Apply
+    Project apply(UserId senderId) {
+        return new Project(projectId, senderId);
+    }
+}
+```
+</TabItem>
+<TabItem value="Kotlin" label="Kotlin">
+```kotlin
+@SenderId
+class UserId(value: String) : Id<UserProfile>(value)
+
+data class CreateProject(val projectId: ProjectId) {
+    @Apply
+    fun apply(senderId: UserId) = Project(projectId, senderId)
+}
+```
+</TabItem>
+</Tabs>
+
+Without a tagged ID class, annotate the parameter instead: `@SenderId String senderId` receives the raw ID and any
+other parameter type is converted from it. Name the parameter `senderId` so that the method shows whose ID it is.
+
+A parameter of the tagged type keeps its own meaning when it carries another annotation such as `@PathParam`, when
+the handled payload is itself such an ID, and when it is the first parameter of a handler that is not declared by the
+payload, where it remains the payload parameter. Annotate the parameter with `@SenderId` to receive the sender there.
+
+The ID is read from the message metadata without looking up the user. A message without a sender yields `null`.
+When a stored event is replayed, the ID always comes from that event, so rebuilding a Model does not depend on the
+user still being resolvable.
+
+### The user of a replayed event
+
+When a Model is rebuilt from its events, a `User` parameter of an `@Apply` method is resolved from the stored event:
+from the user or user ID in its metadata. An event without user metadata, or with an ID that `getUserById(...)` no
+longer resolves, yields `null`. The user that happens to trigger the replay is never used, so declare the parameter
+nullable when such events can exist.
+
+This only concerns `@Apply` methods. A message handler, whatever `@HandleMessage` annotation it carries, is not a
+replay: for a message without a sender it receives the active user.
+
+Legacy aggregates keep their earlier behavior and fall back to the active user, the one that triggers the replay.
+Each has its own property for that fallback:
+
+| Property | Environment variable | Default | Applies to |
+| --- | --- | --- | --- |
+| `fluxzero.model.replayActiveUserFallback` | `FLUXZERO_MODEL_REPLAY_ACTIVE_USER_FALLBACK` | `false` | Events of a `@Model` |
+| `fluxzero.aggregate.replayActiveUserFallback` | `FLUXZERO_AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK` | `true` | Events of an `@Aggregate` |
+
+Set a property to `false` to resolve the user from the event only, or to `true` to fall back to the active user. Both
+are read once when the application starts.
+
 <Aside type="tip">
   In tests, you can override or mock the <code>UserProvider</code> via the <code>TestFixture</code> API.
 </Aside>

@@ -50,6 +50,11 @@ public class DelegatingUserProvider implements RefreshingUserProvider<User> {
         return delegate.fromMessage(message);
     }
 
+    @Override
+    public String getUserId(HasMessage message) {
+        return delegate.getUserId(message);
+    }
+
     /**
      * Refreshes the supplied user when the delegate supports {@link RefreshingUserProvider}; otherwise returns the
      * original user unchanged.

@@ -109,6 +109,7 @@ import io.fluxzero.sdk.tracking.handling.ResponseMapper;
 import io.fluxzero.sdk.tracking.handling.TimestampParameterResolver;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.SenderIdParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
@@ -1140,15 +1141,21 @@ public class DefaultFluxzero implements Fluxzero {
             List<ParameterResolver<? super DeserializingMessage>> parameterResolvers =
                     new ArrayList<>(registeredParameterResolvers);
             if (userProvider != null) {
-                parameterResolvers.add(new UserParameterResolver(userProvider));
+                parameterResolvers.add(new UserParameterResolver(
+                        userProvider, ApplicationProperties.modelReplayActiveUserFallback(propertySource),
+                        ApplicationProperties.aggregateReplayActiveUserFallback(propertySource)));
             }
             parameterResolvers.addAll(List.of(new TriggerParameterResolver(client, serializer),
                                               new MessageParameterResolver(),
                                               new MetadataParameterResolver(),
                                               websocketHandlerDecorator,
                                               new WebParamParameterResolver(),
-                                              new TimestampParameterResolver(),
-                                              new WebPayloadParameterResolver(
+                                              new TimestampParameterResolver()));
+            if (userProvider != null) {
+                // after the resolvers that claim a parameter by its own annotation, before the payload resolvers
+                parameterResolvers.add(new SenderIdParameterResolver(userProvider));
+            }
+            parameterResolvers.addAll(List.of(new WebPayloadParameterResolver(
                                                       !disablePayloadValidation, userProvider != null),
                                               new MaterializedGraphParameterResolver(
                                                       documentSerializer,
