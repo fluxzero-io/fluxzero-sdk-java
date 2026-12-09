@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class MessageEnvelopeTransportTest {
     @Test
     void redispatchAcrossClientsPreservesLogicalIdAndAssignsTransportSource() throws Exception {
-        var server = TestServer.startServer(0);
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         String namespace = "envelope-" + UUID.randomUUID();
         try (var receiver = DefaultFluxzero.builder().disableTrackingMetrics().build(client(port, namespace, "receiver"));
@@ -64,7 +64,7 @@ class MessageEnvelopeTransportTest {
 
     private WebSocketClient client(int port, String namespace, String name) {
         return WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(namespace)
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(namespace)
                 .name(name).id(name + "-" + UUID.randomUUID()).disableMetrics(true).build());
     }
 

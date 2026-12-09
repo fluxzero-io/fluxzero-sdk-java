@@ -54,10 +54,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConsumerFilterBenchmarkTest {
     @Test
     void measuresSelectiveConsumerDeliveryAndDescriptorSizes() throws Exception {
-        var server = TestServer.startServer(0);
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(UUID.randomUUID().toString())
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(UUID.randomUUID().toString())
                 .name("filter-benchmark").disableMetrics(true).build());
         try {
             List<SerializedMessage> messages = new ArrayList<>();
