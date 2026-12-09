@@ -297,9 +297,13 @@ A Model's own `@AssertLegal`, `@InterceptApply` and `@Apply` methods take part i
 identifies that Model (a property named after its `@EntityId`, a typed `Id`, or the single `@Association` property
 through which the payload's own handlers inject it) and a selected handler names the Model as its single `@Apply`
 result or as an injected parameter. This holds with a plain or a typed ID and whether or not the Model class is
-registered, so live handling and replay use the same methods in every application. Model-declared methods do not run
-for collection `@Apply` results, for a Model the payload addresses through several associations, or for a Model
-reached only through an ancestor.
+registered, so live handling and replay use the same methods in every application.
+
+A collection or dynamically typed `@Apply` result names its Models only once the apply has returned. Each returned
+Model then runs its own methods for that payload: `@AssertLegal` rules against the previous value when it existed,
+its own `@Apply` on the returned value, and `afterHandler` rules on the result, all before the commit. Such a Model's
+own `@InterceptApply` does not run, and its own `@Apply` cannot inject other Models. Model-declared methods also do
+not run for a Model the payload addresses through several associations or reaches only through an ancestor.
 
 `priority` orders handlers only within a phase. Model applies receive the complete intermediate state produced by all
 payload applies. This lets an instance Model apply finalize a newly created Model and makes multi-Model finalization

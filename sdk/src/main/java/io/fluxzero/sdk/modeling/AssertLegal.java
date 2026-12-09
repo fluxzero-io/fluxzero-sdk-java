@@ -127,8 +127,12 @@ import java.lang.annotation.Target;
  * own handlers inject it, when a selected handler names the Model as its single
  * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} result or as an injected parameter. This holds
  * whether or not the Model class is registered as a handler, and equally for the Model's own {@code @Apply} and
- * {@code @InterceptApply} methods. Model-declared methods do not run for collection results, for a Model the payload
- * addresses through several associations, or for a Model reached only through an ancestor.</p>
+ * {@code @InterceptApply} methods. Model-declared methods do not run for a Model the payload addresses through
+ * several associations or reaches only through an ancestor.</p>
+ *
+ * <p>A Model returned by a collection or dynamically typed {@code @Apply} is known only once that apply has
+ * returned. Its own assertion methods then run per returned instance and before the commit: ordinary rules against
+ * the previous value when the Model already existed, {@link #afterHandler()} rules against the result.</p>
  *
  * <h2>Execution timing</h2>
  * By default, checks run immediately during handler execution. You can defer them until after the handler completes

@@ -125,6 +125,7 @@ public final class MutationPlan {
         private final List<ParameterResolver<? super DeserializingMessage>> parameterResolvers;
         private final ConcurrentHashMap<ReplayKey, MutationPlan> replayPlans = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Class<?>, AssertionPlan> assertionPlans = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ElementKey, ElementPlan> elementPlans = new ConcurrentHashMap<>();
         // Matchers capture this application's parameter resolvers, unlike central class metadata.
         private final ConcurrentHashMap<Executable, HandlerMatcher<Object, DeserializingMessage>> memberSelectors =
                 new ConcurrentHashMap<>();
@@ -262,6 +263,36 @@ public final class MutationPlan {
                         prepareAssertions(MutationPlan.assertions(methods.all(), fields, false)),
                         prepareAssertions(MutationPlan.assertions(methods.all(), fields, true)));
             });
+        }
+
+        /**
+         * Returns the methods a Model contributes for one of its own instances that a payload-side apply returned
+         * without the payload identifying it, as with collection and dynamically typed results.
+         */
+        ElementPlan elementPlan(Class<?> type, Class<?> payloadType) {
+            return elementPlans.computeIfAbsent(new ElementKey(type, payloadType), key -> {
+                EntityMetadata metadata = EntityMetadata.of(key.type());
+                if (!metadata.isModel()) {
+                    return ElementPlan.EMPTY;
+                }
+                List<EntityMetadata.HandlerMethod> own = metadata.handlerMethods().stream()
+                        .filter(handler -> handler.receiverModelType() != null && !cascades(handler))
+                        .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType())).toList();
+                List<CompiledHandler> rules = compileHandlers(own.stream()
+                        .filter(handler -> handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL).toList()).all();
+                List<AssertionField> fields = metadata.assertionFields().stream()
+                        .map(field -> new AssertionField(field, null)).toList();
+                List<CompiledHandler> applies = compileHandlers(own.stream()
+                        .filter(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY
+                                           && handler.hasApplyResult()).toList()).all();
+                return applies.isEmpty() && rules.isEmpty() && fields.isEmpty() ? ElementPlan.EMPTY : new ElementPlan(
+                        applies, new AssertionPlan(
+                                prepareAssertions(MutationPlan.assertions(rules, fields, false)),
+                                prepareAssertions(MutationPlan.assertions(rules, fields, true))));
+            });
+        }
+
+        private record ElementKey(Class<?> type, Class<?> payloadType) {
         }
 
         private List<Assertion> prepareAssertions(List<Assertion> assertions) {
@@ -523,6 +554,15 @@ public final class MutationPlan {
     }
 
     record AssertionPlan(List<Assertion> before, List<Assertion> after) {
+    }
+
+    /** A Model's own applies and assertions for an instance bound from an apply result instead of the payload. */
+    record ElementPlan(List<CompiledHandler> applies, AssertionPlan assertions) {
+        static final ElementPlan EMPTY = new ElementPlan(List.of(), new AssertionPlan(List.of(), List.of()));
+
+        boolean empty() {
+            return this == EMPTY;
+        }
     }
 
     record Assertion(CompiledHandler handler, AssertionField field, int priority, String signature,

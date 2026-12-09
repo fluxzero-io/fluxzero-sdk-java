@@ -186,6 +186,35 @@ class ModelTargetAssertionDiscoveryTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
+    void collectionResultsRunTheirModelsOwnMethodsPerElement(boolean async) {
+        fixture(async).whenCommand(new CreateTags(List.of("a", "b"))).expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of("tagApply:a", "tagApply:b", "tagAfter:a:1", "tagAfter:b:1"), calls);
+        assertEquals(1, Fluxzero.loadGraph("b", Tag.class).get().uses());
+        fixture.getFluxzero().cache().clear();
+        // A cold read replays the event and must reconstruct the state that live handling produced.
+        assertEquals(1, Fluxzero.loadModel("b", Tag.class).get().uses());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void collectionResultsAreGuardedByTheirPreviousAndResultingState(boolean async) {
+        fixture(async).givenCommands(new CreateTags(List.of("a", "b")));
+        calls.clear();
+        fixture.whenCommand(new UseTags(List.of("a", "b"), 1)).expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of("tagBefore:a:1", "tagBefore:b:1", "tagAfter:a:2", "tagAfter:b:2"), calls);
+        fixture.whenCommand(new UseTags(List.of("a"), 100)).expectExceptionalResult(IllegalCommandException.class);
+        assertEquals(2, Fluxzero.loadGraph("a", Tag.class).get().uses());
+        fixture.givenCommands(new RetireTag("b")).whenCommand(new UseTags(List.of("a", "b"), 1))
+                .expectExceptionalResult(IllegalCommandException.class);
+        assertEquals(2, Fluxzero.loadGraph("a", Tag.class).get().uses());
+    }
+
+    @Test
+    void dynamicResultsRunTheirModelsOwnMethods() {
+        fixture(false).whenCommand(new CreateAnyTag("a")).expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of("tagAfter:a:0"), calls);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
     void targetsWithoutDirectPayloadIdentityKeepTheirExistingPlan(boolean async) {
         fixture(async).givenCommands(new CreateMemos(List.of("a", "b")), new CopyMemo("a", "c"))
                 .whenCommand(new CopyMemo("c", "d")).expectSuccessfulResult().expectNoErrors();
@@ -310,6 +339,33 @@ class ModelTargetAssertionDiscoveryTest {
             return new Order(order.orderId(), order.held(), order.shipments() + 1);
         }
     }
+
+    @Model(searchable = false)
+    record Tag(@EntityId String tagId, int uses, boolean retired) {
+        @AssertLegal void assertUsable(UseTags use) {
+            calls.add("tagBefore:" + tagId + ":" + uses);
+            if (retired) { throw new IllegalCommandException("Tag is retired"); }
+        }
+        @AssertLegal(afterHandler = true) void assertResult() {
+            calls.add("tagAfter:" + tagId + ":" + uses);
+            if (uses > 50) { throw new IllegalCommandException("Tag is used too often"); }
+        }
+        @Apply Tag created(CreateTags create) {
+            calls.add("tagApply:" + tagId);
+            return new Tag(tagId, uses + 1, retired);
+        }
+    }
+    record CreateTags(List<String> ids) {
+        @Apply List<Tag> apply() { return ids.stream().map(id -> new Tag(id, 0, false)).toList(); }
+    }
+    record UseTags(List<String> ids, int times) {
+        @Apply List<Tag> apply(@Association("ids") List<Graph<Tag>> tags) {
+            return tags.stream().map(Graph::get)
+                    .map(tag -> new Tag(tag.tagId(), tag.uses() + times, tag.retired())).toList();
+        }
+    }
+    record RetireTag(String tagId) { @Apply Tag apply(Tag tag) { return new Tag(tagId, tag.uses(), true); } }
+    record CreateAnyTag(String id) { @Apply Object apply() { return new Tag(id, 0, false); } }
 
     record Seal(boolean sealed) {
         @AssertLegal void assertOpen() { if (sealed) { throw new IllegalCommandException("Vault is sealed"); } }
