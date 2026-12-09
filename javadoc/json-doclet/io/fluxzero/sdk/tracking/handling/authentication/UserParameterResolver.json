@@ -5,11 +5,27 @@
   "kind" : "class",
   "modifiers" : [ "public" ],
   "annotations" : [ ],
-  "documentation" : " Resolves parameters of type {@link User}, typically representing the current user in a request context.\n <p>\n This resolver delegates the extraction of user information to a configured {@link UserProvider}, which defines how to\n extract a user from a {@link HasMessage} or {@link DeserializingMessage}.\n <p>\n If no user can be determined from the message context, the {@link User#getCurrent()} thread-local fallback is used.\n",
+  "documentation" : " Resolves parameters of type {@link User}, typically representing the current user in a request context.\n <p>\n This resolver delegates the extraction of user information to a configured {@link UserProvider}, which defines how to\n extract a user from a {@link HasMessage} or {@link DeserializingMessage}.\n <p>\n If no user can be determined from the message context, the {@link User#getCurrent()} thread-local fallback is used.\n <p>\n A stored event that is replayed to rebuild a Model is the exception: in an {@code @Apply} method its user comes\n from that event only and is {@code null} when the event identifies none. Legacy aggregates retain the fallback,\n and so does every message handler, whatever {@code @HandleMessage} annotation it carries. See\n {@link ApplicationProperties#MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY} and\n {@link ApplicationProperties#AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY}.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.handling.TypedParameterResolver<java.lang.Object>",
   "interfaces" : [ "io.fluxzero.common.handling.HandlerInputResolver<java.lang.Object>" ],
   "fields" : [ {
+    "name" : "aggregateReplayActiveUserFallback",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver.aggregateReplayActiveUserFallback",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "modelReplayActiveUserFallback",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver.modelReplayActiveUserFallback",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "userProvider",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver.userProvider",
     "type" : "io.fluxzero.sdk.tracking.handling.authentication.UserProvider",
@@ -35,9 +51,48 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " Creates a resolver that resolves the user of replayed Model events from those events only and retains the\n fallback to the replaying user for legacy aggregates.\n\n @param userProvider the provider that extracts users from messages\n"
+  }, {
+    "name" : "UserParameterResolver",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#UserParameterResolver",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "userProvider",
+      "type" : "io.fluxzero.sdk.tracking.handling.authentication.@lombok.NonNull UserProvider",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "modelReplayActiveUserFallback",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "aggregateReplayActiveUserFallback",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Creates a resolver with explicit replay behaviour, resolved once by the owning application.\n\n @param userProvider                  the provider that extracts users from messages\n @param modelReplayActiveUserFallback     whether a replayed Model event without a user of its own falls\n                                          back to the active user instead of yielding {@code null}\n @param aggregateReplayActiveUserFallback the same choice for replayed events of legacy aggregates\n @see ApplicationProperties#MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY\n @see ApplicationProperties#AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY\n"
   } ],
   "methods" : [ {
+    "name" : "fallsBackToActiveUser",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#fallsBackToActiveUser",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether a {@link User} parameter of a replayed event may fall back to the active user. Both choices\n were resolved once for the application; the replay itself knows whether it rebuilds a Model or an aggregate.\n"
+  }, {
     "name" : "getInputCacheKey",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#getInputCacheKey",
     "returnType" : "java.lang.Object",
@@ -66,6 +121,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "isApplyMethod",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#isApplyMethod",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methodAnnotation",
+      "type" : "java.lang.annotation.Annotation",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the annotated method rebuilds state from events. Only such methods are invoked for replayed\n events; methods with a {@code @HandleMessage} annotation, legal checks and apply interceptors are not.\n"
   }, {
     "name" : "isContextParameter",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#isContextParameter",
@@ -143,6 +214,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "isReplayed",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#isReplayed",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the given input is a stored event that is being applied to rebuild state. A message that is\n applied to loaded state without having been stored is not.\n"
   }, {
     "name" : "mayApply",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#mayApply",

@@ -1,0 +1,31 @@
+{
+  "name" : "SenderId",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.SenderId",
+  "packageName" : "io.fluxzero.sdk.tracking.handling.authentication",
+  "kind" : "annotation_type",
+  "modifiers" : [ "abstract", "public" ],
+  "annotations" : [ {
+    "annotationType" : "java.lang.annotation.Documented",
+    "values" : {}
+  }, {
+    "annotationType" : "java.lang.annotation.Retention",
+    "values" : {
+      "value" : "RUNTIME"
+    }
+  }, {
+    "annotationType" : "java.lang.annotation.Target",
+    "values" : {
+      "value" : "PARAMETER,TYPE"
+    }
+  } ],
+  "documentation" : " Injects the stable identifier of the user that sent the handled or applied message, without resolving the complete\n {@link User}.\n <p>\n The value is the sender's {@link User#id()} as obtained by {@link UserProvider#getUserId}. A {@code String}\n parameter receives it unchanged; any other parameter type, such as an application's typed\n {@link io.fluxzero.sdk.modeling.Id}, is converted from that string.\n <pre>{@code\n @Apply\n Project apply(@SenderId String ownerId) { ... }\n }</pre>\n <p>\n The annotation may also be placed on the application's ID class to declare that this type identifies senders.\n Parameters of that type are then injected without a parameter annotation, in handlers as well as in\n {@code @Apply}, {@code @AssertLegal} and {@code @InterceptApply} methods:\n <pre>{@code\n @SenderId\n public class UserId extends Id<UserProfile> { ... }\n\n @Apply\n Project apply(UserId senderId) { ... }\n }</pre>\n Declare the tag on the ID class itself or on an interface it implements; it is not inherited from a superclass.\n A parameter of a tagged type keeps its own meaning in three cases: when another annotation on it, such as a web\n path or query parameter, selects its value; when the handled payload is itself such an ID; and when it is the first\n parameter of a handler that is not declared by the payload, where it remains the payload parameter. Annotate the\n parameter with {@code @SenderId} to receive the sender ID there too.\n <p>\n A message without a sender yields {@code null}, so declare the parameter nullable where that can occur. While a\n stored event is replayed, the value comes from that event only: the user ID in its metadata, or the ID of the\n complete user stored by compatibility defaults. This holds for Models and legacy aggregates alike; the replay\n fallback to the active user that can be configured for {@link User} parameters never applies to the sender ID.\n Because no user is looked up, replay does not depend on the user still being resolvable.\n Message handlers are not replays, whatever {@code @HandleMessage} annotation they carry: there a message without a\n sender yields the ID of the active user.\n\n @see SenderIdParameterResolver\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ "java.lang.annotation.Annotation" ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

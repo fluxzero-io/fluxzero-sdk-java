@@ -90,6 +90,16 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.RequiresUser",
     "kind" : "annotation_type"
   }, {
+    "file" : "SenderId.json",
+    "name" : "SenderId",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.SenderId",
+    "kind" : "annotation_type"
+  }, {
+    "file" : "SenderIdParameterResolver.json",
+    "name" : "SenderIdParameterResolver",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.SenderIdParameterResolver",
+    "kind" : "class"
+  }, {
     "file" : "UnauthenticatedException.json",
     "name" : "UnauthenticatedException",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException",

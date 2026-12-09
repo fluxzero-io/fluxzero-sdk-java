@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Same choice as {@link #MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY} for events of legacy aggregates. Environment\n variable: {@code FLUXZERO_AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK}. Defaults to {@code true}, which retains the\n fallback to the user that triggers the replay; set it to {@code false} to resolve the user from the event only.\n",
+    "constantValue" : "fluxzero.aggregate.replayActiveUserFallback"
+  }, {
     "name" : "APPLICATION_VERSION_PROPERTY",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.APPLICATION_VERSION_PROPERTY",
     "type" : "java.lang.String",
@@ -130,6 +138,14 @@
     "documentation" : " Optional literal prefix for every persisted logical {@code @Model} name in one application.\n <p>\n Fluxzero does not insert a separator. For example, prefix {@code billing} and Model name {@code Invoice}\n resolve to {@code billingInvoice}. Applications that share a Runtime namespace can use this to avoid Model-name\n collisions. Changing the prefix changes durable Model identity and requires an application-managed data\n transition.\n",
     "constantValue" : "fluxzero.model.namePrefix"
   }, {
+    "name" : "MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Selects whether a {@code User} parameter of a replayed Model event falls back to the active user, that is, the\n user that triggers the replay, when the event itself identifies no user. Environment variable:\n {@code FLUXZERO_MODEL_REPLAY_ACTIVE_USER_FALLBACK}. Defaults to {@code false}, independently of\n {@code fluxzero.defaults.version}: the user then comes from the user or user ID in the event's metadata and is\n {@code null} when it has neither. Set it to {@code true} to restore the fallback.\n",
+    "constantValue" : "fluxzero.model.replayActiveUserFallback"
+  }, {
     "name" : "TASK_ID_PROPERTY",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.TASK_ID_PROPERTY",
     "type" : "java.lang.String",
@@ -150,6 +166,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "aggregateReplayActiveUserFallback",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#aggregateReplayActiveUserFallback",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Resolves the replay fallback for legacy aggregates from the owning application's source. "
+  }, {
     "name" : "assertCurrent",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#assertCurrent",
     "returnType" : "boolean",
@@ -790,6 +822,48 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Resolves Model identity selection from the owning application's property source. "
+  }, {
+    "name" : "modelReplayActiveUserFallback",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#modelReplayActiveUserFallback",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Resolves the replay fallback for Models from the owning application's source at configuration time. "
+  }, {
+    "name" : "replayActiveUserFallback",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#replayActiveUserFallback",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "property",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "defaultValue",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "requireProperty",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#requireProperty",

@@ -83,6 +83,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "replayedModel",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot.replayedModel",
+    "type" : "java.lang.ThreadLocal<java.lang.Boolean>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "sequenceNumber",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot.sequenceNumber",
     "type" : "long",
@@ -219,6 +227,60 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "enterReplay",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot#enterReplay",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "state",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Marks the current thread as rebuilding the given state from stored events until {@link #exitReplay(Object)} is\n called with the returned token. Replays through {@link #replay} and {@link #replayUntil} do this themselves.\n\n @param state the state that is rebuilt; an {@link Entity} of a legacy aggregate type marks an aggregate replay\n @return a token that restores the enclosing replay context\n"
+  }, {
+    "name" : "exitReplay",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot#exitReplay",
+    "returnType" : "void",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "token",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Restores the replay context that was active before the matching {@link #enterReplay(Object)}. "
+  }, {
+    "name" : "isReplaying",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot#isReplaying",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the current thread is applying stored events to rebuild state. This is narrower than\n {@link Entity#isLoading()}, which is also set while a message is applied to loaded state without being stored.\n"
+  }, {
+    "name" : "isReplayingModel",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot#isReplayingModel",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the state that is being rebuilt from stored events belongs to a {@link Model} rather than a\n legacy aggregate. Only meaningful while {@link #isReplaying()}.\n"
+  }, {
     "name" : "replay",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ImmutableRoot#replay",
     "returnType" : "S",

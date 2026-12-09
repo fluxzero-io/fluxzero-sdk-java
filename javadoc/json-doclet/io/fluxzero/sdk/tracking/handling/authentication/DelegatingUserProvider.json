@@ -166,6 +166,25 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getUserId",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.DelegatingUserProvider#getUserId",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.HasMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "refreshUser",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.DelegatingUserProvider#refreshUser",
     "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.User",
