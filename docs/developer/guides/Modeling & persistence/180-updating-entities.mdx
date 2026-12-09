@@ -85,7 +85,8 @@ data class Product(@EntityId val productId: ProductId, val details: ProductDetai
 </Tabs>
 
 Register the model class as a handler when receiver methods are used. Payload-side applies are discovered from the
-registered command payload.
+registered command payload. A payload-side apply that returns one Model identified by the payload also runs that
+Model's own `@AssertLegal` methods without registration; the payload may carry a plain or a typed ID.
 
 ## Calling the model pipeline explicitly
 

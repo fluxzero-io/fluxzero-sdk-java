@@ -199,10 +199,11 @@ class ModelAssertCurrentTest {
         fixture(async).givenCommands(new SeedOther("other"))
                 .whenExecuting(fc->Fluxzero.loadGraph("state",State.class).assertAndApply(new Multi("state","other")))
                 .expectSuccessfulResult();
-        assertEquals(List.of("multi:0","wrapper","multi:2"),calls);
+        // The explicit State target filters Other's rule; the emitted envelope is untargeted and runs it.
+        assertEquals(List.of("multi:0","wrapper","multi:2","other:3"),calls);
     }
     @Model record Other(@EntityId String otherId) {
-        @AssertLegal void check(Multi input) {throw REJECTED;}
+        @AssertLegal void check(Multi input) {calls.add("other:"+calls.size());}
     }
     record SeedOther(String otherId){@Apply Other apply(){return new Other(otherId);}}
     record Multi(String stateId,String otherId) {

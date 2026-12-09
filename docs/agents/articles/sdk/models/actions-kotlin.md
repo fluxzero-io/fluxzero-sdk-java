@@ -293,6 +293,12 @@ the Model phase for each annotation family:
 3. all payload `@Apply` results, then all Model `@Apply` results;
 4. payload `afterHandler = true` assertions, then Model after-handler assertions.
 
+A payload-side `@Apply` that returns one Model identified directly by the payload (a property named after its
+`@EntityId`, or a typed `Id`) always runs that Model's own `@AssertLegal` methods, with a plain or a typed ID and
+whether or not the Model class is registered. Without a typed `Id` of the Model in the payload, registration is
+still required for Model-declared rules on collection results and on targets bound only through `@Association` or an
+ancestor, and for Model-declared `@Apply` and `@InterceptApply` methods.
+
 `priority` orders handlers only within a phase. Model applies receive the complete intermediate state produced by all
 payload applies. This lets an instance Model apply finalize a newly created Model and makes multi-Model finalization
 independent of Model-handler iteration order. Both phases are reduced to one atomic `Change` per Model ID. Static Model

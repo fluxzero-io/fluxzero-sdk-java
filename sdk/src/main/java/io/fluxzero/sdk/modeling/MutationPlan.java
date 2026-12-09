@@ -918,8 +918,30 @@ public final class MutationPlan {
                     new LinkedHashSet<>(referencedModelTypes(payloadType));
             receiverTypes.addAll(registeredModelTypes);
             if (explicitType != null) { receiverTypes.add(explicitType); }
+            // A payload-side apply statically targets its Model even when the payload carries a plain ID and the
+            // Model is not registered as a handler. The target's own assertions guard that mutation whenever the
+            // payload directly identifies the instance; its other receiver methods remain subject to registration
+            // or a typed reference. Collection results and indirectly bound targets keep their existing plan.
+            LinkedHashSet<Class<?>> assertedTargets = new LinkedHashSet<>();
+            for (EntityMetadata.HandlerMethod handler : result) {
+                if (handler.kind() == EntityMetadata.HandlerKind.APPLY && !handler.collectionApplyResult()) {
+                    assertedTargets.addAll(handler.targetModelTypes());
+                }
+            }
+            assertedTargets.removeAll(receiverTypes);
+            if (!assertedTargets.isEmpty()) {
+                Payload payload = Payload.of(payloadType);
+                assertedTargets.removeIf(type -> payload.direct(type, null) == null);
+            }
             for (Class<?> receiverType : receiverTypes) {
                 EntityMetadata.of(receiverType).handlerMethods().stream()
+                        .filter(handler -> !cascades(handler))
+                        .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
+                        .forEach(result::add);
+            }
+            for (Class<?> targetType : assertedTargets) {
+                EntityMetadata.of(targetType).handlerMethods().stream()
+                        .filter(handler -> handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL)
                         .filter(handler -> !cascades(handler))
                         .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
                         .forEach(result::add);
