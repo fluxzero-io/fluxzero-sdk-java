@@ -61,6 +61,7 @@ A rule method takes what it needs as parameters. Nothing is loaded by hand.
 | `Sender` | The sender, when the rule needs more than the ID, such as the role |
 | The command, or an interface it implements | For a rule that is not in the command itself |
 | `Graph<T>` | The Model with its children, when the rule is about the children |
+| `@Association("property")` Model | The Model that this property of the command points to, when the command has several IDs of the same type |
 
 A rule about who sends the command:
 
@@ -83,6 +84,19 @@ public record ChangeCarrier(ShipmentId shipmentId, String carrier) {
     void assertOwnOrder(Order order, UserId senderId) {
         if (!order.customerId().equals(senderId)) {
             throw OrderErrors.notYourOrder;
+        }
+    }
+}
+```
+
+When a command points to two Models of the same type, `@Association` names the property for the second one:
+
+```java
+public record MergeOrders(OrderId orderId, OrderId intoOrderId) {
+    @AssertLegal
+    void assertTargetPaid(@Association("intoOrderId") Order target) {
+        if (target.status() != OrderStatus.PAID) {
+            throw OrderErrors.notPaid;
         }
     }
 }
@@ -113,6 +127,34 @@ to one of its shipments:
 @AssertLegal(cascade = true, allowedClasses = ChangesOrder.class)
 void assertNotCancelled() { ... }
 ```
+
+A Model below can leave the cascade. `validateAncestors = false` on its `@Parent` takes that Model and everything
+below it out, for every command. `ancestorValidation = AncestorValidation.DISABLED` on an `@Apply` does so for that
+command only. Rules in the command and on the Model itself still run.
+
+```java
+@Model
+public record Return(@EntityId ReturnId returnId, @Parent(validateAncestors = false) OrderId orderId,
+                     String reason) {
+}
+```
+
+```java
+public record AddTrackingCode(ShipmentId shipmentId, String trackingCode) {
+    @Apply(ancestorValidation = AncestorValidation.DISABLED)
+    Shipment apply(Shipment shipment) { ... }
+}
+```
+
+## Rules that `@Parent` already gives
+
+Some rules about a Model and its parent need no `@AssertLegal`. They are options on the `@Parent` field of the child.
+
+| Rule | Option on `@Parent` |
+| --- | --- |
+| The parent must exist | `required = true` |
+| A parent has at most a number of these children | `maxChildren = 10` |
+| A parent cannot be deleted while it has these children | `preventParentDeletion = true` |
 
 ## A rule about the result
 
