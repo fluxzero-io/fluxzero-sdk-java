@@ -31,9 +31,11 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -918,33 +920,43 @@ public final class MutationPlan {
                     new LinkedHashSet<>(referencedModelTypes(payloadType));
             receiverTypes.addAll(registeredModelTypes);
             if (explicitType != null) { receiverTypes.add(explicitType); }
-            // A payload-side apply statically targets its Model even when the payload carries a plain ID and the
-            // Model is not registered as a handler. The target's own assertions guard that mutation whenever the
-            // payload directly identifies the instance; its other receiver methods remain subject to registration
-            // or a typed reference. Collection results and indirectly bound targets keep their existing plan.
-            LinkedHashSet<Class<?>> assertedTargets = new LinkedHashSet<>();
-            for (EntityMetadata.HandlerMethod handler : result) {
-                if (handler.kind() == EntityMetadata.HandlerKind.APPLY && !handler.collectionApplyResult()) {
-                    assertedTargets.addAll(handler.targetModelTypes());
+            // A plain ID identifies its Model exactly as a typed Id does once a selected handler names that Model
+            // as its apply target or as an injected parameter. Such a Model then takes part with all of its own
+            // handler methods, whether or not it is registered as a handler, so that live handling and replay see
+            // the same methods in every application. Models the payload cannot identify directly (collection
+            // results, targets bound only through an association or an ancestor) keep their existing plan.
+            Payload ordinary = Payload.of(payloadType);
+            Payload payload = compiler.aliasTargets ? ordinary.aliasAware.get() : ordinary;
+            ArrayDeque<EntityMetadata.HandlerMethod> unscanned = new ArrayDeque<>(result);
+            ArrayDeque<Class<?>> pending = new ArrayDeque<>(receiverTypes);
+            Set<Class<?>> rejected = new HashSet<>();
+            while (true) {
+                for (Class<?> receiverType; (receiverType = pending.poll()) != null; ) {
+                    EntityMetadata.of(receiverType).handlerMethods().stream()
+                            .filter(handler -> !cascades(handler))
+                            .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
+                            .filter(result::add).forEach(unscanned::add);
                 }
-            }
-            assertedTargets.removeAll(receiverTypes);
-            if (!assertedTargets.isEmpty()) {
-                Payload payload = Payload.of(payloadType);
-                assertedTargets.removeIf(type -> payload.direct(type, null) == null);
-            }
-            for (Class<?> receiverType : receiverTypes) {
-                EntityMetadata.of(receiverType).handlerMethods().stream()
-                        .filter(handler -> !cascades(handler))
-                        .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
-                        .forEach(result::add);
-            }
-            for (Class<?> targetType : assertedTargets) {
-                EntityMetadata.of(targetType).handlerMethods().stream()
-                        .filter(handler -> handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL)
-                        .filter(handler -> !cascades(handler))
-                        .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
-                        .forEach(result::add);
+                EntityMetadata.HandlerMethod handler = unscanned.poll();
+                if (handler == null) {
+                    break;
+                }
+                List<Class<?>> named = new ArrayList<>();
+                if (handler.kind() == EntityMetadata.HandlerKind.APPLY && !handler.collectionApplyResult()) {
+                    named.addAll(handler.targetModelTypes());
+                }
+                handler.modelParameters().stream().filter(parameter -> !parameter.collectionWrapped())
+                        .map(EntityMetadata.ModelParameter::modelType).forEach(named::add);
+                for (Class<?> type : named) {
+                    if (!receiverTypes.contains(type) && !rejected.contains(type)) {
+                        if (EntityMetadata.of(type).isModel() && payload.direct(type, null) != null) {
+                            receiverTypes.add(type);
+                            pending.add(type);
+                        } else {
+                            rejected.add(type);
+                        }
+                    }
+                }
             }
             return List.copyOf(result);
         }

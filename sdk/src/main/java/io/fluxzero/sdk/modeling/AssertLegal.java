@@ -122,11 +122,12 @@ import java.lang.annotation.Target;
  * {@link #priority()}, with higher values taking precedence. Methods with the same priority are invoked in
  * deterministic order by method name and signature. Immediate assertions see the state before apply; deferred
  * assertions use the same payload-then-model order against the fully composed state.
- * <p>A payload-side {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} that returns a single Model which
- * the payload identifies directly, through a property named after the Model's {@link EntityId} or a typed
- * {@link Id}, runs that Model's own assertion methods whether or not the Model class is registered as a handler.
- * For collection results and targets bound only through an association or ancestor, Model-declared methods require
- * a registered Model or a typed {@link Id} of that Model in the payload.</p>
+ * <p>A Model's own assertion methods run for a payload that identifies the Model directly, through a property
+ * named after the Model's {@link EntityId} or a typed {@link Id}, when a selected handler names the Model as its
+ * single {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} result or as an injected parameter. This holds
+ * whether or not the Model class is registered as a handler, and equally for the Model's own {@code @Apply} and
+ * {@code @InterceptApply} methods. Collection results and targets bound only through an association or ancestor do
+ * not contribute Model-declared methods this way.</p>
  *
  * <h2>Execution timing</h2>
  * By default, checks run immediately during handler execution. You can defer them until after the handler completes

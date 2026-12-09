@@ -16,6 +16,7 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -35,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A Model's own {@code @AssertLegal} rules guard payload-side applies that target it, whether the payload carries a
- * plain or a typed ID and whether or not the Model class is registered as a handler.
+ * A Model's own handler methods take part in payloads whose handlers target or read it, whether the payload carries
+ * a plain or a typed ID and whether or not the Model class is registered as a handler.
  */
 class ModelTargetAssertionDiscoveryTest {
     static final List<String> calls = new CopyOnWriteArrayList<>();
@@ -128,11 +129,11 @@ class ModelTargetAssertionDiscoveryTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void unregisteredReceiverAppliesStillRequireRegistration(boolean async) {
+    void plainIdReceiverApplyFollowsThePayloadApplyWithoutRegistration(boolean async) {
         fixture(async).givenCommands(new CreateMemo("m")).whenCommand(new EditMemo("m"))
                 .expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of("memoAny:0", "memoRule:0"), calls);
-        assertEquals(1, Fluxzero.loadGraph("m", Memo.class).get().edits());
+        assertEquals(List.of("memoAny:0", "memoRule:0", "memoApply:1"), calls);
+        assertEquals(11, Fluxzero.loadGraph("m", Memo.class).get().edits());
     }
 
     @Test
@@ -141,6 +142,36 @@ class ModelTargetAssertionDiscoveryTest {
                 .expectSuccessfulResult().expectNoErrors();
         assertEquals(List.of("memoAny:0", "memoRule:0", "memoApply:1"), calls);
         assertEquals(11, Fluxzero.loadGraph("m", Memo.class).get().edits());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void plainIdReceiverApplyIsReplayedWithoutRegistration(boolean async) {
+        fixture(async).givenCommands(new CreateMemo("m")).whenCommand(new EditMemo("m"))
+                .expectSuccessfulResult().expectNoErrors();
+        assertEquals(11, Fluxzero.loadModel("m", Memo.class).get().edits());
+        fixture.getFluxzero().cache().clear();
+        calls.clear();
+        // A cold read replays the event and must reconstruct the state that live handling produced.
+        assertEquals(11, Fluxzero.loadModel("m", Memo.class).get().edits());
+        assertEquals(List.of("memoApply:1"), calls);
+    }
+
+    @ParameterizedTest @MethodSource("modes")
+    void plainIdReceiverInterceptRunsBeforeThePayloadApply(boolean async, boolean registered) {
+        (registered ? fixture(async, Memo.class) : fixture(async)).givenCommands(new CreateMemo("m"))
+                .whenCommand(new SetMemo("m", 0)).expectSuccessfulResult().expectNoErrors().expectNoEvents();
+        assertTrue(calls.contains("memoIntercept:0"));
+        fixture.whenCommand(new SetMemo("m", 5)).expectSuccessfulResult().expectNoErrors();
+        assertEquals(5, Fluxzero.loadGraph("m", Memo.class).get().edits());
+    }
+
+    @ParameterizedTest @MethodSource("modes")
+    void plainIdRulesGuardAModelThatAHandlerOnlyReads(boolean async, boolean registered) {
+        (registered ? fixture(async, Memo.class) : fixture(async)).givenCommands(new CreateMemo("m"));
+        calls.clear();
+        fixture.whenCommand(new PinMemo("p", "m")).expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of("memoAny:0"), calls);
+        assertEquals(0, Fluxzero.loadGraph("m", Memo.class).get().edits());
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -234,7 +265,15 @@ class ModelTargetAssertionDiscoveryTest {
             calls.add("memoApply:" + edits);
             return new Memo(memoId, edits + 10);
         }
+        @InterceptApply Object ignoreUnchanged(SetMemo set) {
+            calls.add("memoIntercept:" + edits);
+            return set.edits() == edits ? null : set;
+        }
     }
+    record SetMemo(String memoId, int edits) { @Apply Memo apply(Memo memo) { return new Memo(memoId, edits); } }
+    @Model(searchable = false)
+    record Pin(@EntityId String pinId, int seen) {}
+    record PinMemo(String pinId, String memoId) { @Apply Pin apply(Memo memo) { return new Pin(pinId, memo.edits()); } }
     record CreateMemo(String memoId) { @Apply Memo apply() { return new Memo(memoId, 0); } }
     record CreateMemos(List<String> ids) {
         @Apply List<Memo> apply() { return ids.stream().map(id -> new Memo(id, 0)).toList(); }
