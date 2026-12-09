@@ -949,7 +949,7 @@ public final class MutationPlan {
                         .map(EntityMetadata.ModelParameter::modelType).forEach(named::add);
                 for (Class<?> type : named) {
                     if (!receiverTypes.contains(type) && !rejected.contains(type)) {
-                        if (EntityMetadata.of(type).isModel() && payload.direct(type, null) != null) {
+                        if (EntityMetadata.of(type).isModel() && payload.identity(type) != null) {
                             receiverTypes.add(type);
                             pending.add(type);
                         } else {
@@ -2074,8 +2074,29 @@ public final class MutationPlan {
             properties = Collections.unmodifiableMap(result);
         }
 
-        private Property required(Class<?> modelType, String handler) {
+        /**
+         * Returns the property that identifies the Model's own instance: its direct identity, or otherwise the single
+         * association through which this payload's own handlers address that Model.
+         */
+        private Property identity(Class<?> modelType) {
             Property result = direct(modelType, null);
+            if (result != null) {
+                return result;
+            }
+            Set<String> associations = new LinkedHashSet<>();
+            for (EntityMetadata.HandlerMethod handler : EntityMetadata.of(type).handlerMethods()) {
+                for (EntityMetadata.ModelParameter parameter : handler.modelParameters()) {
+                    if (!parameter.collectionWrapped() && parameter.associationProperty() != null
+                        && parameter.modelType().equals(modelType)) {
+                        associations.add(parameter.associationProperty());
+                    }
+                }
+            }
+            return associations.size() == 1 ? direct(modelType, associations.iterator().next()) : null;
+        }
+
+        private Property required(Class<?> modelType, String handler) {
+            Property result = identity(modelType);
             if (result != null) {
                 return result;
             }

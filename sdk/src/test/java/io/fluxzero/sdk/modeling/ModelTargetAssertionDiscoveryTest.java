@@ -174,6 +174,17 @@ class ModelTargetAssertionDiscoveryTest {
         assertEquals(0, Fluxzero.loadGraph("m", Memo.class).get().edits());
     }
 
+    @ParameterizedTest @MethodSource("modes")
+    void plainIdModelMethodsBindThroughTheSingleAssociationOfThePayload(boolean async, boolean registered) {
+        (registered ? fixture(async, Order.class) : fixture(async)).givenCommands(new CreateOrder("o", false));
+        calls.clear();
+        fixture.whenCommand(new ShipOrder("o")).expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of("orderRule:0", "orderAfter:1"), calls);
+        fixture.givenCommands(new CreateOrder("held", true)).whenCommand(new ShipOrder("held"))
+                .expectExceptionalResult(IllegalCommandException.class);
+        assertEquals(0, Fluxzero.loadGraph("held", Order.class).get().shipments());
+    }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void targetsWithoutDirectPayloadIdentityKeepTheirExistingPlan(boolean async) {
         fixture(async).givenCommands(new CreateMemos(List.of("a", "b")), new CopyMemo("a", "c"))
@@ -284,6 +295,21 @@ class ModelTargetAssertionDiscoveryTest {
         }
     }
     record EditMemo(String memoId) { @Apply Memo apply(Memo memo) { return new Memo(memoId, memo.edits() + 1); } }
+
+    @Model(searchable = false)
+    record Order(@EntityId String orderId, boolean held, int shipments) {
+        @AssertLegal void assertNotHeld() {
+            calls.add("orderRule:" + shipments);
+            if (held) { throw new IllegalCommandException("Order is held"); }
+        }
+        @AssertLegal(afterHandler = true) void assertResult() { calls.add("orderAfter:" + shipments); }
+    }
+    record CreateOrder(String orderId, boolean held) { @Apply Order apply() { return new Order(orderId, held, 0); } }
+    record ShipOrder(String orderNumber) {
+        @Apply Order apply(@Association("orderNumber") Order order) {
+            return new Order(order.orderId(), order.held(), order.shipments() + 1);
+        }
+    }
 
     record Seal(boolean sealed) {
         @AssertLegal void assertOpen() { if (sealed) { throw new IllegalCommandException("Vault is sealed"); } }
