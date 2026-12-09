@@ -378,6 +378,10 @@
       ],
       "links": [
         {
+          "path": "/docs/sdk/essentials",
+          "description": "Start here when building: what to use for what, in one page"
+        },
+        {
           "description": "Use Models, automatic commands and lazy Graphs",
           "path": "/docs/sdk/models"
         },
@@ -410,6 +414,10 @@
         "Spring Boot"
       ],
       "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "Find the standard construct for a task on one page, with complete example classes"
+        },
         {
           "description": "Use Models, automatic commands and lazy Graphs",
           "path": "/docs/sdk/models"
@@ -8391,6 +8399,459 @@
         {
           "description": "Understand configuration sources and application setup",
           "path": "/docs/sdk/configuration"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/essentials",
+      "title": "What to use for what",
+      "summary": "One page naming the standard construct for each common need, with a do-not list and links to the example application and guides.",
+      "source": "articles/sdk/essentials.md",
+      "symbols": [
+        "@Apply",
+        "@AssertLegal",
+        "@Consumer",
+        "@Deadline",
+        "@Downcast",
+        "@Facet",
+        "@FilterContent",
+        "@GraphProperty",
+        "@HandleCommand",
+        "@HandleDocument",
+        "@HandleError",
+        "@HandleEvent",
+        "@HandleNotification",
+        "@HandleQuery",
+        "@InterceptApply",
+        "@LocalOnly",
+        "@Model",
+        "@NoUserRequired",
+        "@Parent",
+        "@Path",
+        "@Periodic",
+        "@ProtectData",
+        "@RequiresRole",
+        "@Revision",
+        "@RoutingKey",
+        "@ServeStatic",
+        "@SocketEndpoint",
+        "@Sortable",
+        "@Stateful",
+        "@Trigger",
+        "@Upcast",
+        "ApplicationProperties",
+        "Decimal",
+        "Graph",
+        "GraphProjection",
+        "HandlerInterceptor",
+        "Id",
+        "JsonUtils",
+        "ParameterResolver",
+        "Sender",
+        "TestFixture",
+        "WebResponse",
+        "also available",
+        "built in",
+        "cheatsheet",
+        "currentTime",
+        "do not",
+        "essentials",
+        "generateId",
+        "memoize",
+        "one pager",
+        "publishMetrics",
+        "searchGraph",
+        "standard way",
+        "what to use",
+        "which annotation"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/models",
+          "description": "Models and Graphs"
+        },
+        {
+          "path": "/docs/sdk/entities/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/entities/relationships",
+          "description": "Independent Model Relationships"
+        },
+        {
+          "path": "/docs/sdk/models/state-java",
+          "description": "Model state and lifecycle (Java)"
+        },
+        {
+          "path": "/docs/sdk/reference/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/models/actions-java",
+          "description": "Model commands and atomic commits (Java)"
+        },
+        {
+          "path": "/docs/sdk/entities/assert-legal",
+          "description": "Legal Assertions"
+        },
+        {
+          "path": "/docs/sdk/models/graphs-java",
+          "description": "Model relationships and lazy Graphs (Java)"
+        },
+        {
+          "path": "/docs/sdk/validation",
+          "description": "Validation And Data Protection"
+        },
+        {
+          "path": "/docs/sdk/messages/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/messages/queries/self-handling",
+          "description": "Self-Handling Query Placement"
+        },
+        {
+          "path": "/docs/sdk/messages/commands/self-handling",
+          "description": "Tracked And Local Self-Handling Commands"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Outbound HTTP Integrations"
+        },
+        {
+          "path": "/docs/sdk/messages",
+          "description": "Messages"
+        },
+        {
+          "path": "/docs/sdk/messages/events",
+          "description": "Events"
+        },
+        {
+          "path": "/docs/sdk/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Tracking And Replay Operations"
+        },
+        {
+          "path": "/docs/sdk/handlers/error-corrections",
+          "description": "Error Corrections And Compensation"
+        },
+        {
+          "path": "/docs/sdk/entities/graph-events",
+          "description": "Graph Change Subscriptions"
+        },
+        {
+          "path": "/docs/sdk/handlers/specialized",
+          "description": "Specialized Handler Types"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Current Stateful search projections"
+        },
+        {
+          "path": "/docs/sdk/sagas",
+          "description": "Sagas And Stateful Workflows"
+        },
+        {
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Schedule and cancel a deadline"
+        },
+        {
+          "path": "/docs/sdk/scheduling/periodic-controls",
+          "description": "Periodic Scheduling Controls"
+        },
+        {
+          "path": "/docs/sdk/scheduling",
+          "description": "Scheduling"
+        },
+        {
+          "path": "/docs/sdk/models/configuration",
+          "description": "Model configuration"
+        },
+        {
+          "path": "/docs/sdk/entities/graph-search",
+          "description": "Choosing Model and Graph queries"
+        },
+        {
+          "path": "/docs/recipes/search-list-count",
+          "description": "Recipe: Search, List, And Count"
+        },
+        {
+          "path": "/docs/sdk/search/sorting",
+          "description": "Compound Search Sorting"
+        },
+        {
+          "path": "/docs/sdk/search/facets",
+          "description": "Facet Filters And Counts"
+        },
+        {
+          "path": "/docs/sdk/web",
+          "description": "Web Endpoints"
+        },
+        {
+          "path": "/docs/sdk/web/routing-and-binding",
+          "description": "Web Routing And Parameter Binding"
+        },
+        {
+          "path": "/docs/sdk/authentication/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/serialization",
+          "description": "Serialization And Schema Evolution"
+        },
+        {
+          "path": "/docs/sdk/configuration/properties",
+          "description": "Application Property Access And Fixture Overrides"
+        },
+        {
+          "path": "/docs/sdk/serialization/decimal",
+          "description": "Exact Decimal values"
+        },
+        {
+          "path": "/docs/sdk/models/conflicts",
+          "description": "Model and Graph read conflicts"
+        },
+        {
+          "path": "/docs/sdk/testing",
+          "description": "Testing"
+        },
+        {
+          "path": "/docs/sdk/testing/json-fixtures",
+          "description": "JSON Fixtures And Custom Message Assertions"
+        },
+        {
+          "path": "/docs/sdk/testing/scenario-phases",
+          "description": "TestFixture Scenario Phases And Exact Assertions"
+        },
+        {
+          "path": "/docs/sdk/testing/http-authentication",
+          "description": "HTTP Authentication Boundary Testing"
+        },
+        {
+          "path": "/docs/sdk/testing/http-stubs",
+          "description": "External HTTP stubs and consumers"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "Intercepting Model Application"
+        },
+        {
+          "path": "/docs/sdk/models/recipes-java",
+          "description": "Model recipes (Java)"
+        },
+        {
+          "path": "/docs/sdk/models/temporal-graphs",
+          "description": "Temporal Graphs"
+        },
+        {
+          "path": "/docs/sdk/messages/commands",
+          "description": "Commands"
+        },
+        {
+          "path": "/docs/sdk/messages/local-only",
+          "description": "Fail-Closed Local Dispatch"
+        },
+        {
+          "path": "/docs/sdk/messages/custom-topics",
+          "description": "Custom Message Topics"
+        },
+        {
+          "path": "/docs/sdk/extensions/interceptors",
+          "description": "Dispatch Handler And Batch Interceptors"
+        },
+        {
+          "path": "/docs/sdk/configuration/advanced-builder",
+          "description": "Advanced Application Builder Configuration"
+        },
+        {
+          "path": "/docs/sdk/search/manual-indexing",
+          "description": "Manual Indexing And Stable Document IDs"
+        },
+        {
+          "path": "/docs/sdk/search/document-lifecycle",
+          "description": "Search Document Lifecycle"
+        },
+        {
+          "path": "/docs/sdk/web/advanced-transport",
+          "description": "Advanced Web Transport"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery",
+          "description": "Generated API Discovery"
+        },
+        {
+          "path": "/docs/sdk/validation/protected-data",
+          "description": "Protected Data Lifecycle And Testing"
+        },
+        {
+          "path": "/docs/sdk/configuration/encrypted-properties",
+          "description": "Encrypted Configuration Properties"
+        },
+        {
+          "path": "/docs/sdk/metrics",
+          "description": "Custom Metrics"
+        },
+        {
+          "path": "/docs/sdk/metrics/built-in",
+          "description": "Built-In SDK And Runtime Metrics"
+        },
+        {
+          "path": "/docs/sdk/testing/revisioned-json",
+          "description": "Revisioned JSON, Arrays and NDJSON"
+        },
+        {
+          "path": "/docs/sdk/testing/websocket",
+          "description": "WebSocket Testing"
+        },
+        {
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
+        },
+        {
+          "path": "/docs/sdk/entities/global-invariants",
+          "description": "Global Business Invariants Across Models"
+        },
+        {
+          "path": "/docs/sdk/workflows/correlation",
+          "description": "Durable correlation"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search Document And Collection Maintenance"
+        },
+        {
+          "path": "/docs/sdk/models/migration",
+          "description": "Model deletion and erasure"
+        },
+        {
+          "path": "/docs/recipes/test-behavior",
+          "description": "Recipe: Test Behavior"
+        },
+        {
+          "path": "/docs/sdk/testing/http",
+          "description": "Routed HTTP Endpoint Testing"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/reference/apply",
+      "title": "@Apply",
+      "summary": "Reference for @Apply: signatures for create, update, upsert and delete, injectable parameters, rules and options.",
+      "source": "articles/sdk/reference/apply.md",
+      "symbols": [
+        "Apply",
+        "io.fluxzero.sdk.persisting.eventsourcing.Apply",
+        "create Model",
+        "update Model",
+        "delete Model",
+        "disableCompatibilityCheck",
+        "ancestorValidation",
+        "conflictPolicy",
+        "automaticHandling"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/entities/assert-legal",
+          "description": "Legal Assertions"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "Intercepting Model Application"
+        },
+        {
+          "path": "/docs/sdk/models/actions-java",
+          "description": "Model commands and atomic commits (Java)"
+        },
+        {
+          "path": "/docs/sdk/models/actions-kotlin",
+          "description": "Model commands and atomic commits (Kotlin)"
+        },
+        {
+          "path": "/docs/sdk/entities/apply",
+          "description": "Apply Methods"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+      "title": "Schedule and cancel a deadline",
+      "summary": "Declare delayed work on a Model with @Deadline so Model changes schedule, move and cancel it; manual scheduling only when no Model owns the work.",
+      "source": "articles/sdk/guides/schedule-and-cancel-deadline.md",
+      "symbols": [
+        "Deadline",
+        "schedule deadline",
+        "cancel deadline",
+        "expiry",
+        "timeout",
+        "reminder",
+        "Schedule",
+        "scheduleCommand",
+        "cancelSchedule",
+        "expectOnlyActiveScheduledCommands"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/scheduling",
+          "description": "Scheduling"
+        },
+        {
+          "path": "/docs/sdk/scheduling/model-deadlines",
+          "description": "Declarative Model Deadlines"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/essentials/example-app",
+      "title": "Example application",
+      "summary": "Complete, tested Java classes for one small application: Model with deadline, child Model, commands, standalone command, queries, event handler, two stateful handlers, web endpoint and test.",
+      "source": "articles/sdk/essentials/example-app.md",
+      "symbols": [
+        "example application",
+        "complete example",
+        "sample class",
+        "Order",
+        "PlaceOrder",
+        "PaymentProcess",
+        "CarrierStatistics",
+        "OrderEndpoint",
+        "OrderTest",
+        "@Model",
+        "@Parent",
+        "@Deadline",
+        "@Apply",
+        "@AssertLegal",
+        "@InterceptApply",
+        "@HandleCommand",
+        "@HandleQuery",
+        "@HandleEvent",
+        "@Stateful",
+        "@Association",
+        "@Path",
+        "TestFixture"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/entities/kotlin-models",
+          "description": "Kotlin Models And Updates"
         }
       ]
     }
