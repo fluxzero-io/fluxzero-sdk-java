@@ -151,8 +151,8 @@ public class ProxyServerBenchmark {
                         .build();
                 try {
                     Thread.sleep(config.startupDelay().toMillis());
-                    URI baseUri = URI.create("http://localhost:%d".formatted(proxyServer.getPort()));
-                    URI websocketBaseUri = URI.create("ws://localhost:%d".formatted(proxyServer.getPort()));
+                    URI baseUri = URI.create("http://127.0.0.1:%d".formatted(proxyServer.getPort()));
+                    URI websocketBaseUri = URI.create("ws://127.0.0.1:%d".formatted(proxyServer.getPort()));
                     if (config.primeHttp2()) {
                         httpClient.sendAsync(HttpRequest.newBuilder(baseUri.resolve("/proxy/health")).GET().build(),
                                              BodyHandlers.ofString()).join();
@@ -725,8 +725,8 @@ public class ProxyServerBenchmark {
                 return new BenchmarkRuntime(kind, null, runtimeBaseUrl);
             }
             if (kind == BenchmarkRuntimeKind.TEST_SERVER) {
-                Server server = TestServer.startServer(0);
-                return new BenchmarkRuntime(kind, server, "ws://localhost:" + localPort(server));
+                Server server = TestServer.startServer(new InetSocketAddress("127.0.0.1", 0));
+                return new BenchmarkRuntime(kind, server, "ws://127.0.0.1:" + localPort(server));
             }
             return new BenchmarkRuntime(kind, null, null);
         }
