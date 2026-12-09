@@ -17,6 +17,7 @@
 package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelMetricSample;
 import lombok.Value;
 
 import java.beans.ConstructorProperties;
@@ -74,17 +75,34 @@ public class SearchModelDocuments extends Request {
 
     @Override
     public Metric toMetric() {
+        ModelMetricSample relatedModelIds = relatedModelIds(relations);
         return new Metric(
-                relations.size(),
+                relations.size(), relatedModelIds.count(), relatedModelIds.values(),
                 relations.stream()
                         .mapToInt(ModelRelationConstraint::getMaxDepth)
                         .max().orElse(0),
                 search.getMaxSize());
     }
 
+    /** Collects the distinct starting-point Models of the relationship constraints. */
+    static ModelMetricSample relatedModelIds(List<ModelRelationConstraint> relations) {
+        ModelMetricSample sample = new ModelMetricSample();
+        for (ModelRelationConstraint relation : relations) {
+            if (relation.getRelatedModelIds() != null) {
+                relation.getRelatedModelIds().forEach(sample::add);
+            }
+        }
+        return sample;
+    }
+
+    /** Payload-free measurements of one Model search. */
     @Value
     public static class Metric {
         int relationCount;
+        /** Number of distinct Models the relationship constraints name as starting points. */
+        int relatedModelCount;
+        /** Starting-point Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> relatedModelIds;
         int maxDepth;
         Integer maxSize;
     }

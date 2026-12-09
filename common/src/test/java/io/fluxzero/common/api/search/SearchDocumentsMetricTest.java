@@ -107,6 +107,10 @@ class SearchDocumentsMetricTest {
         }
         assertEquals(modelMetric, model.toMetric());
         assertEquals(graphMetric, graph.toMetric());
+        assertEquals(1, modelMetric.getRelatedModelCount());
+        assertEquals(List.of("parent"), modelMetric.getRelatedModelIds());
+        assertEquals(0, graphMetric.getRelatedModelCount());
+        assertEquals(List.of(), graphMetric.getRelatedModelIds());
         assertFalse(search.getLastHit().getIndexes().isEmpty());
     }
 
