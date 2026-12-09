@@ -11,13 +11,10 @@ Clone the repository and run the full build:
 ```shell
 git clone https://github.com/fluxzero-io/fluxzero-sdk-java.git
 cd fluxzero-sdk-java
-mise install
-mise exec -- ./mvnw -B install
+./mvnw -B install
 ```
 
-`mise.toml` pins the development JDK. With `mise activate zsh` configured in your shell,
-mise selects it automatically in this directory. Alternatively, set `JAVA_HOME` to JDK 25.0.3 or
-newer and run `./mvnw` directly. Maven rejects older JDKs because early Java 25 builds contain
+Set `JAVA_HOME` to JDK 25.0.3 or newer before running `./mvnw`. Maven rejects older JDKs because early Java 25 builds contain
 [JDK-8370887](https://github.com/openjdk/jdk/pull/28469), which can delay virtual-thread timers.
 The compiler still targets Java 25. Updating Homebrew's Java does not update independently
 installed IntelliJ SDKs or the environment of already-running processes.
@@ -38,9 +35,8 @@ Assertion failures and build status remain visible in the Maven console.
 
 ## IntelliJ IDEA
 
-Import the root Maven project with a Java 25.0.3+ project SDK. `mise where java` prints the pinned
-installation directory; on macOS, select its `Contents/Home` directory as the IntelliJ project SDK.
-IntelliJ's own JUnit runner does not execute Maven's version check or automatically use mise's shell environment.
+Import the root Maven project with a Java 25.0.3+ project SDK; on macOS, select the JDK's `Contents/Home`
+directory. IntelliJ's own JUnit runner does not execute Maven's version check or use your shell's `JAVA_HOME`.
 Use IntelliJ's Java compiler and the shared
 **All tests** JUnit configuration. It runs the five SDK test modules in one Run tab with one results tree,
 a single rerun action, and a single stop action. The fixed project working directory lets IntelliJ use one
