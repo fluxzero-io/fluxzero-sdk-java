@@ -588,6 +588,65 @@ class DefaultTrackerTest {
     }
 
     @Test
+    void currentTrackerRegistrationStopsOnlyThatTrackerAndKeepsItsBatchPosition() throws Exception {
+        assertTrue(DefaultTracker.currentTracker().isEmpty(), "No tracker runs on the test thread");
+        TrackingClient trackingClient = trackingClient();
+        ConsumerConfiguration config = ConsumerConfiguration.builder().name("consumer").threads(2).build();
+        AtomicInteger reads = new AtomicInteger();
+        AtomicReference<String> stoppedTrackerId = new AtomicReference<>();
+        AtomicInteger readsByStoppedTracker = new AtomicInteger();
+        CountDownLatch otherTrackerFetching = new CountDownLatch(1);
+        CountDownLatch otherTrackerInterrupted = new CountDownLatch(1);
+        CountDownLatch releaseOtherFetch = new CountDownLatch(1);
+        CountDownLatch stoppedTrackerDisconnected = new CountDownLatch(1);
+        SerializedMessage message = mock(SerializedMessage.class);
+        when(message.getIndex()).thenReturn(1L);
+        when(trackingClient.getMessageType()).thenReturn(MessageType.EVENT);
+        when(trackingClient.readAndWait(anyString(), any(), same(config))).thenAnswer(invocation -> {
+            if (reads.getAndIncrement() == 0) {
+                stoppedTrackerId.set(invocation.getArgument(0));
+                return new MessageBatch(new int[]{0, 64}, List.of(message), 1L, Position.newPosition(), true);
+            }
+            if (invocation.getArgument(0).equals(stoppedTrackerId.get())) {
+                readsByStoppedTracker.incrementAndGet();
+            }
+            otherTrackerFetching.countDown();
+            try {
+                releaseOtherFetch.await();
+                return null;
+            } catch (InterruptedException e) {
+                otherTrackerInterrupted.countDown();
+                throw e;
+            }
+        });
+        when(trackingClient.storePosition(eq("consumer"), any(), eq(1L))).thenReturn(
+                CompletableFuture.completedFuture(null));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            if (invocation.getArgument(1).equals(stoppedTrackerId.get())) {
+                stoppedTrackerDisconnected.countDown();
+            }
+            return CompletableFuture.completedFuture(null);
+        }).when(trackingClient).disconnectTracker(anyString(), anyString(), eq(false), any());
+
+        Registration registration = DefaultTracker.start(
+                messages -> DefaultTracker.currentTracker().orElseThrow().cancel(), config, trackingClient);
+        try {
+            assertTrue(otherTrackerFetching.await(1, TimeUnit.SECONDS));
+            assertTrue(stoppedTrackerDisconnected.await(1, TimeUnit.SECONDS));
+            var order = org.mockito.Mockito.inOrder(trackingClient);
+            order.verify(trackingClient).storePosition(eq("consumer"), any(), eq(1L));
+            order.verify(trackingClient).disconnectTracker(
+                    eq("consumer"), eq(stoppedTrackerId.get()), eq(false), eq(Guarantee.STORED));
+            assertEquals(0, readsByStoppedTracker.get(), "A stopped tracker fetches no further batch");
+            assertEquals(1, otherTrackerInterrupted.getCount(), "The other tracker keeps fetching");
+            verify(trackingClient, times(1)).disconnectTracker(anyString(), anyString(), eq(false), any());
+        } finally {
+            releaseOtherFetch.countDown();
+            registration.cancel();
+        }
+    }
+
+    @Test
     void delayedDeliveryDoesNotBlockIndependentTrackerPosition() throws Exception {
         TrackingClient trackingClient = trackingClient();
         ConsumerConfiguration config = ConsumerConfiguration.builder().name("consumer").threads(2).build();

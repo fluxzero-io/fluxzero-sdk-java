@@ -2175,6 +2175,13 @@ public interface Fluxzero extends AutoCloseable {
 
     /**
      * Register a task to run before this Fluxzero instance is closed.
+     * <p>
+     * Tasks run while the instance can still publish messages and send requests. Once the instance has closed,
+     * requests and dispatched messages are rejected. In a Spring application the instance closes before Spring destroys the
+     * beans, so cleanup that needs Fluxzero belongs here and not in a bean destruction callback.
+     *
+     * @param task the task to run when shutdown starts
+     * @return a registration that removes the task again
      */
     Registration beforeShutdown(Runnable task);
 
