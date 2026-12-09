@@ -114,12 +114,15 @@ public record Shipment(@EntityId ShipmentId shipmentId,
 
 Create: no current Model as parameter.
 
+`UserId` is the application's ID class for users and carries `@SenderId`, so a `UserId` parameter receives the ID
+of the sender. Rebuilding the Order from its events then never needs the user itself.
+
 ```java
 package com.example.shop.ordering.api;
 
 import com.example.shop.authentication.RequiresRole;
 import com.example.shop.authentication.Role;
-import com.example.shop.authentication.Sender;
+import com.example.shop.authentication.UserId;
 import com.example.shop.ordering.api.model.Order;
 import com.example.shop.ordering.api.model.OrderDetails;
 import com.example.shop.ordering.api.model.OrderStatus;
@@ -133,8 +136,8 @@ import java.time.Instant;
 @RequiresRole(Role.CUSTOMER)
 public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details) {
     @Apply
-    Order apply(Sender sender, Instant timestamp) {
-        return new Order(orderId, sender.userId(), details, OrderStatus.AWAITING_PAYMENT,
+    Order apply(UserId customerId, Instant timestamp) {
+        return new Order(orderId, customerId, details, OrderStatus.AWAITING_PAYMENT,
                          timestamp.plus(Duration.ofMinutes(30)));
     }
 }

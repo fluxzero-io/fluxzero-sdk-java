@@ -120,7 +120,8 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Know who sent the message | A `Sender` parameter in `@Apply`, `@AssertLegal` or any handler method; never a user ID in the payload | `/docs/sdk/authentication/authorization` |
+| Know who sent the message | A parameter of the application's user ID type, such as `UserId`, in `@Apply`, `@AssertLegal` or any handler method; the ID class carries `@SenderId`. Never a user ID in the payload | `/docs/sdk/authentication/authorization` |
+| More than the sender's ID, such as the role | A `Sender` parameter in `@AssertLegal` or a handler method; in `@Apply` use only the ID, so that rebuilding a Model never needs the user | `/docs/sdk/authentication/authorization` |
 | Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/validation` |
 | Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/authentication/authorization` |
 | Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/entities/assert-legal` |
@@ -219,16 +220,17 @@ does ask for one.
 | Do not | Instead |
 | --- | --- |
 | Put a list of child objects in a Model, or keep adding state to one root Model | A separate `@Model` per child with a `@Parent`; a nested view comes from `Graph<T>` |
-| Put `@HandleCommand` inside a command that another application could handle or that belongs in the audit trail | `@HandleCommand` in a handler class; a self-handling command is handled locally and is not logged |
+| Put `@HandleCommand` inside a command that another application could handle or that belongs in the audit trail | `@HandleCommand` in a handler class; a self-handling command is handled locally and is not logged unless it has `@TrackSelf` |
 | Write a `@HandleCommand` that loads a Model and applies the command | Put `@Apply` in the command; it is handled automatically |
-| Load, search, send a query, call services, read the clock or generate IDs inside `@Apply`, or do expensive work there | Pass the value in the command or take it from an injected Model, `Sender` or `Instant`; `@Apply` runs again each time the Model is rebuilt from its events |
+| Load, search, send a query, call services, read the clock or generate IDs inside `@Apply`, or do expensive work there | Pass the value in the command or take it from an injected Model, sender ID or `Instant`; `@Apply` runs again each time the Model is rebuilt from its events |
 | Check business rules in an endpoint or handler | `@AssertLegal` in the command |
 | Put several business rules in one `@AssertLegal` method | One method per rule, each with its own error |
 | Write an `@AssertLegal` that checks whether the Model exists | Nothing; `@Apply` checks it |
 | Write assertion utilities or helper classes for rules | A rule that commands share goes on the Model as `@AssertLegal` |
 | Write a utility, service or repository class that fetches or computes data | A query |
 | Call `Fluxzero.schedule` or `cancelSchedule` for work a Model owns | `@Deadline` on the Model |
-| Put the sender's user ID in a command or query | Inject `Sender` |
+| Put the sender's user ID in a command or query | A `UserId` parameter |
+| Inject `Sender` in `@Apply` | A `UserId` parameter; pass anything else in the command |
 | Inject a bean or service into a handler or payload | Send a query or command; a call to an external API is a self-handling command or query |
 | Add `@TrackSelf` or `@LocalHandler` to a self-handling payload by default, or `@Consumer` to the payload instead of a handler class | Leave the payload without them; it is handled locally until it must go through the message log |
 | Fetch everything and filter, sort or count in Java | Put the constraints in `Fluxzero.search` |
