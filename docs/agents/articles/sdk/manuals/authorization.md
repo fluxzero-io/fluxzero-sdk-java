@@ -80,8 +80,12 @@ public record GetMyOrders() implements Request<List<Order>> {
 - **The most specific annotation counts.** On a payload: the class, then its package, then the packages above
   it. On a handler: the method, then the class, then the packages. `@NoUserRequired` on a payload in a package with
   `@RequiresUser` makes that payload open.
-- **A payload and a handler class.** Both are checked. `@NoUserRequired` on a handler method does not open a
-  payload that requires a user through its own package.
+- **A payload and its handler.** Both are checked, so the strictest counts. To open a command or query in a package
+  that requires a user, put `@NoUserRequired` on the payload; the same annotation on its handler method does not
+  open it.
+- **Web endpoints.** A request has no payload class of its own, so there the annotation goes on the endpoint
+  method or class: `@NoUserRequired` on a health check in a package with `@RequiresUser`. The commands and queries
+  that an endpoint sends keep their own requirements.
 - **Order of the checks.** Authorization runs before validation and before the rules.
 - **Messages that the application sends itself.** A command that a handler sends without a user has the system
   user as its sender. What the system user may do is decided by the user provider of the application.
@@ -94,6 +98,7 @@ public record GetMyOrders() implements Request<List<Order>> {
 | Do not | Use instead |
 | --- | --- |
 | Check a role with `if` in a handler or `@Apply` | An annotation on the payload |
+| Put the requirement of a command or query on its handler | On the payload or its package: one place |
 | Check ownership with an annotation or in the web endpoint | An `@AssertLegal` rule with the Model and the sender |
 | Put the user ID in the payload and compare it | A `Sender` or `UserId` parameter |
 | Return everything from a query and let the screen filter | Limit the search by the sender |

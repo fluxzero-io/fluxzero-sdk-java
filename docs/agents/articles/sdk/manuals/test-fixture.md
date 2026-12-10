@@ -120,9 +120,6 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 - **An applied command as event.** A handler of an applied command is tested by sending the command with
   `whenCommand`, not by giving the command to `whenEvent`: a handler that takes the Model as parameter is not
   called for it.
-- **A handler that takes a Model for another event.** `TestFixture.create` does not call an `@HandleEvent` method
-  with a Model parameter for an event that is not an applied command. It is skipped without an error.
-  `TestFixture.createAsync` does call it.
 - **An unexpected exception.** When a handler throws where no error was expected, the failure only says that an
   unexpected exception occurred, and the trace shows the handler as `returned null`. The exception itself is the
   cause of the assertion error.

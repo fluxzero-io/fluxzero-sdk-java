@@ -8721,6 +8721,22 @@
         {
           "path": "/docs/sdk/manuals/authorization",
           "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         }
       ]
     },
@@ -9171,6 +9187,10 @@
         {
           "path": "/docs/sdk/web",
           "description": "Web handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
         }
       ]
     },
@@ -9256,6 +9276,10 @@
         {
           "path": "/docs/sdk/authentication/authorization",
           "description": "Users, roles and the user provider"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
         }
       ]
     },
@@ -9307,6 +9331,243 @@
         {
           "path": "/docs/sdk/sagas/members-and-lifecycle",
           "description": "@Member inside a stateful handler"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/scheduling",
+      "title": "Deadlines and scheduling",
+      "summary": "Manual for delayed work: @Deadline on a Model as the main way, with what the method returns and its options; @Periodic for repeating work; Fluxzero.scheduleCommand and cancelSchedule for what no Model owns; testing with elapsed time; what not to do.",
+      "source": "articles/sdk/manuals/scheduling.md",
+      "symbols": [
+        "Deadline",
+        "@Deadline",
+        "io.fluxzero.sdk.scheduling.Deadline",
+        "Periodic",
+        "@Periodic",
+        "HandleSchedule",
+        "@HandleSchedule",
+        "Schedule",
+        "Fluxzero.scheduleCommand",
+        "Fluxzero.schedule",
+        "Fluxzero.cancelSchedule",
+        "whenTimeElapses",
+        "expectScheduledCommands"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Worked deadline example"
+        },
+        {
+          "path": "/docs/sdk/scheduling/periodic-controls",
+          "description": "Periodic controls"
+        },
+        {
+          "path": "/docs/sdk/scheduling",
+          "description": "Scheduling in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/web",
+      "title": "Web endpoints",
+      "summary": "Manual for HTTP endpoints: a handler class with @Path and @HandleGet/@HandlePost methods that only sends a command or query; body, @PathParam and @QueryParam; the status the caller gets for each kind of error; WebResponse; testing with whenGet and whenPost; what not to do.",
+      "source": "articles/sdk/manuals/web.md",
+      "symbols": [
+        "HandleGet",
+        "@HandleGet",
+        "HandlePost",
+        "@HandlePost",
+        "@HandlePut",
+        "@HandlePatch",
+        "@HandleDelete",
+        "Path",
+        "@Path",
+        "io.fluxzero.sdk.web.HandleGet",
+        "PathParam",
+        "@PathParam",
+        "QueryParam",
+        "@QueryParam",
+        "WebResponse",
+        "whenGet",
+        "whenPost",
+        "expectWebResponse"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/web",
+          "description": "Web in depth"
+        },
+        {
+          "path": "/docs/sdk/web/routing-and-binding",
+          "description": "Routing and binding"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Outbound requests"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery",
+          "description": "API documentation"
+        },
+        {
+          "path": "/docs/sdk/web/advanced-transport",
+          "description": "Static files and transport"
+        },
+        {
+          "path": "/docs/sdk/testing/http",
+          "description": "Testing web endpoints"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/search",
+      "title": "Search",
+      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging, counting and statistics; exact match versus text; what not to do.",
+      "source": "articles/sdk/manuals/search.md",
+      "symbols": [
+        "Search",
+        "io.fluxzero.sdk.persisting.search.Search",
+        "Fluxzero.search",
+        "Facet",
+        "@Facet",
+        "Sortable",
+        "@Sortable",
+        "lookAhead",
+        "matchFacet",
+        "facetStats",
+        "sortBy",
+        "fetch",
+        "count"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "IDs"
+        },
+        {
+          "path": "/docs/sdk/search/sorting",
+          "description": "Sorting"
+        },
+        {
+          "path": "/docs/sdk/search/facets",
+          "description": "Facets"
+        },
+        {
+          "path": "/docs/recipes/search-list-count",
+          "description": "List with count"
+        },
+        {
+          "path": "/docs/sdk/entities/graph-search",
+          "description": "Graph search"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/errors",
+      "title": "Errors",
+      "summary": "Manual for errors: functional versus technical errors and what the sender gets, error constants of a feature thrown from rules, reacting to a failed handler with @HandleError and @Trigger, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/errors.md",
+      "symbols": [
+        "IllegalCommandException",
+        "io.fluxzero.sdk.tracking.handling.IllegalCommandException",
+        "HandleError",
+        "@HandleError",
+        "io.fluxzero.sdk.tracking.handling.HandleError",
+        "Trigger",
+        "@Trigger",
+        "TechnicalException",
+        "expectExceptionalResult"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/handlers/error-corrections",
+          "description": "Correcting after a failure"
         }
       ]
     },

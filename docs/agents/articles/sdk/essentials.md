@@ -66,7 +66,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | React after something happened | `@HandleEvent` in a handler class; the payload of an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
 | Get the sender, the time, the metadata or a Model in a method | A parameter of that type | `/docs/sdk/manuals/parameters` |
 | Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/tracking` |
-| React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/handlers/error-corrections` |
+| React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/manuals/errors` |
 
 ## Reacting to Model changes
 
@@ -93,10 +93,10 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Start, move or cancel delayed work that follows from a Model's state | `@Deadline` on the Model; returning `null` cancels | `/docs/sdk/guides/schedule-and-cancel-deadline` |
+| Start, move or cancel delayed work that follows from a Model's state | `@Deadline` on the Model; returning `null` cancels | `/docs/sdk/manuals/scheduling` |
 | Do the work when the deadline arrives | `@Apply` in the payload that the `@Deadline` method returns; it arrives as a command, so no `@HandleSchedule` | `/docs/sdk/guides/schedule-and-cancel-deadline` |
 | Work that repeats | `@Periodic` on the payload, handled with `@HandleSchedule` | `/docs/sdk/scheduling/periodic-controls` |
-| Delayed work that no Model owns | `Fluxzero.scheduleCommand(...)`, `Fluxzero.schedule(...)`, `Fluxzero.cancelSchedule(...)` | `/docs/sdk/scheduling` |
+| Delayed work that no Model owns | `Fluxzero.scheduleCommand(...)`, `Fluxzero.schedule(...)`, `Fluxzero.cancelSchedule(...)` | `/docs/sdk/manuals/scheduling` |
 
 ## Search
 
@@ -104,7 +104,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | --- | --- | --- |
 | Make a Model findable by more than its ID | `@Model(searchable = true)` | `/docs/sdk/manuals/model` |
 | Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/entities/graph-search` |
-| Find, filter, sort, page or count | `Fluxzero.search(Type.class)` in a query | `/docs/recipes/search-list-count` |
+| Find, filter, sort, page or count | `Fluxzero.search(Type.class)` in a query | `/docs/sdk/manuals/search` |
 | Sort or filter by range on a field | `@Sortable` on the field | `/docs/sdk/search/sorting` |
 | Filter on categories and count per category | `@Facet` on the field | `/docs/sdk/search/facets` |
 
@@ -112,7 +112,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| An HTTP endpoint | `@Path` on a handler class with `@HandleGet`, `@HandlePost`, ... methods that only send a command or query | `/docs/sdk/web` |
+| An HTTP endpoint | `@Path` on a handler class with `@HandleGet`, `@HandlePost`, ... methods that only send a command or query | `/docs/sdk/manuals/web` |
 | Values from the path or query string | `@PathParam`, `@QueryParam` on method parameters | `/docs/sdk/web/routing-and-binding` |
 | A response with a specific status, headers or content type | Return a `WebResponse` | `/docs/sdk/web` |
 | An endpoint that works without a signed-in user | `@NoUserRequired` | `/docs/sdk/validation` |
@@ -215,7 +215,7 @@ does ask for one.
 | Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/metrics` |
 | Timing and counts of handlers, searches and commits | Automatic; handle them with `@HandleMetrics` | `/docs/sdk/metrics/built-in` |
 | **Testing** | | |
-| Test what depends on tracked delivery, such as `@HandleError` | `TestFixture.createAsync()` | `/docs/sdk/testing` |
+| Test with each consumer in its own thread, as the application runs | `TestFixture.createAsync()` | `/docs/sdk/manuals/test-fixture` |
 | Test an upcaster | `whenUpcasting(...)` | `/docs/sdk/testing/revisioned-json` |
 
 ## Do not

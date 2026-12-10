@@ -96,9 +96,9 @@ class; see `/docs/sdk/manuals/queries`.
 - **Changing a Model from a handler.** A handler can apply a payload itself with
   `Fluxzero.assertAndApply(payload)` instead of sending a command; see `/docs/sdk/manuals/apply`. Sending the
   command is the standard.
-- **A Model parameter in a command handler.** When the Model does not exist, the command fails with a technical
-  `IllegalStateException`, not with `Not found`. Take the Model as `@Nullable` and throw the error of the feature,
-  as in the example.
+- **A Model parameter in a command handler.** When the Model does not exist, the command is refused with
+  `Not found`. Take the Model as `@Nullable` when the handler has something to do without it, or gives an error of
+  its own as in the example.
 - **A passive command handler in a test.** `whenCommand` waits for a result, and a passive handler gives none, so
   the test fails with a timeout. Send the command with `whenExecuting(fluxzero ->
   Fluxzero.sendAndForgetCommand(command))`.

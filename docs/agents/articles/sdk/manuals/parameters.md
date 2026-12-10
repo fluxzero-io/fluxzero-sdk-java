@@ -40,8 +40,8 @@ The order of the parameters is free.
 
 A parameter of a Model type that cannot be filled in is treated differently by each:
 
-- an event handler is not called;
-- a command handler fails with a technical error;
+- a handler of an event, notification or schedule is not called; this is logged;
+- a handler of a command, query or web request refuses with `Not found`;
 - with `@Nullable`, each of them is called with `null`.
 
 ## Extra data with a message
@@ -88,6 +88,6 @@ import java.time.Instant;
 
 ## More
 
-Web handlers add the parts of a request (`@PathParam`, `@QueryParam`, the body); see `/docs/sdk/web`. An
+Web handlers add the parts of a request (`@PathParam`, `@QueryParam`, the body); see `/docs/sdk/manuals/web`. An
 `@HandleError` or `@HandleResult` method takes the message that led to it with `@Trigger`. An application can add
 parameters of its own with a `ParameterResolver`; see its Javadoc.
