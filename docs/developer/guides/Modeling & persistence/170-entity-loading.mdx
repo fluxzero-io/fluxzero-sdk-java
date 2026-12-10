@@ -341,8 +341,10 @@ Parameter injection uses the ID properties in the event:
 - otherwise one unique typed `Id<Model>`;
 - `@Association("sourceId")` when two IDs refer to the same model type.
 
-Both `T` and `Graph<T>` are supported. A deleted target can be injected as an empty graph; a non-null bare `T` matches
-only when the model exists. `@Association` first checks metadata unless `excludeMetadata = true`.
+Both `T` and `Graph<T>` are supported. A deleted target can be injected as an empty graph; a non-null bare `T`
+requires an existing model. When it does not exist, a command or query is answered with the functional
+`ModelErrors.NOT_FOUND_EXCEPTION`, and handling an event or notification fails with an `IllegalStateException`; mark
+the parameter `@Nullable` to receive `null` instead. `@Association` first checks metadata unless `excludeMetadata = true`.
 
 An ordinary event without a Model-commit boundary resolves directly addressed Models at one current pinned boundary. Complete graph-change subscriptions still require durable Model commit
 metadata because they discover every affected root rather than only IDs addressed by the event.

@@ -252,8 +252,8 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 Entity<?> entity = binding.strictEntity(graph, fallback);
                 if (model.entityWrapped()) { return entity; }
                 if (entity.isPresent() || isNullable(parameter)) { return entity.get(); }
-                throw new IllegalStateException("Model parameter %s resolved to a missing or deleted model"
-                                                        .formatted(parameter));
+                throw missingModel(input, new IllegalStateException(
+                        "Model parameter %s resolved to a missing or deleted model".formatted(parameter)));
             }
         }
         CommitAttempt context = modelContext(input).orElseGet(() ->
@@ -276,12 +276,22 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             if (isNullable(parameter)) {
                 return null;
             }
-            throw new IllegalStateException(
+            throw missingModel(input, new IllegalStateException(
                     "Model parameter %s in %s resolved to a missing or deleted %s model".formatted(
                             parameter, parameter.getDeclaringExecutable().toGenericString(),
-                            model.modelType().getName()));
+                            model.modelType().getName())));
         }
         return entity.get();
+    }
+
+    /**
+     * A request that addresses a Model that does not exist is answered with the functional Not found error, as an
+     * update of that Model would be. Other messages have no sender to answer and keep the technical failure.
+     */
+    private static RuntimeException missingModel(Object input, IllegalStateException technicalFailure) {
+        DeserializingMessage message = currentMessage(input);
+        return message != null && message.getMessageType().isRequest()
+                ? ModelErrors.NOT_FOUND_EXCEPTION : technicalFailure;
     }
 
     private static List<Graph<?>> modelCollection(
