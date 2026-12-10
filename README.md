@@ -49,6 +49,7 @@ See [all versioned defaults](docs/developer/guides/Configuration/280-application
 | `2026.10.04` | `fluxzero.interceptApply.assertCurrent=true` |
 | `2026.10.09` | `fluxzero.search.collectionValues=true` (interval overlap; reindex existing documents for indexed min/max) |
 | `2026.10.18` | `fluxzero.model.aliasTargets=true` (property-qualified alias mutation targets; requires Runtime identity-selection capability) |
+| `2026.12.10` | `fluxzero.errors.notFoundException=true`, `fluxzero.web.forbiddenStatus=true` (missing Model answers 404, unauthorized answers 403) |
 
 ## Work on the SDK
 

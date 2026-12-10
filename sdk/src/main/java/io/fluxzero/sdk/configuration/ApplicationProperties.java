@@ -233,6 +233,39 @@ public class ApplicationProperties {
                 : Boolean.parseBoolean(configured.trim());
     }
 
+    /**
+     * Reports a missing Model or entity as a {@link io.fluxzero.sdk.tracking.handling.NotFoundException}, which the
+     * default web response mapper answers with 404; environment variable FLUXZERO_ERRORS_NOT_FOUND_EXCEPTION.
+     * Applications that receive the error as a request result need an SDK that contains that class.
+     */
+    public static final String NOT_FOUND_EXCEPTION_PROPERTY = "fluxzero.errors.notFoundException";
+    /**
+     * Answers an {@link io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException} with 403 Forbidden
+     * instead of 401 in the default web response mapper; environment variable FLUXZERO_WEB_FORBIDDEN_STATUS.
+     */
+    public static final String WEB_FORBIDDEN_STATUS_PROPERTY = "fluxzero.web.forbiddenStatus";
+    private static final LocalDate ERROR_STATUS_DEFAULTS_VERSION = LocalDate.of(2026, 12, 10);
+
+    /** Resolves the missing-Model error type from the active application. */
+    public static boolean notFoundException() { return notFoundException(getPropertySource()); }
+
+    /** Resolves the missing-Model error type from the owning application's property source. */
+    public static boolean notFoundException(PropertySource source) {
+        String configured = source.get(NOT_FOUND_EXCEPTION_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, ERROR_STATUS_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
+
+    /** Resolves the status for an unauthorized web request from the active application. */
+    public static boolean webForbiddenStatus() { return webForbiddenStatus(getPropertySource()); }
+
+    /** Resolves the status for an unauthorized web request from the owning application's property source. */
+    public static boolean webForbiddenStatus(PropertySource source) {
+        String configured = source.get(WEB_FORBIDDEN_STATUS_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, ERROR_STATUS_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
+
     private static final DateTimeFormatter DEFAULTS_VERSION_FORMAT = DateTimeFormatter.ofPattern("uuuu.MM.dd");
 
     /**
@@ -348,6 +381,15 @@ public class ApplicationProperties {
      *         <td>{@code fluxzero.model.aliasTargets = true}</td>
      *         <td>Model mutation ID properties select primary IDs; matching alias properties select canonical owners.
      *         Requires Runtime identity-selection version 1. Set false to retain compatibility selection.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.10}</td>
+     *         <td>{@code fluxzero.errors.notFoundException = true}<br>{@code fluxzero.web.forbiddenStatus = true}</td>
+     *         <td>A missing Model or entity is reported as a {@code NotFoundException} (an
+     *         {@code IllegalCommandException}), which the default web response mapper answers with 404 instead of 403.
+     *         An {@code UnauthorizedException} is answered with 403 instead of 401; an unauthenticated request stays
+     *         401. Applications that receive a {@code NotFoundException} as a request result need an SDK that contains
+     *         the class. Set a property to false to retain the previous behavior.</td>
      *     </tr>
      * </table>
      * <p>

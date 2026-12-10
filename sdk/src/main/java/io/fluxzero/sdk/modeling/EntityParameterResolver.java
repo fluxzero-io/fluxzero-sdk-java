@@ -342,7 +342,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
     private static RuntimeException missingModel(Object input, IllegalStateException technicalFailure) {
         DeserializingMessage message = currentMessage(input);
         return message != null && message.getMessageType().isRequest()
-                ? ModelErrors.NOT_FOUND_EXCEPTION : technicalFailure;
+                ? ModelErrors.notFound() : technicalFailure;
     }
 
     private static List<Graph<?>> modelCollection(

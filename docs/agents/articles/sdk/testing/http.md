@@ -65,6 +65,8 @@ fixture().whenPostByUser(viewerId, "/api/projects",
         .expectWebResponse(response -> response.getStatus() == 401);
 ```
 
+The status for `UnauthorizedException` is 403 instead when `fluxzero.web.forbiddenStatus` is enabled (default from `fluxzero.defaults.version` 2026.12.10).
+
 The helper returns a fresh fixture for each scenario and seeds the Model-backed profiles before passing their IDs to a routed call. Do not reuse a scenario that already created the same Model, and do not pass an unresolved ID to a configured provider.
 
 Keep the explicit `<Project>` witness before `getPayloadAs(Project.class)` whenever a domain method is chained. The

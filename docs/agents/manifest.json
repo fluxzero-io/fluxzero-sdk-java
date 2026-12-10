@@ -3669,7 +3669,10 @@
         "@HandleSocketOpen",
         "@HandleSocketMessage",
         "whenPostByUser",
-        "whenGetByUser"
+        "whenGetByUser",
+        "NotFoundException",
+        "fluxzero.web.forbiddenStatus",
+        "fluxzero.errors.notFoundException"
       ],
       "links": [
         {
