@@ -309,6 +309,10 @@ cadence: use the existing development preview and hot reload to inspect changes,
 - Preserve all assertions, workloads, concurrency guarantees, and failure boundaries. Never hide a failure with retries,
   longer timeouts, sleeps, skipped tests, reduced coverage, or weaker assertions. A bounded timeout may stop a hung test;
   elapsed time must not be the evidence that the required event occurred.
+- Bind every local server or listener that a test or benchmark starts to an explicit loopback address with an
+  ephemeral port, for example `new InetSocketAddress("127.0.0.1", 0)`, read the bound port back, and connect the client
+  to that same literal address. Never bind the wildcard address and connect to `localhost`: on macOS a wildcard
+  listener can share its ephemeral port with another process, and the client then reaches that process.
 - Keep unrelated repairs in separate commits and qualify the affected paths. Existing release authorization remains
   scoped to its requested changes; discovering a flaky test does not authorize publishing an unrelated repair.
 
