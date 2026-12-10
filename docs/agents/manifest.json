@@ -8772,6 +8772,14 @@
         {
           "path": "/docs/sdk/manuals/test-fixture",
           "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
         }
       ]
     },
@@ -9124,6 +9132,100 @@
         {
           "path": "/docs/sdk/manuals/assert-legal",
           "description": "@AssertLegal"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/handlers",
+      "title": "Handlers",
+      "summary": "Manual for handler classes: when a handler is needed at all, reacting to events with @HandleEvent, a command that does not change a Model with @HandleCommand, where a handler lives, options, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/handlers.md",
+      "symbols": [
+        "HandleCommand",
+        "@HandleCommand",
+        "io.fluxzero.sdk.tracking.handling.HandleCommand",
+        "HandleEvent",
+        "@HandleEvent",
+        "io.fluxzero.sdk.tracking.handling.HandleEvent",
+        "Consumer",
+        "@Consumer",
+        "LocalHandler",
+        "Fluxzero.sendCommandAndWait",
+        "Fluxzero.sendAndForgetCommand",
+        "Fluxzero.publishEvent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/handlers",
+          "description": "All handler annotations"
+        },
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Consumers and error handling"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/parameters",
+      "title": "What a method can receive",
+      "summary": "Manual for method parameters in handlers, @Apply and @AssertLegal: payload, Model, owner, Graph, sender, sender ID, time, metadata, the whole message, @Nullable, what happens when a Model is missing, metadata with a message.",
+      "source": "articles/sdk/manuals/parameters.md",
+      "symbols": [
+        "Metadata",
+        "io.fluxzero.common.api.Metadata",
+        "Message",
+        "io.fluxzero.sdk.common.Message",
+        "SenderId",
+        "@SenderId",
+        "Instant",
+        "Nullable",
+        "ParameterResolver",
+        "Association"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/web",
+          "description": "Web handlers"
         }
       ]
     },

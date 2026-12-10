@@ -49,7 +49,7 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 | Check that a command or query is well-formed | JSR 380 annotations (`@NotNull`, `@NotBlank`, `@Valid`, `@AssertTrue`) on fields and methods | `/docs/sdk/validation` |
 | Define a query and the type of its result | A payload that implements `Request<T>` | `/docs/sdk/manuals/queries` |
 | Answer a query | `@HandleQuery` inside the query payload | `/docs/sdk/manuals/queries` |
-| Handle a command that does not change a Model, such as sending an email | `@HandleCommand` in a handler class; the command is in the command log and can be handled by another application | `/docs/sdk/handlers` |
+| Handle a command that does not change a Model, such as sending an email | `@HandleCommand` in a handler class; the command is in the command log and can be handled by another application | `/docs/sdk/manuals/handlers` |
 | Call an external HTTP API | A command or query that only carries the request, with `@HandleCommand` or `@HandleQuery` inside the payload calling `Fluxzero.sendWebRequestAndWait(...)`; it is handled in the sending instance and is not in the command log | `/docs/sdk/web/outbound-requests` |
 
 ## Sending and handling messages
@@ -63,7 +63,8 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | --- | --- | --- |
 | Send a command or query and use the result | `Fluxzero.sendCommandAndWait(...)`, `Fluxzero.queryAndWait(...)`; the sender never knows where it is handled | `/docs/sdk/messages` |
 | Announce a fact that is not a Model change | `Fluxzero.publishEvent(...)` | `/docs/sdk/messages/events` |
-| React after something happened | `@HandleEvent` in a handler class; an applied command arrives as the event | `/docs/sdk/handlers` |
+| React after something happened | `@HandleEvent` in a handler class; an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
+| Get the sender, the time, the metadata or a Model in a method | A parameter of that type | `/docs/sdk/manuals/parameters` |
 | Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/tracking` |
 | React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/handlers/error-corrections` |
 

@@ -1,0 +1,92 @@
+# What a method can receive
+
+## Purpose
+
+A handler method, an `@Apply` method and an `@AssertLegal` method ask for what they need by declaring a parameter.
+The SDK fills it in from the message. Nothing is looked up by hand, and nothing that the SDK knows is put in the
+payload.
+
+```java
+@HandleCommand
+String handle(SendReceipt command, Order order, UserId senderId, Instant timestamp) {
+    ...
+}
+```
+
+## What is available
+
+| Need | Parameter |
+| --- | --- |
+| The payload | Its type, or an interface or superclass of it. Not needed in a method inside the payload |
+| The Model that the message is about | The Model type; found by the ID in the payload with the same name as the ID field of the Model |
+| The owner of that Model | The type of the owner; found through `@Parent` |
+| A Model with the Models around it | `Graph<T>`; see `/docs/sdk/manuals/graph` |
+| A Model under another name in the payload | `@Association("fromOrderId") Order from` |
+| Who sent the message | `Sender`, the user type of the application |
+| The ID of who sent it | `UserId`, the ID type that the application marks with `@SenderId` |
+| When the message was sent | `Instant` |
+| Extra data that travels with the message | `Metadata`, read with `metadata.get("channel")` |
+| The whole message, with its ID | `Message` |
+| A value that may be absent | `@Nullable` on the parameter |
+
+The order of the parameters is free, except that the payload comes first in a handler class.
+
+## Per kind of method
+
+| | Handler class | In the payload | `@Apply` | `@AssertLegal` |
+| --- | --- | --- | --- | --- |
+| Payload | First parameter | The record itself | The record itself, or first parameter on the Model | The record itself, or a parameter on the Model |
+| A missing Model | See below | See below | `Not found`; see `/docs/sdk/manuals/apply` | The rule is skipped for a creating command; see `/docs/sdk/manuals/assert-legal` |
+
+A parameter of a Model type that cannot be filled in is treated differently by each:
+
+- an event handler is not called;
+- a command handler fails with a technical error;
+- with `@Nullable`, each of them is called with `null`.
+
+## Extra data with a message
+
+```java
+Fluxzero.sendCommandAndWait(new Message(new SendReceipt(orderId, email), Metadata.of("channel", "web")));
+```
+
+Metadata is for data about the message, such as the channel it came through. Data that the feature needs belongs in
+the payload. The sender and the time already travel with every message and never have to be added.
+
+## Edge cases
+
+- **The sender in a replayed event.** `UserId` in `@Apply` is the user that sent the command, also when the event
+  is replayed later. It is safe to store it in the Model.
+- **A message without a sender.** A schedule or a message from another system has no user. `Sender` and `UserId`
+  are then `null`; declare them `@Nullable` where that can happen.
+- **The time.** `Instant` is the time of the message, not the time that the handler runs. For "now" in a handler
+  that runs later, use `Fluxzero.currentTime()`.
+- **Two parameters of the same Model type.** Each needs `@Association` with the name of its ID in the payload; see
+  `/docs/sdk/manuals/apply`.
+
+## Do not
+
+| Do not | Use instead |
+| --- | --- |
+| Put the sender's user ID or the time in the payload | A `UserId` and an `Instant` parameter |
+| Call `Fluxzero.loadModel` in a method that can take the Model | A parameter of the Model type |
+| Take `Message` to read the payload, the sender or the time | The parameter for it |
+| Put data of the feature in metadata | A field of the payload |
+
+## Types
+
+```java
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.authentication.SenderId;
+import jakarta.annotation.Nullable;
+import java.time.Instant;
+```
+
+## More
+
+Web handlers add the parts of a request (`@PathParam`, `@QueryParam`, the body); see `/docs/sdk/web`. An
+`@HandleError` or `@HandleResult` method takes the message that led to it with `@Trigger`. An application can add
+parameters of its own with a `ParameterResolver`; see its Javadoc.
