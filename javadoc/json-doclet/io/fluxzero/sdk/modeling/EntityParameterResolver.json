@@ -7,6 +7,9 @@
   "annotations" : [ {
     "annotationType" : "lombok.AllArgsConstructor",
     "values" : {}
+  }, {
+    "annotationType" : "lombok.extern.slf4j.Slf4j",
+    "values" : {}
   } ],
   "documentation" : " Resolves handler method parameters that reference an {@link Entity} or the entity's value.\n\n <p>This resolver supports parameters of either {@code Entity<T>} or the entity's actual type {@code T}.\n It will traverse the hierarchy of parent-child relationships between entities (if any) to find the closest match.\n\n <p>Resolution logic supports both {@link HasEntity} and {@link HasMessage} sources:\n <ul>\n   <li>If the input implements {@link HasEntity}, the existing entity is used.</li>\n   <li>If the input implements {@link HasMessage}, the resolver attempts to extract the aggregate type and ID. Event\n   and notification inputs load from their consumer namespace; other handler types use the application repository.\n   Implicit value parameters must carry {@link Aggregate}, including through an interface or superclass. Explicit\n   {@code Entity<T>} parameters and entity-context injection do not require that marker.</li>\n </ul>\n\n <p>The entity is only resolved if:\n <ul>\n   <li>The parameter type is assignable from the resolved entity type (or the {@code Entity<T>} type).</li>\n   <li>Or, the entity has a parent matching the required parameter type.</li>\n </ul>\n\n <p>This resolver determines handler method specificity and can thus be used in disambiguation when multiple\n handler methods are present in the same target class.\n",
   "typeParameters" : [ ],

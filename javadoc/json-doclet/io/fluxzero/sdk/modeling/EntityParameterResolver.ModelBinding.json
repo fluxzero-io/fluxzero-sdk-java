@@ -41,6 +41,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "skipped",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver$ModelBinding.skipped",
+    "type" : "java.util.Set<java.lang.reflect.Parameter>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "ModelBinding",
@@ -74,6 +82,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "firstSkip",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver$ModelBinding#firstSkip",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether this is the first time the handled message skips the handler for this parameter. "
   }, {
     "name" : "graph",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver$ModelBinding#graph",
