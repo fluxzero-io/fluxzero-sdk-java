@@ -565,6 +565,17 @@ public final class EntityMetadata {
         return isSearchable();
     }
 
+    /**
+     * The failure for searching this Model while it has no search document, naming the two ways to make it
+     * searchable.
+     */
+    public IllegalArgumentException notSearchable() {
+        return new IllegalArgumentException(
+                ("%s is not searchable. Set @Model(searchable = true) on it, or compose it into a searchable parent "
+                 + "with @Parent(pathInParent = \"...\"). A non-searchable Model can be loaded by its ID or through a "
+                 + "parent Graph.").formatted(type.getName()));
+    }
+
     /** Whether an explicit request on this type or a composed ancestor includes this node type in search. */
     public boolean isSearchable() {
         Boolean result = searchable;

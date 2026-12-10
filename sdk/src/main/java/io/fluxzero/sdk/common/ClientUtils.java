@@ -485,7 +485,7 @@ public class ClientUtils {
             return determineSearchCollection(type);
         }
         if (!metadata.isSearchable()) {
-            throw new IllegalArgumentException(type.getName() + " is not searchable");
+            throw metadata.notSearchable();
         }
         return metadata.modelSourceDocumentCollection(ApplicationProperties.getProperty(
                         ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY, ""))
