@@ -216,7 +216,8 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                                            && resolvedModelBinding(message, plan).isPresent());
         }
         if (references.present() && references.modelId() == null) {
-            return isNullable(parameter);
+            // A request without the ID is answered with a functional error when the argument is resolved.
+            return isNullable(parameter) || requestWithoutModelContext(input);
         }
         Optional<CommitAttempt> context = modelContext(input);
         if (context.isEmpty()) {
@@ -240,15 +241,21 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 : model.entityWrapped() || model.graphWrapped() || entity.isPresent() || isNullable(parameter);
     }
 
+    private static boolean requestWithoutModelContext(Object input) {
+        return input instanceof DeserializingMessage message && message.getMessageType().isRequest()
+               && modelContext(input).isEmpty();
+    }
+
     /**
-     * Whether an event or notification handler's bare, non-null Model parameter has to be checked for presence while
-     * matching. An event has already happened and cannot be refused, so its handler is skipped when the Model is
-     * absent. The check needs the handled message as the current message so the load uses its read boundary.
+     * Whether an event, notification or schedule handler's bare, non-null Model parameter has to be checked for
+     * presence while matching. Such a message has already happened and cannot be refused, so its handler is skipped
+     * when the Model is absent. The check needs the handled message as the current message so the load uses its read boundary.
      */
     private static boolean requiresPresentModel(
             Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
             EntityMetadata.ExecutableParameters plan) {
-        return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION)
+        return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION
+                || message.getMessageType() == MessageType.SCHEDULE)
                && !model.entityWrapped() && !model.graphWrapped() && !isNullable(parameter)
                && DeserializingMessage.getCurrent() == message && !Entity.isLoading()
                && documentFallbackResolver(message, plan) == null;
@@ -264,8 +271,13 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
         if (model.collectionWrapped()) {
             return modelCollection(parameter, model, input, plan, references);
         }
-        if (references.present() && references.modelId() == null && isNullable(parameter)) {
-            return null;
+        if (references.present() && references.modelId() == null) {
+            if (isNullable(parameter)) {
+                return null;
+            }
+            if (requestWithoutModelContext(input)) {
+                throw ModelErrors.missingId(model.modelType());
+            }
         }
         ModelGraphResolver fallback = documentFallbackResolver(input, plan);
         if (fallback != null && input instanceof DeserializingMessage message) {

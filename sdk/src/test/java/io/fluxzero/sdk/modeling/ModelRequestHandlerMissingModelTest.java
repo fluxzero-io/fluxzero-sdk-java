@@ -18,7 +18,9 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.Request;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -81,6 +83,41 @@ class ModelRequestHandlerMissingModelTest {
                 .expectThat(fz -> assertEquals(List.of(), handler.events));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void requestWithoutTheIdIsInvalid(boolean sync) {
+        fixture(sync, new Receipts()).whenCommand(new SendReceipt(null))
+                .expectExceptionalResult(ModelErrors.missingId(Order.class))
+                .andThen().whenQuery(new GetReceipt(null))
+                .expectExceptionalResult(ValidationException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nullableParameterWithoutTheIdReceivesNull(boolean sync) {
+        fixture(sync, new Receipts()).whenCommand(new SendOptionalReceipt(null)).expectResult("receipt:null");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void scheduleHandlerWithMissingRequiredModelIsSkipped(boolean sync) {
+        Receipts handler = new Receipts();
+        fixture(sync, handler).whenScheduleExpires(new RemindReceipt("missing"))
+                .expectNoErrors().expectThat(fz -> assertEquals(List.of(), handler.events));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void scheduleHandlerReceivesAnExistingOrNullableModel(boolean sync) {
+        Receipts handler = new Receipts();
+        fixture(sync, handler).givenCommands(new CreateOrder("o"))
+                .whenScheduleExpires(new RemindReceipt("o"))
+                .expectThat(fz -> assertEquals(List.of("remind:o"), handler.events))
+                .andThen().whenScheduleExpires(new RemindOptionalReceipt("missing"))
+                .expectNoErrors()
+                .expectThat(fz -> assertEquals(List.of("remind:o", "remind:null"), handler.events));
+    }
+
     private static TestFixture fixture(boolean sync, Object... handlers) {
         return sync ? TestFixture.create(handlers) : TestFixture.createAsync(handlers);
     }
@@ -91,6 +128,10 @@ class ModelRequestHandlerMissingModelTest {
         @HandleCommand String handle(SendOptionalReceipt command, @Nullable Order order) { return "receipt:" + order; }
         @HandleQuery String handle(GetReceipt query, Order order) { return "receipt:" + order.orderId(); }
         @HandleEvent void handle(ReceiptRequested event, Order order) { events.add(order.orderId()); }
+        @HandleSchedule void handle(RemindReceipt schedule, Order order) { events.add("remind:" + order.orderId()); }
+        @HandleSchedule void handle(RemindOptionalReceipt schedule, @Nullable Order order) {
+            events.add("remind:" + order);
+        }
     }
 
     @Model record Order(@EntityId String orderId) {}
@@ -99,6 +140,8 @@ class ModelRequestHandlerMissingModelTest {
     record SendOptionalReceipt(String orderId) {}
     record GetReceipt(String orderId) implements Request<String> {}
     record ReceiptRequested(String orderId) {}
+    record RemindReceipt(String orderId) {}
+    record RemindOptionalReceipt(String orderId) {}
     record SelfHandled(String orderId) {
         @HandleCommand String handle(Order order) { return "receipt:" + order.orderId(); }
     }
