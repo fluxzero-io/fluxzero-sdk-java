@@ -510,6 +510,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver",
     "kind" : "class"
   }, {
+    "file" : "TriggerParameterResolver.LocalTrigger.json",
+    "name" : "TriggerParameterResolver.LocalTrigger",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver$LocalTrigger",
+    "kind" : "record"
+  }, {
     "file" : "TriggerParameterResolver.TriggerMetadata.json",
     "name" : "TriggerParameterResolver.TriggerMetadata",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver$TriggerMetadata",

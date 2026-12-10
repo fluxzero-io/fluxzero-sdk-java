@@ -8,7 +8,7 @@
     "annotationType" : "lombok.AllArgsConstructor",
     "values" : {}
   } ],
-  "documentation" : " Resolves parameters annotated with {@link Trigger} by loading the original trigger message that caused the current\n handler method to execute. This allows handlers to access the originating message of a scheduled or chained\n invocation.\n\n <p>This class functions both as a {@link ParameterResolver} and a {@link MessageFilter}, enabling it to:\n <ul>\n   <li>Filter which messages should invoke the method based on trigger metadata (e.g., original class, message type, consumer).</li>\n   <li>Inject the original triggering message (or just its payload) into parameters annotated with {@code @Trigger}.</li>\n </ul>\n\n <p>The resolver extracts correlation metadata from the message, such as:\n <ul>\n   <li>{@code _trigger}: The fully qualified class name of the triggering message’s payload.</li>\n   <li>{@code _triggerType}: The {@link MessageType} of the trigger (e.g., COMMAND, EVENT, etc.).</li>\n   <li>{@code _triggerNamespace}: The namespace containing the trigger, when known.</li>\n   <li>{@code _consumer}: (Optional) Name of the client that originally consumed the trigger.</li>\n   <li>{@code _correlation}: A message index pointing to the trigger message in the Runtime.</li>\n </ul>\n\n <p>The trigger message is then looked up and injected into the handler parameter as:\n <ul>\n   <li>A {@link DeserializingMessage} if the parameter is of that type.</li>\n   <li>A {@link Message} if the parameter type implements {@link HasMessage}.</li>\n   <li>The original payload otherwise (i.e., when using the concrete payload type).</li>\n </ul>\n\n <p>\n If trigger information is missing, does not match the {@code @Trigger} filter, or cannot be resolved,\n the parameter will be set to {@code null}.\n\n @see Trigger\n",
+  "documentation" : " Resolves parameters annotated with {@link Trigger} by loading the original trigger message that caused the current\n handler method to execute. This allows handlers to access the originating message of a scheduled or chained\n invocation.\n\n <p>This class functions both as a {@link ParameterResolver} and a {@link MessageFilter}, enabling it to:\n <ul>\n   <li>Filter which messages should invoke the method based on trigger metadata (e.g., original class, message type, consumer).</li>\n   <li>Inject the original triggering message (or just its payload) into parameters annotated with {@code @Trigger}.</li>\n </ul>\n\n <p>The resolver extracts correlation metadata from the message, such as:\n <ul>\n   <li>{@code _trigger}: The fully qualified class name of the triggering message’s payload.</li>\n   <li>{@code _triggerType}: The {@link MessageType} of the trigger (e.g., COMMAND, EVENT, etc.).</li>\n   <li>{@code _triggerNamespace}: The namespace containing the trigger, when known.</li>\n   <li>{@code _consumer}: (Optional) Name of the client that originally consumed the trigger.</li>\n   <li>{@code _correlation}: A message index pointing to the trigger message in the Runtime, or the trigger's\n   message ID when the trigger was handled locally and has no index.</li>\n </ul>\n\n <p>The trigger message is then looked up, from the Runtime by index or from the handling thread when the trigger\n was handled locally, and injected into the handler parameter as:\n <ul>\n   <li>A {@link DeserializingMessage} if the parameter is of that type.</li>\n   <li>A {@link Message} if the parameter type implements {@link HasMessage}.</li>\n   <li>The original payload otherwise (i.e., when using the concrete payload type).</li>\n </ul>\n\n <p>\n If trigger information is missing, does not match the {@code @Trigger} filter, or cannot be resolved,\n the parameter will be set to {@code null}.\n\n @see Trigger\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.handling.KeyedParameterResolver<io.fluxzero.sdk.common.HasMessage>", "io.fluxzero.common.handling.MessageFilter<io.fluxzero.sdk.common.HasMessage>" ],
@@ -323,6 +323,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "localTrigger",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver#localTrigger",
+    "returnType" : "java.util.Optional<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.HasMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "correlationId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "matches",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver#matches",
     "returnType" : "boolean",
@@ -433,6 +454,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "rememberLocalTrigger",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver#rememberLocalTrigger",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "localMessage",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Remembers the message being handled as the trigger of {@code localMessage}, a message that is about to be\n handled locally in the same thread.\n\n <p>A trigger that was itself handled locally has no index in the message log, so it cannot be read back from\n the Runtime; its correlation ID is its message ID. Only such triggers are remembered. An indexed trigger is\n still loaded from the log.</p>\n\n @return {@code localMessage}\n"
   }, {
     "name" : "resolve",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver#resolve",
@@ -569,6 +606,12 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "LocalTrigger",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver$LocalTrigger",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "TriggerMetadata",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver$TriggerMetadata",
     "kind" : "class",
