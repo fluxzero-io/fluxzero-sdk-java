@@ -37,6 +37,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerResult;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
+import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -630,9 +631,9 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     }
 
     private DeserializingMessage localMessage(Message message) {
-        return setConsumerNamespace(
+        return TriggerParameterResolver.rememberLocalTrigger(setConsumerNamespace(
                 new DeserializingMessage(message, messageType, topic, serializer),
-                applicationNamespace ? null : namespace);
+                applicationNamespace ? null : namespace));
     }
 
     private SerializedMessage updateRoute(SerializedMessage message) {

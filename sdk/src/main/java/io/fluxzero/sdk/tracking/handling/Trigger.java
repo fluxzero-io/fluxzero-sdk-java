@@ -51,6 +51,8 @@ import java.lang.annotation.Target;
  *     </ul>
  *   </li>
  *   <li>If no match is found, the handler is skipped.</li>
+ *   <li>Matching uses the trigger type recorded in the message metadata. When a matching trigger can no longer be
+ *   read, for example because it has been removed from the message log, the parameter is {@code null}.</li>
  * </ul>
  *
  * <h2>Filtering Options</h2>

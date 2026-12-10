@@ -58,10 +58,12 @@ import static java.util.Optional.ofNullable;
  *   <li>{@code _triggerType}: The {@link MessageType} of the trigger (e.g., COMMAND, EVENT, etc.).</li>
  *   <li>{@code _triggerNamespace}: The namespace containing the trigger, when known.</li>
  *   <li>{@code _consumer}: (Optional) Name of the client that originally consumed the trigger.</li>
- *   <li>{@code _correlation}: A message index pointing to the trigger message in the Runtime.</li>
+ *   <li>{@code _correlation}: A message index pointing to the trigger message in the Runtime, or the trigger's
+ *   message ID when the trigger was handled locally and has no index.</li>
  * </ul>
  *
- * <p>The trigger message is then looked up and injected into the handler parameter as:
+ * <p>The trigger message is then looked up, from the Runtime by index or from the handling thread when the trigger
+ * was handled locally, and injected into the handler parameter as:
  * <ul>
  *   <li>A {@link DeserializingMessage} if the parameter is of that type.</li>
  *   <li>A {@link Message} if the parameter type implements {@link HasMessage}.</li>
@@ -238,8 +240,46 @@ public class TriggerParameterResolver
                 }).orElse(null);
     }
 
+    /**
+     * Remembers the message being handled as the trigger of {@code localMessage}, a message that is about to be
+     * handled locally in the same thread.
+     *
+     * <p>A trigger that was itself handled locally has no index in the message log, so it cannot be read back from
+     * the Runtime; its correlation ID is its message ID. Only such triggers are remembered. An indexed trigger is
+     * still loaded from the log.</p>
+     *
+     * @return {@code localMessage}
+     */
+    public static DeserializingMessage rememberLocalTrigger(DeserializingMessage localMessage) {
+        DeserializingMessage trigger = DeserializingMessage.getCurrent();
+        if (trigger != null && trigger != localMessage && trigger.getIndex() == null) {
+            localMessage.computeContextIfAbsent(LocalTrigger.class, ignored -> new LocalTrigger(trigger));
+        }
+        return localMessage;
+    }
+
+    private record LocalTrigger(DeserializingMessage message) {
+    }
+
+    private Optional<DeserializingMessage> localTrigger(HasMessage message, String correlationId) {
+        return message instanceof DeserializingMessage local
+                ? local.getContext(LocalTrigger.class).map(LocalTrigger::message)
+                .filter(trigger -> correlationId.equals(trigger.getMessageId()))
+                .filter(trigger -> getTriggerClass(message, correlationDataProvider)
+                        .filter(type -> type.isAssignableFrom(trigger.getPayloadClass())).isPresent())
+                : Optional.empty();
+    }
+
     protected Optional<DeserializingMessage> getTriggerMessage(HasMessage message) {
-        return ofNullable(message.getMetadata().get(correlationDataProvider.getCorrelationIdKey()))
+        String correlationId = message.getMetadata().get(correlationDataProvider.getCorrelationIdKey());
+        if (correlationId == null) {
+            return Optional.empty();
+        }
+        Optional<DeserializingMessage> local = localTrigger(message, correlationId);
+        if (local.isPresent()) {
+            return local;
+        }
+        return Optional.of(correlationId)
                 .flatMap(s -> {
                     try {
                         return Optional.of(Long.valueOf(s));
