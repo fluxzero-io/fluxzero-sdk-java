@@ -188,11 +188,13 @@ public record AddTrackingCode(ShipmentId shipmentId, String trackingCode) {
 
 Some rules about a Model and its parent need no `@AssertLegal`. They are options on the `@Parent` field of the child.
 
-| Rule | Option on `@Parent` |
-| --- | --- |
-| The parent must exist | `required = true` |
-| A parent has at most a number of these children | `maxChildren = 10` |
-| A parent cannot be deleted while it has these children | `preventParentDeletion = true` |
+| Rule | Option on `@Parent` | Error of a refused command |
+| --- | --- | --- |
+| The parent must exist | `required = true` | `ModelErrors.parentRequired(Order.class)` when the ID is empty, `ModelErrors.parentNotFound(Order.class)` when the parent does not exist |
+| A parent has at most a number of these children | `maxChildren = 10` | `ModelErrors.maxChildrenExceeded(Order.class, Shipment.class)` |
+| A parent cannot be deleted while it has these children | `preventParentDeletion = true` | `ModelErrors.parentDeletionBlocked(Order.class, Shipment.class)` |
+
+A test expects these errors like any other: `expectExceptionalResult(ModelErrors.parentNotFound(Order.class))`.
 
 ## A rule about the result
 
@@ -288,6 +290,9 @@ void assertCouponExists(@Nullable Coupon coupon) {
 - **Existence.** `@Apply` refuses a command on a missing Model with `ModelErrors.NOT_FOUND_EXCEPTION`, and a create
   of an existing Model with `ModelErrors.ALREADY_EXISTS_EXCEPTION`; no rule is needed for the Model that the command
   changes. For a Model that the command only reads, see "A rule about another Model".
+- **An empty ID.** A rule that takes another Model without `@Nullable` gives a technical error when the ID in the
+  command is `null`; it is only skipped when the ID is set and the Model does not exist. For an ID that may be
+  empty, take the Model as `@Nullable` and return when it is `null`.
 - **Typed IDs.** A rule on the Model runs when the command points to the Model with a typed ID (`Id<T>`), as every
   Model in the standard has.
 - **Replay.** Rules run when a command is handled, not when a Model is rebuilt from its events. A rule that is added
