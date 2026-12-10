@@ -201,9 +201,9 @@ names at most 16 of them, so a metric stays small when one operation touches man
 proofs or event data. A Model identifier in the metrics log remains there after the Model itself is erased.
 
 Set `fluxzero.metrics.modelIdentifiers.enabled=false` (`FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED`) to leave the
-identifiers out of these metrics; the counts and Model types remain. The property applies to the metrics in the table
-below. Requests that are published whole as their own metric, such as `AwaitModelGraphProjection`,
-`GetModelMigration` and a Model search sent in a `CollectionSearchRequest`, still contain the identifiers they name.
+identifiers out of these metrics; the counts and Model types remain. Requests that are published whole as their own
+metric, such as `AwaitModelGraphProjection`, `GetModelMigration` and a Model search sent in a
+`CollectionSearchRequest`, are then published as a summary without the identifiers they name.
 
 | Metric message | Description |
 |----------------|-------------|

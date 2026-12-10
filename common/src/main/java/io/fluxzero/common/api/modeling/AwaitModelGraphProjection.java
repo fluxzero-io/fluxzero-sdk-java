@@ -34,7 +34,7 @@ import java.util.Objects;
 @Value
 @NonFinal
 @EqualsAndHashCode(callSuper = true)
-public class AwaitModelGraphProjection extends Request {
+public class AwaitModelGraphProjection extends Request implements ModelIdentifierMetric {
 
     /**
      * Materialized graph collection identifying the projection.
@@ -133,4 +133,13 @@ public class AwaitModelGraphProjection extends Request {
         this.firstStateIndex = first;
         this.modelIds = targets;
     }
+
+    /** This request is its own metric; without Model identifiers only their number remains. */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return new Metric(collection, stateIndex, firstStateIndex, modelIds.size());
+    }
+
+    /** Measurements of one wait for a Graph projection, without the Models it waits for. */
+    public record Metric(String collection, long stateIndex, long firstStateIndex, int modelCount) {}
 }

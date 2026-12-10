@@ -15,6 +15,7 @@
 package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.NonNull;
 import lombok.Value;
@@ -22,7 +23,17 @@ import lombok.Value;
 /** Retrieves the production and staged direct documents needed to verify one Model migration. */
 @EqualsAndHashCode(callSuper = true)
 @Value
-public class GetModelMigration extends Request {
+public class GetModelMigration extends Request implements ModelIdentifierMetric {
     @NonNull String modelId;
     @NonNull String collection;
+
+
+    /** This request is its own metric; without the Model identifier only the collection remains. */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return new Metric(collection);
+    }
+
+    /** One Model migration lookup, without the Model it concerns. */
+    public record Metric(String collection) {}
 }

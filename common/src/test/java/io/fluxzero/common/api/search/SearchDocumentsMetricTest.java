@@ -122,4 +122,27 @@ class SearchDocumentsMetricTest {
                 .sorting(List.of("rank")).collectionValueSorting(true).maxSize(50).skip(2)
                 .pathFilters(List.of("name")).documentIds(List.of("last-id", "next-id")).lastHit(cursor).build();
     }
+
+    @Test
+    void wholeRequestMetricsCanLeaveOutModelIdentifiers() {
+        var model = new SearchModelDocuments(search(0), List.of(ModelRelationConstraint.builder()
+                .direction(ModelRelationConstraint.RelationDirection.ANCESTOR).relatedModelId("parent").build()));
+        var enveloped = new CollectionSearchRequest(model).toMetric();
+        assertTrue(JsonUtils.asJson(enveloped).contains("\"parent\""));
+        var anonymous = enveloped.withoutModelIdentifiers();
+        assertEquals(model.toMetric().withoutModelIdentifiers(), anonymous);
+        assertFalse(JsonUtils.asJson(anonymous).contains("\"parent\""));
+
+        var plain = new CollectionSearchRequest(search(0).toBuilder().lastHit(null).build());
+        assertSame(plain, plain.withoutModelIdentifiers());
+
+        assertFalse(JsonUtils.asJson(new GetModelMigration("order-1", "orders").withoutModelIdentifiers())
+                            .contains("order-1"));
+        assertFalse(JsonUtils.asJson(new AdoptModelMigration(
+                "order-1", "orders", null, 4L, io.fluxzero.common.Guarantee.STORED).withoutModelIdentifiers())
+                            .contains("order-1"));
+        var await = new io.fluxzero.common.api.modeling.AwaitModelGraphProjection("orders", 4L, List.of("order-1"));
+        assertEquals(new io.fluxzero.common.api.modeling.AwaitModelGraphProjection.Metric("orders", 4L, 4L, 1),
+                     await.withoutModelIdentifiers());
+    }
 }

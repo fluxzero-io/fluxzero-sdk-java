@@ -166,8 +166,8 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
      * Whether metrics of Model requests name the Models by identifier. Defaults to {@code true}; set it to
      * {@code false} (environment variable {@code FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED}) for an application whose
      * metrics log must not keep the identifier of a Model, for example after that Model is erased. Counts and Model
-     * types remain. The property applies to metrics that implement {@link ModelIdentifierMetric}; a request that is
-     * published whole as its own metric keeps the identifiers it names.
+     * types remain. The property applies to metrics that implement {@link ModelIdentifierMetric}, including the Model
+     * requests that are published whole as their own metric.
      */
     public static final String MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY =
             "fluxzero.metrics.modelIdentifiers.enabled";
