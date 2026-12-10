@@ -53,7 +53,12 @@ public class EmailFailures {
 ```
 
 An `@HandleError` method is called when a handler failed. `@Trigger` gives the message that failed, and its type
-limits the method to failures of that message. The method may also take only the trigger, or only the error.
+limits the method to failures of that message.
+
+Always take the error as a parameter too. The error log holds more than exceptions: an application that reports
+its log output to Fluxzero, as the starter application does, also gets an entry for the logged error. A method
+with only the trigger is called for both, so twice for one failure. A `Throwable` parameter limits it to the
+exception.
 
 ## Repair failures afterwards
 
@@ -67,7 +72,7 @@ again:
 @Consumer(name = "retry-failed-emails", minIndex = 0)
 public class RetryFailedEmails {
     @HandleError
-    void handle(@Trigger SendEmail command) {
+    void handle(Throwable error, @Trigger SendEmail command) {
         Fluxzero.sendAndForgetCommand(command);
     }
 }
