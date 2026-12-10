@@ -14,6 +14,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
@@ -73,6 +74,19 @@ class ModelMissingRootAncestorRuleTest {
         assertEquals(List.of(), calls);
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anApplyThatNeedsTheAncestorStillFailsInsteadOfBeingDropped(boolean async) {
+        fixture(async).whenCommand(new Touch("ghost")).expectExceptionalResult(Exception.class).expectNoEvents();
+        assertEquals(List.of(), calls);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anInterceptorThatNeedsTheAncestorIsNotBypassed(boolean async) {
+        fixture(async).whenCommand(new Guarded("ghost")).expectExceptionalResult(Exception.class)
+                .expectNoEvents();
+        assertEquals(List.of(), calls);
+    }
+
     @Model(searchable = false)
     record Member(@EntityId String memberId, boolean suspended) {}
     @Model(searchable = false)
@@ -90,6 +104,22 @@ class ModelMissingRootAncestorRuleTest {
     }
     record Extend(String loanId) {
         @Apply Loan apply(Loan loan) { return new Loan(loanId, loan.memberId(), loan.renewals() + 1); }
+    }
+    record Touch(String loanId) {
+        @Apply Member apply(@jakarta.annotation.Nullable Loan loan, Member member) {
+            calls.add("touch");
+            return member;
+        }
+    }
+    record Guarded(String loanId) {
+        @InterceptApply Object intercept(@jakarta.annotation.Nullable Loan loan, Member member) {
+            calls.add("intercept");
+            return member.suspended() ? null : this;
+        }
+        @Apply Loan apply(@jakarta.annotation.Nullable Loan loan) {
+            calls.add("apply");
+            return new Loan(loanId, "m", 0);
+        }
     }
     record Audit(String deskId) {
         @AssertLegal void assertMemberNotSuspended(Member member) { check("audit", member); }

@@ -1710,6 +1710,7 @@ final class ModelPipeline {
             return null;
         }
         MutationPlan.ResolvedModel target = targets.resolveSingle(message);
+        if (target == null) { return null; }
         if (target.access().writes()
             && definition.reducer().requiresCascadeStorageBoundary(message, target.modelType(), false)) { return null; }
         EntityMetadata metadata = EntityMetadata.validate(target.modelType());

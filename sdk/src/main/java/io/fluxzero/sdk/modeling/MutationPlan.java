@@ -729,7 +729,8 @@ public final class MutationPlan {
                 ancestors.add(new AncestorDependency(
                         parameter.modelType(), parameter.associationProperty(),
                         plan.executable().toGenericString(),
-                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY));
+                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
+                        ReflectionUtils.getMethodAnnotation(plan.executable(), AssertLegal.class).isPresent()));
             } else if (direct.modelId() != null) {
                 String source = parameter.associationProperty() == null
                         ? EntityMetadata.of(parameter.modelType()).entityIdName()
@@ -1250,7 +1251,8 @@ public final class MutationPlan {
             } else {
                 localAncestors.add(new AncestorDependency(
                         parameter.modelType(), parameter.associationProperty(), signature,
-                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY));
+                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
+                        handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL));
             }
         }
         if (handler.kind() == EntityMetadata.HandlerKind.APPLY) {
@@ -1439,7 +1441,7 @@ public final class MutationPlan {
 
         boolean isDirectSingleTarget() {
             return slots.size() == 1 && slots.getFirst().property.aliases().isEmpty() && !slots.getFirst().collection
-                   && !slots.getFirst().optionalReference()
+                   && !slots.getFirst().nullableReference()
                    && (slots.getFirst().handler != null || !slots.getFirst().property.missing())
                    && deferred.isEmpty() && ancestors.isEmpty();
         }
@@ -1447,9 +1449,10 @@ public final class MutationPlan {
         ResolvedModel resolveSingle(Object input) {
             Object payload = checkedPayload(input);
             Slot slot = slots.getFirst();
-            return new ResolvedModel(
-                    resolveIds(input, payload, slot).getFirst(), slot.modelType, slot.access,
-                    List.of(slot.property.name()));
+            List<String> ids = resolveIds(input, payload, slot);
+            // An assertion parameter with a null ID has no target; the caller falls back to the general path.
+            return ids.isEmpty() ? null : new ResolvedModel(
+                    ids.getFirst(), slot.modelType, slot.access, List.of(slot.property.name()));
         }
 
         /**
@@ -1848,10 +1851,11 @@ public final class MutationPlan {
 
     /** Dependency and its planned access, resolved through temporal parent relations. */
     public record AncestorDependency(
-            Class<?> modelType, String association, String handler, boolean required, Access access) {
+            Class<?> modelType, String association, String handler, boolean required, Access access,
+            boolean assertion) {
         /** Creates a required read-only ancestor dependency for navigation or handler injection. */
         public AncestorDependency(Class<?> modelType, String association, String handler) {
-            this(modelType, association, handler, true, Access.READ_ONLY);
+            this(modelType, association, handler, true, Access.READ_ONLY, false);
         }
 
         public AncestorDependency {
@@ -1861,7 +1865,7 @@ public final class MutationPlan {
         }
 
         private AncestorDependency write() {
-            return new AncestorDependency(modelType, association, handler, required, Access.READ_WRITE);
+            return new AncestorDependency(modelType, association, handler, required, Access.READ_WRITE, assertion);
         }
     }
 
@@ -2031,8 +2035,13 @@ public final class MutationPlan {
          * the Model is skipped, as it is when the referenced Model does not exist.
          */
         private boolean optionalReference() {
-            return !access.writes() && parameter != null && (ReflectionUtils.isNullable(parameter.parameter())
-                    || handler != null && handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL);
+            return nullableReference() || !access.writes() && parameter != null && handler != null
+                                          && handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL;
+        }
+
+        /** Whether the parameter itself is nullable, so that the Model may be absent as well as its ID. */
+        private boolean nullableReference() {
+            return !access.writes() && parameter != null && ReflectionUtils.isNullable(parameter.parameter());
         }
     }
 

@@ -2521,11 +2521,12 @@ final class ModelReplayCursor {
                     continue;
                 }
                 Map<String, Object> staged = effectiveStagedValues;
-                if (dependency.association() == null && roots.stream().noneMatch(root -> staged.containsKey(root)
+                if (dependency.assertion() && dependency.association() == null
+                    && roots.stream().noneMatch(root -> staged.containsKey(root)
                         ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted())) {
-                    // No Model exists to hang the ancestor from. The handler is left without this dependency, so a
-                    // rule is skipped and an apply reports its own missing Model instead of an unreachable type.
-                    // An explicit qualifier that matches nothing stays an error: it names a property or path.
+                    // No Model exists to hang the ancestor from. The assertion is left without this dependency and
+                    // is skipped, so the apply reports its own missing Model. Applies and interceptors keep the
+                    // error, as does an explicit qualifier that matches nothing: it names a property or path.
                     continue;
                 }
                 throw new IllegalStateException(
