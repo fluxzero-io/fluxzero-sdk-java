@@ -148,7 +148,7 @@ there is no Model yet.
 
 ```java
 @Model
-public record Order(@EntityId OrderId orderId, UserId customerId, OrderStatus status) {
+public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
     @AssertLegal(allowedClasses = ChangesOrder.class)
     void assertNotCancelled() {
         if (status == OrderStatus.CANCELLED) {
@@ -202,17 +202,17 @@ By default a rule sees the Model as it is before the command. With `afterHandler
 will be after `@Apply`. Use it for a rule about the outcome, such as a limit.
 
 ```java
-public record IncreaseAmount(OrderId orderId, BigDecimal amount) {
+public record IncreaseQuantity(OrderId orderId, int quantity) {
     @AssertLegal(afterHandler = true)
     void assertWithinLimit(Order order) {
-        if (order.amount().compareTo(new BigDecimal(10000)) > 0) {
+        if (order.details().quantity() > 100) {
             throw OrderErrors.aboveLimit;
         }
     }
 
     @Apply
     Order apply(Order order) {
-        return order.withAmount(order.amount().add(amount));
+        return order.withDetails(order.details().withQuantity(order.details().quantity() + quantity));
     }
 }
 ```
@@ -228,14 +228,14 @@ command that has such a field.
 public record ChangeDeliveryAddress(OrderId orderId, @AssertLegal DeliveryAddress address) {
     @Apply
     Order apply(Order order) {
-        return order.withAddress(address);
+        return order.withDetails(order.details().withAddress(address));
     }
 }
 
 public record DeliveryAddress(String street, String country) {
     @AssertLegal
     void assertSameCountryOncePaid(Order order) {
-        if (order.status() == OrderStatus.PAID && !country.equals(order.address().country())) {
+        if (order.status() == OrderStatus.PAID && !country.equals(order.details().address().country())) {
             throw OrderErrors.otherCountry;
         }
     }

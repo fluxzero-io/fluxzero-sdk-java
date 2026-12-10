@@ -8836,6 +8836,10 @@
         {
           "path": "/docs/sdk/essentials/example-app",
           "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
         }
       ]
     },

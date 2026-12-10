@@ -24,10 +24,17 @@ The parameters and the return value decide what the method does.
 | Create or update | `Stock apply(@Nullable Stock stock)` | either |
 
 ```java
-public record PlaceOrder(@NotNull OrderId orderId, @NotNull BigDecimal amount) {
+public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details) {
     @Apply
     Order apply(UserId customerId, Instant timestamp) {
-        return new Order(orderId, customerId, amount, OrderStatus.AWAITING_PAYMENT, timestamp);
+        return new Order(orderId, customerId, details, OrderStatus.AWAITING_PAYMENT, timestamp);
+    }
+}
+
+public record ChangeOrderDetails(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details) {
+    @Apply
+    Order apply(Order order) {
+        return order.withDetails(details);
     }
 }
 
@@ -54,6 +61,8 @@ public record SetStock(@NotNull ProductId productId, int quantity) {
 ```
 
 The Model is an immutable record; return a new value. A command that leaves the Model as it was publishes no event.
+The descriptive data of a Model is one value, such as `OrderDetails`, that the command carries as a whole; see
+`/docs/sdk/manuals/model`.
 
 A test gives earlier commands and expects the event:
 
@@ -88,7 +97,7 @@ A new child reads its parent through the ID in the command:
 public record ShipOrder(@NotNull ShipmentId shipmentId, @NotNull OrderId orderId, @NotBlank String carrier) {
     @Apply
     Shipment apply(Order order) {
-        return new Shipment(shipmentId, orderId, carrier, order.address());
+        return new Shipment(shipmentId, orderId, carrier, order.details().address());
     }
 }
 ```
@@ -99,7 +108,7 @@ A change of a child reads the parent through `@Parent`; the command has no `orde
 public record ChangeCarrier(@NotNull ShipmentId shipmentId, @NotBlank String carrier) {
     @Apply
     Shipment apply(Shipment shipment, Order order) {
-        return shipment.withCarrier(carrier).withAddress(order.address());
+        return shipment.withCarrier(carrier).withAddress(order.details().address());
     }
 }
 ```
@@ -107,11 +116,11 @@ public record ChangeCarrier(@NotNull ShipmentId shipmentId, @NotBlank String car
 An optional reference is `@Nullable`; `couponId` may be `null`:
 
 ```java
-public record PlaceOrder(@NotNull OrderId orderId, @NotNull BigDecimal amount, CouponId couponId) {
+public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details, CouponId couponId) {
     @Apply
     Order apply(@Nullable Coupon coupon, UserId customerId, Instant timestamp) {
-        BigDecimal total = coupon == null ? amount : amount.subtract(coupon.discount());
-        return new Order(orderId, customerId, total, OrderStatus.AWAITING_PAYMENT, timestamp);
+        BigDecimal discount = coupon == null ? null : coupon.discount();
+        return new Order(orderId, customerId, details, OrderStatus.AWAITING_PAYMENT, timestamp, discount);
     }
 }
 ```
@@ -119,10 +128,10 @@ public record PlaceOrder(@NotNull OrderId orderId, @NotNull BigDecimal amount, C
 Two Models of the same type:
 
 ```java
-public record CopyNote(@NotNull OrderId orderId, @NotNull OrderId fromOrderId) {
+public record CopyDetails(@NotNull OrderId orderId, @NotNull OrderId fromOrderId) {
     @Apply
     Order apply(@Association("orderId") Order order, @Association("fromOrderId") Order from) {
-        return order.withNote(from.note());
+        return order.withDetails(from.details());
     }
 }
 ```
@@ -136,7 +145,7 @@ published.
 public record RedeemCoupon(@NotNull OrderId orderId, @NotNull CouponId couponId) {
     @Apply
     Order apply(Order order, Coupon coupon) {
-        return order.withAmount(order.amount().subtract(coupon.discount()));
+        return order.withDiscount(coupon.discount());
     }
 
     @Apply
@@ -165,16 +174,15 @@ is `static`.
 
 ```java
 @Model
-public record Order(@EntityId OrderId orderId, UserId customerId, BigDecimal amount, OrderStatus status,
-                    String note) {
+public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
     @Apply
     static Order create(ImportOrder command) {
-        return new Order(command.orderId(), command.customerId(), command.amount(), OrderStatus.PAID, null);
+        return new Order(command.orderId(), command.customerId(), command.details(), OrderStatus.PAID);
     }
 
     @Apply
-    Order apply(ChangeNote command) {
-        return withNote(command.note());
+    Order apply(ChangeOrderDetails command) {
+        return withDetails(command.details());
     }
 }
 ```
@@ -236,6 +244,7 @@ Leave these at their defaults unless a requirement names them.
 | Load a Model with `Fluxzero.loadModel` in `@Apply` | Take the Model as parameter |
 | Change the Model in place or return `void` | Return a new value of the Model |
 | Put the sender or the time in the command | A `UserId` and an `Instant` parameter |
+| Give the command a separate field for every piece of descriptive data | The details value of the Model, such as `OrderDetails` |
 
 ## Types
 
