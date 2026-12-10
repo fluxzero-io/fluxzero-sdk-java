@@ -1451,6 +1451,7 @@ public final class MutationPlan {
             Slot slot = slots.getFirst();
             List<String> ids = resolveIds(input, payload, slot);
             // An assertion parameter with a null ID has no target; the caller falls back to the general path.
+            if (!ids.isEmpty() && ids.getFirst().isBlank()) { throw ModelErrors.blankId(); }
             return ids.isEmpty() ? null : new ResolvedModel(
                     ids.getFirst(), slot.modelType, slot.access, List.of(slot.property.name()));
         }
@@ -1653,6 +1654,12 @@ public final class MutationPlan {
                 // Dynamic targets need not appear in the payload. Their stream supplies the authoritative
                 // before-value during replay, including earlier writes in this same commit.
                 merge(result, new ResolvedModel(replayTarget.modelId(), replayTarget.modelType(), Access.READ_WRITE, List.of()));
+            }
+            if (replayTarget == null) {
+                // A blank ID can never be stored; refuse it as invalid input before any Model is read.
+                for (ResolvedModel model : result.values()) {
+                    if (model.modelId().isBlank()) { throw ModelErrors.blankId(); }
+                }
             }
             return new Resolution(
                     List.copyOf(result.values()), unresolved,

@@ -451,6 +451,10 @@ public class ModifiableAggregateRoot<T> extends DelegatingEntity<T> implements A
             queued.add(update);
             return this;
         }
+        if (getDelegate().isEmpty() && id() != null && id().toString().isBlank() && !Entity.isLoading()) {
+            // Existing aggregates stored under a blank ID stay loadable and updatable; new ones are refused.
+            throw ModelErrors.blankId();
+        }
         try {
             updating = true;
             boolean firstUpdate = waitingForHandlerEnd.compareAndSet(false, true);

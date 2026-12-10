@@ -49,6 +49,7 @@ import io.fluxzero.sdk.modeling.Graphs;
 import io.fluxzero.sdk.modeling.ImmutableModelRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.modeling.CommitAttempt;
+import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.modeling.ModelReducer;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.modeling.ModelRoot;
@@ -1316,6 +1317,22 @@ final class ModelReplayCursor {
             if (resolvedTypeReads != null) {
                 resolvedTypeReads.values().forEach(ModelCache.ReadToken::close);
             }
+        }
+    }
+
+    /**
+     * A mutation that targets an ID under which another Model type is stored would otherwise fail while replaying
+     * that Model's events. Reads keep their technical failure: a wrong type there is a programming error.
+     */
+    private void rejectWriteToOtherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (!target.access().writes() || head == null || head.getModelType() == null || modelTypeResolver == null
+            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
+            return;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        if (storedType == null || !EntityMetadata.compatibleTypes(target.modelType(), storedType)) {
+            throw ModelErrors.idUsedByOtherModel(
+                    target.modelId(), storedType == null ? head.getModelType() : storedType.getSimpleName());
         }
     }
 
@@ -3060,6 +3077,10 @@ final class ModelReplayCursor {
                             .equals(cached.type())) {
                         modelCache.remove(
                                 target.modelId());
+                        if (target.access().writes() && cached.type() != null
+                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
+                            throw ModelErrors.idUsedByOtherModel(target.modelId(), cached.type().getSimpleName());
+                        }
                         throw new EventSourcingException(
                                 "Cached model '%s' has type %s instead of %s"
                                         .formatted(
@@ -3171,6 +3192,7 @@ final class ModelReplayCursor {
                 if (stream.getMemberships().isEmpty()) {
                     return;
                 }
+                rejectWriteToOtherModelType(state.target, stream.getHead());
                 ImmutableRoot.replay(
                         state, window.memberships(stream),
                         (current, membership) -> {

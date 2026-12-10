@@ -49,10 +49,18 @@ import java.util.Objects;
  * Object that represents the identifier of a specific entity. This object makes it easy to prefix the functional id of
  * an entity to with a value before storing or lookup in a repository to prevent clashes with other entities that may
  * share the same functional id.
+ * IDs are shared by all Model types of an application: without a prefix, two types cannot both store a Model under
+ * the same functional id. A mutation that targets an ID already used by another Model type is refused with
+ * {@link ModelErrors#idUsedByOtherModel(String, String)}.
  * <p>
  * Additionally, this object makes it possible to store and lookup entities using a case-insensitive identifier.
  * <p>
  * It also allows specifying the entity type which prevents the need for dynamic casting after loading the entity.
+ * <p>
+ * A blank functional ID can be constructed and deserialized, so that stored references remain readable, but a Model
+ * or aggregate cannot be created under one: that mutation is refused with a
+ * {@link io.fluxzero.sdk.tracking.handling.validation.ValidationException}. Validate a reference property itself when
+ * it must not be blank.
  * <p>
  * Because an {@code Id} represents a scalar domain value rather than a nested object graph, it implements
  * {@link Leaf}. This ensures Fluxzero treats identifier types as terminal values during reflection-based traversal
