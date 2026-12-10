@@ -59,6 +59,9 @@ limits the method to failures of that message. The method may also take only the
 - **The type of the error.** A technical error arrives as a `TechnicalException`, so a parameter of the original
   type, such as `IllegalStateException`, does not match. Take `Throwable`. A functional error arrives with its own
   type.
+- **A technical error in a test.** `TestFixture.create` gives the sender the original exception, so
+  `expectExceptionalResult(IllegalStateException.class)` passes there. In the application, and with
+  `TestFixture.createAsync`, the sender gets a `TechnicalException`.
 - **A failing event handler.** The command that caused the event has already succeeded and stays so; other
   handlers still get the event. In a test the failure shows with `expectError`.
 - **A failing command inside a handler.** `Fluxzero.sendCommandAndWait` throws the error of that command. Let it

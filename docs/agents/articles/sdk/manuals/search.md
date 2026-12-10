@@ -46,7 +46,7 @@ A constraint with a `null` value is left out, so optional filters need no `if`.
 | Whole words in the text | `query(phrase)` |
 | A category | `@Facet` on the field and `matchFacet("status", value)` |
 | A range of a number | `@Sortable` on the field and `atLeast(min, "total")`, `below(max, "total")`, `between(min, max, "total")` |
-| A period | `since(instant)`, `before(instant)`, `inLast(Duration.ofDays(7))` |
+| A period | `since(instant)`, `before(instant)`, `inLast(Duration.ofDays(7))`; they go by the time the Model was stored |
 | Either of several | `any(constraints)`; the opposite with `not(constraint)` |
 | Sorted | `@Sortable` on the field and `sortBy("total")`, or `sortBy("total", true)` for descending |
 | A page | `skip(n)` and `fetch(size, Order.class)` |
@@ -54,7 +54,7 @@ A constraint with a `null` value is left out, so optional filters need no `if`.
 | How many | `count()` |
 | How many per category | `@Facet` on the field and `facetStats()` |
 | Statistics of a number | `aggregate("total")` |
-| Children of a parent | `whereParent(orderId)` on the search of the child Model |
+| Children of a parent | `whereParent(orderId)` on the search of the child Model, which is searchable itself |
 
 Always give `fetch` a maximum.
 

@@ -4,14 +4,17 @@
 
 ## Purpose
 
-Scheduling is for work that happens later: an order that expires when it is not paid, a reminder after three days,
-a job that runs every hour. Nearly all delayed work follows from the state of a Model. For that, declare a
-`@Deadline` on the Model. The other ways are for the little that no Model owns.
+Scheduling is for work that happens later. There are two main uses, each with its own way:
 
-| The delayed work | Use |
+| The work | Use |
 | --- | --- |
-| Follows from the state of a Model | `@Deadline` on the Model |
-| Repeats on a fixed rhythm | `@Periodic` on a payload |
+| Follows from the state of a Model: an order that expires when it is not paid, a reminder before a trial ends | `@Deadline` on the Model |
+| Repeats on a rhythm of its own: polling another party, a nightly clean-up | `@Periodic` on a payload |
+
+Nearly all delayed work in a domain is of the first kind. Scheduling by hand is the exception:
+
+| The work | Use |
+| --- | --- |
 | Belongs to a process in a stateful handler | `Fluxzero.schedule` in that handler; see `/docs/sdk/manuals/stateful` |
 | Something else that no Model owns | `Fluxzero.scheduleCommand` |
 
@@ -56,7 +59,7 @@ The method only reads the Model. It does not send, load or look at the clock.
 | --- | --- |
 | A moment that depends on the Model, such as a date in it | Return a `Schedule` with that time instead of a payload |
 | The next moment of a cron expression | `@Deadline(cron = "0 9 * * MON")` |
-| More than one deadline on a Model | A name for each: `@Deadline("expire")`, `@Deadline("remind")` |
+| More than one deadline on a Model | A method and a name for each: `@Deadline("expire")`, `@Deadline("remind")` |
 | A parent or the children in the decision | A parameter of the parent Model type or a `Graph<T>` |
 | A timing that differs per environment | A property in the annotation: `@Deadline(cron = "${order.expiry.cron}")` |
 
@@ -75,6 +78,7 @@ public class Rates {
 }
 ```
 
+Repeating work has no Model behind it: the application polls another party for new data, or cleans up at night.
 The schedule starts by itself when the application has a handler for it, and repeats after every run. Use
 `@Periodic(cron = "0 3 * * *")` for fixed moments.
 
