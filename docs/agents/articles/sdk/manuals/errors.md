@@ -34,7 +34,8 @@ public record CancelOrder(@NotNull OrderId orderId) {
 
 The errors of a feature are constants in one interface. A rule throws one; a test expects the same constant:
 `expectExceptionalResult(OrderErrors.alreadyPaid)`. The message is for the user, so it says what is wrong in the
-words of the business.
+words of the business. It needs no IDs or other details to find out later what it was about: Fluxzero links every
+error to the message that caused it, so an error can be traced back without them.
 
 Some functional errors come without code: a missing Model gives `Not found`, an ID that is in use gives an error
 that says so, a broken constraint gives a `ValidationException`.
@@ -54,6 +55,29 @@ public class EmailFailures {
 An `@HandleError` method is called when a handler failed. `@Trigger` gives the message that failed, and its type
 limits the method to failures of that message. The method may also take only the trigger, or only the error.
 
+## Repair failures afterwards
+
+Every failure is kept in the error log together with the message that caused it. An `@HandleError` method is
+therefore more than a reaction at the moment itself: it is a way to repair what went wrong earlier. After a bug is
+fixed, a handler that reads the error log from before the bug gets every message that failed, and can offer it
+again:
+
+```java
+@Component
+@Consumer(name = "retry-failed-emails", minIndex = 0)
+public class RetryFailedEmails {
+    @HandleError
+    void handle(@Trigger SendEmail command) {
+        Fluxzero.sendAndForgetCommand(command);
+    }
+}
+```
+
+This works for any message and any failure, without a queue that was set up in advance. `minIndex` says from where
+in the log the consumer starts; without it a new consumer only gets new failures. A message that fails again
+comes back to this handler, so offer it again only when the cause is fixed. Remove the handler when the repair is
+done, and make sure that handling a message twice does no harm.
+
 ## Edge cases
 
 - **The type of the error.** A technical error arrives as a `TechnicalException`, so a parameter of the original
@@ -68,6 +92,8 @@ limits the method to failures of that message. The method may also take only the
   through unless the handler has something useful to do with it.
 - **Retries.** What a consumer does after an error, such as retrying or stopping, is set on the `@Consumer`; see
   its Javadoc.
+- **What leaves the application.** A web caller gets the message of a functional error, and for a technical error
+  only that something went wrong; see `/docs/sdk/manuals/web`.
 
 ## Do not
 
@@ -84,6 +110,7 @@ limits the method to failures of that message. The method may also take only the
 ## Types
 
 ```java
+import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.handling.HandleError;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.Trigger;

@@ -65,7 +65,7 @@ public class Receipts {
 ```
 
 What leaves the application, here the email, is a command of its own. That command carries the request and handles
-itself with a web request; see `/docs/sdk/web/outbound-requests`.
+itself with a web request; see `/docs/sdk/manuals/web-requests`.
 
 The sender gets what the method returns, or the error that it throws: `String receipt =
 Fluxzero.sendCommandAndWait(new SendReceipt(orderId, email))`. The constraints on the command are checked before the

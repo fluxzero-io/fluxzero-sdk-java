@@ -8737,6 +8737,10 @@
         {
           "path": "/docs/sdk/manuals/errors",
           "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
         }
       ]
     },
@@ -9143,6 +9147,10 @@
         {
           "path": "/docs/sdk/web/outbound-requests",
           "description": "Calling an external HTTP API"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
         }
       ]
     },
@@ -9466,6 +9474,10 @@
         {
           "path": "/docs/sdk/testing/http",
           "description": "Testing web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
         }
       ]
     },
@@ -9492,7 +9504,10 @@
         "GraphProjection",
         "@GraphProjection",
         "GraphProjectionMode",
-        "whereParent"
+        "whereParent",
+        "ContainsConstraint",
+        "query",
+        "stream"
       ],
       "links": [
         {
@@ -9530,6 +9545,10 @@
         {
           "path": "/docs/sdk/entities/graph-search",
           "description": "Graph search"
+        },
+        {
+          "path": "/docs/sdk/search/manual-indexing",
+          "description": "Indexing by hand"
         }
       ]
     },
@@ -9547,7 +9566,9 @@
         "Trigger",
         "@Trigger",
         "TechnicalException",
-        "expectExceptionalResult"
+        "expectExceptionalResult",
+        "minIndex",
+        "@Consumer"
       ],
       "links": [
         {
@@ -9573,6 +9594,54 @@
         {
           "path": "/docs/sdk/handlers/error-corrections",
           "description": "Correcting after a failure"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/web-requests",
+      "title": "Call another HTTP service",
+      "summary": "Manual for calling the HTTP API of another party: one command or query per call that handles itself with Fluxzero.sendWebRequestAndWait, where a call is made, a stub handler in a test, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/web-requests.md",
+      "symbols": [
+        "WebRequest",
+        "io.fluxzero.sdk.web.WebRequest",
+        "WebResponse",
+        "Fluxzero.sendWebRequestAndWait",
+        "expectWebRequest",
+        "getPayloadAs"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Outbound requests in depth"
+        },
+        {
+          "path": "/docs/sdk/testing/http-stubs",
+          "description": "HTTP stubs"
         }
       ]
     },

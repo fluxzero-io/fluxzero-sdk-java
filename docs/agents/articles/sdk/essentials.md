@@ -50,7 +50,7 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 | Define a query and the type of its result | A payload that implements `Request<T>` | `/docs/sdk/manuals/queries` |
 | Answer a query | `@HandleQuery` inside the query payload | `/docs/sdk/manuals/queries` |
 | Handle a command that does not change a Model, such as sending an email | `@HandleCommand` in a handler class; the command is in the command log and can be handled by another application | `/docs/sdk/manuals/handlers` |
-| Call an external HTTP API | A command or query that only carries the request, with `@HandleCommand` or `@HandleQuery` inside the payload calling `Fluxzero.sendWebRequestAndWait(...)`; it is handled in the sending instance and is not in the command log | `/docs/sdk/web/outbound-requests` |
+| Call an external HTTP API | A command or query that only carries the request, with `@HandleCommand` or `@HandleQuery` inside the payload calling `Fluxzero.sendWebRequestAndWait(...)`; it is handled in the sending instance and is not in the command log | `/docs/sdk/manuals/web-requests` |
 
 ## Sending and handling messages
 

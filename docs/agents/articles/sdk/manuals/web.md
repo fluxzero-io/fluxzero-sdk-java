@@ -5,9 +5,15 @@
 ## Purpose
 
 A web endpoint makes the application reachable over HTTP. It is a handler like the others: a class with methods
-that Fluxzero calls for a request. An endpoint translates. It takes what is in the request, sends a command or a
-query, and returns the result. The rules, the authorization of the data and the validation stay in the command or
-query, so they also hold for every other way in.
+that Fluxzero calls for a request.
+
+HTTP is only one way in. The commands and queries are the application itself; an endpoint takes what is in the
+request, sends a command or a query, and returns the result. The rules and the authorization of the data stay in
+the command or query, so they hold for every way in.
+
+The application is never open to the internet itself. A request arrives at Fluxzero, which logs it as a message;
+the application reads it from there, like a command or an event, and its response goes back the same way. More
+than one application can read the same requests.
 
 ## An endpoint
 
@@ -60,7 +66,10 @@ parameter in `@Apply` or a rule gets the user of the request.
 | A user is needed and there is none (`UnauthenticatedException`), or the sender may not (`UnauthorizedException`) | 401 |
 | A rule refuses, or the Model is not found (`IllegalCommandException`) | 403 |
 
-An endpoint does not catch these errors or translate them; the message of a functional error goes to the caller.
+| Anything else goes wrong | 500 |
+
+An endpoint does not catch these errors or translate them. The message of a functional error goes to the caller.
+A technical error gives only `An unexpected error occurred.`, so nothing of the inside leaks out.
 
 ## More possibilities
 
@@ -71,7 +80,7 @@ An endpoint does not catch these errors or translate them; the message of a func
 | A header, a cookie, a form field | `@HeaderParam`, `@CookieParam`, `@FormParam` on a parameter |
 | An endpoint without a user, such as a health check | `@NoUserRequired` on the method |
 | An open connection to the browser | `@SocketEndpoint`; see `/docs/sdk/web` |
-| Call another HTTP service | Not an endpoint: see `/docs/sdk/web/outbound-requests` |
+| A parameter that must be there or have a form | A constraint on it: `@QueryParam @NotBlank String term` |
 
 ## In a test
 
@@ -103,7 +112,7 @@ command; an endpoint test shows that the request arrives as the right command or
 
 | Do not | Use instead |
 | --- | --- |
-| Check rules or ownership in the endpoint | `@AssertLegal` on the command |
+| Check rules or ownership in the endpoint | `@AssertLegal` on the command. Constraints on the parameters, such as `@NotNull`, are fine |
 | Load a Model or search in the endpoint | Send a query |
 | Change a Model in the endpoint | Send a command |
 | Catch errors to make a response | Let the error through; it gets its status by itself |
@@ -128,4 +137,4 @@ import org.springframework.stereotype.Component;
 
 Routing and the other parameter annotations are in `/docs/sdk/web/routing-and-binding`, API documentation in
 `/docs/sdk/web/api-discovery`, static files and transport in `/docs/sdk/web/advanced-transport`, and testing in
-`/docs/sdk/testing/http`.
+`/docs/sdk/testing/http`. Calling the HTTP API of another party is in `/docs/sdk/manuals/web-requests`.

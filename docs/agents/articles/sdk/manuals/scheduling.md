@@ -59,8 +59,8 @@ The method only reads the Model. It does not send, load or look at the clock.
 | --- | --- |
 | A moment that depends on the Model, such as a date in it | Return a `Schedule` with that time instead of a payload |
 | The next moment of a cron expression | `@Deadline(cron = "0 9 * * MON")` |
-| More than one deadline on a Model | A method and a name for each: `@Deadline("expire")`, `@Deadline("remind")` |
-| A parent or the children in the decision | A parameter of the parent Model type or a `Graph<T>` |
+| More than one deadline on a Model | A method and a name for each: `@Deadline("expire")`, `@Deadline("remind")`. The name tells them apart when the Model changes; two without a name stop the application at start |
+| A parent or the children in the decision | A parameter of the parent Model type or a `Graph<T>`. The deadline is then decided again at every change in that graph, so use it only when the decision needs them |
 | A timing that differs per environment | A property in the annotation: `@Deadline(cron = "${order.expiry.cron}")` |
 
 ## Work that repeats
@@ -121,8 +121,9 @@ not come after the change that cancels it.
 - **A Model that is deleted.** Its deadlines are cancelled.
 - **A schedule for a Model that no longer exists.** A handler that takes the Model is not called; see
   `/docs/sdk/manuals/parameters`.
-- **A long test period.** `whenTimeElapses` also runs every periodic schedule that became due. Check for the
-  command that matters with `expectCommands` or `expectNoCommandsLike`, not with `expectNoCommands`.
+- **Periodic schedules in a test.** `whenTimeElapses` also runs every periodic schedule that became due. To keep
+  one out of a test, take its cron from a property and switch it off there:
+  `@Periodic(cron = "${poll.cron:0 * * * *}")` and `fixture.withProperty("poll.cron", "-")`.
 
 ## Do not
 
