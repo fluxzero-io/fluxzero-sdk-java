@@ -2763,7 +2763,7 @@ public class TestFixture implements Given<TestFixture>, When {
                     Object result = null;
                     Throwable error = null;
                     try {
-                        result = function.apply(m);
+                        result = TestUserProvider.whileHandling(m, () -> function.apply(m));
                         return result;
                     } catch (Throwable e) {
                         error = e;
