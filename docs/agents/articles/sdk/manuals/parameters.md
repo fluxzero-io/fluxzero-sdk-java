@@ -57,9 +57,9 @@ the payload. The sender and the time already travel with every message and never
 
 - **The sender in a replayed event.** `UserId` in `@Apply` is the user that sent the command, also when the event
   is replayed later. It is safe to store it in the Model.
-- **A message without a sender.** A schedule or a message from another system has no user. `Sender` and `UserId`
-  are then `null`; declare them `@Nullable` where that can happen. In a test, a message that is sent without
-  `ByUser` has the system user of the application as its sender, not `null`.
+- **A message without a sender.** A message that the application sends itself, without a user, has the system
+  user as its sender. Only a message that comes in from outside without a user, such as a web request that is not
+  signed in, has none: `Sender` and `UserId` are then `null`. Declare them `@Nullable` where that can happen.
 - **The time.** `Instant` is the time of the message, not the time that the handler runs. For "now" in a handler
   that runs later, use `Fluxzero.currentTime()`.
 - **Two parameters of the same Model type.** The one that is found under another name gets `@Association` with
