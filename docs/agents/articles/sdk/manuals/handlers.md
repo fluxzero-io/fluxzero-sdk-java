@@ -94,8 +94,6 @@ class; see `/docs/sdk/manuals/queries`.
 - **A handler that fails.** A failing event handler does not undo the command that led to the event; the command
   has succeeded and the event stays. What happens to the failed message is set by the error handling of the
   consumer; see `/docs/sdk/tracking`.
-- **An event can arrive more than once.** A handler is called again after a failure or a restart at the wrong
-  moment. Make the reaction safe to repeat, for example a command that does nothing when the work is done.
 - **The order between handlers.** Handlers of different classes run independently. A reaction that needs the
   result of another reaction handles the event that the other one leads to.
 
