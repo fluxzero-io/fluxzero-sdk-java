@@ -67,12 +67,7 @@ parameter in `@Apply` or a rule gets the user of the request.
 | The sender may not (`UnauthorizedException`) | 403 |
 | The Model is not found (`NotFoundException`) | 404 |
 | A rule refuses (`IllegalCommandException`) | 403 |
-
 | Anything else goes wrong | 500 |
-
-The 403 for a sender who may not and the 404 are the defaults from `fluxzero.defaults.version=2026.12.10`. An
-application on older defaults answers 401 and 403 there, until it sets `fluxzero.web.forbiddenStatus=true` and
-`fluxzero.errors.notFoundException=true`.
 
 An endpoint does not catch these errors or translate them. The message of a functional error goes to the caller.
 A technical error gives only `An unexpected error occurred.`, so nothing of the inside leaks out.

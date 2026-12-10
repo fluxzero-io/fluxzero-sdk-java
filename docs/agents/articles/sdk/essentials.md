@@ -19,6 +19,10 @@ way.
 Before writing the first class of a kind, read `/docs/sdk/essentials/example-app`: one small application with the
 package layout and a complete Model, command, query, handler, stateful handler, web endpoint and test.
 
+This page and the manuals describe an application on the newest defaults: `fluxzero.defaults.version` is set to
+the current version, as in the starter application. An application on older defaults can behave differently in
+details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists what changed in which version.
+
 ## Domain modelling
 
 | Need | Use | Reference |

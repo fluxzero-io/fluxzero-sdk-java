@@ -38,7 +38,7 @@ words of the business. It needs no IDs or other details to find out later what i
 error to the message that caused it, so an error can be traced back without them.
 
 Some functional errors come without code: a missing Model gives `Not found` (a `NotFoundException`, which is an
-`IllegalCommandException`, from `fluxzero.defaults.version=2026.12.10`), an ID that is in use gives an error
+`IllegalCommandException`), an ID that is in use gives an error
 that says so, a broken constraint gives a `ValidationException`.
 
 ## React to a failure
