@@ -50,12 +50,30 @@ class ModelEventHandlerFixtureParityTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void requiredModelThatDoesNotExistFailsInsteadOfInvokingTheHandler(boolean sync) {
+    void requiredModelThatDoesNotExistSkipsTheHandler(boolean sync) {
         Handler handler = new Handler();
-        // The handler matches on the addressed ID; the absent Model is reported when the argument is resolved.
         fixture(sync, handler).whenEvent(new PaymentReceived("missing"))
-                .expectError(IllegalStateException.class)
-                .expectThat(fz -> assertEquals(List.of(), handler.calls));
+                .expectNoErrors().expectThat(fz -> assertEquals(List.of(), handler.calls));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void presenceIsDecidedPerEvent(boolean sync) {
+        Handler handler = new Handler();
+        fixture(sync, handler).givenCommands(new CreateOrder("o"))
+                .givenEvents(new PaymentReceived("missing"), new PaymentReceived("o"))
+                .whenEvent(new PaymentReceived("other"))
+                .expectNoErrors()
+                .expectThat(fz -> assertEquals(List.of("paid:Order[orderId=o, shipped=false]"), handler.calls));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void deletedModelSkipsTheHandler(boolean sync) {
+        Handler handler = new Handler();
+        fixture(sync, handler).givenCommands(new CreateOrder("o"), new DeleteOrder("o"))
+                .whenEvent(new PaymentReceived("o"))
+                .expectNoErrors().expectThat(fz -> assertEquals(List.of(), handler.calls));
     }
 
     @ParameterizedTest
@@ -117,5 +135,6 @@ class ModelEventHandlerFixtureParityTest {
     @Model record Order(@EntityId String orderId, boolean shipped) {}
     record CreateOrder(String orderId) { @Apply Order apply() { return new Order(orderId, false); } }
     record ShipOrder(String orderId) { @Apply Order apply(Order order) { return new Order(orderId, true); } }
+    record DeleteOrder(String orderId) { @Apply Order apply(Order order) { return null; } }
     record PaymentReceived(String orderId) {}
 }
