@@ -54,6 +54,11 @@ import java.util.Objects;
  * <p>
  * It also allows specifying the entity type which prevents the need for dynamic casting after loading the entity.
  * <p>
+ * A blank functional ID can be constructed and deserialized, so that stored references remain readable, but a Model
+ * or aggregate cannot be created under one: that mutation is refused with a
+ * {@link io.fluxzero.sdk.tracking.handling.validation.ValidationException}. Validate a reference property itself when
+ * it must not be blank.
+ * <p>
  * Because an {@code Id} represents a scalar domain value rather than a nested object graph, it implements
  * {@link Leaf}. This ensures Fluxzero treats identifier types as terminal values during reflection-based traversal
  * for features such as search indexing and data protection.

@@ -18,8 +18,11 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
+
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** Customer-facing errors for SDK-provided Model checks. */
@@ -61,9 +64,31 @@ public final class ModelErrors {
                 : "Cannot delete this " + parent + " while a dependent " + child + " exists.");
     }
 
+    /** A Model would be written under a blank ID. Stored data with blank references remains readable. */
+    public static ValidationException blankId() {
+        return new ValidationException("Id value should not be blank", Set.of());
+    }
+
+    /**
+     * A mutation targets an ID under which a Model of another type is already stored. IDs are shared by all Model
+     * types of an application unless an {@link Id} prefix separates them.
+     *
+     * @param modelId    the ID as stored, including any prefix
+     * @param storedName the stored Model's logical name or class, or {@code null} when it is unknown
+     */
+    public static IllegalCommandException idUsedByOtherModel(String modelId, String storedName) {
+        String name = label(storedName);
+        return new IllegalCommandException(name == null ? "ID '%s' is already in use.".formatted(modelId)
+                : "ID '%s' is already used by %s %s.".formatted(modelId, article(name).toLowerCase(Locale.ROOT), name));
+    }
+
     private static String label(Class<?> type) {
-        if (type == null || type.getSimpleName().isBlank()) { return null; }
-        return Arrays.stream(type.getSimpleName().split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
+        return type == null ? null : label(type.getSimpleName());
+    }
+
+    private static String label(String simpleName) {
+        if (simpleName == null || simpleName.isBlank()) { return null; }
+        return Arrays.stream(simpleName.split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
                 .map(word -> word.length() > 1 && word.equals(word.toUpperCase(Locale.ROOT))
                         ? word : word.toLowerCase(Locale.ROOT))
                 .collect(Collectors.joining(" "));
