@@ -122,9 +122,17 @@ class ModelTargetAssertionDiscoveryTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void payloadRuleOnPlainIdModelIsUnchanged(boolean async) {
+    void higherPriorityModelRuleRejectsBeforeThePayloadRule(boolean async) {
         fixture(async).givenCommands(new CreateNote("n", true)).whenCommand(new CheckedEditNote("n"))
                 .expectExceptionalResult(IllegalCommandException.class);
+        assertTrue(calls.contains("noArg:0"));
+        assertTrue(!calls.contains("command:0"));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void payloadRuleOnPlainIdModelStillRuns(boolean async) {
+        fixture(async).givenCommands(new CreateNote("n", false)).whenCommand(new CheckedEditNote("n"))
+                .expectSuccessfulResult().expectNoErrors();
         assertTrue(calls.contains("command:0"));
     }
 

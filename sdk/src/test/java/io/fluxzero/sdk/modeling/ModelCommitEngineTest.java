@@ -304,7 +304,7 @@ class ModelCommitEngineTest {
     }
 
     @Test
-    void phasesPayloadBeforeModelForInterceptionAssertionsAndApply() {
+    void phasesPayloadBeforeModelForInterceptionAndApplyAndOrdersAssertionsByPriority() {
         PhasedOrderId id = new PhasedOrderId("update");
         List<String> observations = new ArrayList<>();
         PhasedOrderCommand command = new PhasedOrderCommand(
@@ -320,12 +320,13 @@ class ModelCommitEngineTest {
         assertEquals(List.of(
                 "payload-intercept-raw",
                 "model-intercept-payload",
-                "payload-before-initial-payload-model",
+                // Model assertions declare priority 100, payload assertions -100.
                 "model-before-initial-payload-model",
+                "payload-before-initial-payload-model",
                 "payload-apply-initial-payload-model",
                 "model-apply-initial-payload-payload-model",
-                "payload-after-initial-payload-model-payload-model",
-                "model-after-initial-payload-model-payload-model"), observations);
+                "model-after-initial-payload-model-payload-model",
+                "payload-after-initial-payload-model-payload-model"), observations);
         assertEquals(1, result.transitions().size());
         Change transition = result.transitions().getFirst();
         assertEquals(new PhasedOrder(id, "initial"), transition.before());
@@ -353,8 +354,8 @@ class ModelCommitEngineTest {
                 "payload-before-empty-payload",
                 "payload-apply-empty-payload",
                 "model-apply-created-payload-payload",
-                "payload-after-created-payload-model-payload",
-                "model-after-created-payload-model-payload"), observations);
+                "model-after-created-payload-model-payload",
+                "payload-after-created-payload-model-payload"), observations);
         assertEquals(1, result.transitions().size());
         assertNull(result.transitions().getFirst().before());
         assertEquals(

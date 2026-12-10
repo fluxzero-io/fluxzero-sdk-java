@@ -70,6 +70,7 @@ public final class ModelReducer {
     private final MutationPlan.Compiler compiler;
     private final List<MutationPlan.Assertion> beforePayloadAssertions, beforeModelAssertions;
     private final List<MutationPlan.Assertion> afterPayloadAssertions, afterModelAssertions;
+    private final List<OrderedAssertion> beforeOrdered, afterOrdered;
     private final boolean recursiveAssertions;
     private final boolean requiresStorageBoundary;
     private final boolean permitsDeferredBoundary;
@@ -129,6 +130,8 @@ public final class ModelReducer {
         this.beforeModelAssertions = MutationPlan.assertions(handlers.model().beforeAssertions(), modelFields, false);
         this.afterPayloadAssertions = MutationPlan.assertions(handlers.payload().afterAssertions(), payloadFields, true);
         this.afterModelAssertions = MutationPlan.assertions(handlers.model().afterAssertions(), modelFields, true);
+        this.beforeOrdered = OrderedAssertion.merge(beforePayloadAssertions, beforeModelAssertions);
+        this.afterOrdered = OrderedAssertion.merge(afterPayloadAssertions, afterModelAssertions);
         this.afterAssertions = !embedded.isEmpty() || !afterPayloadAssertions.isEmpty() || !afterModelAssertions.isEmpty();
         this.recursiveAssertions = embedded.stream().anyMatch(EmbeddedModelPlan::requiresStorageBoundary)
                 || !fields.isEmpty() || handlers.all().stream().anyMatch(handler ->
@@ -354,8 +357,7 @@ public final class ModelReducer {
             Set<String> applyReads,
             DependencyLoader assertionLoader, boolean currentAsserted, CommitAttempt deferred) {
         if (assertions && !currentAsserted) {
-            assertAll(beforePayloadAssertions, message, beginState, false, assertionLoader);
-            assertAll(beforeModelAssertions, message, beginState, false, assertionLoader);
+            assertAll(beforeOrdered, message, beginState, false, assertionLoader);
             assertEmbedded(message, beginState, false, assertionLoader);
         }
         if (!applyHandlers) {
@@ -791,8 +793,7 @@ public final class ModelReducer {
                     transition.modelId(), transition.after()));
             CommitAttempt resultingState = beginState.withValues(values);
             if (planned) {
-                assertAll(afterPayloadAssertions, message, resultingState, true, assertionLoader);
-                assertAll(afterModelAssertions, message, resultingState, true, assertionLoader);
+                assertAll(afterOrdered, message, resultingState, true, assertionLoader);
                 assertEmbedded(message, resultingState, true, assertionLoader);
             }
             assertElements(elements, values::get, message, resultingState, true, assertionLoader);
@@ -844,8 +845,24 @@ public final class ModelReducer {
         }
     }
 
+    /** One ordinary assertion with the group whose visited identities it shares. */
+    private record OrderedAssertion(MutationPlan.Assertion assertion, boolean model) {
+        /**
+         * Orders both groups by priority. At equal priority payload assertions keep preceding Model assertions and
+         * each group keeps its own order, so plans without cross-group priorities run exactly as two passes did.
+         */
+        static List<OrderedAssertion> merge(List<MutationPlan.Assertion> payload, List<MutationPlan.Assertion> model) {
+            List<OrderedAssertion> result = new ArrayList<>(payload.size() + model.size());
+            payload.forEach(assertion -> result.add(new OrderedAssertion(assertion, false)));
+            model.forEach(assertion -> result.add(new OrderedAssertion(assertion, true)));
+            result.sort(java.util.Comparator.comparingInt(
+                    (OrderedAssertion ordered) -> ordered.assertion().priority()).reversed());
+            return List.copyOf(result);
+        }
+    }
+
     private void assertAll(
-            List<MutationPlan.Assertion> assertions,
+            List<OrderedAssertion> assertions,
             DeserializingMessage message,
             CommitAttempt context,
             boolean after,
@@ -859,11 +876,13 @@ public final class ModelReducer {
     }
 
     private void assertAllInContext(
-            List<MutationPlan.Assertion> assertions, DeserializingMessage message, CommitAttempt context,
+            List<OrderedAssertion> assertions, DeserializingMessage message, CommitAttempt context,
             boolean after, DependencyLoader assertionLoader) {
-        IdentityHashMap<Object, Boolean> visited = null;
+        // Each object identity is visited once per group, as when the groups ran as separate passes.
+        IdentityHashMap<Object, Boolean> payloadVisited = null, modelVisited = null;
         for (int i = 0; i < assertions.size(); i++) {
-            MutationPlan.Assertion assertion = assertions.get(i);
+            boolean model = assertions.get(i).model();
+            MutationPlan.Assertion assertion = assertions.get(i).assertion();
             Object result;
             Object receiver;
             if (assertion.handler() != null) {
@@ -886,8 +905,10 @@ public final class ModelReducer {
                 result = receiver == null ? null : field.property().read(receiver);
             }
             if (result != null) {
+                IdentityHashMap<Object, Boolean> visited = model ? modelVisited : payloadVisited;
                 if (visited == null) {
                     visited = new IdentityHashMap<>();
+                    if (model) { modelVisited = visited; } else { payloadVisited = visited; }
                 }
                 visited.put(receiver, Boolean.TRUE);
                 assertResult(result, message, context, after, visited, 0, assertionLoader,

@@ -293,9 +293,9 @@ non-cascading handlers, Fluxzero evaluates the payload phase before
 the Model phase for each annotation family:
 
 1. payload `@InterceptApply`, then Model `@InterceptApply`;
-2. payload immediate `@AssertLegal`, then Model immediate `@AssertLegal`;
+2. immediate `@AssertLegal` of payload and Model together, by `priority`; payload first at equal priority;
 3. all payload `@Apply` results, then all Model `@Apply` results;
-4. payload `afterHandler = true` assertions, then Model after-handler assertions.
+4. `afterHandler = true` assertions of payload and Model together, in the same order.
 
 A Model's own `@AssertLegal`, `@InterceptApply` and `@Apply` methods take part in a payload when the payload
 identifies that Model (a property named after its `@EntityId`, a typed `Id`, or the single `@Association` property
@@ -309,7 +309,8 @@ its own `@Apply` on the returned value, and `afterHandler` rules on the result, 
 own `@InterceptApply` does not run, and its own `@Apply` cannot inject other Models. Model-declared methods also do
 not run for a Model the payload addresses through several associations or reaches only through an ancestor.
 
-`priority` orders handlers only within a phase. Model applies receive the complete intermediate state produced by all
+`@AssertLegal(priority)` orders assertions across payload and Model but only within a phase; `@InterceptApply`
+and `@Apply` have no priority. Model applies receive the complete intermediate state produced by all
 payload applies. This lets an instance Model apply finalize a newly created Model and makes multi-Model finalization
 independent of Model-handler iteration order. Both phases are reduced to one atomic `Change` per Model ID. Static Model
 applies remain valid; an independent static creation factory is used only when the payload did not already create its
