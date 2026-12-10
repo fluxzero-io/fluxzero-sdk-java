@@ -19,6 +19,8 @@ import io.fluxzero.sdk.tracking.handling.authentication.DelegatingUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 
+import java.util.function.Supplier;
+
 
 /**
  * Default {@link UserProvider} used in test fixtures.
@@ -58,6 +60,27 @@ public class TestUserProvider extends DelegatingUserProvider {
         super(delegate);
     }
 
+    private static final ThreadLocal<DeserializingMessage> handledMessage = new ThreadLocal<>();
+
+    /**
+     * Runs an action while the fixture selects or invokes a handler for the given message, so that
+     * {@link #getActiveUser()} recognizes a message that was sent without a sender even before that message has
+     * become the {@linkplain DeserializingMessage#getCurrent() current message}.
+     */
+    static <T> T whileHandling(DeserializingMessage message, Supplier<T> action) {
+        DeserializingMessage previous = handledMessage.get();
+        handledMessage.set(message);
+        try {
+            return action.get();
+        } finally {
+            if (previous == null) {
+                handledMessage.remove();
+            } else {
+                handledMessage.set(previous);
+            }
+        }
+    }
+
     /**
      * Returns the currently active user.
      * <p>
@@ -78,6 +101,10 @@ public class TestUserProvider extends DelegatingUserProvider {
             return active;
         }
         DeserializingMessage current = DeserializingMessage.getCurrent();
+        if (current == null) {
+            // Some local paths authorize a message before it becomes the current message.
+            current = handledMessage.get();
+        }
         if (current != null && delegate.containsUser(current.getMetadata())) {
             // The message was explicitly sent without a sender, e.g. whenCommandByUser(null, ...).
             return null;

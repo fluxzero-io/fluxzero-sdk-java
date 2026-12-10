@@ -19,7 +19,12 @@ import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
+import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Model;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
+import io.fluxzero.sdk.tracking.handling.authentication.RequiresUser;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.web.HandlePost;
 import io.fluxzero.sdk.web.WebRequest;
@@ -68,6 +73,23 @@ class TestFixtureNullUserTest {
                 .andThen().whenCommandByUser("alice", new Who()).expectResult("alice");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void payloadThatRequiresAUserIsRefusedWithoutSender(boolean sync) {
+        fixture(sync).whenCommandByUser(null, new Guarded())
+                .expectExceptionalResult(UnauthenticatedException.class)
+                .andThen().whenCommand(new Guarded()).expectResult("system")
+                .andThen().whenCommandByUser(ALICE, new Guarded()).expectResult("alice");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void modelPayloadThatRequiresAUserIsRefusedWithoutSender(boolean sync) {
+        fixture(sync).whenCommandByUser(null, new CreateNote("n1"))
+                .expectExceptionalResult(UnauthenticatedException.class)
+                .andThen().whenCommandByUser(ALICE, new CreateNote("n2")).expectSuccessfulResult();
+    }
+
     private static TestFixture fixture(boolean sync) {
         var builder = DefaultFluxzero.builder().registerUserProvider(new Users());
         return sync ? TestFixture.create(builder, new Handler()) : TestFixture.createAsync(builder, new Handler());
@@ -87,9 +109,15 @@ class TestFixtureNullUserTest {
         @HandleCustom("who") void custom(Remember request) { remembered = name(User.getCurrent()); }
         @HandlePost("/remember") void remember(String body) { remembered = name(User.getCurrent()); }
         @HandleQuery String handle(Remembered query) { return remembered; }
+        @HandleCommand String handle(Guarded command) { return name(User.getCurrent()); }
     }
 
     record Who() {}
+    @RequiresUser record Guarded() {}
+    @RequiresUser record CreateNote(String noteId) {
+        @Apply Note apply() { return new Note(noteId); }
+    }
+    @Model record Note(@EntityId String noteId) {}
     record Remember() {}
     record Remembered() {}
 
