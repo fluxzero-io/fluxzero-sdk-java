@@ -139,6 +139,22 @@
     "varArgs" : false,
     "documentation" : "Mutation would grow a child scope beyond its capacity. "
   }, {
+    "name" : "missingId",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelErrors#missingId",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.validation.ValidationException",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " A request addresses a required Model but carries no ID for it.\n\n @param modelType the Model type the request has to identify\n"
+  }, {
     "name" : "parentDeletionBlocked",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelErrors#parentDeletionBlocked",
     "returnType" : "io.fluxzero.sdk.tracking.handling.IllegalCommandException",

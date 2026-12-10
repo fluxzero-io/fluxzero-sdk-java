@@ -725,6 +725,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "requestWithoutModelContext",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#requestWithoutModelContext",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "requiresPresentModel",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#requiresPresentModel",
     "returnType" : "boolean",
@@ -754,7 +770,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Whether an event or notification handler's bare, non-null Model parameter has to be checked for presence while\n matching. An event has already happened and cannot be refused, so its handler is skipped when the Model is\n absent. The check needs the handled message as the current message so the load uses its read boundary.\n"
+    "documentation" : " Whether an event, notification or schedule handler's bare, non-null Model parameter has to be checked for\n presence while matching. Such a message has already happened and cannot be refused, so its handler is skipped\n when the Model is absent. The check needs the handled message as the current message so the load uses its read boundary.\n"
   }, {
     "name" : "resolve",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#resolve",
