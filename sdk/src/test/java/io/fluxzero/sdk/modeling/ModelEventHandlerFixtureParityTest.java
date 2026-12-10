@@ -50,9 +50,11 @@ class ModelEventHandlerFixtureParityTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void requiredModelThatDoesNotExistSkipsTheHandler(boolean sync) {
+    void requiredModelThatDoesNotExistFailsInsteadOfInvokingTheHandler(boolean sync) {
         Handler handler = new Handler();
+        // The handler matches on the addressed ID; the absent Model is reported when the argument is resolved.
         fixture(sync, handler).whenEvent(new PaymentReceived("missing"))
+                .expectError(IllegalStateException.class)
                 .expectThat(fz -> assertEquals(List.of(), handler.calls));
     }
 
