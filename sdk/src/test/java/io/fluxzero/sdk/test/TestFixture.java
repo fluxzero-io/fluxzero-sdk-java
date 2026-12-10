@@ -663,7 +663,9 @@ public class TestFixture implements Given<TestFixture>, When {
      * Calling this method disables that fallback behavior and restores the actual default user provider used in
      * production (i.e., {@link UserProvider#defaultUserProvider}).
      *
-     * <p>This is useful when testing unauthenticated user flows.
+     * <p>This is useful when every message of a test should be handled as in production. To send a single message
+     * without a sender, pass a {@code null} user to a {@code ...ByUser} method instead; that needs no production
+     * user provider.
      *
      * @return a new test fixture instance with the production user provider active
      */

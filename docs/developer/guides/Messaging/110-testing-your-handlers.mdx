@@ -516,6 +516,28 @@ fixture
 The string `"pete"` is automatically resolved to a `User` instance using the active `UserProvider`.
 </Aside>
 
+Without a `...ByUser` method, the fixture sends a message as the system user. Pass `null` as the user to send it
+without a sender, for example to test how a handler treats an unauthenticated request:
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+fixture.whenCommandByUser(null, "confirm-user.json")
+       .expectExceptionalResult(UnauthenticatedException.class);
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+fixture.whenCommandByUser(null, "confirm-user.json")
+    .expectExceptionalResult(UnauthenticatedException::class.java)
+```
+
+  </TabItem>
+</Tabs>
+
 ## Verifying side effects
 
 Use `expectThat()` or `expectTrue()` to verify side effects, such as interactions with external services (e.g., using Mockito):
