@@ -2008,8 +2008,13 @@ public final class MutationPlan {
             access = access == Access.READ_ONLY ? Access.READ_WRITE : access;
         }
 
+        /**
+         * Whether a null ID is a valid absence. A nullable parameter receives {@code null}; an assertion that requires
+         * the Model is skipped, as it is when the referenced Model does not exist.
+         */
         private boolean optionalReference() {
-            return !access.writes() && parameter != null && ReflectionUtils.isNullable(parameter.parameter());
+            return !access.writes() && parameter != null && (ReflectionUtils.isNullable(parameter.parameter())
+                    || handler != null && handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL);
         }
     }
 

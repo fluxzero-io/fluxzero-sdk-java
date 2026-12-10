@@ -142,6 +142,10 @@ A nullable read-only Model parameter also accepts a null identifying property, s
 folder ID. Both a missing Model at a non-null ID and a null reference inject null there. A write target still needs
 a non-null identity; nullable read support does not turn invalid writes or ambiguous ancestors into silent absence.
 
+For `@AssertLegal`, a rule whose Model parameter is not nullable is skipped when the identifying property is null,
+just as when the Model does not exist. Validate the property itself when the reference is mandatory. A non-nullable
+Model parameter of an `@Apply` still rejects a null identity.
+
 With current-input checks disabled, interception selects the payloads to which assertions apply:
 
 | Interceptor outcome | Assertions and application |
