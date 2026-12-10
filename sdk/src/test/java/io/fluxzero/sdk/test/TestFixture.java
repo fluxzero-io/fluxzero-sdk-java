@@ -414,6 +414,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     private final List<ThrowingConsumer<TestFixture>> modifiers = new CopyOnWriteArrayList<>();
     private final Map<Class<?>, CompletableFuture<Void>> automaticHandlerRegistrations = new ConcurrentHashMap<>();
+    private final Map<Class<?>, CompletableFuture<Void>> modelTrackedPayloadTypes = new ConcurrentHashMap<>();
 
     /**
      * Closes all fixtures associated with the current execution thread.
@@ -2203,13 +2204,13 @@ public class TestFixture implements Given<TestFixture>, When {
         boolean automaticHandler = ClientUtils.isSelfTracking(payloadClass)
                                    || hasAutomaticModelHandler(payloadClass);
         if (automaticHandler && matchesTrackSelfConditions(payloadClass)) {
-            var existing = automaticHandlerRegistrations.get(payloadClass);
+            var existing = automaticRegistration(payloadClass);
             if (existing != null && existing.isDone()) {
                 existing.join();
                 return;
             }
             synchronized (automaticHandlerRegistrations) {
-                existing = automaticHandlerRegistrations.get(payloadClass);
+                existing = automaticRegistration(payloadClass);
                 if (existing == null) {
                     registerAsyncHandlers(List.of(payloadClass));
                 } else if (existing.isDone()) {
@@ -2220,15 +2221,35 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
+    /**
+     * Returns the registration that already tracks the given payload class: its own, or that of a Model whose method
+     * names a supertype of it. The latter only stands in for a payload without handlers of its own to install.
+     */
+    private CompletableFuture<Void> automaticRegistration(Class<?> payloadClass) {
+        var existing = automaticHandlerRegistrations.get(payloadClass);
+        if (existing != null || modelTrackedPayloadTypes.isEmpty() || ClientUtils.isSelfTracking(payloadClass)) {
+            return existing;
+        }
+        for (Map.Entry<Class<?>, CompletableFuture<Void>> entry : modelTrackedPayloadTypes.entrySet()) {
+            if (entry.getKey().isAssignableFrom(payloadClass)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
     private void registerAsyncHandlers(List<?> handlers) {
         synchronized (automaticHandlerRegistrations) {
             var completion = new CompletableFuture<Void>();
-            // A registered Model already tracks the payloads its own methods name; discovering such a payload at
-            // dispatch must not install a second handler for it.
-            handlers.stream().map(this::handlerType)
-                    .flatMap(type -> Stream.concat(Stream.of(type), ModelCommitHandlerRegistry.trackedPayloadTypes(
-                            type, HandlerFilter.ALWAYS_HANDLE).stream()))
-                    .forEach(type -> automaticHandlerRegistrations.putIfAbsent(type, completion));
+            // A registered Model already tracks the payloads its own methods name, including their subtypes;
+            // discovering such a payload at dispatch must not install a second handler for it.
+            handlers.stream().map(this::handlerType).forEach(type -> {
+                automaticHandlerRegistrations.putIfAbsent(type, completion);
+                ModelCommitHandlerRegistry.trackedPayloadTypes(type, HandlerFilter.ALWAYS_HANDLE).forEach(tracked -> {
+                    automaticHandlerRegistrations.putIfAbsent(tracked, completion);
+                    modelTrackedPayloadTypes.putIfAbsent(tracked, completion);
+                });
+            });
             try {
                 registration = registration.merge(synchronous ? observeSynchronousConsumers(handlers)
                                                              : fluxzero.registerHandlers(handlers));
