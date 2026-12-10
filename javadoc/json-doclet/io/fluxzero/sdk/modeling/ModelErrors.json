@@ -54,6 +54,38 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "blankId",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelErrors#blankId",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.validation.ValidationException",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "A Model would be written under a blank ID. Stored data with blank references remains readable. "
+  }, {
+    "name" : "idUsedByOtherModel",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelErrors#idUsedByOtherModel",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.IllegalCommandException",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "storedName",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " A mutation targets an ID under which a Model of another type is already stored. IDs are shared by all Model\n types of an application unless an {@link Id} prefix separates them.\n\n @param modelId    the ID as stored, including any prefix\n @param storedName the stored Model's logical name or class, or {@code null} when it is unknown\n"
+  }, {
     "name" : "label",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelErrors#label",
     "returnType" : "java.lang.String",
@@ -63,6 +95,22 @@
     "parameters" : [ {
       "name" : "type",
       "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "label",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelErrors#label",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "simpleName",
+      "type" : "java.lang.String",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
