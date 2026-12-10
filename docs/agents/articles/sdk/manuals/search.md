@@ -62,8 +62,8 @@ Always give `fetch` a maximum.
 
 - **`match` is exact.** `match("Station", "details.address")` does not find `Station Road 5`. For part of a text
   use `lookAhead` or `query`.
-- **A search right after a change.** Inside a test the document is there at once. In a running application a
-  search can be slightly behind a change that was just made; load by ID when the newest state is required.
+- **A search right after a change.** The result of a command comes back after its changes are stored. A search
+  that follows `Fluxzero.sendCommandAndWait` therefore sees the change.
 - **Search in a rule.** A rule that must hold, such as a unique name, is not decided by a search. Give the thing
   that must be unique its own Model and ID; see `/docs/sdk/manuals/ids`.
 - **A large Model with many children.** Searching roots by the content of their children is in
