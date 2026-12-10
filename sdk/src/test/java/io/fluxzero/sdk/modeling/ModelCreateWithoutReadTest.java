@@ -22,6 +22,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -38,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,6 +114,26 @@ class ModelCreateWithoutReadTest {
         assertEquals(0, client.commits.get());
         assertEquals(0, client.reads.get(), "The Model is resident once it has been read");
         assertEquals(new Item("taken", 1), item(app, "taken"));
+    }
+
+    @Test
+    void createOverStateWithoutStoredEventsIsReported() throws Exception {
+        start();
+        try (Fluxzero earlierVersion = application(client.uncounted())) {
+            commit(earlierVersion, new CreateDocumentItem("converted", 1));
+        }
+        client.awaitTrackersAtHead();
+        client.reset();
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                                                () -> commit(app, new CreateItem("converted", 2)));
+        Throwable cause = failure;
+        while (!(cause instanceof EventSourcingException) && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        assertInstanceOf(EventSourcingException.class, cause);
+        assertTrue(cause.getMessage().contains("'converted'")
+                   && cause.getMessage().contains("without stored events"), cause.getMessage());
     }
 
     @Test
@@ -375,6 +397,15 @@ class ModelCreateWithoutReadTest {
 
     @Model(searchable = false, name = "CreateWithoutReadItem")
     record Item(@EntityId String itemId, int value) {}
+
+    /** The same stored type as {@link Item} before it became event-sourced. */
+    @Model(searchable = false, name = "CreateWithoutReadItem", persistence = ModelPersistence.DOCUMENT)
+    record DocumentItem(@EntityId String itemId, int value) {}
+
+    record CreateDocumentItem(String itemId, int value) {
+        @Apply(publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        DocumentItem apply() { return new DocumentItem(itemId, value); }
+    }
 
     @Model(searchable = false, name = "CreateWithoutReadGroup")
     record Group(@EntityId String groupId) {}

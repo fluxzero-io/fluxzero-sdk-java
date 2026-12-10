@@ -3391,6 +3391,19 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             : requestStep.getEvent().getTimestamp();
                     for (int target = 0; target < requestStep.getTargets().size(); target++) {
                         Change change = changes.get(requestStep.getTargets().get(target));
+                        if (change != null && change.storeEvent() && !change.existedBefore()
+                            && change.configuration().eventSourced()
+                            && !resultStep.getTargets().get(target).isHistoryComplete()) {
+                            // A Model created from stored events has a complete history. An incomplete one means
+                            // storage held state for this identifier that no event of this type produced.
+                            throw new EventSourcingException(
+                                    ("Model '%s' of event-sourced type %s was created over state that storage already "
+                                     + "held without stored events; that state has been replaced. This happens when "
+                                     + "a type becomes event-sourced over existing document-only data. Migrate the "
+                                     + "existing Models before creating them under the event-sourced type.")
+                                            .formatted(requestStep.getTargets().get(target).getModelId(),
+                                                       change.modelType().getName()));
+                        }
                         if (change != null && change.updateState()) {
                             revisions.add(new CommittedRevision(
                                     change, requestStep, resultStep,
