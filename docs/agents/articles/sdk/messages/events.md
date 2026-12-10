@@ -8,8 +8,10 @@ For events/notifications with Model-commit metadata, Fluxzero uses that event's 
 Use `@Association("property")` for a different payload/metadata ID or a qualified ancestor path;
 `excludeMetadata = true` excludes metadata lookup; payload IDs and reachable Graph ancestors remain usable.
 An empty `Graph<T>` can represent logical deletion; a non-null `T`
-requires a present value. An ordinary indexed event without a Model boundary resolves directly addressed Models at
-one current pinned boundary.
+requires a present value: without it an event or notification handler is skipped and a request handler answers
+`ModelErrors.NOT_FOUND_EXCEPTION`; `@Nullable` receives `null`. An ordinary event without a Model boundary resolves
+directly addressed Models at one current pinned boundary; an event handled locally before it is stored has no index to
+pin and reads current state.
 
 Other handler kinds can resolve these parameters when the payload or metadata addresses a Model, using their
 coherent handler load context. Document-authoritative values remain current-only document reads; they are not an
