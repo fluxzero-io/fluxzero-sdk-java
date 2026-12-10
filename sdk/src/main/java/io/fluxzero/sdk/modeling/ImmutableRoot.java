@@ -46,6 +46,46 @@ import static io.fluxzero.sdk.Fluxzero.currentTime;
 @ToString(callSuper = true)
 public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements PersistedRoot<T> {
     private static final ThreadLocal<Optional<DeserializingMessage>> replayTrigger = ThreadLocalContext.create();
+    private static final ThreadLocal<Boolean> replayedModel = ThreadLocalContext.create();
+
+    /**
+     * Returns whether the current thread is applying stored events to rebuild state. This is narrower than
+     * {@link Entity#isLoading()}, which is also set while a message is applied to loaded state without being stored.
+     */
+    public static boolean isReplaying() {
+        return replayedModel.get() != null;
+    }
+
+    /**
+     * Returns whether the state that is being rebuilt from stored events belongs to a {@link Model} rather than a
+     * legacy aggregate. Only meaningful while {@link #isReplaying()}.
+     */
+    public static boolean isReplayingModel() {
+        return Boolean.TRUE.equals(replayedModel.get());
+    }
+
+    /**
+     * Marks the current thread as rebuilding the given state from stored events until {@link #exitReplay(Object)} is
+     * called with the returned token. Replays through {@link #replay} and {@link #replayUntil} do this themselves.
+     *
+     * @param state the state that is rebuilt; an {@link Entity} of a legacy aggregate type marks an aggregate replay
+     * @return a token that restores the enclosing replay context
+     */
+    public static Object enterReplay(Object state) {
+        Boolean previous = replayedModel.get();
+        replayedModel.set(!(state instanceof Entity<?> entity) || entity.type() == null
+                          || EntityMetadata.of(entity.type()).isModel());
+        return previous;
+    }
+
+    /** Restores the replay context that was active before the matching {@link #enterReplay(Object)}. */
+    public static void exitReplay(Object token) {
+        if (token == null) {
+            replayedModel.remove();
+        } else {
+            replayedModel.set((Boolean) token);
+        }
+    }
 
     /**
      * Returns the message responsible for runtime I/O. Replayed event metadata remains the context for application
@@ -101,6 +141,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
         var previousEntities = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingEntityCache());
         var previousRouteValues = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingRouteValuesCache());
         boolean ownsReplayTrigger = replayTrigger.get() == null;
+        Object replayToken = enterReplay(initial);
         try {
             if (ownsReplayTrigger) {
                 replayTrigger.set(Optional.ofNullable(DeserializingMessage.getCurrent()));
@@ -127,6 +168,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             AnnotatedEntityHolder.restoreLoadingEntityCache(previousEntities);
             ImmutableEntity.restoreLoadingRouteCache(previousRoutes);
             Entity.loading.set(wasLoading);
+            exitReplay(replayToken);
             if (ownsReplayTrigger) { replayTrigger.remove(); }
         }
     }

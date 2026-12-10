@@ -111,6 +111,21 @@ public interface UserProvider {
     User fromMessage(HasMessage message);
 
     /**
+     * Returns the {@link User#id()} of the user that sent the given message, or {@code null} if the message does not
+     * identify a user.
+     * <p>
+     * The default implementation resolves the complete user with {@link #fromMessage(HasMessage)}. Providers that can
+     * read the identifier directly, such as {@link AbstractUserProvider} with ID-based metadata, avoid that lookup.
+     *
+     * @param message the message containing potential user-related metadata
+     * @return the sender's stable identifier, or {@code null}
+     */
+    default String getUserId(HasMessage message) {
+        User user = fromMessage(message);
+        return user == null ? null : user.id();
+    }
+
+    /**
      * Checks if the given metadata contains user information that can be resolved by this provider.
      *
      * @param metadata the metadata to inspect
@@ -177,6 +192,11 @@ public interface UserProvider {
             @Override
             public User fromMessage(HasMessage message) {
                 return Optional.ofNullable(super.fromMessage(message)).orElseGet(() -> other.fromMessage(message));
+            }
+
+            @Override
+            public String getUserId(HasMessage message) {
+                return Optional.ofNullable(super.getUserId(message)).orElseGet(() -> other.getUserId(message));
             }
 
             @Override

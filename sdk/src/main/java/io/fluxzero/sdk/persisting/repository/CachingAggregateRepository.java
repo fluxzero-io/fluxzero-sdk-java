@@ -25,6 +25,7 @@ import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.Entity;
+import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import lombok.NonNull;
@@ -246,6 +247,7 @@ public class CachingAggregateRepository extends AbstractNamespaced<AggregateRepo
                                 }
                                 if (lastIndex < index) {
                                     boolean wasLoading = Entity.isLoading();
+                                    Object replayToken = ImmutableRoot.enterReplay(before);
                                     try {
                                         Entity.loading.set(true);
                                         try {
@@ -261,6 +263,7 @@ public class CachingAggregateRepository extends AbstractNamespaced<AggregateRepo
                                             return null;
                                         }
                                     } finally {
+                                        ImmutableRoot.exitReplay(replayToken);
                                         Entity.loading.set(wasLoading);
                                     }
                                 }

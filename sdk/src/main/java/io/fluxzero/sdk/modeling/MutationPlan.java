@@ -31,9 +31,11 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -123,6 +125,7 @@ public final class MutationPlan {
         private final List<ParameterResolver<? super DeserializingMessage>> parameterResolvers;
         private final ConcurrentHashMap<ReplayKey, MutationPlan> replayPlans = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Class<?>, AssertionPlan> assertionPlans = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ElementKey, ElementPlan> elementPlans = new ConcurrentHashMap<>();
         // Matchers capture this application's parameter resolvers, unlike central class metadata.
         private final ConcurrentHashMap<Executable, HandlerMatcher<Object, DeserializingMessage>> memberSelectors =
                 new ConcurrentHashMap<>();
@@ -260,6 +263,36 @@ public final class MutationPlan {
                         prepareAssertions(MutationPlan.assertions(methods.all(), fields, false)),
                         prepareAssertions(MutationPlan.assertions(methods.all(), fields, true)));
             });
+        }
+
+        /**
+         * Returns the methods a Model contributes for one of its own instances that a payload-side apply returned
+         * without the payload identifying it, as with collection and dynamically typed results.
+         */
+        ElementPlan elementPlan(Class<?> type, Class<?> payloadType) {
+            return elementPlans.computeIfAbsent(new ElementKey(type, payloadType), key -> {
+                EntityMetadata metadata = EntityMetadata.of(key.type());
+                if (!metadata.isModel()) {
+                    return ElementPlan.EMPTY;
+                }
+                List<EntityMetadata.HandlerMethod> own = metadata.handlerMethods().stream()
+                        .filter(handler -> handler.receiverModelType() != null && !cascades(handler))
+                        .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType())).toList();
+                List<CompiledHandler> rules = compileHandlers(own.stream()
+                        .filter(handler -> handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL).toList()).all();
+                List<AssertionField> fields = metadata.assertionFields().stream()
+                        .map(field -> new AssertionField(field, null)).toList();
+                List<CompiledHandler> applies = compileHandlers(own.stream()
+                        .filter(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY
+                                           && handler.hasApplyResult()).toList()).all();
+                return applies.isEmpty() && rules.isEmpty() && fields.isEmpty() ? ElementPlan.EMPTY : new ElementPlan(
+                        applies, new AssertionPlan(
+                                prepareAssertions(MutationPlan.assertions(rules, fields, false)),
+                                prepareAssertions(MutationPlan.assertions(rules, fields, true))));
+            });
+        }
+
+        private record ElementKey(Class<?> type, Class<?> payloadType) {
         }
 
         private List<Assertion> prepareAssertions(List<Assertion> assertions) {
@@ -523,6 +556,15 @@ public final class MutationPlan {
     record AssertionPlan(List<Assertion> before, List<Assertion> after) {
     }
 
+    /** A Model's own applies and assertions for an instance bound from an apply result instead of the payload. */
+    record ElementPlan(List<CompiledHandler> applies, AssertionPlan assertions) {
+        static final ElementPlan EMPTY = new ElementPlan(List.of(), new AssertionPlan(List.of(), List.of()));
+
+        boolean empty() {
+            return this == EMPTY;
+        }
+    }
+
     record Assertion(CompiledHandler handler, AssertionField field, int priority, String signature,
                      HandlerMatcher<Object, DeserializingMessage> selector) {
     }
@@ -687,7 +729,8 @@ public final class MutationPlan {
                 ancestors.add(new AncestorDependency(
                         parameter.modelType(), parameter.associationProperty(),
                         plan.executable().toGenericString(),
-                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY));
+                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
+                        ReflectionUtils.getMethodAnnotation(plan.executable(), AssertLegal.class).isPresent()));
             } else if (direct.modelId() != null) {
                 String source = parameter.associationProperty() == null
                         ? EntityMetadata.of(parameter.modelType()).entityIdName()
@@ -918,11 +961,43 @@ public final class MutationPlan {
                     new LinkedHashSet<>(referencedModelTypes(payloadType));
             receiverTypes.addAll(registeredModelTypes);
             if (explicitType != null) { receiverTypes.add(explicitType); }
-            for (Class<?> receiverType : receiverTypes) {
-                EntityMetadata.of(receiverType).handlerMethods().stream()
-                        .filter(handler -> !cascades(handler))
-                        .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
-                        .forEach(result::add);
+            // A plain ID identifies its Model exactly as a typed Id does once a selected handler names that Model
+            // as its apply target or as an injected parameter. Such a Model then takes part with all of its own
+            // handler methods, whether or not it is registered as a handler, so that live handling and replay see
+            // the same methods in every application. Models the payload cannot identify directly (collection
+            // results, targets bound only through an association or an ancestor) keep their existing plan.
+            Payload ordinary = Payload.of(payloadType);
+            Payload payload = compiler.aliasTargets ? ordinary.aliasAware.get() : ordinary;
+            ArrayDeque<EntityMetadata.HandlerMethod> unscanned = new ArrayDeque<>(result);
+            ArrayDeque<Class<?>> pending = new ArrayDeque<>(receiverTypes);
+            Set<Class<?>> rejected = new HashSet<>();
+            while (true) {
+                for (Class<?> receiverType; (receiverType = pending.poll()) != null; ) {
+                    EntityMetadata.of(receiverType).handlerMethods().stream()
+                            .filter(handler -> !cascades(handler))
+                            .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
+                            .filter(result::add).forEach(unscanned::add);
+                }
+                EntityMetadata.HandlerMethod handler = unscanned.poll();
+                if (handler == null) {
+                    break;
+                }
+                List<Class<?>> named = new ArrayList<>();
+                if (handler.kind() == EntityMetadata.HandlerKind.APPLY && !handler.collectionApplyResult()) {
+                    named.addAll(handler.targetModelTypes());
+                }
+                handler.modelParameters().stream().filter(parameter -> !parameter.collectionWrapped())
+                        .map(EntityMetadata.ModelParameter::modelType).forEach(named::add);
+                for (Class<?> type : named) {
+                    if (!receiverTypes.contains(type) && !rejected.contains(type)) {
+                        if (EntityMetadata.of(type).isModel() && payload.identity(type) != null) {
+                            receiverTypes.add(type);
+                            pending.add(type);
+                        } else {
+                            rejected.add(type);
+                        }
+                    }
+                }
             }
             return List.copyOf(result);
         }
@@ -1145,6 +1220,24 @@ public final class MutationPlan {
             Property property = parameter.collectionWrapped()
                     ? payload.collection(parameter.modelType(), parameter.associationProperty())
                     : payload.direct(parameter.modelType(), parameter.associationProperty());
+            if (parameter.associationProperty() == null && !parameter.collectionWrapped()) {
+                List<String> qualified = handler.modelParameters().stream()
+                        .filter(other -> other != parameter && other.modelType().equals(parameter.modelType()))
+                        .map(EntityMetadata.ModelParameter::associationProperty).toList();
+                // Next to qualified parameters of its type, the unqualified one is selected by the property named
+                // after the Model's ID; a typed-ID or alias match could not be told apart from its siblings.
+                if (!qualified.isEmpty()) {
+                    Property own = payload.exact(parameter.modelType());
+                    if (own == null || qualified.contains(own.name())) {
+                        throw new IllegalStateException(
+                                "Payload %s has no property '%s' of its own for the unqualified %s parameter of %s. "
+                                        .formatted(payload.type.getName(),
+                                                   EntityMetadata.of(parameter.modelType()).entityIdName(),
+                                                   parameter.modelType().getName(), signature)
+                                + "Qualify it with @Association(\"payloadProperty\").");
+                    }
+                }
+            }
             if (property != null) {
                 local.add(new Slot(
                         parameter.modelType(), property, parameter.collectionWrapped(),
@@ -1158,7 +1251,8 @@ public final class MutationPlan {
             } else {
                 localAncestors.add(new AncestorDependency(
                         parameter.modelType(), parameter.associationProperty(), signature,
-                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY));
+                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
+                        handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL));
             }
         }
         if (handler.kind() == EntityMetadata.HandlerKind.APPLY) {
@@ -1347,7 +1441,7 @@ public final class MutationPlan {
 
         boolean isDirectSingleTarget() {
             return slots.size() == 1 && slots.getFirst().property.aliases().isEmpty() && !slots.getFirst().collection
-                   && !slots.getFirst().optionalReference()
+                   && !slots.getFirst().nullableReference()
                    && (slots.getFirst().handler != null || !slots.getFirst().property.missing())
                    && deferred.isEmpty() && ancestors.isEmpty();
         }
@@ -1355,9 +1449,10 @@ public final class MutationPlan {
         ResolvedModel resolveSingle(Object input) {
             Object payload = checkedPayload(input);
             Slot slot = slots.getFirst();
-            return new ResolvedModel(
-                    resolveIds(input, payload, slot).getFirst(), slot.modelType, slot.access,
-                    List.of(slot.property.name()));
+            List<String> ids = resolveIds(input, payload, slot);
+            // An assertion parameter with a null ID has no target; the caller falls back to the general path.
+            return ids.isEmpty() ? null : new ResolvedModel(
+                    ids.getFirst(), slot.modelType, slot.access, List.of(slot.property.name()));
         }
 
         /**
@@ -1756,10 +1851,11 @@ public final class MutationPlan {
 
     /** Dependency and its planned access, resolved through temporal parent relations. */
     public record AncestorDependency(
-            Class<?> modelType, String association, String handler, boolean required, Access access) {
+            Class<?> modelType, String association, String handler, boolean required, Access access,
+            boolean assertion) {
         /** Creates a required read-only ancestor dependency for navigation or handler injection. */
         public AncestorDependency(Class<?> modelType, String association, String handler) {
-            this(modelType, association, handler, true, Access.READ_ONLY);
+            this(modelType, association, handler, true, Access.READ_ONLY, false);
         }
 
         public AncestorDependency {
@@ -1769,7 +1865,7 @@ public final class MutationPlan {
         }
 
         private AncestorDependency write() {
-            return new AncestorDependency(modelType, association, handler, required, Access.READ_WRITE);
+            return new AncestorDependency(modelType, association, handler, required, Access.READ_WRITE, assertion);
         }
     }
 
@@ -1934,7 +2030,17 @@ public final class MutationPlan {
             access = access == Access.READ_ONLY ? Access.READ_WRITE : access;
         }
 
+        /**
+         * Whether a null ID is a valid absence. A nullable parameter receives {@code null}; an assertion that requires
+         * the Model is skipped, as it is when the referenced Model does not exist.
+         */
         private boolean optionalReference() {
+            return nullableReference() || !access.writes() && parameter != null && handler != null
+                                          && handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL;
+        }
+
+        /** Whether the parameter itself is nullable, so that the Model may be absent as well as its ID. */
+        private boolean nullableReference() {
             return !access.writes() && parameter != null && ReflectionUtils.isNullable(parameter.parameter());
         }
     }
@@ -2040,8 +2146,29 @@ public final class MutationPlan {
             properties = Collections.unmodifiableMap(result);
         }
 
-        private Property required(Class<?> modelType, String handler) {
+        /**
+         * Returns the property that identifies the Model's own instance: its direct identity, or otherwise the single
+         * association through which this payload's own handlers address that Model.
+         */
+        private Property identity(Class<?> modelType) {
             Property result = direct(modelType, null);
+            if (result != null) {
+                return result;
+            }
+            Set<String> associations = new LinkedHashSet<>();
+            for (EntityMetadata.HandlerMethod handler : EntityMetadata.of(type).handlerMethods()) {
+                for (EntityMetadata.ModelParameter parameter : handler.modelParameters()) {
+                    if (!parameter.collectionWrapped() && parameter.associationProperty() != null
+                        && parameter.modelType().equals(modelType)) {
+                        associations.add(parameter.associationProperty());
+                    }
+                }
+            }
+            return associations.size() == 1 ? direct(modelType, associations.iterator().next()) : null;
+        }
+
+        private Property required(Class<?> modelType, String handler) {
+            Property result = identity(modelType);
             if (result != null) {
                 return result;
             }

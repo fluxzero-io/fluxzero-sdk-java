@@ -165,6 +165,38 @@ public class ApplicationProperties {
         return propertySource.getBoolean(GRAPH_STRICT_PROPERTY);
     }
 
+    /**
+     * Selects whether a {@code User} parameter of a replayed Model event falls back to the active user, that is, the
+     * user that triggers the replay, when the event itself identifies no user. Environment variable:
+     * {@code FLUXZERO_MODEL_REPLAY_ACTIVE_USER_FALLBACK}. Defaults to {@code false}, independently of
+     * {@code fluxzero.defaults.version}: the user then comes from the user or user ID in the event's metadata and is
+     * {@code null} when it has neither. Set it to {@code true} to restore the fallback.
+     */
+    public static final String MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY = "fluxzero.model.replayActiveUserFallback";
+
+    /**
+     * Same choice as {@link #MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY} for events of legacy aggregates. Environment
+     * variable: {@code FLUXZERO_AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK}. Defaults to {@code true}, which retains the
+     * fallback to the user that triggers the replay; set it to {@code false} to resolve the user from the event only.
+     */
+    public static final String AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY =
+            "fluxzero.aggregate.replayActiveUserFallback";
+
+    /** Resolves the replay fallback for Models from the owning application's source at configuration time. */
+    public static boolean modelReplayActiveUserFallback(PropertySource source) {
+        return replayActiveUserFallback(source, MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY, false);
+    }
+
+    /** Resolves the replay fallback for legacy aggregates from the owning application's source. */
+    public static boolean aggregateReplayActiveUserFallback(PropertySource source) {
+        return replayActiveUserFallback(source, AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY, true);
+    }
+
+    private static boolean replayActiveUserFallback(PropertySource source, String property, boolean defaultValue) {
+        String configured = source.get(property);
+        return configured == null ? defaultValue : Boolean.parseBoolean(configured.trim());
+    }
+
     /** Interceptor input validation override; environment variable FLUXZERO_INTERCEPT_APPLY_ASSERT_CURRENT. */
     public static final String ASSERT_CURRENT_PROPERTY = "fluxzero.interceptApply.assertCurrent";
     private static final LocalDate ASSERT_CURRENT_DEFAULTS_VERSION = LocalDate.of(2026, 10, 4);

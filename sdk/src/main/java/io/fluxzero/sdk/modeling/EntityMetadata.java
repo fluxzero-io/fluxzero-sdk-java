@@ -1265,12 +1265,16 @@ public final class EntityMetadata {
             if (sameType.size() < 2) {
                 continue;
             }
+            // One parameter may keep the default identity; every other one needs its own qualifier. Whether the
+            // default identity exists and differs from those qualifiers depends on the payload and is checked there.
             Set<String> qualifiers = new LinkedHashSet<>();
-            boolean valid = sameType.stream().allMatch(parameter ->
-                    parameter.associationProperty() != null && qualifiers.add(parameter.associationProperty()));
+            boolean valid = sameType.stream().filter(parameter -> parameter.associationProperty() == null).count() <= 1
+                    && sameType.stream().filter(parameter -> parameter.associationProperty() != null)
+                            .allMatch(parameter -> qualifiers.add(parameter.associationProperty()));
             if (!valid) {
-                throw invalid("Handler %s has multiple %s model parameters. Qualify each with a unique "
+                throw invalid("Handler %s has multiple %s model parameters. At most one may rely on the default "
                                       .formatted(executable.toGenericString(), entry.getKey().getName())
+                              + "identity; qualify every other one with a unique "
                               + "@Association(\"payloadProperty\") value.");
             }
         }

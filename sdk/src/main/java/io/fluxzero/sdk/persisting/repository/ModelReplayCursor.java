@@ -2740,21 +2740,26 @@ final class ModelReplayCursor {
             }
         });
         AncestorResult result = selectAncestors(
-                resolution, roots, edges, heads, stagedTypes, graph.getEvents().getStateIndex(),
-                requireAncestors, closestAncestorsOnly, allowMultipleAncestors, maxDepth, maxModels);
+                resolution, roots, edges, heads, stagedTypes, effectiveStagedValues,
+                graph.getEvents().getStateIndex(), requireAncestors, closestAncestorsOnly, allowMultipleAncestors, maxDepth, maxModels);
         return effectiveStagedValues.isEmpty() && edges.size() <= RETAINED_ANCESTRY_MAX_EDGES
                 ? new AncestorResult(result.stateIndex(), result.resolution(), result.reads(), new Ancestry(
                         result.stateIndex(), List.copyOf(edges), Map.copyOf(heads)))
                 : result;
     }
 
-    /** Selects the declared ancestor dependencies from relationships observed at one state boundary. */
+    /**
+     * Selects the declared ancestor dependencies from relationships observed at one state boundary.
+     * {@code stagedValues} is {@code null} for relationships that were retained rather than read at that boundary:
+     * a missing ancestor is then always reported, so the caller reads storage before anything is concluded from it.
+     */
     private AncestorResult selectAncestors(
             MutationPlan.Resolution resolution,
             Set<String> roots,
             List<ModelGraphEdge> edges,
             Map<String, ModelHeadState> heads,
             Map<String, Class<?>> stagedTypes,
+            Map<String, Object> stagedValues,
             long stateIndex,
             boolean requireAncestors,
             boolean closestAncestorsOnly,
@@ -2803,6 +2808,15 @@ final class ModelReplayCursor {
             }
             if (candidates.isEmpty()) {
                 if (!requireAncestors || !dependency.required()) {
+                    continue;
+                }
+                Map<String, Object> staged = stagedValues;
+                if (staged != null && dependency.assertion() && dependency.association() == null
+                    && roots.stream().noneMatch(root -> staged.containsKey(root)
+                        ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted())) {
+                    // No Model exists to hang the ancestor from. The assertion is left without this dependency and
+                    // is skipped, so the apply reports its own missing Model. Applies and interceptors keep the
+                    // error, as does an explicit qualifier that matches nothing: it names a property or path.
                     continue;
                 }
                 throw new IllegalStateException(
@@ -2859,7 +2873,8 @@ final class ModelReplayCursor {
         AncestorResult selection;
         try {
             selection = selectAncestors(
-                    resolution, Set.of(rootId), ancestry.edges(), ancestry.heads(), Map.of(), ancestry.stateIndex(),
+                    resolution, Set.of(rootId), ancestry.edges(), ancestry.heads(), Map.of(), null,
+                    ancestry.stateIndex(),
                     true, false, false, COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS);
         } catch (IllegalStateException unresolved) {
             // Report a missing or ambiguous ancestor only from relationships read at the current boundary.
@@ -4156,7 +4171,7 @@ final class ModelReplayCursor {
             }
             try {
                 return selectAncestors(
-                        resolution, roots, edges, period.heads(), Map.of(), readStateIndex, true, false, false,
+                        resolution, roots, edges, period.heads(), Map.of(), null, readStateIndex, true, false, false,
                         COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS).resolution();
             } catch (RuntimeException unresolved) {
                 return null;

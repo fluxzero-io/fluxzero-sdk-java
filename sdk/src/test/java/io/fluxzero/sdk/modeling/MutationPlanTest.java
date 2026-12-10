@@ -377,7 +377,8 @@ class MutationPlanTest {
                         Parent.class, null,
                         EntityMetadata.of(CheckChild.class)
                                 .handlerMethods().getFirst()
-                                .executable().toGenericString())),
+                                .executable().toGenericString(),
+                        true, MutationPlan.Access.READ_ONLY, true)),
                 resolution.ancestorDependencies());
     }
 
