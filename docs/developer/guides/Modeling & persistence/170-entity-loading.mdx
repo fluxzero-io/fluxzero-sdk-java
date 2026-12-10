@@ -343,7 +343,7 @@ Parameter injection uses the ID properties in the event:
 
 Both `T` and `Graph<T>` are supported. A deleted target can be injected as an empty graph; a non-null bare `T`
 requires an existing model. When it does not exist, an event, notification or schedule handler is skipped and a command
-or query is answered with the functional `ModelErrors.NOT_FOUND_EXCEPTION`; a command or query that carries no ID for
+or query is answered with the functional "Not found." error (`ModelErrors.notFound()`); a command or query that carries no ID for
 the model is rejected with a `ValidationException`, also when the model is received by an `@Apply` or rule method
 of that payload. Mark the parameter `@Nullable` to receive `null` instead. `@Association` first checks metadata unless `excludeMetadata = true`.
 

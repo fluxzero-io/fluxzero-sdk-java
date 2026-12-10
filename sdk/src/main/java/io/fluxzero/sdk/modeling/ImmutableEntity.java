@@ -676,7 +676,7 @@ public class ImmutableEntity<T> implements Entity<T> {
                                      message.getPayloadClass().getSimpleName(), i.getMethod().getName(),
                                      entity.type().getSimpleName(), targetId);
                             throw mapProperty("fluxzero.assert.apply-compatibility.exception.not-found",
-                                              IllegalCommandException::new, () -> Entity.NOT_FOUND_EXCEPTION);
+                                              ModelErrors::notFound, ModelErrors::notFound);
                         }
                     }
                 });

@@ -9,7 +9,7 @@ Use `@Association("property")` for a different payload/metadata ID or a qualifie
 `excludeMetadata = true` excludes metadata lookup; payload IDs and reachable Graph ancestors remain usable.
 An empty `Graph<T>` can represent logical deletion; a non-null `T`
 requires a present value: without it an event, notification or schedule handler is skipped and a request handler
-answers `ModelErrors.NOT_FOUND_EXCEPTION` (`ModelErrors.missingId(type)`, a `ValidationException`, when the request
+answers `ModelErrors.notFound()` (`NOT_FOUND_EXCEPTION`, or a `NotFoundException` when `fluxzero.errors.notFoundException` is enabled; `ModelErrors.missingId(type)`, a `ValidationException`, when the request
 carries no ID, also for a Model received by that payload's `@Apply` or rule method); `@Nullable` receives `null`. An ordinary event without a Model boundary resolves
 directly addressed Models at one current pinned boundary; an event handled locally before it is stored has no index to
 pin and reads current state.

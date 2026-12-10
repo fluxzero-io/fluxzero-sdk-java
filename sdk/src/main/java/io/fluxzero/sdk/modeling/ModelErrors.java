@@ -16,8 +16,9 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
-
+import io.fluxzero.sdk.tracking.handling.NotFoundException;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 
 import java.util.Arrays;
@@ -33,6 +34,23 @@ public final class ModelErrors {
     public static final IllegalCommandException ALREADY_EXISTS_EXCEPTION = Entity.ALREADY_EXISTS_EXCEPTION;
     /** Existing Entity lookup rejection, retained as the same instance. */
     public static final IllegalCommandException NOT_FOUND_EXCEPTION = Entity.NOT_FOUND_EXCEPTION;
+    private static final NotFoundException TYPED_NOT_FOUND_EXCEPTION =
+            new NotFoundException(Entity.NOT_FOUND_EXCEPTION.getMessage());
+
+    /**
+     * The rejection for a Model or entity that does not exist: a shared {@link NotFoundException} when
+     * {@link ApplicationProperties#NOT_FOUND_EXCEPTION_PROPERTY} is enabled for the active application, otherwise
+     * {@link #NOT_FOUND_EXCEPTION}. Both are {@link IllegalCommandException}s with the same message.
+     */
+    public static IllegalCommandException notFound() {
+        return ApplicationProperties.notFoundException() ? TYPED_NOT_FOUND_EXCEPTION : NOT_FOUND_EXCEPTION;
+    }
+
+    /** The same rejection with an application-configured message. */
+    static IllegalCommandException notFound(String message) {
+        return ApplicationProperties.notFoundException()
+                ? new NotFoundException(message) : new IllegalCommandException(message);
+    }
 
     /** Required reference is absent. */
     public static IllegalCommandException parentRequired(Class<?> parentType) {

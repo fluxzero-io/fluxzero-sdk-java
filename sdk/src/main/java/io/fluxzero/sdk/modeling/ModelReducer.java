@@ -554,7 +554,7 @@ public final class ModelReducer {
                     if (root.isEmpty()) {
                         Entity<?> original = before.entity(root.id().toString());
                         if (original != null && original.isPresent()) { continue; } // Payload deleted the root.
-                        if (!Entity.isLoading()) { throw Entity.NOT_FOUND_EXCEPTION; }
+                        if (!Entity.isLoading()) { throw ModelErrors.notFound(); }
                         continue;
                     }
                     List<HandlerInvoker> invoked = new ArrayList<>();
@@ -722,8 +722,9 @@ public final class ModelReducer {
         void reject() {
             if (check && getBooleanProperty("fluxzero.assert.apply-compatibility", true)) {
                 throw mapProperty("fluxzero.assert.apply-compatibility.exception." + (exists ? "already-exists" : "not-found"),
-                                  IllegalCommandException::new,
-                                  () -> exists ? Entity.ALREADY_EXISTS_EXCEPTION : Entity.NOT_FOUND_EXCEPTION);
+                                  message -> exists ? new IllegalCommandException(message)
+                                          : ModelErrors.notFound(message),
+                                  () -> exists ? Entity.ALREADY_EXISTS_EXCEPTION : ModelErrors.notFound());
             }
         }
     }
