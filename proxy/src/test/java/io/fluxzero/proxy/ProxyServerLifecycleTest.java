@@ -43,6 +43,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -118,11 +119,12 @@ class ProxyServerLifecycleTest {
             System.setProperty("FLUXZERO_PROXY_PORT", Integer.toString(occupiedPort.getLocalPort()));
 
             var config = ProxyServerConfig.fromProperties();
+            Set<Thread> threadsBeforeStartup = Thread.getAllStackTraces().keySet();
             assertThrows(IllegalStateException.class, () -> unexpectedlyStarted.set(ProxyServer.start(
                     config, "127.0.0.1", directional ? Duration.ZERO : null)));
-            assertEventuallyNoThread(config.applicationName() + "_$proxy-request-handler-WEBRESPONSE-");
-
-            assertEventuallyNoThread("forward-proxy-WEBREQUEST-");
+            assertStartedThreadsStopped(threadsBeforeStartup,
+                                        config.applicationName() + "_$proxy-request-handler-WEBRESPONSE-");
+            assertStartedThreadsStopped(threadsBeforeStartup, "forward-proxy-WEBREQUEST-");
         } finally {
             if (unexpectedlyStarted.get() != null) {
                 unexpectedlyStarted.get().cancel();
@@ -510,17 +512,18 @@ class ProxyServerLifecycleTest {
         return ((ServerConnector) server.getConnectors()[0]).getLocalPort();
     }
 
-    private static void assertEventuallyNoThread(String namePrefix) throws InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
-        while (hasLiveThread(namePrefix) && System.nanoTime() < deadline) {
-            Thread.sleep(10L);
+    /**
+     * Requires the consumer threads that this startup attempt created to terminate. Threads that already existed are
+     * not this attempt's to stop, so the evidence does not depend on what else runs in the JVM. The join timeout only
+     * bounds a hang.
+     */
+    private static void assertStartedThreadsStopped(Set<Thread> threadsBeforeStartup, String namePrefix)
+            throws InterruptedException {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (!threadsBeforeStartup.contains(thread) && thread.getName().startsWith(namePrefix)) {
+                assertTrue(thread.join(Duration.ofSeconds(10)), () -> "Thread " + thread.getName() + " did not stop");
+            }
         }
-        assertFalse(hasLiveThread(namePrefix), () -> "Thread with prefix " + namePrefix + " did not stop");
-    }
-
-    private static boolean hasLiveThread(String namePrefix) {
-        return Thread.getAllStackTraces().keySet().stream()
-                .anyMatch(thread -> thread.isAlive() && thread.getName().startsWith(namePrefix));
     }
 
     private static void restoreProperty(String name, String value) {
