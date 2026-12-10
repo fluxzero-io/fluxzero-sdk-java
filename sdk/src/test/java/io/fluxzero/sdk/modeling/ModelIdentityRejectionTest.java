@@ -23,9 +23,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Writing a Model under a blank ID is refused with a functional error. Blank {@link Id} values that are only stored as references stay valid and readable.
+ * Writing a Model under a blank ID, or under an ID that another Model type already uses, is refused with a functional
+ * error. Blank {@link Id} values that are only stored as references stay valid and readable.
  */
 class ModelIdentityRejectionTest {
 
@@ -75,11 +77,51 @@ class ModelIdentityRejectionTest {
                 .expectResult(new Legacy(new LegacyId("l")));
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void creatingUnderAnIdOfAnotherModelTypeIsRefusedWithAWarmCache(boolean async) {
+        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
+                .whenCommand(new CreateShipment(new ShipmentId("x1")))
+                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void creatingUnderAnIdOfAnotherModelTypeIsRefusedAfterAColdStart(boolean async) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null));
+        fixture.getFluxzero().cache().clear();
+        fixture.whenCommand(new CreateShipment(new ShipmentId("x1")))
+                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
+        // The stored Model is untouched and the refusal repeats.
+        fixture.whenCommand(new CreateShipment(new ShipmentId("x1")))
+                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order"));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new OrderId("x1")).get())
+                .expectResult(new Order(new OrderId("x1"), null, 0));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aPrefixKeepsEqualFunctionalIdsApart(boolean async) {
+        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
+                .whenCommand(new CreateParcel(new ParcelId("x1"))).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @Test
+    void messagesNameTheStoredModel() {
+        assertEquals("ID 'x1' is already used by an order.", ModelErrors.idUsedByOtherModel("x1", "Order").getMessage());
+        assertEquals("ID 'x1' is already used by a plain order.",
+                     ModelErrors.idUsedByOtherModel("x1", "PlainOrder").getMessage());
+        assertEquals("ID 'x1' is already in use.", ModelErrors.idUsedByOtherModel("x1", null).getMessage());
+        assertThrows(ValidationException.class, () -> { throw ModelErrors.blankId(); });
+    }
+
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
 
     static class OrderId extends Id<Order> { OrderId(String id) { super(id); } }
+    static class ShipmentId extends Id<Shipment> { ShipmentId(String id) { super(id); } }
+    static class ParcelId extends Id<Parcel> { ParcelId(String id) { super(id, "parcel-"); } }
     static class LegacyId extends Id<Legacy> { LegacyId(String id) { super(id); } }
     @Model(searchable = false) record Order(@EntityId OrderId orderId, OrderId replaces, int touches) {}
+    @Model(searchable = false) record Shipment(@EntityId ShipmentId shipmentId) {}
+    @Model(searchable = false) record Parcel(@EntityId ParcelId parcelId) {}
     @Model(searchable = false) record Note(@EntityId String noteId) {}
     @SuppressWarnings("removal")
     @Aggregate(searchable = false) record Legacy(@EntityId LegacyId legacyId) {}
@@ -89,6 +131,8 @@ class ModelIdentityRejectionTest {
     record TouchOrder(OrderId orderId) {
         @Apply Order apply(Order order) { return new Order(orderId, order.replaces(), order.touches() + 1); }
     }
+    record CreateShipment(ShipmentId shipmentId) { @Apply Shipment apply() { return new Shipment(shipmentId); } }
+    record CreateParcel(ParcelId parcelId) { @Apply Parcel apply() { return new Parcel(parcelId); } }
     record CreateNote(String noteId) { @Apply Note apply() { return new Note(noteId); } }
     record CreateLegacy(LegacyId legacyId) { @Apply Legacy apply() { return new Legacy(legacyId); } }
 }
