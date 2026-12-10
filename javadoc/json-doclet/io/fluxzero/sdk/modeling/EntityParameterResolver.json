@@ -505,6 +505,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "missingModel",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#missingModel",
+    "returnType" : "java.lang.RuntimeException",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "technicalFailure",
+      "type" : "java.lang.IllegalStateException",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " A request that addresses a Model that does not exist is answered with the functional Not found error, as an\n update of that Model would be. Other messages have no sender to answer and keep the technical failure.\n"
+  }, {
     "name" : "modelArgument",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#modelArgument",
     "returnType" : "java.lang.Object",
@@ -704,6 +725,37 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "requiresPresentModel",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#requiresPresentModel",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "model",
+      "type" : "io.fluxzero.sdk.modeling.EntityMetadata.ModelParameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "plan",
+      "type" : "io.fluxzero.sdk.modeling.EntityMetadata.ExecutableParameters",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether an event or notification handler's bare, non-null Model parameter has to be checked for presence while\n matching. An event has already happened and cannot be refused, so its handler is skipped when the Model is\n absent. The check needs the handled message as the current message so the load uses its read boundary.\n"
+  }, {
     "name" : "resolve",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#resolve",
     "returnType" : "java.util.function.Supplier<?>",
@@ -808,22 +860,6 @@
     "parameters" : [ {
       "name" : "methodAnnotation",
       "type" : "java.lang.annotation.Annotation",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "supportsModelBoundary",
-    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityParameterResolver#supportsModelBoundary",
-    "returnType" : "boolean",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "message",
-      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
