@@ -455,8 +455,8 @@
           "path": "/docs/sdk/handlers"
         },
         {
-          "description": "Build stateful sagas for durable correlation and workflow progress",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Coordinate multi-Model workflows, correlation, and ordinary business compensation",
@@ -2606,8 +2606,8 @@
           "path": "/docs/sdk/entities"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Model state-changing intent and Model transitions",
@@ -2693,73 +2693,6 @@
       ]
     },
     {
-      "path": "/docs/sdk/sagas",
-      "title": "Sagas And Stateful Workflows",
-      "summary": "Use @Stateful for durable workflow memory and correlation while keeping outgoing effects explicit, idempotent, and separate from returned-state persistence.",
-      "source": "articles/sdk/sagas.md",
-      "symbols": [
-        "@Stateful",
-        "@Association",
-        "@Member",
-        "@EntityId",
-        "@HandleDocument",
-        "@HandleSchedule",
-        "commitInBatch",
-        "@Consumer(name = ..., ignoreSegment = true)",
-        "@Consumer(name = ..., singleTracker = true)",
-        "Fluxzero.publishEvent(...)",
-        "Guarantee.NONE",
-        "stateful persistence effect boundary",
-        "stable idempotency key"
-      ],
-      "links": [
-        {
-          "description": "Choose the relevant SDK implementation topic",
-          "path": "/docs/sdk"
-        },
-        {
-          "description": "Choose handler placement discovery and execution boundaries",
-          "path": "/docs/sdk/handlers"
-        },
-        {
-          "description": "Schedule delayed periodic and command work deterministically",
-          "path": "/docs/sdk/scheduling"
-        },
-        {
-          "description": "React asynchronously to state changes and published facts",
-          "path": "/docs/sdk/messages/events"
-        },
-        {
-          "description": "Configure consumers replay rebuilds retry and reliability",
-          "path": "/docs/sdk/tracking"
-        },
-        {
-          "description": "Model post-commit effect pattern and failure tests",
-          "path": "/docs/sdk/entities/commit-effect-boundary"
-        },
-        {
-          "description": "Build indexed filters sorting facets and pagination",
-          "path": "/docs/sdk/search"
-        },
-        {
-          "description": "Model aliases versus stateful associations",
-          "path": "/docs/sdk/workflows/correlation"
-        },
-        {
-          "description": "logical-once ordinary business compensation",
-          "path": "/docs/sdk/workflows/business-compensation"
-        },
-        {
-          "description": "Persist nested stateful members and apply lifecycle return semantics",
-          "path": "/docs/sdk/sagas/members-and-lifecycle"
-        },
-        {
-          "path": "/docs/sdk/search/current-projections",
-          "description": "Build a current Stateful read model with explicit lifecycle and read boundaries"
-        }
-      ]
-    },
-    {
       "path": "/docs/sdk/workflows",
       "title": "Durable Workflows",
       "summary": "Choose Model aliases or stateful associations for durable multi-key correlation, then emit ordinary business compensation exactly once per logical transition.",
@@ -2778,8 +2711,8 @@
           "path": "/docs/sdk"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "runtime delivery and replay",
@@ -2820,8 +2753,8 @@
           "path": "/docs/sdk/entities/disjoint-identity-namespaces"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Choose local or tracked self-handling command delivery",
@@ -2943,8 +2876,8 @@
           "path": "/docs/sdk"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Reason about delivery scaling replay and application boundaries",
@@ -4374,8 +4307,8 @@
           "path": "/docs/sdk/entities/apply"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "exact Model lookup after reconstruction",
@@ -5977,8 +5910,8 @@
       ],
       "links": [
         {
-          "description": "Design durable correlated stateful workflow memory",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Choose stateful associations versus Model aliases",
@@ -7501,8 +7434,8 @@
           "description": "Preserve old Model data and qualify reconstruction, retained storage and search migration"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Choose durable workflow memory for integration execution before applying Model lifecycle rules"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "path": "/docs/sdk/models/state-boundaries",
@@ -7578,8 +7511,8 @@
           "description": "Preserve old Model data and qualify reconstruction, retained storage and search migration"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Choose durable workflow memory for integration execution before applying Model lifecycle rules"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "path": "/docs/sdk/models/state-boundaries",
@@ -7839,8 +7772,8 @@
           "description": "Preserve old Model data and qualify reconstruction, retained storage and search migration"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Choose durable workflow memory for integration execution before applying Model lifecycle rules"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "path": "/docs/sdk/models/state-boundaries",
@@ -8341,8 +8274,8 @@
           "description": "Choose indexed representation and query filters"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Distinguish read models from execution memory"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "path": "/docs/sdk/entities/graph-search",
@@ -8566,8 +8499,8 @@
           "description": "Current Stateful search projections"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Sagas And Stateful Workflows"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
@@ -8788,10 +8721,6 @@
         {
           "path": "/docs/sdk/manuals/authorization",
           "description": "Who may do what"
-        },
-        {
-          "path": "/docs/sdk/manuals/stateful",
-          "description": "@Stateful"
         }
       ]
     },
@@ -9333,7 +9262,7 @@
     {
       "path": "/docs/sdk/manuals/stateful",
       "title": "@Stateful",
-      "summary": "Manual for @Stateful handlers: a handler that remembers, for a view the Models do not give and for a process over several messages; static and instance handler methods, @Association, deleting by returning null, edge cases.",
+      "summary": "Manual for @Stateful handlers: a handler that remembers, for a process over several messages with an outside system, for handlers added and removed at runtime, and for a view; static and instance methods, @EntityId and @Association, timeouts with a schedule, deleting by returning null, edge cases.",
       "source": "articles/sdk/manuals/stateful.md",
       "symbols": [
         "Stateful",
@@ -9342,7 +9271,13 @@
         "Association",
         "@Association",
         "io.fluxzero.sdk.tracking.handling.Association",
-        "Fluxzero.search"
+        "Fluxzero.search",
+        "@Member",
+        "@EntityId",
+        "@HandleSchedule",
+        "commitInBatch",
+        "HandleSchedule",
+        "always"
       ],
       "links": [
         {
@@ -9362,16 +9297,16 @@
           "description": "Queries"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Longer processes"
-        },
-        {
           "path": "/docs/sdk/search/current-projections",
           "description": "Views"
         },
         {
           "path": "/docs/sdk/scheduling",
           "description": "Scheduling"
+        },
+        {
+          "path": "/docs/sdk/sagas/members-and-lifecycle",
+          "description": "@Member inside a stateful handler"
         }
       ]
     },

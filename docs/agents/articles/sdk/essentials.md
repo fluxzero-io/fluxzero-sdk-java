@@ -276,7 +276,7 @@ does ask for one.
 | Look at earlier states of a Graph | `/docs/sdk/models/temporal-graphs` |
 | Choose a Model or Graph search | `/docs/sdk/entities/graph-search` |
 | Build a view with a stateful handler | `/docs/sdk/search/current-projections` |
-| Connect domains with a stateful handler | `/docs/sdk/sagas` |
+| Connect domains with a stateful handler | `/docs/sdk/manuals/stateful` |
 | Wait for an asynchronous response | `/docs/sdk/workflows/correlation` |
 | Migrate document collections | `/docs/sdk/operations/search-maintenance` |
 | **Users and data** | |

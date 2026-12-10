@@ -35,7 +35,7 @@ void changed(Graph<Project> graph) {
 ```
 
 Keep this historical comparison separate from current-intent reconciliation. A later batch should deliberately
-open a current Graph and recheck each candidate before changing it. See `/docs/sdk/sagas` for bounded continuation
+open a current Graph and recheck each candidate before changing it. See `/docs/sdk/manuals/stateful` for bounded continuation
 and the limits of retained pending-effect documents. Kotlin uses the same injected `Graph<Project>` contract;
 read `graph.previous()?.get()` before comparing it with `graph.get()`.
 

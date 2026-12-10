@@ -35,8 +35,9 @@ has them, built on `@RequiresAnyRole` of the SDK. The same annotation goes on a 
 | --- | --- |
 | A signed-in user, whatever the role | `@RequiresUser` |
 | One of several roles | `@RequiresRole({Role.MANAGER, Role.SUPPORT})` |
+| A role that includes another | In the `Role` enum: `MANAGER(SUPPORT)`, `ADMIN(MANAGER)`. An admin then passes `@RequiresRole(Role.SUPPORT)` |
 | The same for every payload of a feature | The annotation on the package, in `package-info.java` |
-| An exception inside such a package | The annotation on the payload; the closest one counts |
+| An exception inside such a package | The annotation on the payload; the most specific one counts |
 | No user needed | `@NoUserRequired` |
 
 Put `@RequiresUser` on the root package of the application, so that nothing is open by accident.
@@ -76,6 +77,11 @@ public record GetMyOrders() implements Request<List<Order>> {
 
 - **Nothing declared.** A payload without any of these annotations, in a package without one, is open to everyone,
   also to a message without a sender.
+- **The most specific annotation counts.** On a payload: the class, then its package, then the packages above
+  it. On a handler: the method, then the class, then the packages. `@NoUserRequired` on a payload in a package with
+  `@RequiresUser` makes that payload open.
+- **A payload and a handler class.** Both are checked. `@NoUserRequired` on a handler method does not open a
+  payload that requires a user through its own package.
 - **Order of the checks.** Authorization runs before validation and before the rules.
 - **Messages that the application sends itself.** A command that a handler sends without a user has the system
   user as its sender. What the system user may do is decided by the user provider of the application.

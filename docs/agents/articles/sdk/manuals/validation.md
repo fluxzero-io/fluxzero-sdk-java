@@ -48,14 +48,14 @@ The ID of the Model that a command is about always gets `@NotNull`.
 ```java
 public record DeliveryWindow(@NotNull LocalDate from, @NotNull LocalDate until) {
     @AssertTrue(message = "The window must end after it starts")
-    boolean isOrdered() {
+    boolean endsAfterStart() {
         return from == null || until == null || !until.isBefore(from);
     }
 }
 ```
 
-The method name starts with `is`, and the method returns `true` when another constraint already reports the
-problem, so a missing date is reported once. The message is what the sender gets.
+The annotation decides; the method needs no special name. It returns `true` when another constraint already
+reports the problem, so a missing date is reported once. The message is what the sender gets.
 
 ## Where the constraints go
 
@@ -68,8 +68,8 @@ carries the value then checks it. The command itself only has what is its own:
 - **Order of the checks.** Authorization runs first, then validation, then the rules. An invalid command from a
   sender who may not send it is refused as not allowed.
 - **Queries.** A query is validated in the same way, also when it answers itself.
-- **Events.** A stored event is not validated again when a Model is rebuilt. A constraint that is added later does
-  not refuse what was already stored.
+- **Stored events.** An applied command that is already stored is not validated again when the Model is loaded. A
+  constraint that is added later does not refuse what was already stored.
 - **Null and the other constraints.** Most constraints accept `null`. Add `@NotNull` when the value is required;
   `@Email String contactEmail` alone allows a missing address.
 
