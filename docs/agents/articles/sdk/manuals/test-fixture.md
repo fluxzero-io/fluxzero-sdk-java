@@ -40,7 +40,7 @@ A payload is a JSON file on the test classpath or an object. Use a file for anyt
 
 ```json
 {
-  "@class": "com.example.shop.ordering.api.PlaceOrder",
+  "@class": "PlaceOrder",
   "orderId": "o1",
   "details": {
     "address": "Main St 1"
@@ -126,8 +126,10 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 - **An unexpected exception.** When a handler throws where no error was expected, the failure only says that an
   unexpected exception occurred, and the trace shows the handler as `returned null`. The exception itself is the
   cause of the assertion error.
-- **Types in JSON.** A file names its type with the full class name. A short name works when the application
-  registers its types with `@RegisterType`, as the starter application does.
+- **Types in JSON.** The short name in `@class` works because the application registers its types with
+  `@RegisterType`, as the starter application does. Without that registration, give the full class name, such as
+  `com.example.shop.ordering.api.PlaceOrder`. When two types have the same short name, add the last part of the
+  package: `ordering.api.PlaceOrder`.
 - **Synchronous and asynchronous.** `TestFixture.create` runs every handler in the thread of the test.
   `TestFixture.createAsync` runs them as the application does, each consumer in its own thread; use it for
   behaviour that depends on that.

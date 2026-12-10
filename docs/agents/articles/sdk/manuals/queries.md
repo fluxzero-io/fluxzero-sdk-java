@@ -19,7 +19,8 @@ public record GetOrder(@NotNull OrderId orderId) implements Request<Order> {
 ```
 
 `Request<Order>` gives the type of the result to whoever sends the query. The `@HandleQuery` method inside the
-record answers it; there is no handler class and nothing to register. A constraint that fails, such as the `@NotNull`
+record answers it; there is no handler class and nothing to register. Such a query is answered where it is sent,
+in the same thread, and is not stored in the query log. A constraint that fails, such as the `@NotNull`
 here, refuses the query with a `ValidationException` before the method runs. `null` is a valid answer: here it means
 that the order does not exist.
 
@@ -77,7 +78,15 @@ public class ShippingRates {
 Use a handler class when the answer needs something that a record cannot hold, such as a client or a cache, or when
 another application answers the query.
 
+A handler class is not local. The query is stored in the query log, a consumer of the application that has the
+handler picks it up, and the result goes back through the result log. That costs a round trip, and it is what lets
+another application answer.
+
 ## Edge cases
+
+- **A handler class that answers where the query is sent.** Put `@LocalHandler` on the class or on the method. The
+  query is then answered in the thread of the sender and is not stored, as for a query that answers itself. Use it
+  for a query that is asked often and answered from what the application already holds.
 
 - **Nothing found.** Decide per query whether `null` or an error is the answer. For an error, throw one that the
   API of the feature names, as for a rule.
@@ -101,6 +110,7 @@ another application answers the query.
 ```java
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.Request;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;

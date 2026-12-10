@@ -52,10 +52,38 @@ public record GetShipments(@NotNull OrderId orderId) implements Request<List<Shi
 | The owner | `graph.parentModel(Order.class)`, an `Optional` |
 | An owner further up | `graph.ancestorModel(Order.class)`, an `Optional` |
 | One Model below it by its ID | `graph.find(shipmentId, Shipment.class)`, an `Optional<Graph<Shipment>>`; empty when that Model belongs to another owner |
-| The owner with its children as one document | Return the graph itself from the query; see `/docs/sdk/manuals/parent` |
 
 The methods without `Models` in the name (`children`, `descendants`, `parent`, `ancestor`) give graphs instead of
 Models, to go on from there.
+
+## The Model with its children as JSON
+
+```java
+public class OrderEndpoint {
+    @HandleGet("/orders/{orderId}")
+    Graph<Order> get(@PathParam OrderId orderId) {
+        return Fluxzero.loadGraph(orderId);
+    }
+}
+```
+
+A graph that is returned from a query or a web handler becomes one JSON document: the Model with its children
+nested under the `pathInParent` of their `@Parent`.
+
+```json
+{
+  "orderId": "o1",
+  "status": "AWAITING_PAYMENT",
+  "shipments": [
+    {"shipmentId": "s1", "orderId": "o1", "carrier": "dhl"}
+  ]
+}
+```
+
+A screen or API that shows an owner with its children needs no result type of its own for it. Children without a
+`pathInParent` are not in the document; see `/docs/sdk/manuals/parent`. The generated API documentation describes
+this document with `@ApiDocResponse(status = 200, modelGraph = Order.class)` on the endpoint; see
+`/docs/sdk/web/api-discovery`.
 
 ## What changed, in an event handler
 
@@ -74,6 +102,22 @@ public class OrderNotifier {
 In a handler of an applied command the graph is the Model after that change. `hasChanged(selector)` says whether
 that change touched a value, and `previous()` is the Model before it.
 
+## Every change of a Model and the Models below it
+
+```java
+public class OrderProjector {
+    @HandleEvent
+    void handle(Graph<Order> order) {
+        // called after every change of the order and of its shipments
+    }
+}
+```
+
+An `@HandleEvent` method whose only payload parameter is a `Graph<T>` is called for every change of that Model
+and of the Models below it, whatever command made the change. Use it for what has to follow every change, such as
+keeping a copy elsewhere up to date. `previous()` is the graph before the change; it holds no Model when the change
+created it. More is in `/docs/sdk/entities/graph-events`.
+
 ## Edge cases
 
 - **A Model that does not exist.** `Fluxzero.loadGraph(id)` never fails: `get()` is `null` and the lists are empty.
@@ -89,6 +133,8 @@ that change touched a value, and `previous()` is the Model before it.
 | Take a `Graph<T>` to read the Model or its owner | A parameter of the Model type |
 | Call `Fluxzero.loadGraph` or `Fluxzero.loadModel` in `@Apply` or `@AssertLegal` | A Model or `Graph<T>` parameter |
 | Keep the IDs of the children in the owner to find them | `childModels` on the graph |
+| Write a result type that repeats an owner with its children | Return the graph |
+| List every command of a Model in a handler to follow its changes | An `@HandleEvent` method with only a `Graph<T>` |
 | Search the document store for the children of one owner | `childModels` on the graph; search is for lists over many owners |
 
 ## Types
@@ -101,6 +147,9 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.Request;
+import io.fluxzero.sdk.web.ApiDocResponse;
+import io.fluxzero.sdk.web.HandleGet;
+import io.fluxzero.sdk.web.PathParam;
 ```
 
 ## More
