@@ -8760,6 +8760,18 @@
         {
           "path": "/docs/sdk/manuals/parent",
           "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
         }
       ]
     },
@@ -8840,6 +8852,10 @@
         {
           "path": "/docs/sdk/manuals/model",
           "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
         }
       ]
     },
@@ -8888,6 +8904,10 @@
         {
           "path": "/docs/sdk/essentials/example-app",
           "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
         }
       ]
     },
@@ -8960,6 +8980,138 @@
         {
           "path": "/docs/sdk/manuals/apply",
           "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/graph",
+      "title": "Graph<T>",
+      "summary": "Manual for Graph<T>: a Model with its children, descendants and owners; when a Model parameter is enough, a graph in a rule or change, reading around a Model in a query, what changed in an event handler, edge cases.",
+      "source": "articles/sdk/manuals/graph.md",
+      "symbols": [
+        "Graph",
+        "Graph<T>",
+        "io.fluxzero.sdk.modeling.Graph",
+        "Fluxzero.loadGraph",
+        "childModels",
+        "descendantModels",
+        "parentModel",
+        "ancestorModel",
+        "hasChanged",
+        "previous"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/queries",
+      "title": "Queries",
+      "summary": "Manual for queries: a Request<T> record that answers itself with @HandleQuery, one Model, a list through search with a limit, the sender as parameter, sending a query, a handler class, edge cases.",
+      "source": "articles/sdk/manuals/queries.md",
+      "symbols": [
+        "HandleQuery",
+        "@HandleQuery",
+        "io.fluxzero.sdk.tracking.handling.HandleQuery",
+        "Request",
+        "io.fluxzero.sdk.tracking.handling.Request",
+        "Fluxzero.queryAndWait",
+        "Fluxzero.query",
+        "Fluxzero.search",
+        "Fluxzero.loadModel"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/search",
+          "description": "Search"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/test-fixture",
+      "title": "TestFixture",
+      "summary": "Manual for TestFixture: given, when, then; JSON payloads, the given, when and expect methods per need, checking state through a query, time, what the synchronous fixture does not do, and what a test should not do.",
+      "source": "articles/sdk/manuals/test-fixture.md",
+      "symbols": [
+        "TestFixture",
+        "io.fluxzero.sdk.test.TestFixture",
+        "TestFixture.create",
+        "TestFixture.createAsync",
+        "givenCommands",
+        "givenCommandsByUser",
+        "whenCommand",
+        "whenQuery",
+        "whenEvent",
+        "whenTimeElapses",
+        "expectEvents",
+        "expectResult",
+        "expectExceptionalResult",
+        "expectNoErrors",
+        "andThen"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/testing/json-fixtures",
+          "description": "JSON files in tests"
+        },
+        {
+          "path": "/docs/sdk/testing/http",
+          "description": "Testing web endpoints"
+        },
+        {
+          "path": "/docs/sdk/testing",
+          "description": "Testing"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
         }
       ]
     },

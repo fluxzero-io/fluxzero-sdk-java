@@ -1,0 +1,110 @@
+# Graph<T>
+
+`io.fluxzero.sdk.modeling.Graph`
+
+## Purpose
+
+A `Graph<T>` is a Model together with the Models around it: its children, their children, and its owners. Use it
+when a rule, a change or a query needs more than one Model that is found by an ID in the message.
+
+A Model parameter is the standard. A method that needs the order takes an `Order`, and one that needs the owner of a
+shipment takes the `Order` next to the `Shipment`. Take a `Graph<T>` only for what a Model parameter cannot give:
+the children, a Model further down, or what the Model was before the change.
+
+## The children in a rule or a change
+
+```java
+public record CancelOrder(@NotNull OrderId orderId) {
+    @AssertLegal
+    void assertNothingSent(Graph<Order> order) {
+        if (order.childModels(Shipment.class).stream().anyMatch(Shipment::sent)) {
+            throw OrderErrors.shipmentSent;
+        }
+    }
+
+    @Apply
+    Order apply(Order order) {
+        return order.withStatus(OrderStatus.CANCELLED);
+    }
+}
+```
+
+The graph is found like a Model parameter: by the ID in the command that has the same name as the ID field of the
+Model. Children are loaded when they are asked for. An `@Apply` method can take a graph too and return the changed
+children; see `/docs/sdk/manuals/apply`.
+
+## The Models around a Model in a query
+
+```java
+public record GetShipments(@NotNull OrderId orderId) implements Request<List<Shipment>> {
+    @HandleQuery
+    List<Shipment> handle() {
+        return Fluxzero.loadGraph(orderId).childModels(Shipment.class);
+    }
+}
+```
+
+| Need | Use |
+| --- | --- |
+| The Model itself | `graph.get()`; `null` when it does not exist |
+| The children of one type | `graph.childModels(Shipment.class)`; an empty list when there are none or the Model does not exist |
+| Everything of one type below it, at any depth | `graph.descendantModels(Parcel.class)` |
+| The owner | `graph.parentModel(Order.class)`, an `Optional` |
+| An owner further up | `graph.ancestorModel(Order.class)`, an `Optional` |
+| One Model below it by its ID | `graph.find(shipmentId, Shipment.class)`, an `Optional<Graph<Shipment>>`; empty when that Model belongs to another owner |
+| The owner with its children as one document | Return the graph itself from the query; see `/docs/sdk/manuals/parent` |
+
+The methods without `Models` in the name (`children`, `descendants`, `parent`, `ancestor`) give graphs instead of
+Models, to go on from there.
+
+## What changed, in an event handler
+
+```java
+public class OrderNotifier {
+    @HandleEvent
+    void handle(ChangeOrderDetails event, Graph<Order> order) {
+        if (order.hasChanged(o -> o.details().address())) {
+            Fluxzero.sendAndForgetCommand(new NotifyCustomer(
+                    order.get().customerId(), "The address was " + order.previous().get().details().address()));
+        }
+    }
+}
+```
+
+In a handler of an applied command the graph is the Model after that change. `hasChanged(selector)` says whether
+that change touched a value, and `previous()` is the Model before it.
+
+## Edge cases
+
+- **A Model that does not exist.** `Fluxzero.loadGraph(id)` never fails: `get()` is `null` and the lists are empty.
+- **Only what is reachable through `@Parent`.** A graph follows `@Parent` fields. A Model that only holds the ID of
+  another Model, without `@Parent`, is not in its graph; load it by its own ID.
+- **Changing through a graph.** `graph.assertAndApply(command)` exists for a handler that owns a command, but
+  `Fluxzero.assertAndApply(command)` does the same without loading anything first; see `/docs/sdk/manuals/apply`.
+
+## Do not
+
+| Do not | Use instead |
+| --- | --- |
+| Take a `Graph<T>` to read the Model or its owner | A parameter of the Model type |
+| Call `Fluxzero.loadGraph` or `Fluxzero.loadModel` in `@Apply` or `@AssertLegal` | A Model or `Graph<T>` parameter |
+| Keep the IDs of the children in the owner to find them | `childModels` on the graph |
+| Search the document store for the children of one owner | `childModels` on the graph; search is for lists over many owners |
+
+## Types
+
+```java
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.modeling.AssertLegal;
+import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.Request;
+```
+
+## More
+
+The Javadoc of `Graph` lists every method, among them selecting part of a graph (`selectPaths`, `filterNodes`),
+walking it (`stream`), and earlier states (`revisions`, `playBackToCondition`). The limits of loading are in
+`Graph.Options`.

@@ -37,18 +37,18 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 | Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter; one method per rule, each throwing its own error | `/docs/sdk/manuals/assert-legal` |
 | A rule that several commands share | `@AssertLegal` on the Model, with the command or an interface of those commands as parameter | `/docs/sdk/manuals/assert-legal` |
 | One rule that guards a Model and everything below it | `@AssertLegal(cascade = true)` on the Model | `/docs/sdk/manuals/assert-legal` |
-| Read a Model in a handler, `@Apply` or `@AssertLegal` | A parameter of the Model type; it is found by the ID in the message; no load call | `/docs/sdk/models/graphs-java` |
-| Read a parent or other ancestor of that Model | A parameter of the ancestor's type; it is found through the `@Parent` fields | `/docs/sdk/models/graphs-java` |
-| Use the children of a Model in a rule or handler | A `Graph<T>` parameter; only when a Model parameter does not give what is needed | `/docs/sdk/models/graphs-java` |
-| One nested document of an owner with its children, for a screen or API | Return `Fluxzero.loadGraph(id)`; children appear under the `pathInParent` of their `@Parent` | `/docs/sdk/models/graphs-java` |
+| Read a Model in a handler, `@Apply` or `@AssertLegal` | A parameter of the Model type; it is found by the ID in the message; no load call | `/docs/sdk/manuals/graph` |
+| Read a parent or other ancestor of that Model | A parameter of the ancestor's type; it is found through the `@Parent` fields | `/docs/sdk/manuals/graph` |
+| Use the children of a Model in a rule or handler | A `Graph<T>` parameter; only when a Model parameter does not give what is needed | `/docs/sdk/manuals/graph` |
+| One nested document of an owner with its children, for a screen or API | Return `Fluxzero.loadGraph(id)`; children appear under the `pathInParent` of their `@Parent` | `/docs/sdk/manuals/parent` |
 
 ## Requests: commands and queries
 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Check that a command or query is well-formed | JSR 380 annotations (`@NotNull`, `@NotBlank`, `@Valid`, `@AssertTrue`) on fields and methods | `/docs/sdk/validation` |
-| Define a query and the type of its result | A payload that implements `Request<T>` | `/docs/sdk/messages/queries` |
-| Answer a query | `@HandleQuery` inside the query payload | `/docs/sdk/messages/queries/self-handling` |
+| Define a query and the type of its result | A payload that implements `Request<T>` | `/docs/sdk/manuals/queries` |
+| Answer a query | `@HandleQuery` inside the query payload | `/docs/sdk/manuals/queries` |
 | Handle a command that does not change a Model, such as sending an email | `@HandleCommand` in a handler class; the command is in the command log and can be handled by another application | `/docs/sdk/handlers` |
 | Call an external HTTP API | A command or query that only carries the request, with `@HandleCommand` or `@HandleQuery` inside the payload calling `Fluxzero.sendWebRequestAndWait(...)`; it is handled in the sending instance and is not in the command log | `/docs/sdk/web/outbound-requests` |
 
@@ -139,13 +139,13 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Test behavior with given, when and expect | `TestFixture.create()` | `/docs/sdk/testing` |
+| Test behavior with given, when and expect | `TestFixture.create()` | `/docs/sdk/manuals/test-fixture` |
 | A command, event, result, request body or anything else that a test gives or expects | A JSON file under `src/test/resources`, passed by its absolute resource path, such as `"/ordering/place-order.json"`, to any given, when or expect method | `/docs/sdk/testing/json-fixtures` |
 | A query in a test | Its constructor | `/docs/sdk/essentials/example-app` |
 | An expected error | The constant from the domain's errors interface: `expectExceptionalResult(OrderErrors.notPaid)` | `/docs/sdk/essentials/example-app` |
 | A business rule | One test that expects the error of that rule, and one in which the command passes. Every rule has them | `/docs/sdk/manuals/assert-legal` |
 | A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/testing/json-fixtures` |
-| Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/testing/scenario-phases` |
+| Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/manuals/test-fixture` |
 | Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/testing/http-authentication` |
 | Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/testing/http-stubs` |
 
