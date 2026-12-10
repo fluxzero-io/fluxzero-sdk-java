@@ -5,7 +5,7 @@
 ## Purpose
 
 A `@Model` is a piece of domain state that Fluxzero stores: an order, a shipment, a customer. It changes only
-through `@Apply` methods, usually in commands. By default each applied command is stored as an event and the Model
+through `@Apply` methods, usually in commands. By default the payload of each applied command is stored as an event and the Model
 is rebuilt from its events, so it has a history. Fluxzero loads, stores and caches it; the application writes no
 repository and no save call.
 

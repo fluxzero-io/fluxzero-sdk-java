@@ -29,13 +29,13 @@ String handle(SendReceipt command, Order order, UserId senderId, Instant timesta
 | The whole message, with its ID | `Message` |
 | A value that may be absent | `@Nullable` on the parameter |
 
-The order of the parameters is free, except that the payload comes first in a handler class.
+The order of the parameters is free.
 
 ## Per kind of method
 
 | | Handler class | In the payload | `@Apply` | `@AssertLegal` |
 | --- | --- | --- | --- | --- |
-| Payload | First parameter | The record itself | The record itself, or first parameter on the Model | The record itself, or a parameter on the Model |
+| Payload | A parameter | The record itself | The record itself, or first parameter on the Model | The record itself, or a parameter on the Model |
 | A missing Model | See below | See below | `Not found`; see `/docs/sdk/manuals/apply` | The rule is skipped for a creating command; see `/docs/sdk/manuals/assert-legal` |
 
 A parameter of a Model type that cannot be filled in is treated differently by each:

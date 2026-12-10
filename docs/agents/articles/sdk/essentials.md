@@ -63,7 +63,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | --- | --- | --- |
 | Send a command or query and use the result | `Fluxzero.sendCommandAndWait(...)`, `Fluxzero.queryAndWait(...)`; the sender never knows where it is handled | `/docs/sdk/messages` |
 | Announce a fact that is not a Model change | `Fluxzero.publishEvent(...)` | `/docs/sdk/messages/events` |
-| React after something happened | `@HandleEvent` in a handler class; an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
+| React after something happened | `@HandleEvent` in a handler class; the payload of an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
 | Get the sender, the time, the metadata or a Model in a method | A parameter of that type | `/docs/sdk/manuals/parameters` |
 | Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/tracking` |
 | React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/handlers/error-corrections` |
@@ -72,7 +72,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| An event for every Model change | Nothing; an applied command is published as event, and only when it changed a Model | `/docs/sdk/manuals/apply` |
+| An event for every Model change | Nothing; the payload of an applied command is published as event, and only when it changed a Model. No second event type that describes the new state | `/docs/sdk/manuals/apply` |
 | The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/entities/graph-events` |
 | Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/entities/graph-events` |
 | An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/handlers/specialized` |

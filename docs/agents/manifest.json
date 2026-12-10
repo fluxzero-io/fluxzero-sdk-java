@@ -9182,6 +9182,10 @@
         {
           "path": "/docs/sdk/tracking",
           "description": "Consumers and error handling"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Calling an external HTTP API"
         }
       ]
     },

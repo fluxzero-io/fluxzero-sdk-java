@@ -5,12 +5,14 @@
 ## Purpose
 
 A handler is a method that receives a message and does something with it. Most work needs none: a command that
-changes a Model has `@Apply`, and a query answers itself. A handler class is for the two things that remain: doing
-something after a fact (`@HandleEvent`), and a command that does something other than changing a Model
-(`@HandleCommand`).
+changes a Model has `@Apply`, and a query answers itself. A handler class is for what remains. The two that come
+back most are doing something after a fact (`@HandleEvent`) and a command that does something other than changing
+a Model (`@HandleCommand`). The others, such as the endpoints of a web API (`@HandleGet`, `@HandlePost`), follow
+the same pattern and are named under "More".
 
-A handler class is a plain class with handler methods. It holds no data between messages; a handler that has to
-remember something is a `@Stateful` handler.
+A handler class is a plain class with handler methods; in a Spring application it has `@Component`, which is all
+that is needed to register it. It holds no data between messages; a handler that has to remember something is a
+`@Stateful` handler.
 
 ## React after something happened
 
@@ -23,10 +25,12 @@ public class OrderNotifier {
 }
 ```
 
-An applied command is the event, so the handler takes the command type. It is only called when the command changed
-a Model. The `Order` parameter is the order after that change, found by the ID in the event.
+When a command changes a Model, its payload is published as the event. The event is what was asked and done,
+`MarkOrderPaid`, and not a second type that describes the new state, such as `OrderStatusChanged`. So the handler
+takes the type of the command. It is only called when the command changed a Model. The `Order` parameter is the
+order after that change, found by the ID in the event; a `Graph<Order>` parameter also gives the order before it.
 
-A reaction that changes something sends a command. The handler does not change a Model itself.
+A reaction that changes a Model sends a command, as here. That keeps one way in for every change.
 
 | Need | Use |
 | --- | --- |
@@ -36,7 +40,9 @@ A reaction that changes something sends a command. The handler does not change a
 | A fact that is not a change of a Model | Publish it with `Fluxzero.publishEvent(new PaymentReceived(orderId))` and handle that type |
 | The Model, the sender, the time | Parameters; see `/docs/sdk/manuals/parameters` |
 
-Every handler class that has a method for an event gets that event. They do not know of each other.
+Every handler class that has a method for an event gets that event; the classes do not know of each other.
+Within one class only the most specific method is called: with a method for `OrderEvent` and one for
+`MarkOrderPaid`, a `MarkOrderPaid` goes to the second only.
 
 ## A command that does not change a Model
 
@@ -53,10 +59,13 @@ public class Receipts {
         if (order.status() != OrderStatus.PAID) {
             throw OrderErrors.noReceipt;
         }
-        return mailer.send(command.email(), order);
+        return Fluxzero.sendCommandAndWait(new SendEmail(command.email(), "Your receipt", receiptOf(order)));
     }
 }
 ```
+
+What leaves the application, here the email, is a command of its own. That command carries the request and handles
+itself with a web request; see `/docs/sdk/web/outbound-requests`.
 
 The sender gets what the method returns, or the error that it throws: `String receipt =
 Fluxzero.sendCommandAndWait(new SendReceipt(orderId, email))`. The constraints on the command are checked before the
@@ -81,10 +90,12 @@ class; see `/docs/sdk/manuals/queries`.
 | A handler class with its own position in the log, its own threads or its own error handling | `@Consumer(name = "notifications")` on the class; see `/docs/sdk/tracking` |
 | A handler that is called where the message is sent, in the same thread | `@LocalHandler` on the class or method |
 | A command handler whose result nobody waits for | `@HandleCommand(passive = true)` |
-| Switch a handler off | `disabled = true` on the annotation |
 
 ## Edge cases
 
+- **Changing a Model from a handler.** A handler can apply a payload itself with
+  `Fluxzero.assertAndApply(payload)` instead of sending a command; see `/docs/sdk/manuals/apply`. Sending the
+  command is the standard.
 - **A Model parameter in a command handler.** When the Model does not exist, the command fails with a technical
   `IllegalStateException`, not with `Not found`. Take the Model as `@Nullable` and throw the error of the feature,
   as in the example.
@@ -103,7 +114,9 @@ class; see `/docs/sdk/manuals/queries`.
 | --- | --- |
 | Write a `@HandleCommand` that loads a Model and saves it | `@Apply` in the command |
 | Write a `@HandleQuery` in a class for a query that reads a Model | `@HandleQuery` in the query |
-| Change a Model in an event handler | Send a command |
+| Load a Model in an event handler, change it and store it | Send a command |
+| Invent an event that describes the new state, such as `OrderStatusChanged` | Handle the payload of the command; the Model before and after is in the `Graph<T>` |
+| Wait in a handler for a command or query that the same consumer has to handle | `Fluxzero.sendAndForgetCommand`, or a handler in a class with its own `@Consumer`; the wait blocks the consumer and ends in a timeout |
 | Check a rule in an event handler | `@AssertLegal`; an event has happened and cannot be refused |
 | Keep fields in a handler class that change per message | A `@Stateful` handler |
 | Call a handler method of another class | Send the command or query |
@@ -118,6 +131,7 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.Request;
 import jakarta.annotation.Nullable;
+import org.springframework.stereotype.Component;
 ```
 
 ## More

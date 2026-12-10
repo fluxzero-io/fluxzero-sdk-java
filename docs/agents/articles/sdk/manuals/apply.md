@@ -6,8 +6,9 @@
 
 `@Apply` changes a Model: it creates, updates or deletes it. The method takes the current state and returns the new
 state. Put it in the command. Fluxzero then handles the command by itself: it finds the Model through the typed ID
-in the command, runs the `@AssertLegal` rules, calls `@Apply`, stores the result and publishes the command as event.
-No handler is written.
+in the command, runs the `@AssertLegal` rules, calls `@Apply`, stores the result and publishes the payload of the
+command as event. No handler is written, and no event type is written either: the event is what was asked and
+done, and what it changed is read from the Model before and after.
 
 It is not for refusing a command (use `@AssertLegal`), and not for work besides the change, such as sending a
 message or calling another system (react to the event in a handler).

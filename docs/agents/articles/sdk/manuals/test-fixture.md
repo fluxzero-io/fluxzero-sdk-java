@@ -82,7 +82,7 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 | No error | `expectNoErrors()` |
 | A refusal | `expectExceptionalResult(OrderErrors.cancelled)`, or a class such as `ValidationException.class` |
 | A result | `expectResult(value)`, `expectResult("/ordering/order.json")`, `expectResult(r -> r.size() == 1)`, `expectNoResult()` |
-| A Model changed | `expectEvents(MarkOrderPaid.class)` or `expectEvents(new MarkOrderPaid(orderId))`; an applied command is the event |
+| A Model changed | `expectEvents(MarkOrderPaid.class)` or `expectEvents(new MarkOrderPaid(orderId))`; the payload of an applied command is the event |
 | Nothing changed | `expectNoEvents()` |
 | Exactly these events | `expectOnlyEvents(...)` |
 | A handler sent a command | `expectCommands(...)`, `expectNoCommands()` |
