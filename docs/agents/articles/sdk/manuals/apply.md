@@ -245,7 +245,7 @@ import io.fluxzero.sdk.modeling.AncestorValidation;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.tracking.handling.Association;
-import org.jspecify.annotations.Nullable;   // any annotation named Nullable works
+import jakarta.annotation.Nullable;   // comes with the SDK; any annotation named Nullable works
 ```
 
 ## More

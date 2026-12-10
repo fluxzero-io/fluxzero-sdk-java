@@ -52,7 +52,7 @@ If one payload upcaster deliberately supports both contexts, make metadata nulla
 ```java
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.api.Metadata;
-import org.jspecify.annotations.Nullable;
+import jakarta.annotation.Nullable;
 
 @Upcast(type = "com.example.shared.LegacyValue", revision = 0)
 ObjectNode normalize(ObjectNode payload, @Nullable Metadata metadata) {
