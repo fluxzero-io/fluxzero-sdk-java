@@ -5997,7 +5997,7 @@
     {
       "path": "/docs/sdk/testing/json-fixtures",
       "title": "JSON Fixtures And Custom Message Assertions",
-      "summary": "Load serialized fixture resources for compatibility-focused scenarios and assert custom-topic payloads precisely.",
+      "summary": "Give and expect test payloads as JSON fixture resources: type information, @extends variants, and precise custom-topic payload assertions.",
       "source": "articles/sdk/testing/json-fixtures.md",
       "symbols": [
         "givenCommands(String resourcePath)",
@@ -8766,7 +8766,10 @@
         "allowedClasses",
         "priority",
         "Fluxzero.assertLegal",
-        "IllegalCommandException"
+        "IllegalCommandException",
+        "@Nullable",
+        "@Association",
+        "ModelErrors"
       ],
       "links": [
         {
@@ -8786,18 +8789,24 @@
     {
       "path": "/docs/sdk/manuals/apply",
       "title": "@Apply",
-      "summary": "Reference for @Apply: signatures for create, update, upsert and delete, injectable parameters, rules and options.",
+      "summary": "Manual for @Apply: the purpose, create, update, delete and upsert in the command, injectable parameters, several Models in one command, @Apply on the Model, a handler that owns the command, options and edge cases.",
       "source": "articles/sdk/manuals/apply.md",
       "symbols": [
         "Apply",
+        "@Apply",
         "io.fluxzero.sdk.persisting.eventsourcing.Apply",
         "create Model",
         "update Model",
         "delete Model",
-        "disableCompatibilityCheck",
-        "ancestorValidation",
+        "upsert",
+        "Fluxzero.assertAndApply",
+        "@Association",
+        "@Nullable",
+        "ModelErrors",
         "conflictPolicy",
-        "automaticHandling"
+        "ancestorValidation",
+        "automaticHandling",
+        "disableCompatibilityCheck"
       ],
       "links": [
         {
@@ -8805,24 +8814,16 @@
           "description": "What to use for what"
         },
         {
-          "path": "/docs/sdk/entities/assert-legal",
-          "description": "Legal Assertions"
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
         },
         {
-          "path": "/docs/sdk/entities/intercept-apply",
-          "description": "Intercepting Model Application"
+          "path": "/docs/sdk/models/conflicts",
+          "description": "Model and Graph read conflicts"
         },
         {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Model commands and atomic commits (Java)"
-        },
-        {
-          "path": "/docs/sdk/models/actions-kotlin",
-          "description": "Model commands and atomic commits (Kotlin)"
-        },
-        {
-          "path": "/docs/sdk/entities/apply",
-          "description": "Apply Methods"
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
         }
       ]
     },

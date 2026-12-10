@@ -1,10 +1,12 @@
-Use JSON fixture resources when historical serialized shape, a large immutable setup, or several related payload
-variants would obscure the behavior test in Java. Prefer constructors for small ordinary current-domain inputs.
+Use a JSON fixture resource for every command, event, expected result, request body or other payload that a test
+gives or expects. Pass it by its absolute resource path to any given, when or expect method. Only a query is built
+with its constructor.
 
 ## Store complete type information
 
 Put resources under `src/test/resources`. For a type indexed by `@RegisterType`, prefer its unique simple name or a
-distinguishing suffix in `@class`. Use the fully qualified name for an unregistered type:
+distinguishing suffix in `@class`. An application built from the starter app has this registration for all its
+types. Use the fully qualified name for an unregistered type:
 
 ```json
 {

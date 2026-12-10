@@ -48,6 +48,8 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .expectExceptionalResult(OrderErrors.notPaid);
 ```
 
+Every rule gets a test that expects its error, and a test in which the command passes.
+
 ## What a rule can use
 
 A rule method takes what it needs as parameters. Nothing is loaded by hand.
@@ -56,12 +58,12 @@ A rule method takes what it needs as parameters. Nothing is loaded by hand.
 | --- | --- |
 | A Model, such as `Order` | The Model that an ID in the command points to, as it is before the command is applied |
 | A parent or other ancestor | Found through the `@Parent` fields of that Model |
-| `@Nullable` Model | The same, or `null` when it does not exist. Without `@Nullable` the rule is skipped when the Model does not exist |
+| `@Nullable` Model | The same, or `null` when it does not exist or the ID in the command is `null`. Without `@Nullable` the rule is skipped when the Model does not exist |
 | `UserId` | The ID of the sender; the ID class carries `@SenderId` |
 | `Sender` | The sender, when the rule needs more than the ID, such as the role |
 | The command, or an interface it implements | For a rule that is not in the command itself |
 | `Graph<T>` | The Model with its children, when the rule is about the children |
-| `@Association("property")` Model | The Model that this property of the command points to, when the command has several IDs of the same type |
+| `@Association("property")` Model | The Model that this property of the command points to |
 
 A rule about who sends the command:
 
@@ -89,7 +91,8 @@ public record ChangeCarrier(ShipmentId shipmentId, String carrier) {
 }
 ```
 
-When a command points to two Models of the same type, `@Association` names the property for the second one:
+A Model parameter is found through the property of the command that has the same name as the ID field of that
+Model: `orderId` for `Order`. Use `@Association` only when the property has another name:
 
 ```java
 public record MergeOrders(OrderId orderId, OrderId intoOrderId) {
@@ -102,11 +105,46 @@ public record MergeOrders(OrderId orderId, OrderId intoOrderId) {
 }
 ```
 
+## A rule about another Model
+
+A Model that the command only reads may not exist. A rule that takes it without `@Nullable` is then skipped, so a
+rule about its state needs no `null` check. That the Model must exist is a rule of its own, with its own error and
+its own test:
+
+```java
+public record ApplyCoupon(OrderId orderId, CouponId couponId) {
+    @AssertLegal
+    void assertCouponExists(@Nullable Coupon coupon) {
+        if (coupon == null) {
+            throw OrderErrors.unknownCoupon;
+        }
+    }
+
+    @AssertLegal
+    void assertCouponNotUsed(Coupon coupon) {
+        if (coupon.used()) {
+            throw OrderErrors.couponUsed;
+        }
+    }
+}
+```
+
+```java
+fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+        .whenCommand("/ordering/apply-unknown-coupon.json")
+        .expectExceptionalResult(OrderErrors.unknownCoupon);
+```
+
+Without `assertCouponExists` a command with an unknown coupon would pass. When the reference is optional, leave that
+rule out and take the Model as `@Nullable` in the rules that use it. When `@Apply` takes the Model as parameter
+without `@Nullable`, it must exist anyway and the command is refused with `ModelErrors.NOT_FOUND_EXCEPTION`.
+
 ## A rule that several commands share
 
 Put the rule on the Model instead of repeating it in each command. Without a command parameter it applies to every
 command that changes the Model. To select commands, take an interface of those commands as parameter, or name it in
-`allowedClasses` when the method does not use it.
+`allowedClasses` when the method does not use it. The rule does not run for the command that creates the Model:
+there is no Model yet.
 
 ```java
 @Model
@@ -233,8 +271,8 @@ Rules with `afterHandler = true` are skipped.
 
 Rules in the command run before rules on the Model. Within each group a higher `priority` runs first; the first rule
 that throws decides the error. Write rules so that the order does not matter, and use `priority` only when one error
-must win, such as "does not exist" before a rule about state. `Coupon` is another Model that the command only
-reads:
+must win, such as "does not exist" before a rule about who sends the command. `Coupon` is another Model that the
+command only reads:
 
 ```java
 @AssertLegal(priority = AssertLegal.HIGHEST_PRIORITY)
@@ -249,8 +287,7 @@ void assertCouponExists(@Nullable Coupon coupon) {
 
 - **Existence.** `@Apply` refuses a command on a missing Model with `ModelErrors.NOT_FOUND_EXCEPTION`, and a create
   of an existing Model with `ModelErrors.ALREADY_EXISTS_EXCEPTION`; no rule is needed for the Model that the command
-  changes. A rule on another Model, which the command only reads, is skipped when that Model does not exist. When
-  that Model must exist, take it as `@Nullable` and throw when it is `null`.
+  changes. For a Model that the command only reads, see "A rule about another Model".
 - **Typed IDs.** A rule on the Model runs when the command points to the Model with a typed ID (`Id<T>`), as every
   Model in the standard has.
 - **Replay.** Rules run when a command is handled, not when a Model is rebuilt from its events. A rule that is added
@@ -268,11 +305,25 @@ void assertCouponExists(@Nullable Coupon coupon) {
 | Do not | Instead |
 | --- | --- |
 | Put several rules in one method | One method per rule, each with its own error |
+| Leave a rule without a test | A test that expects the error of that rule |
+| Assume that another Model exists | A rule of its own that takes it as `@Nullable` and throws when it is `null` |
 | Check existence | Nothing; it is automatic |
 | Write a utility class that asserts | A rule on the Model, on a field of the command or on a returned value |
 | Change anything, send a message or call another system in a rule | A rule only reads and throws |
 | Load a Model with `Fluxzero.loadModel` in a rule | Take the Model as parameter |
 | Throw `IllegalStateException` or another technical exception | A constant from the errors interface of the domain |
+
+## Types
+
+```java
+import io.fluxzero.sdk.modeling.AssertLegal;
+import io.fluxzero.sdk.modeling.AncestorValidation;
+import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.modeling.ModelErrors;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import org.jspecify.annotations.Nullable;   // any annotation named Nullable works
+```
 
 ## More
 

@@ -142,6 +142,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | A command, event, result, request body or anything else that a test gives or expects | A JSON file under `src/test/resources`, passed by its absolute resource path, such as `"/ordering/place-order.json"`, to any given, when or expect method | `/docs/sdk/testing/json-fixtures` |
 | A query in a test | Its constructor | `/docs/sdk/essentials/example-app` |
 | An expected error | The constant from the domain's errors interface: `expectExceptionalResult(OrderErrors.notPaid)` | `/docs/sdk/essentials/example-app` |
+| A business rule | One test that expects the error of that rule, and one in which the command passes. Every rule has them | `/docs/sdk/manuals/assert-legal` |
 | A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/testing/json-fixtures` |
 | Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/testing/scenario-phases` |
 | Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/testing/http-authentication` |
@@ -238,6 +239,7 @@ does ask for one.
 | Use `@Aggregate` for new state | `@Model`; `@Aggregate` is legacy |
 | Use `Instant.now()` | `Fluxzero.currentTime()` |
 | Mock Fluxzero with Mockito | `TestFixture` |
+| Check the stored state of a Model in a test, for example with `Fluxzero.loadModel` | Expect what a caller can observe: the events, the result of a query or the response of an endpoint |
 | Build commands, events or expected results with constructors in a test | A JSON file; only a query uses its constructor |
 | Build a technical construct of your own, such as idempotency handling, a workflow engine, a retry mechanism or a cache | Keep it simple: the nearest standard construct, and an issue in the SDK repository for what is missing |
 
