@@ -294,6 +294,9 @@ fun credit(@Association("destinationId") destination: Account): Account = destin
 </TabItem>
 </Tabs>
 
+Within one handler, a single parameter of that type may omit `@Association` when the payload has a property named
+after the Model's ID field. It uses that property; the other parameters keep their qualifier.
+
 ## Selecting a Model by alias
 
 A command can identify a customer by email when it does not have the internal customer ID. With

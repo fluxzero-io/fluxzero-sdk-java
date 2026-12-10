@@ -384,7 +384,9 @@ public record ReserveStock(
 The SDK loads all targets at one state boundary and commits their events, direct documents, snapshots and relationship
 deltas as one model commit. The event is globally published once.
 
-Typed IDs resolve automatically. If two payload properties refer to the same model type, qualify the model parameter:
+Typed IDs resolve automatically. If two payload properties refer to the same model type, qualify the model parameter.
+One parameter of one Model type may stay unqualified when the payload has a property named after the Model's ID field;
+it then uses that property, and the other parameters keep their `@Association`. For example:
 
 ```java
 @Apply

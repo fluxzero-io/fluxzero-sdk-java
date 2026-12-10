@@ -1219,6 +1219,24 @@ public final class MutationPlan {
             Property property = parameter.collectionWrapped()
                     ? payload.collection(parameter.modelType(), parameter.associationProperty())
                     : payload.direct(parameter.modelType(), parameter.associationProperty());
+            if (parameter.associationProperty() == null && !parameter.collectionWrapped()) {
+                List<String> qualified = handler.modelParameters().stream()
+                        .filter(other -> other != parameter && other.modelType().equals(parameter.modelType()))
+                        .map(EntityMetadata.ModelParameter::associationProperty).toList();
+                // Next to qualified parameters of its type, the unqualified one is selected by the property named
+                // after the Model's ID; a typed-ID or alias match could not be told apart from its siblings.
+                if (!qualified.isEmpty()) {
+                    Property own = payload.exact(parameter.modelType());
+                    if (own == null || qualified.contains(own.name())) {
+                        throw new IllegalStateException(
+                                "Payload %s has no property '%s' of its own for the unqualified %s parameter of %s. "
+                                        .formatted(payload.type.getName(),
+                                                   EntityMetadata.of(parameter.modelType()).entityIdName(),
+                                                   parameter.modelType().getName(), signature)
+                                + "Qualify it with @Association(\"payloadProperty\").");
+                    }
+                }
+            }
             if (property != null) {
                 local.add(new Slot(
                         parameter.modelType(), property, parameter.collectionWrapped(),

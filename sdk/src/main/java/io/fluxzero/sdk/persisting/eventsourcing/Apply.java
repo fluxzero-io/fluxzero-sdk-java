@@ -93,6 +93,8 @@ import java.lang.annotation.Target;
  * including when another apply deletes the child in the same atomic commit. An explicit direct write ID retains
  * precedence; ambiguous ancestors must be qualified with
  * {@link io.fluxzero.sdk.tracking.handling.Association @Association}.
+ * Among several injected parameters of one Model type, one may stay unqualified when the payload has a property
+ * named after that Model's ID; the others are qualified with {@code @Association}.
  *
  * <p>
  * Note that empty entities (where the value of the entity is {@code null}) are not injected unless the parameter
