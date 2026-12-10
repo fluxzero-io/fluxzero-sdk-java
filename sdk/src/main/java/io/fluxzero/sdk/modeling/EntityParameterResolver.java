@@ -16,7 +16,6 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.MessageType;
-import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.Fluxzero;
@@ -221,12 +220,38 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
         }
         Optional<CommitAttempt> context = modelContext(input);
         if (context.isEmpty()) {
-            return input instanceof DeserializingMessage message
-                   && resolvedModelBinding(message, plan).isPresent();
+            if (!(input instanceof DeserializingMessage message)) {
+                return false;
+            }
+            Optional<ModelBinding> binding = resolvedModelBinding(message, plan);
+            if (binding.isEmpty()) {
+                return false;
+            }
+            if (requiresPresentModel(parameter, model, message, plan)) {
+                // The handler would load this context anyway; an event handler does not match an absent Model.
+                Entity<?> target = binding.get().context(message)
+                        .resolve(model.modelType(), model.associationProperty());
+                return target != null && target.isPresent();
+            }
+            return true;
         }
         Entity<?> entity = context.get().resolve(model.modelType(), model.associationProperty());
         return entity == null ? isNullable(parameter)
                 : model.entityWrapped() || model.graphWrapped() || entity.isPresent() || isNullable(parameter);
+    }
+
+    /**
+     * Whether an event or notification handler's bare, non-null Model parameter has to be checked for presence while
+     * matching. An event has already happened and cannot be refused, so its handler is skipped when the Model is
+     * absent. The check needs the handled message as the current message so the load uses its read boundary.
+     */
+    private static boolean requiresPresentModel(
+            Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
+            EntityMetadata.ExecutableParameters plan) {
+        return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION)
+               && !model.entityWrapped() && !model.graphWrapped() && !isNullable(parameter)
+               && DeserializingMessage.getCurrent() == message && !Entity.isLoading()
+               && documentFallbackResolver(message, plan) == null;
     }
 
     private static Object modelArgument(
@@ -385,9 +410,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
 
     private static Optional<ModelBinding> resolvedModelBinding(
             DeserializingMessage message, EntityMetadata.ExecutableParameters plan) {
-        if (!supportsModelBoundary(message)) {
-            return Optional.empty();
-        }
         ModelBinding binding = modelBinding(message, plan);
         return binding.resolution.canLoadContext() ? Optional.of(binding) : Optional.empty();
     }
@@ -396,13 +418,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             DeserializingMessage message, EntityMetadata.ExecutableParameters plan) {
         return modelResolutionCache(message).bindings.computeIfAbsent(
                 plan.executable(), ignored -> new ModelBinding(MutationPlan.bind(message, plan)));
-    }
-
-    private static boolean supportsModelBoundary(DeserializingMessage message) {
-        return message.getMessageType() != MessageType.EVENT
-               && message.getMessageType() != MessageType.NOTIFICATION
-               || message.getIndex() != null
-               || ModelEventMetadata.readBoundary(message.getMetadata()) != null;
     }
 
     private static ModelResolutionCache modelResolutionCache(DeserializingMessage message) {

@@ -21,9 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -51,7 +51,8 @@ import java.util.stream.IntStream;
  * <p>
  * If a session is closed or unavailable, it is automatically replaced using the provided {@code sessionFactory}.
  * All registered sessions are closed when {@link #close()} is called. A connection attempt already in progress
- * is closed when it completes after shutdown and is not published to the pool.
+ * is closed when it completes after shutdown and is not published to the pool. Callers that wait for that attempt
+ * fail as soon as the pool closes; they do not wait for the attempt to complete or time out.
  *
  * <p><strong>Note:</strong> This class is used by Fluxzero WebSocket clients such as {@link AbstractWebsocketClient} to
  * manage their underlying connections to the Fluxzero Runtime.
@@ -61,7 +62,8 @@ import java.util.stream.IntStream;
 @Slf4j
 public class SessionPool implements AutoCloseable {
     private final Map<Integer, WebsocketSession> sessionMap;
-    private final ReentrantLock[] sessionLocks;
+    /** One permit per slot serializes its connection attempts; {@link #close()} adds a permit to release waiters. */
+    private final Semaphore[] sessionLocks;
     private final int size;
     private volatile SessionObservations observations;
     private final AtomicInteger counter = new AtomicInteger();
@@ -85,7 +87,7 @@ public class SessionPool implements AutoCloseable {
         this.sessionFactory = sessionFactory;
         this.size = size;
         this.sessionMap = new ConcurrentHashMap<>();
-        this.sessionLocks = IntStream.range(0, size).mapToObj(i -> new ReentrantLock()).toArray(ReentrantLock[]::new);
+        this.sessionLocks = IntStream.range(0, size).mapToObj(i -> new Semaphore(1)).toArray(Semaphore[]::new);
     }
 
     /**
@@ -122,16 +124,16 @@ public class SessionPool implements AutoCloseable {
         if (!isClosed(session)) {
             return session;
         }
-        ReentrantLock lock = sessionLocks[index];
+        Semaphore lock = sessionLocks[index];
         if (observer) {
             try {
-                lock.lockInterruptibly();
+                lock.acquire();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new ClientClosedException();
             }
         } else {
-            lock.lock();
+            lock.acquireUninterruptibly();
         }
         try {
             WebsocketSession s = sessionMap.get(index);
@@ -152,7 +154,7 @@ public class SessionPool implements AutoCloseable {
             closeSession(s);
             throw new ClientClosedException();
         } finally {
-            lock.unlock();
+            lock.release();
         }
     }
 
@@ -201,6 +203,11 @@ public class SessionPool implements AutoCloseable {
             }
             sessions = List.copyOf(sessionMap.values());
             sessionMap.clear();
+        }
+        // A connection attempt may hold its slot until the connection timeout. Let the callers queued behind it
+        // observe the shutdown now: each one fails without connecting and passes the permit to the next.
+        for (Semaphore lock : sessionLocks) {
+            lock.release();
         }
         // Transport callbacks may re-enter the pool. Never invoke them while holding the lifecycle lock.
         sessions.forEach(SessionPool::closeSession);
