@@ -103,8 +103,9 @@ public interface When {
     /**
      * Executes the specified command on behalf of a user and returns a result expectation.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     @SuppressWarnings("unchecked")
     default <R> Then<R> whenCommandByUser(Object user, Request<R> command) {
@@ -114,8 +115,9 @@ public interface When {
     /**
      * Executes the specified command on behalf of a user and returns a result expectation.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenCommandByUser(Object user, Object command);
 
@@ -139,8 +141,9 @@ public interface When {
     /**
      * Executes the given query on behalf of a user and returns its result.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     @SuppressWarnings("unchecked")
     default <R> Then<R> whenQueryByUser(Object user, Request<R> query) {
@@ -150,8 +153,9 @@ public interface When {
     /**
      * Executes the given query on behalf of a user and returns its result.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenQueryByUser(Object user, Object query);
 
@@ -171,8 +175,9 @@ public interface When {
     /**
      * Sends a request to a custom topic on behalf of a user and returns its result.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     @SuppressWarnings("unchecked")
     default <R> Then<R> whenCustomByUser(Object user, String topic, Request<R> request) {
@@ -182,8 +187,9 @@ public interface When {
     /**
      * Sends a message to a custom topic on behalf of a user and returns expectations for result or side effects.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenCustomByUser(Object user, String topic, Object message);
 
@@ -284,8 +290,9 @@ public interface When {
     /**
      * Executes the specified {@link WebRequest} and returns expectations for side effects or response.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenWebRequestByUser(@Nullable Object user, WebRequest request);
 
@@ -304,8 +311,9 @@ public interface When {
     /**
      * Simulates a POST request by the given user to the specified path with the given payload.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenPostByUser(Object user, String path, Object payload);
 
@@ -317,8 +325,9 @@ public interface When {
     /**
      * Simulates a PUT request by the given user to the specified path with the given payload.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenPutByUser(Object user, String path, Object payload);
 
@@ -330,8 +339,9 @@ public interface When {
     /**
      * Simulates a PATCH request by the given user to the specified path with the given payload.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenPatchByUser(Object user, String path, Object payload);
 
@@ -343,8 +353,9 @@ public interface When {
     /**
      * Simulates a DELETE request by the given user to the specified path.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenDeleteByUser(Object user, String path);
 
@@ -356,8 +367,9 @@ public interface When {
     /**
      * Simulates a GET request by the given user to the specified path.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the message without a sender: handlers see no current user,
+     * as for an unauthenticated request. Use the variant without {@code ByUser} to send as the system user.
      */
     Then<Object> whenGetByUser(Object user, String path);
 

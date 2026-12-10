@@ -16,6 +16,7 @@ package io.fluxzero.sdk.common.websocket;
 
 import io.fluxzero.common.Registration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -200,6 +201,53 @@ class SessionPoolTest {
             assertInstanceOf(SessionPool.ClientClosedException.class, failure.getCause());
             verify(created).close();
             assertThrows(SessionPool.ClientClosedException.class, pool::get);
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    void shutdownReleasesCallersWaitingForAConnectionAttemptInProgress() throws Exception {
+        CountDownLatch creationStarted = new CountDownLatch(1);
+        CountDownLatch releaseCreation = new CountDownLatch(1);
+        WebsocketSession created = openSession();
+        AtomicInteger attempts = new AtomicInteger();
+        SessionPool pool = new SessionPool(1, () -> {
+            attempts.incrementAndGet();
+            creationStarted.countDown();
+            try {
+                assertTrue(releaseCreation.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return created;
+        });
+        AtomicReference<Thread> waiter = new AtomicReference<>();
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<WebsocketSession> connecting = executor.submit(() -> pool.get());
+            try {
+                assertTrue(creationStarted.await(5, TimeUnit.SECONDS));
+                Future<WebsocketSession> waiting = executor.submit(() -> {
+                    waiter.set(Thread.currentThread());
+                    return pool.get();
+                });
+                // The second caller is parked behind the attempt that owns the slot before the pool closes.
+                while (waiter.get() == null || waiter.get().getState() != Thread.State.WAITING) {
+                    Thread.onSpinWait();
+                }
+                pool.close();
+                ExecutionException released = assertThrows(ExecutionException.class,
+                                                           () -> waiting.get(5, TimeUnit.SECONDS));
+                assertInstanceOf(SessionPool.ClientClosedException.class, released.getCause());
+                assertFalse(connecting.isDone(), "The waiting caller must not depend on the attempt in progress");
+            } finally {
+                releaseCreation.countDown();
+            }
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                                                      () -> connecting.get(5, TimeUnit.SECONDS));
+            assertInstanceOf(SessionPool.ClientClosedException.class, failure.getCause());
+            verify(created).close();
+            assertEquals(1, attempts.get(), "No caller may start a connection attempt after shutdown");
         }
     }
 

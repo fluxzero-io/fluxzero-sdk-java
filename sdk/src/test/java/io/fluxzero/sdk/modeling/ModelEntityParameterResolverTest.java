@@ -55,7 +55,7 @@ import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelEntityParameterResolverTest {
@@ -158,7 +158,7 @@ class ModelEntityParameterResolverTest {
     }
 
     @Test
-    void injectsEmptyEntityForLogicalDeleteAndRejectsBareValue()
+    void injectsEmptyEntityForLogicalDeleteAndSkipsBareValue()
             throws Exception {
         AccountId accountId = new AccountId("deleted");
         Method entityHandler = Handler.class.getDeclaredMethod(
@@ -191,22 +191,15 @@ class ModelEntityParameterResolverTest {
                                                         .getAnnotation(
                                                                 HandleEvent.class),
                                                 message);
-                        IllegalStateException failure =
-                                assertThrows(
-                                        IllegalStateException.class,
-                                        () -> valueResolver
-                                                .apply(message));
                         return new DeletedResolution(
-                                entity, failure);
+                                entity, valueResolver);
                     });
                 })
                 .expectResult(
                         (Predicate<DeletedResolution>) result -> {
                     assertFalse(result.entity().isPresent());
-                    assertTrue(result.failure()
-                                       .getMessage()
-                                       .contains(
-                                               "missing or deleted"));
+                    // A handler that requires the bare value does not match the deletion.
+                    assertNull(result.valueResolver());
                     return true;
                 });
     }
@@ -837,7 +830,7 @@ class ModelEntityParameterResolverTest {
     }
 
     @Test
-    void ordinaryEventWithoutModelBoundaryDoesNotInjectCurrentModel()
+    void ordinaryEventWithoutModelBoundaryInjectsCurrentModel()
             throws Exception {
         AccountId accountId = new AccountId("ordinary");
         Method handler = Handler.class.getDeclaredMethod(
@@ -859,9 +852,9 @@ class ModelEntityParameterResolverTest {
                                             parameter,
                                             handler.getAnnotation(
                                                     HandleEvent.class),
-                                    message));
+                                    message).apply(message));
                 })
-                .expectResult(result -> result == null);
+                .expectResult(new Account(accountId, 10));
     }
 
     @Test
@@ -992,7 +985,7 @@ class ModelEntityParameterResolverTest {
 
     private record DeletedResolution(
             Entity<?> entity,
-            IllegalStateException failure) {
+            Function<Object, Object> valueResolver) {
     }
 
     private record HandlerInvocation(
