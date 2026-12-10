@@ -46,7 +46,9 @@ data class BookingHold(
 `HoldId` extends `Id<BookingHold>`. Returning `null` means there is no desired deadline. Commands are the default
 and receive the configured system user. When authentication supplies a caller, a missing system user rejects
 the Model change before commit rather than inheriting that caller. Applications without user authentication remain supported. `@Deadline(command = false)` instead uses ordinary `@HandleSchedule`
-handling. Give methods distinct categories such as `@Deadline("warning")` and `@Deadline("expiry")`.
+handling. Give methods distinct categories such as `@Deadline("warning")` and `@Deadline("expiry")`. A Model
+with two deadlines in the same category, including two that leave it out, fails to compile when the SDK annotation
+processor runs and is otherwise rejected when the Model is first used.
 
 ## One-shot cron and delay
 

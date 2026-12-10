@@ -14,7 +14,10 @@ record BookingHold(@EntityId HoldId holdId, Instant expiresAt, boolean confirmed
 `HoldId` extends `Id<BookingHold>`. Returning `null` means there is no desired deadline. Commands are the default
 and receive the configured system user. When authentication supplies a caller, a missing system user rejects
 the Model change before commit rather than inheriting that caller. Applications without user authentication remain supported. `@Deadline(command = false)` instead uses ordinary `@HandleSchedule`
-handling. Give methods distinct categories such as `@Deadline("warning")` and `@Deadline("expiry")`.
+handling. Give methods distinct categories such as `@Deadline("warning")` and `@Deadline("expiry")`. Two
+deadlines of one type with the same category, including two without one (`default`), are a compile error from
+`DeadlineProcessor` and otherwise an `IllegalArgumentException` when the Model metadata is built; the category keys the
+stored `DeadlineInfo` and the derived schedule ID, so do not rename one that is in use.
 
 ## One-shot cron and delay
 

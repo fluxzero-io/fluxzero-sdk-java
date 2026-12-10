@@ -105,11 +105,19 @@ final class DeadlinePlan {
         Set<String> categories = new LinkedHashSet<>();
         for (Declaration declaration : result) {
             if (!categories.add(declaration.category())) {
-                throw new IllegalArgumentException(
-                        "Duplicate @Deadline category: " + declaration.category());
+                throw duplicateCategory(type, declaration.category(), result);
             }
         }
         return List.copyOf(result);
+    }
+
+    /** Names the Model, the conflicting methods and the fix; the category is the stored key of a deadline. */
+    private static IllegalArgumentException duplicateCategory(
+            Class<?> type, String category, List<Declaration> declarations) {
+        String methods = declarations.stream().filter(d -> d.category().equals(category))
+                .map(d -> d.method().getName() + "()").sorted().collect(java.util.stream.Collectors.joining(", "));
+        return new IllegalArgumentException(
+                io.fluxzero.sdk.scheduling.DeadlineProcessor.duplicateName(type.getName(), category, methods));
     }
 
     private final DefaultModelRepository repository;
