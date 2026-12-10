@@ -1766,7 +1766,7 @@ public final class MutationPlan {
                     if (slot.optionalReference()) {
                         return List.of();
                     }
-                    throw nullId(slot);
+                    throw nullId(slot, input, payload);
                 }
                 return slot.collection ? direct.modelIds() : List.of(direct.modelId());
             }
@@ -1775,7 +1775,7 @@ public final class MutationPlan {
                 if (slot.optionalReference()) {
                     return List.of();
                 }
-                throw nullId(slot);
+                throw nullId(slot, input, payload);
             }
             return slot.collection
                     ? ids(raw, slot.modelType, slot.property.name(), slot.signature, payload)
@@ -2313,7 +2313,15 @@ public final class MutationPlan {
                        compatibleExplicit(type, explicitType));
     }
 
-    private static IllegalArgumentException nullId(Slot slot) {
+    /**
+     * A required Model reference is null. A request that carries the payload itself can be corrected by its sender
+     * and is refused functionally; an event or an explicitly applied payload indicates a programming error.
+     */
+    private static RuntimeException nullId(Slot slot, Object input, Object payload) {
+        if (input instanceof DeserializingMessage message && message.getMessageType().isRequest()
+            && message.getPayload() == payload) {
+            return ModelErrors.missingId(slot.modelType);
+        }
         return new IllegalArgumentException(
                 "Payload property '%s' resolved to null for %s model required by %s".formatted(
                         slot.property.name(), slot.modelType.getName(), slot.signature));

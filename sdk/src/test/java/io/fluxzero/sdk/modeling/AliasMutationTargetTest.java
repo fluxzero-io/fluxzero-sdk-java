@@ -131,7 +131,7 @@ class AliasMutationTargetTest {
     @Test void nullPrimaryNeverFallsBackToMatchingAlias() {
         try (var app = app()) {
             commit(app, new Put("owner", "selected", "user", 1));
-            reject(app, new Put(null, "selected", "user", 2), "null");
+            reject(app, new Put(null, "selected", "user", 2), "The ID of the account is required.");
             assertEquals(1, read(app, "owner").number());
         }
     }
