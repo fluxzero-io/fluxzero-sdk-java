@@ -32,7 +32,7 @@ one happy-path routed call does not prove its critical validation, identity, or 
 
 ## Drive the router through `TestFixture`
 
-Use the helper matching the HTTP method. Prefer the `...ByUser` form when testing authorization after identity is established, and pass a user ID in at least one configured-provider scenario so `getUserById(...)` participates. These helpers inject or resolve `$user`; they do not prove that a real cookie or bearer header is authenticated. When the task requires a signed-in frontend, add a separate raw `whenWebRequest(...)` credential-establishment scenario from the HTTP authentication boundary article.
+Use the helper matching the HTTP method. Prefer the `...ByUser` form when testing authorization after identity is established, and pass a user ID in at least one configured-provider scenario so `getUserById(...)` participates. A `null` user in any `...ByUser` helper sends the message without a sender (handlers see no current user); the helpers without `ByUser` send as the system user. These helpers inject or resolve `$user`; they do not prove that a real cookie or bearer header is authenticated. When the task requires a signed-in frontend, add a separate raw `whenWebRequest(...)` credential-establishment scenario from the HTTP authentication boundary article.
 
 ```java
 private TestFixture fixture() {

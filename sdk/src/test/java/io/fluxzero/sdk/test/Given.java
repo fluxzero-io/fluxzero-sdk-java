@@ -110,7 +110,8 @@ public interface Given<Self extends Given<Self>> extends When {
      * Specifies one or more commands that were issued by the specified {@code user} before the behavior under test.
      * <p>
      * The user may be a {@link User} object or an identifier. If an ID is provided, the {@link UserProvider} will
-     * resolve it to a {@code User}.
+     * resolve it to a {@code User}. A {@code null} user sends the message without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      * <p>
      * Each command can be a raw {@link Message} or a plain object. If not a {@code Message}, it will be wrapped as a
      * payload. JSON arrays and newline-delimited resources are expanded before the same user is added to every command.
@@ -295,8 +296,9 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Simulates a web request that was issued by the given user before the behavior under test.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the request without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      */
     Self givenWebRequestByUser(@Nullable Object user, WebRequest webRequest);
 
@@ -308,8 +310,9 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Simulates a POST request by the given user to the specified {@code path} with the given {@code payload}.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the request without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      */
     Self givenPostByUser(Object user, String path, Object payload);
 
@@ -321,8 +324,9 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Simulates a PUT request by the given user to the specified {@code path} with the given {@code payload}.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the request without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      */
     Self givenPutByUser(Object user, String path, Object payload);
 
@@ -334,8 +338,9 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Simulates a PATCH request by the given user to the specified {@code path} with the given {@code payload}.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the request without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      */
     Self givenPatchByUser(Object user, String path, Object payload);
 
@@ -347,8 +352,9 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Simulates a DELETE request by the given user to the specified {@code path} with the given {@code payload}.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the request without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      */
     Self givenDeleteByUser(Object user, String path);
 
@@ -360,8 +366,9 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Simulates a GET request by the given user to the specified {@code path} with the given {@code payload}.
      * <p>
-     * The user may be {@code null}, or a {@link User} object or an identifier. If an ID is provided, the
-     * {@link UserProvider} will resolve it to a {@code User}.
+     * The user may be a {@link User} object or an identifier; an ID is resolved to a {@code User} by the
+     * {@link UserProvider}. A {@code null} user sends the request without a sender; use the variant without
+     * {@code ByUser} to send as the system user.
      */
     Self givenGetByUser(Object user, String path);
 
