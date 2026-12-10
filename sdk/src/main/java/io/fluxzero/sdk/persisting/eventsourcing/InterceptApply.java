@@ -88,6 +88,9 @@ import java.util.Collection;
  * <p>
  * Note that empty entities (where the value is {@code null}) are not injected unless the parameter is annotated with
  * {@code @Nullable}.
+ * Any annotation whose simple name is {@code Nullable} is honoured; {@code jakarta.annotation.Nullable} is available
+ * through the SDK's own dependencies. A Kotlin nullable parameter type ({@code T?}) counts as well when
+ * {@code kotlin-reflect} is on the classpath.
  *
  * <h2>Examples</h2>
  *

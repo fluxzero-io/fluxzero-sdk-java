@@ -2520,6 +2520,15 @@ final class ModelReplayCursor {
                 if (!requireAncestors || !dependency.required()) {
                     continue;
                 }
+                Map<String, Object> staged = effectiveStagedValues;
+                if (dependency.assertion() && dependency.association() == null
+                    && roots.stream().noneMatch(root -> staged.containsKey(root)
+                        ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted())) {
+                    // No Model exists to hang the ancestor from. The assertion is left without this dependency and
+                    // is skipped, so the apply reports its own missing Model. Applies and interceptors keep the
+                    // error, as does an explicit qualifier that matches nothing: it names a property or path.
+                    continue;
+                }
                 throw new IllegalStateException(
                         "No reachable ancestor of type %s%s was found for %s from model roots %s"
                                 .formatted(

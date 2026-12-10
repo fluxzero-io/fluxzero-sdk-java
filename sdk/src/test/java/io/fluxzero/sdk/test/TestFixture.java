@@ -59,6 +59,7 @@ import io.fluxzero.sdk.configuration.spring.ConditionalOnProperty;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry;
 import io.fluxzero.sdk.persisting.search.DefaultDocumentStore;
 import io.fluxzero.sdk.persisting.search.Search;
 import io.fluxzero.sdk.publishing.DefaultEventGateway;
@@ -2222,7 +2223,11 @@ public class TestFixture implements Given<TestFixture>, When {
     private void registerAsyncHandlers(List<?> handlers) {
         synchronized (automaticHandlerRegistrations) {
             var completion = new CompletableFuture<Void>();
+            // A registered Model already tracks the payloads its own methods name; discovering such a payload at
+            // dispatch must not install a second handler for it.
             handlers.stream().map(this::handlerType)
+                    .flatMap(type -> Stream.concat(Stream.of(type), ModelCommitHandlerRegistry.trackedPayloadTypes(
+                            type, HandlerFilter.ALWAYS_HANDLE).stream()))
                     .forEach(type -> automaticHandlerRegistrations.putIfAbsent(type, completion));
             try {
                 registration = registration.merge(synchronous ? observeSynchronousConsumers(handlers)
@@ -2246,7 +2251,7 @@ public class TestFixture implements Given<TestFixture>, When {
         return EntityMetadata.of(payloadClass).handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
-                                        && !handler.targetModelTypes().isEmpty());
+                                        && (!handler.targetModelTypes().isEmpty() || handler.dynamicApplyResult()));
     }
 
     private boolean matchesTrackSelfConditions(Class<?> payloadClass) {

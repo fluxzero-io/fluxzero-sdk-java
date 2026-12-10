@@ -45,6 +45,15 @@ import java.lang.annotation.Target;
  * Commit-scoped models injected into an assertion are read-only inputs; injection alone does not target or store them.
  * <p>
  * Note that empty entities (i.e., those with {@code null} values) are not injected unless the parameter is annotated with {@code @Nullable}.
+ * Any annotation whose simple name is {@code Nullable} is honoured; {@code jakarta.annotation.Nullable} is available
+ * through the SDK's own dependencies. A Kotlin nullable parameter type ({@code T?}) counts as well when
+ * {@code kotlin-reflect} is on the classpath.
+ * A Model reference whose identifying payload property is {@code null} behaves like a missing Model: an assertion
+ * that requires the Model is skipped, and one with a {@code @Nullable} parameter runs with {@code null}. Validate the
+ * payload property itself when the reference is mandatory.
+ * The same holds for an unqualified ancestor parameter when the Model it is reached from does not exist: the
+ * assertion is skipped, so the apply reports the missing Model. An ancestor type that an existing Model cannot reach,
+ * or an explicit {@code @Association} that matches nothing, remains an error.
  *
  * <h3>Example: Validate entity does not exist yet</h3>
  * <pre>{@code
@@ -117,11 +126,24 @@ import java.lang.annotation.Target;
  * <h2>Ordering</h2>
  * Cascading rules prevalidate resolved scopes before ordinary assertions; result-dependent routes are checked
  * after the pure apply returns, against the logical before-state. Multiple ordinary legality methods may be invoked.
- * For independently stored models, ordinary assertions declared on the payload run
- * before assertions declared on the model. Within each phase their execution order is determined by
- * {@link #priority()}, with higher values taking precedence. Methods with the same priority are invoked in
- * deterministic order by method name and signature. Immediate assertions see the state before apply; deferred
- * assertions use the same payload-then-model order against the fully composed state.
+ * For independently stored models, ordinary assertions declared on the payload and on the model are ordered together
+ * by {@link #priority()}, with higher values taking precedence, so a high-priority model assertion runs before a
+ * default-priority payload assertion. At equal priority, payload assertions run before model assertions; within
+ * each of those groups methods are invoked in deterministic order by method name and signature. Without explicit
+ * priorities all payload assertions therefore precede all model assertions. Immediate assertions see the state
+ * before apply; deferred assertions use the same order against the fully composed state. Priority does not move an
+ * assertion across the immediate and deferred phases, nor relative to cascading rules.
+ * <p>A Model's own assertion methods run for a payload that identifies the Model, through a property named after
+ * the Model's {@link EntityId}, a typed {@link Id}, or the single association property through which the payload's
+ * own handlers inject it, when a selected handler names the Model as its single
+ * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} result or as an injected parameter. This holds
+ * whether or not the Model class is registered as a handler, and equally for the Model's own {@code @Apply} and
+ * {@code @InterceptApply} methods. Model-declared methods do not run for a Model the payload addresses through
+ * several associations or reaches only through an ancestor.</p>
+ *
+ * <p>A Model returned by a collection or dynamically typed {@code @Apply} is known only once that apply has
+ * returned. Its own assertion methods then run per returned instance and before the commit: ordinary rules against
+ * the previous value when the Model already existed, {@link #afterHandler()} rules against the result.</p>
  *
  * <h2>Execution timing</h2>
  * By default, checks run immediately during handler execution. You can defer them until after the handler completes
@@ -139,8 +161,9 @@ public @interface AssertLegal {
     /**
      * Determines the order of assertions if there are multiple annotated methods (or fields on independent Models).
      * A method with higher priority will be
-     * invoked before methods with a lower priority. Use {@link #HIGHEST_PRIORITY} to ensure that the check is performed
-     * first. Methods with the same priority are invoked in deterministic order by method name and signature.
+     * invoked before methods with a lower priority, whether it is declared on the payload or on the Model. Use
+     * {@link #HIGHEST_PRIORITY} to ensure that the check is performed first. At equal priority payload assertions
+     * precede Model assertions; within each, order is deterministic by method name and signature.
      */
     int priority() default DEFAULT_PRIORITY;
 

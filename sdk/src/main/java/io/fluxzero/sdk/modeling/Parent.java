@@ -89,6 +89,22 @@ import java.lang.annotation.Target;
  * Sole-Graph event/notification handlers for a cascaded child observe its empty current value and historical
  * before-state through the original published event, just as for a direct logical deletion. Reading that before-state
  * requires stored history; DOCUMENT-only persistence does not retain previous document versions.
+ * <h2>Errors of the constraint shorthands</h2>
+ * {@link #required()}, {@link #maxChildren()} and {@link #preventParentDeletion()} refuse the whole mutation with an
+ * {@link io.fluxzero.sdk.tracking.handling.IllegalCommandException} from {@link ModelErrors}; nothing is committed.
+ * <ul>
+ *     <li>{@code required}, no parent referenced: {@link ModelErrors#parentRequired(Class)}</li>
+ *     <li>{@code required}, a referenced parent does not exist: {@link ModelErrors#parentNotFound(Class)}</li>
+ *     <li>{@code maxChildren}: {@link ModelErrors#maxChildrenExceeded(Class, Class)}</li>
+ *     <li>{@code preventParentDeletion}: {@link ModelErrors#parentDeletionBlocked(Class, Class)}</li>
+ * </ul>
+ * The arguments are the parent Model type and, where present, the child Model type; they only shape the message.
+ * Each call creates a new exception, unlike the shared {@link ModelErrors#NOT_FOUND_EXCEPTION} instance, so compare
+ * by type and message rather than by identity. A {@code TestFixture} compares an expected exception by value:
+ * <pre>{@code
+ * fixture.whenCommand(new AddLineItem(lineItemId, unknownOrderId))
+ *         .expectExceptionalResult(ModelErrors.parentNotFound(Order.class));
+ * }</pre>
  * <p>
  * Declaring metadata does not load a parent on child reads. Mutations load parents only when otherwise needed,
  * including applicable {@link AssertLegal#cascade() cascading assertions}.
@@ -189,6 +205,9 @@ public @interface Parent {
      * This is an SDK shorthand for a Graph-based domain check. The consumed relationship collection participates in
      * normal Model conflict detection, so concurrent additions or moves trigger the configured conflict/retry flow.
      * Existing overcapacity may remain while the final count does not grow.
+     * <p>
+     * A mutation that would grow the count beyond the limit is refused with
+     * {@link ModelErrors#maxChildrenExceeded(Class, Class)} for the parent and child Model types.
      */
     int maxChildren() default -1;
 
@@ -199,6 +218,10 @@ public @interface Parent {
      * <p>
      * This is an SDK shorthand for reading and checking the referenced Models in the same mutation. Those reads use
      * the existing Model conflict contract; no separate Runtime constraint is installed.
+     * <p>
+     * A mutation that leaves the reference absent is refused with {@link ModelErrors#parentRequired(Class)}; one that
+     * references a parent that does not exist with {@link ModelErrors#parentNotFound(Class)}. Both take the parent
+     * Model type.
      */
     boolean required() default false;
 
@@ -207,6 +230,9 @@ public @interface Parent {
      * final mutation state. This takes precedence over {@link #deleteOnParentDeletion()}: the SDK does not cascade this
      * edge. Explicitly deleting the child in the same mutation permits parent deletion; detaching does too when the
      * final reference still satisfies {@link #required()}. Administrative hard erasure is outside this domain check.
+     * <p>
+     * The refused deletion fails with {@link ModelErrors#parentDeletionBlocked(Class, Class)} for the parent and child
+     * Model types.
      */
     boolean preventParentDeletion() default false;
 }
