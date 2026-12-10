@@ -89,7 +89,7 @@ The method takes what it needs as parameters. Nothing is loaded by hand.
 
 A Model parameter is found through the property of the command that has the same name as the ID field of that
 Model: `orderId` for `Order`. Use `@Association` only when the property has another name. With two parameters of the
-same Model type, each of them needs one.
+same Model type, the one without `@Association` is the Model that the command changes.
 
 A new child reads its parent through the ID in the command:
 
@@ -130,7 +130,7 @@ Two Models of the same type:
 ```java
 public record CopyDetails(@NotNull OrderId orderId, @NotNull OrderId fromOrderId) {
     @Apply
-    Order apply(@Association("orderId") Order order, @Association("fromOrderId") Order from) {
+    Order apply(Order order, @Association("fromOrderId") Order from) {
         return order.withDetails(from.details());
     }
 }

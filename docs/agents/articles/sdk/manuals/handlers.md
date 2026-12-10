@@ -88,6 +88,9 @@ class; see `/docs/sdk/manuals/queries`.
 - **A Model parameter in a command handler.** When the Model does not exist, the command fails with a technical
   `IllegalStateException`, not with `Not found`. Take the Model as `@Nullable` and throw the error of the feature,
   as in the example.
+- **A passive command handler in a test.** `whenCommand` waits for a result, and a passive handler gives none, so
+  the test fails with a timeout. Send the command with `whenExecuting(fluxzero ->
+  Fluxzero.sendAndForgetCommand(command))`.
 - **A handler that fails.** A failing event handler does not undo the command that led to the event; the command
   has succeeded and the event stays. What happens to the failed message is set by the error handling of the
   consumer; see `/docs/sdk/tracking`.

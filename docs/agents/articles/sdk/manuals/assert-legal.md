@@ -271,8 +271,8 @@ Rules with `afterHandler = true` are skipped.
 
 ## Order of the rules
 
-Rules in the command run before rules on the Model. Within each group a higher `priority` runs first; the first rule
-that throws decides the error. Write rules so that the order does not matter, and use `priority` only when one error
+A rule with a higher `priority` runs first, whether it is in the command or on the Model. Rules with the same
+priority run with those in the command first. The first rule that throws decides the error. Write rules so that the order does not matter, and use `priority` only when one error
 must win, such as "does not exist" before a rule about who sends the command. `Coupon` is another Model that the
 command only reads:
 
@@ -290,11 +290,11 @@ void assertCouponExists(@Nullable Coupon coupon) {
 - **Existence.** `@Apply` refuses a command on a missing Model with `ModelErrors.NOT_FOUND_EXCEPTION`, and a create
   of an existing Model with `ModelErrors.ALREADY_EXISTS_EXCEPTION`; no rule is needed for the Model that the command
   changes. For a Model that the command only reads, see "A rule about another Model".
-- **An empty ID.** A rule that takes another Model without `@Nullable` gives a technical error when the ID in the
-  command is `null`; it is only skipped when the ID is set and the Model does not exist. For an ID that may be
-  empty, take the Model as `@Nullable` and return when it is `null`.
-- **Typed IDs.** A rule on the Model runs when the command points to the Model with a typed ID (`Id<T>`), as every
-  Model in the standard has.
+- **Another Model that is not there.** A rule that takes another Model without `@Nullable` is skipped when the ID
+  in the command is `null` and when that Model does not exist. A rule that has to refuse then takes the Model as
+  `@Nullable`; see "A rule about another Model".
+- **A command on a Model that is not there.** A rule that takes the owner of the Model is skipped, and `@Apply`
+  refuses the command with `Not found`.
 - **Replay.** Rules run when a command is handled, not when a Model is rebuilt from its events. A rule that is added
   later does not refuse what was already stored.
 - **A new child and `cascade`.** For a command that creates a child, the parent is known only from the result of

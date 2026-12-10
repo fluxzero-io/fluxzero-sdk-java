@@ -40,6 +40,8 @@ public record MarkOrderPaid(@NotNull OrderId orderId) {
 In JSON an ID is a string: `{"orderId": "o1"}`.
 
 The value of an ID is unique over all Models of the application, not only within its own type. Generated IDs are.
+A create with an ID that a Model of another type has is refused with `ID 'o1' is already used by an order.`, and an
+ID without a value with a `ValidationException`.
 For IDs with a meaning, see "An ID with a meaning".
 
 ## A new ID
