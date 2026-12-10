@@ -48,6 +48,9 @@ import java.lang.annotation.Target;
  * A Model reference whose identifying payload property is {@code null} behaves like a missing Model: an assertion
  * that requires the Model is skipped, and one with a {@code @Nullable} parameter runs with {@code null}. Validate the
  * payload property itself when the reference is mandatory.
+ * The same holds for an unqualified ancestor parameter when the Model it is reached from does not exist: the
+ * assertion is skipped, so the apply reports the missing Model. An ancestor type that an existing Model cannot reach,
+ * or an explicit {@code @Association} that matches nothing, remains an error.
  *
  * <h3>Example: Validate entity does not exist yet</h3>
  * <pre>{@code
