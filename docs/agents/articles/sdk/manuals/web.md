@@ -63,10 +63,16 @@ parameter in `@Apply` or a rule gets the user of the request.
 | The method returns a value | 200 |
 | The method returns nothing | 204 |
 | The payload or a parameter is not valid (`ValidationException`) | 400 |
-| A user is needed and there is none (`UnauthenticatedException`), or the sender may not (`UnauthorizedException`) | 401 |
-| A rule refuses, or the Model is not found (`IllegalCommandException`) | 403 |
+| A user is needed and there is none (`UnauthenticatedException`) | 401 |
+| The sender may not (`UnauthorizedException`) | 403 |
+| The Model is not found (`NotFoundException`) | 404 |
+| A rule refuses (`IllegalCommandException`) | 403 |
 
 | Anything else goes wrong | 500 |
+
+The 403 for a sender who may not and the 404 are the defaults from `fluxzero.defaults.version=2026.12.10`. An
+application on older defaults answers 401 and 403 there, until it sets `fluxzero.web.forbiddenStatus=true` and
+`fluxzero.errors.notFoundException=true`.
 
 An endpoint does not catch these errors or translate them. The message of a functional error goes to the caller.
 A technical error gives only `An unexpected error occurred.`, so nothing of the inside leaks out.
@@ -100,8 +106,9 @@ command; an endpoint test shows that the request arrives as the right command or
 
 ## Edge cases
 
-- **A query parameter that is not sent.** The parameter is `null`. Use `Integer` and not `int`: a missing value
-  for a primitive fails with a technical error.
+- **A query parameter that is not sent.** The parameter is `null`, so an optional number is an `Integer`. An
+  `int` is required: without it the caller gets a 400 with `The query parameter 'page' is required.` A value that
+  cannot be read, such as an unknown enum value, gives a 400 that names the parameter too.
 - **Who may call an endpoint.** A requirement on the package of the endpoint class, such as `@RequiresUser`, holds
   for every method in it; an annotation on the method wins. This is on top of what the command or query itself
   requires; see `/docs/sdk/manuals/authorization`.

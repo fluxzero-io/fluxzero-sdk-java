@@ -11,7 +11,7 @@ wraps or logs errors is rarely needed.
 
 | Kind | Examples | What the sender gets |
 | --- | --- | --- |
-| Functional | `IllegalCommandException` from a rule, `ValidationException`, `UnauthorizedException`, `UnauthenticatedException` | The error with its message |
+| Functional | `IllegalCommandException` from a rule, `NotFoundException` for a missing Model, `ValidationException`, `UnauthorizedException`, `UnauthenticatedException` | The error with its message |
 | Technical | Any other exception | A `TechnicalException` without the details |
 
 ## A functional error
@@ -37,7 +37,8 @@ The errors of a feature are constants in one interface. A rule throws one; a tes
 words of the business. It needs no IDs or other details to find out later what it was about: Fluxzero links every
 error to the message that caused it, so an error can be traced back without them.
 
-Some functional errors come without code: a missing Model gives `Not found`, an ID that is in use gives an error
+Some functional errors come without code: a missing Model gives `Not found` (a `NotFoundException`, which is an
+`IllegalCommandException`, from `fluxzero.defaults.version=2026.12.10`), an ID that is in use gives an error
 that says so, a broken constraint gives a `ValidationException`.
 
 ## React to a failure

@@ -124,9 +124,8 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
   unexpected exception occurred, and the trace shows the handler as `returned null`. The exception itself is the
   cause of the assertion error.
 - **A message without a sender.** A `when` or `given` without `ByUser` sends as the system user. To test what
-  happens without a user, switch to the user provider of the application and pass no user:
-  `fixture.withProductionUserProvider().whenCommandByUser((User) null, command)`. A `Sender` or `UserId`
-  parameter is then `null`.
+  happens without a user, pass no user: `fixture.whenCommandByUser((User) null, command)`. A payload that requires
+  a user is then refused with an `UnauthenticatedException`.
 - **Types in JSON.** The short name in `@class` works because the application registers its types with
   `@RegisterType`, as the starter application does. Without that registration, give the full class name, such as
   `com.example.shop.ordering.api.PlaceOrder`. When two types have the same short name, add the last part of the
