@@ -70,6 +70,17 @@ public final class ModelErrors {
     }
 
     /**
+     * A request addresses a required Model but carries no ID for it.
+     *
+     * @param modelType the Model type the request has to identify
+     */
+    public static ValidationException missingId(Class<?> modelType) {
+        String name = label(modelType);
+        return new ValidationException(
+                name == null ? "An ID is required." : "The ID of the %s is required.".formatted(name), Set.of());
+    }
+
+    /**
      * A mutation targets an ID under which a Model of another type is already stored. IDs are shared by all Model
      * types of an application unless an {@link Id} prefix separates them.
      *
