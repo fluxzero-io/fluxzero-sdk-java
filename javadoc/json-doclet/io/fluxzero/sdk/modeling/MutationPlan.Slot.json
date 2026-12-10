@@ -150,6 +150,17 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "nullableReference",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Slot#nullableReference",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the parameter itself is nullable, so that the Model may be absent as well as its ID. "
+  }, {
     "name" : "optionalReference",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Slot#optionalReference",
     "returnType" : "boolean",
@@ -159,7 +170,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " Whether a null ID is a valid absence. A nullable parameter receives {@code null}; an assertion that requires\n the Model is skipped, as it is when the referenced Model does not exist.\n"
   }, {
     "name" : "write",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Slot#write",

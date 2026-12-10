@@ -1,0 +1,145 @@
+{
+  "name" : "OrderedAssertion",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "record",
+  "modifiers" : [ "final", "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : "One ordinary assertion with the group whose visited identities it shares. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "assertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion.assertion",
+    "type" : "io.fluxzero.sdk.modeling.MutationPlan.Assertion",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "model",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion.model",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "OrderedAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#OrderedAssertion",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "assertion",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.Assertion",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "model",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "assertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#assertion",
+    "returnType" : "io.fluxzero.sdk.modeling.MutationPlan.Assertion",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "merge",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#merge",
+    "returnType" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.OrderedAssertion>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payload",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.Assertion>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "model",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.Assertion>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Orders both groups by priority. At equal priority payload assertions keep preceding Model assertions and\n each group keeps its own order, so plans without cross-group priorities run exactly as two passes did.\n"
+  }, {
+    "name" : "model",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#model",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "assertion",
+    "type" : "io.fluxzero.sdk.modeling.MutationPlan.Assertion",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "model",
+    "type" : "boolean",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

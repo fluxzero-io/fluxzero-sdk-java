@@ -1170,6 +1170,12 @@
     "modifiers" : [ "final", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "ElementPlan",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan",
+    "kind" : "record",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "HandlerPhase",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$HandlerPhase",
     "kind" : "record",

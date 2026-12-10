@@ -50,6 +50,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "afterOrdered",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.afterOrdered",
+    "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.OrderedAssertion>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "afterPayloadAssertions",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.afterPayloadAssertions",
     "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.Assertion>",
@@ -66,9 +74,25 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "beforeOrdered",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.beforeOrdered",
+    "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.OrderedAssertion>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "beforePayloadAssertions",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.beforePayloadAssertions",
     "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.Assertion>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "boundReceiverTypes",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.boundReceiverTypes",
+    "type" : "java.util.List<java.lang.Class<?>>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -108,6 +132,14 @@
   }, {
     "name" : "dynamicMembers",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.dynamicMembers",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "elementResults",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.elementResults",
     "type" : "boolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
@@ -442,6 +474,42 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "applyElements",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#applyElements",
+    "returnType" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.ModelReducer.AppliedValue>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "elements",
+      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "values",
+      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.ModelReducer.AppliedValue>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "beginState",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "applyReads",
+      "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "applyEmbedded",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#applyEmbedded",
     "returnType" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.ModelReducer.AppliedValue>",
@@ -661,7 +729,7 @@
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "assertions",
-      "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.Assertion>",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.OrderedAssertion>",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -697,7 +765,7 @@
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "assertions",
-      "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.Assertion>",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.OrderedAssertion>",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -745,6 +813,47 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Validates opted-in Model rules against each logical before-state and the complete final state. "
+  }, {
+    "name" : "assertElements",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertElements",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "elements",
+      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "values",
+      "type" : "java.util.function.Function<java.lang.String,java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "context",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "after",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "assertionLoader",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "assertEmbedded",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertEmbedded",
@@ -858,6 +967,62 @@
     "parameters" : [ {
       "name" : "value",
       "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "context",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "after",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visited",
+      "type" : "java.util.IdentityHashMap<java.lang.Object,java.lang.Boolean>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "depth",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "assertionLoader",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parentScope",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.AssertionScope",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "assertTypedResult",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertTypedResult",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "plan",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.AssertionPlan",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -1137,6 +1302,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "elementPlans",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#elementPlans",
+    "returnType" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "values",
+      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.ModelReducer.AppliedValue>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Selects the results whose own Model methods the plan could not bind to a payload identity. "
   }, {
     "name" : "emittedMessage",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#emittedMessage",
@@ -1487,6 +1673,52 @@
     }, {
       "name" : "deferred",
       "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "finishApply",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#finishApply",
+    "returnType" : "java.util.List<io.fluxzero.sdk.modeling.Change>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "beginState",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "transitions",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.Change>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "assertions",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "assertionLoader",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "deferred",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "elements",
+      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -2360,6 +2592,12 @@
     "name" : "Mode",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Mode",
     "kind" : "enum",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "OrderedAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion",
+    "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {

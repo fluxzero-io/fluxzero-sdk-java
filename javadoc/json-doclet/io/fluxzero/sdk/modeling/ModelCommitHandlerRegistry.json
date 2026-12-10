@@ -607,6 +607,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "trackedPayloadTypes",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#trackedPayloadTypes",
+    "returnType" : "java.util.List<java.lang.Class<?>>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handlerFilter",
+      "type" : "io.fluxzero.common.handling.HandlerFilter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the payload types that registering the given Model as a handler starts tracking: the payloads its own\n and its members' {@code @Apply} and {@code @InterceptApply} methods name. Registering one of these payload types\n as well would track it twice.\n"
+  }, {
     "name" : "trackingTargets",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#trackingTargets",
     "returnType" : "java.util.List<?>",

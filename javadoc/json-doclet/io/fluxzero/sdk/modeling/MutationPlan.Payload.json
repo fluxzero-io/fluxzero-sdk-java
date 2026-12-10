@@ -153,6 +153,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "identity",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Payload#identity",
+    "returnType" : "io.fluxzero.sdk.modeling.MutationPlan.Property",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the property that identifies the Model's own instance: its direct identity, or otherwise the single\n association through which this payload's own handlers address that Model.\n"
+  }, {
     "name" : "of",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Payload#of",
     "returnType" : "io.fluxzero.sdk.modeling.MutationPlan.Payload",

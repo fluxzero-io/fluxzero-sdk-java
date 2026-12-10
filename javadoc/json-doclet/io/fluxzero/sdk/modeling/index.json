@@ -750,6 +750,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Mode",
     "kind" : "enum"
   }, {
+    "file" : "ModelReducer.OrderedAssertion.json",
+    "name" : "ModelReducer.OrderedAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$OrderedAssertion",
+    "kind" : "record"
+  }, {
     "file" : "ModelReducer.PendingSubstep.json",
     "name" : "ModelReducer.PendingSubstep",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$PendingSubstep",
@@ -895,6 +900,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler",
     "kind" : "class"
   }, {
+    "file" : "MutationPlan.Compiler.ElementKey.json",
+    "name" : "MutationPlan.Compiler.ElementKey",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler$ElementKey",
+    "kind" : "record"
+  }, {
     "file" : "MutationPlan.Compiler.ReplayKey.json",
     "name" : "MutationPlan.Compiler.ReplayKey",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler$ReplayKey",
@@ -923,6 +933,11 @@
     "file" : "MutationPlan.EffectOverrides.json",
     "name" : "MutationPlan.EffectOverrides",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$EffectOverrides",
+    "kind" : "record"
+  }, {
+    "file" : "MutationPlan.ElementPlan.json",
+    "name" : "MutationPlan.ElementPlan",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan",
     "kind" : "record"
   }, {
     "file" : "MutationPlan.HandlerPhase.json",

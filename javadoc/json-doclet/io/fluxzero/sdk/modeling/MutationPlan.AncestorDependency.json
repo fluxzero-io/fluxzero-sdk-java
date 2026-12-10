@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "assertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$AncestorDependency.assertion",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "association",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$AncestorDependency.association",
     "type" : "java.lang.String",
@@ -106,6 +114,11 @@
       "type" : "io.fluxzero.sdk.modeling.MutationPlan.Access",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "assertion",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -115,6 +128,17 @@
     "name" : "access",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$AncestorDependency#access",
     "returnType" : "io.fluxzero.sdk.modeling.MutationPlan.Access",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "assertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$AncestorDependency#assertion",
+    "returnType" : "boolean",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -220,6 +244,11 @@
   "recordComponents" : [ {
     "name" : "access",
     "type" : "io.fluxzero.sdk.modeling.MutationPlan.Access",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "assertion",
+    "type" : "boolean",
     "annotations" : [ ],
     "documentation" : null
   }, {

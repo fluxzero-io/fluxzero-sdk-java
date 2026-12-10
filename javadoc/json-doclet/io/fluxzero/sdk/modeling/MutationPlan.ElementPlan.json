@@ -1,0 +1,143 @@
+{
+  "name" : "ElementPlan",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "record",
+  "modifiers" : [ "final", "static" ],
+  "annotations" : [ ],
+  "documentation" : "A Model's own applies and assertions for an instance bound from an apply result instead of the payload. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "EMPTY",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan.EMPTY",
+    "type" : "io.fluxzero.sdk.modeling.MutationPlan.ElementPlan",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "applies",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan.applies",
+    "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "assertions",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan.assertions",
+    "type" : "io.fluxzero.sdk.modeling.MutationPlan.AssertionPlan",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "ElementPlan",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#ElementPlan",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "applies",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "assertions",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.AssertionPlan",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "applies",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#applies",
+    "returnType" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "assertions",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#assertions",
+    "returnType" : "io.fluxzero.sdk.modeling.MutationPlan.AssertionPlan",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "empty",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#empty",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$ElementPlan#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "applies",
+    "type" : "java.util.List<io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "assertions",
+    "type" : "io.fluxzero.sdk.modeling.MutationPlan.AssertionPlan",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

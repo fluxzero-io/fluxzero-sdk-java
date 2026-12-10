@@ -42,6 +42,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "elementPlans",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler.elementPlans",
+    "type" : "java.util.concurrent.ConcurrentHashMap<io.fluxzero.sdk.modeling.MutationPlan.Compiler.ElementKey,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "memberInterceptors",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler.memberInterceptors",
     "type" : "java.util.concurrent.ConcurrentHashMap<java.lang.Class<?>,java.util.List<io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler>>",
@@ -411,6 +419,27 @@
     "varArgs" : false,
     "documentation" : " Returns the cached replay plan for the supplied payload and Model types, compiling it on first use.\n"
   }, {
+    "name" : "elementPlan",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler#elementPlan",
+    "returnType" : "io.fluxzero.sdk.modeling.MutationPlan.ElementPlan",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "payloadType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the methods a Model contributes for one of its own instances that a payload-side apply returned\n without the payload identifying it, as with collection and dynamically typed results.\n"
+  }, {
     "name" : "hasCascade",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler#hasCascade",
     "returnType" : "boolean",
@@ -488,6 +517,12 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "ElementKey",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler$ElementKey",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "ReplayKey",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan$Compiler$ReplayKey",
     "kind" : "record",
