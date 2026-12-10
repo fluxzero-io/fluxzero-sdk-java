@@ -112,7 +112,7 @@ Leave these at their defaults unless a requirement names them.
 | --- | --- |
 | `searchable` | Make the Model findable with `Fluxzero.search` |
 | `searchSettings` | Choose the collection, the time fields and whether children are part of the search |
-| `graphProjection` | Store the Model with its children as one document, to keep searches on both fast |
+| `graphProjection` | On a root: store the Model with its children as one document, to keep Graph searches fast; see `/docs/sdk/manuals/search` |
 | `name` | Keep the stored name when the class is renamed; the default is the simple class name |
 | `persistence` | Store the current state as a document, besides or instead of the events |
 | `snapshotPeriod` | Take a snapshot every so many events, when a Model has a very long history |

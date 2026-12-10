@@ -9472,7 +9472,7 @@
     {
       "path": "/docs/sdk/manuals/search",
       "title": "Search",
-      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging, counting and statistics; exact match versus text; what not to do.",
+      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging, counting and statistics; searching a root with its children and storing the composed Graph (NONE, ASYNC, AWAIT); exact match versus text; what not to do.",
       "source": "articles/sdk/manuals/search.md",
       "symbols": [
         "Search",
@@ -9487,7 +9487,12 @@
         "facetStats",
         "sortBy",
         "fetch",
-        "count"
+        "count",
+        "Fluxzero.searchGraph",
+        "GraphProjection",
+        "@GraphProjection",
+        "GraphProjectionMode",
+        "whereParent"
       ],
       "links": [
         {
