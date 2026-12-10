@@ -16,7 +16,6 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.MessageType;
-import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.Fluxzero;
@@ -375,9 +374,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
 
     private static Optional<ModelBinding> resolvedModelBinding(
             DeserializingMessage message, EntityMetadata.ExecutableParameters plan) {
-        if (!supportsModelBoundary(message)) {
-            return Optional.empty();
-        }
         ModelBinding binding = modelBinding(message, plan);
         return binding.resolution.canLoadContext() ? Optional.of(binding) : Optional.empty();
     }
@@ -386,13 +382,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             DeserializingMessage message, EntityMetadata.ExecutableParameters plan) {
         return modelResolutionCache(message).bindings.computeIfAbsent(
                 plan.executable(), ignored -> new ModelBinding(MutationPlan.bind(message, plan)));
-    }
-
-    private static boolean supportsModelBoundary(DeserializingMessage message) {
-        return message.getMessageType() != MessageType.EVENT
-               && message.getMessageType() != MessageType.NOTIFICATION
-               || message.getIndex() != null
-               || ModelEventMetadata.readBoundary(message.getMetadata()) != null;
     }
 
     private static ModelResolutionCache modelResolutionCache(DeserializingMessage message) {

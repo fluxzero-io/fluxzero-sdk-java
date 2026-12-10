@@ -837,7 +837,7 @@ class ModelEntityParameterResolverTest {
     }
 
     @Test
-    void ordinaryEventWithoutModelBoundaryDoesNotInjectCurrentModel()
+    void ordinaryEventWithoutModelBoundaryInjectsCurrentModel()
             throws Exception {
         AccountId accountId = new AccountId("ordinary");
         Method handler = Handler.class.getDeclaredMethod(
@@ -859,9 +859,9 @@ class ModelEntityParameterResolverTest {
                                             parameter,
                                             handler.getAnnotation(
                                                     HandleEvent.class),
-                                    message));
+                                    message).apply(message));
                 })
-                .expectResult(result -> result == null);
+                .expectResult(new Account(accountId, 10));
     }
 
     @Test
