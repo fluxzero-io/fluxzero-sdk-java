@@ -136,9 +136,9 @@ class ModelTargetAssertionDiscoveryTest {
         assertEquals(11, Fluxzero.loadGraph("m", Memo.class).get().edits());
     }
 
-    @Test
-    void registeredReceiverApplyStillFollowsThePayloadApply() {
-        fixture(false, Memo.class).givenCommands(new CreateMemo("m")).whenCommand(new EditMemo("m"))
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void registeredReceiverApplyFollowsThePayloadApplyOnce(boolean async) {
+        fixture(async, Memo.class).givenCommands(new CreateMemo("m")).whenCommand(new EditMemo("m"))
                 .expectSuccessfulResult().expectNoErrors();
         assertEquals(List.of("memoAny:0", "memoRule:0", "memoApply:1"), calls);
         assertEquals(11, Fluxzero.loadGraph("m", Memo.class).get().edits());
@@ -208,9 +208,9 @@ class ModelTargetAssertionDiscoveryTest {
         assertEquals(2, Fluxzero.loadGraph("a", Tag.class).get().uses());
     }
 
-    @Test
-    void dynamicResultsRunTheirModelsOwnMethods() {
-        fixture(false).whenCommand(new CreateAnyTag("a")).expectSuccessfulResult().expectNoErrors();
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void dynamicResultsRunTheirModelsOwnMethods(boolean async) {
+        fixture(async).whenCommand(new CreateAnyTag("a")).expectSuccessfulResult().expectNoErrors();
         assertEquals(List.of("tagAfter:a:0"), calls);
     }
 
