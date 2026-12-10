@@ -8780,6 +8780,18 @@
         {
           "path": "/docs/sdk/manuals/parameters",
           "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         }
       ]
     },
@@ -9230,6 +9242,136 @@
         {
           "path": "/docs/sdk/web",
           "description": "Web handlers"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/validation",
+      "title": "Validation",
+      "summary": "Manual for validating commands and queries: constraint annotations on the payload, nested values and lists with @Valid, a check over several fields with @AssertTrue, where constraints go, order of the checks, what not to do.",
+      "source": "articles/sdk/manuals/validation.md",
+      "symbols": [
+        "ValidationException",
+        "io.fluxzero.sdk.tracking.handling.validation.ValidationException",
+        "@NotNull",
+        "@NotBlank",
+        "@Valid",
+        "@AssertTrue",
+        "@NotEmpty",
+        "@Size",
+        "@Min",
+        "@Max",
+        "@Email"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/validation",
+          "description": "Validation in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/authorization",
+      "title": "Who may do what",
+      "summary": "Manual for authorization: a role or signed-in user declared on the payload or package, ownership as an @AssertLegal rule with the sender, limiting a query to the sender, what is open when nothing is declared, order of the checks.",
+      "source": "articles/sdk/manuals/authorization.md",
+      "symbols": [
+        "RequiresUser",
+        "@RequiresUser",
+        "io.fluxzero.sdk.tracking.handling.authentication.RequiresUser",
+        "RequiresAnyRole",
+        "@RequiresAnyRole",
+        "@RequiresRole",
+        "NoUserRequired",
+        "@NoUserRequired",
+        "UnauthorizedException",
+        "UnauthenticatedException"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/authentication/authorization",
+          "description": "Users, roles and the user provider"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/stateful",
+      "title": "@Stateful",
+      "summary": "Manual for @Stateful handlers: a handler that remembers, for a view the Models do not give and for a process over several messages; static and instance handler methods, @Association, deleting by returning null, edge cases.",
+      "source": "articles/sdk/manuals/stateful.md",
+      "symbols": [
+        "Stateful",
+        "@Stateful",
+        "io.fluxzero.sdk.tracking.handling.Stateful",
+        "Association",
+        "@Association",
+        "io.fluxzero.sdk.tracking.handling.Association",
+        "Fluxzero.search"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/sagas",
+          "description": "Longer processes"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Views"
+        },
+        {
+          "path": "/docs/sdk/scheduling",
+          "description": "Scheduling"
         }
       ]
     },

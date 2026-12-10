@@ -46,7 +46,7 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Check that a command or query is well-formed | JSR 380 annotations (`@NotNull`, `@NotBlank`, `@Valid`, `@AssertTrue`) on fields and methods | `/docs/sdk/validation` |
+| Check that a command or query is well-formed | JSR 380 annotations (`@NotNull`, `@NotBlank`, `@Valid`, `@AssertTrue`) on fields and methods | `/docs/sdk/manuals/validation` |
 | Define a query and the type of its result | A payload that implements `Request<T>` | `/docs/sdk/manuals/queries` |
 | Answer a query | `@HandleQuery` inside the query payload | `/docs/sdk/manuals/queries` |
 | Handle a command that does not change a Model, such as sending an email | `@HandleCommand` in a handler class; the command is in the command log and can be handled by another application | `/docs/sdk/manuals/handlers` |
@@ -84,8 +84,8 @@ receives a message. A handler that returns the type stores that value; returning
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| A view of the data that the Models do not give, such as totals or a list shaped for one screen | `@Stateful` updated by `@HandleEvent`, then found with `Fluxzero.search` | `/docs/sdk/search/current-projections` |
-| Connect domains, or your domain with an external system, over several messages | `@Stateful` with an `@Association` for each identifier the other side uses | `/docs/sdk/sagas` |
+| A view of the data that the Models do not give, such as totals or a list shaped for one screen | `@Stateful` updated by `@HandleEvent`, then found with `Fluxzero.search` | `/docs/sdk/manuals/stateful` |
+| Connect domains, or your domain with an external system, over several messages | `@Stateful` with an `@Association` for each identifier the other side uses | `/docs/sdk/manuals/stateful` |
 
 Use a plain handler class when one message is enough to decide what to do. Keep business facts in Models.
 
@@ -124,8 +124,8 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | --- | --- | --- |
 | Know who sent the message | A parameter of the application's user ID type, such as `UserId`, in `@Apply`, `@AssertLegal` or any handler method; the ID class carries `@SenderId`. Never a user ID in the payload | `/docs/sdk/authentication/authorization` |
 | More than the sender's ID, such as the role | A `Sender` parameter in `@AssertLegal` or a handler method; in `@Apply` use only the ID, so that rebuilding a Model never needs the user | `/docs/sdk/authentication/authorization` |
-| Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/validation` |
-| Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/authentication/authorization` |
+| Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/manuals/authorization` |
+| Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/manuals/authorization` |
 | Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/manuals/assert-legal` |
 | Leave parts out of a result depending on the user | `@FilterContent` | `/docs/sdk/validation` |
 
