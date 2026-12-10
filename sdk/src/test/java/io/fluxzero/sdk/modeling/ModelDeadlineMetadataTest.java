@@ -336,4 +336,24 @@ class ModelDeadlineMetadataTest {
         }
     }
     static class Delivery { @HandleCommand void handle(String payload) {} }
+
+    @org.junit.jupiter.api.Test
+    void twoDeadlinesWithOneCategoryNameTheModelTheMethodsAndTheFix() {
+        var failure = assertThrows(IllegalArgumentException.class, () -> DeadlinePlan.inspect(TwoUnnamed.class));
+        assertEquals(TwoUnnamed.class.getName() + " declares more than one @Deadline with category \"default\": "
+                     + "expiry(), reminder(). Give each its own category, for example @Deadline(\"reminder\"). Only one "
+                     + "deadline of a Model can use the default category. The category identifies the stored deadline, "
+                     + "so keep the category of a deadline that is already in use.", failure.getMessage());
+        assertEquals(2, DeadlinePlan.inspect(TwoNamed.class).size());
+    }
+
+    record TwoUnnamed(String id) {
+        @Deadline(delay = 1) String reminder() { return "reminder"; }
+        @Deadline(delay = 2) String expiry() { return "expiry"; }
+    }
+
+    record TwoNamed(String id) {
+        @Deadline(delay = 1) String reminder() { return "reminder"; }
+        @Deadline(value = "expiry", delay = 2) String expiry() { return "expiry"; }
+    }
 }
