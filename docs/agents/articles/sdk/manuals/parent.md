@@ -33,6 +33,7 @@ This gives, without more code:
 | --- | --- |
 | The owner as parameter | A command on the child takes the owner in `@Apply` and `@AssertLegal`: `Shipment apply(Shipment shipment, Order order)` |
 | The children of an owner | `Fluxzero.loadGraph(orderId).childModels(Shipment.class)`, or a `Graph<Order>` parameter |
+| The owner of a child | `Fluxzero.loadGraph(shipmentId).parentModel(Order.class)`, an `Optional` |
 | Deleting together | When the owner is deleted, its children are deleted in the same change |
 | Rules of the owner | An `@AssertLegal(cascade = true)` rule on the owner also guards its children |
 
@@ -60,8 +61,14 @@ public record Shipment(@EntityId ShipmentId shipmentId, @Parent(pathInParent = "
 }
 ```
 
-A query that returns `Fluxzero.loadGraph(orderId)` then gives the order with its shipments under `shipments`.
-Reading the children with `childModels`, taking the owner as parameter and deleting together work without it.
+A query that returns `Fluxzero.loadGraph(orderId)` then gives the order with its shipments under `shipments`:
+
+```json
+{"orderId": "o1", "status": "PAID", "shipments": [{"shipmentId": "s1", "orderId": "o1", "carrier": "dhl"}]}
+```
+
+Children without `pathInParent` are not in that document. Reading the children with `childModels`, taking the
+owner as parameter and deleting together work without it.
 
 ## Several owners
 
@@ -119,13 +126,13 @@ public record GiftCard(@EntityId GiftCardId giftCardId,
 
 ## Edge cases
 
-- **Several owners of one kind.** The field can be a collection of IDs, such as `Set<TagId>`; the Model then has one
-  relation per ID.
+- **Several owners of one kind.** The field can be a collection of IDs, such as `Set<OrderId>`; the Model is then a
+  child of each of them, and is deleted when one of them is deleted.
 - **The same type as owner.** A Model can have its own type as parent, such as a folder in a folder. A circle is
   refused when the change is stored.
 - **An ID that is unique only below the owner.** Use `@EntityId(parentScoped = true)`; see `/docs/sdk/manuals/ids`.
-- **On a scheduled payload.** A `@Parent` on the payload of a deadline or schedule cancels that schedule when the
-  Model is deleted.
+- **On a scheduled payload.** A `@Parent` on the ID field of a scheduled command or schedule cancels it when that
+  Model is deleted: `public record ExpireOrder(@Parent OrderId orderId)`.
 - **An empty parent.** A `null` ID means the Model has no owner at this moment. It is allowed unless
   `required = true`.
 

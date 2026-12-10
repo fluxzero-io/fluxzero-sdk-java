@@ -4,13 +4,18 @@
 
 ## Purpose
 
-A `@Model` is a piece of domain state that Fluxzero stores: an order, a shipment, a customer. Commands change it and
-every change is kept as an event, so the Model has a history. Fluxzero loads, stores and caches it; the application
-writes no repository and no save call.
+A `@Model` is a piece of domain state that Fluxzero stores: an order, a shipment, a customer. It changes only
+through `@Apply` methods, usually in commands. By default each applied command is stored as an event and the Model
+is rebuilt from its events, so it has a history. Fluxzero loads, stores and caches it; the application writes no
+repository and no save call.
 
 Make one Model for each thing that is created, changed or deleted by itself. A shipment is its own Model, also when
-it always belongs to an order. It is not for a value that only exists as part of something else, such as an address
-(a plain record), and not for the progress of a process (a `@Stateful` handler).
+it always belongs to an order.
+
+A Model is passive: it holds state and rules, and does nothing by itself. Something that acts, by reacting to
+messages and remembering what it needs for that, such as a payment process that waits for a payment, is a
+`@Stateful` handler. A value that only exists as part of something else, such as an address, is a record without
+`@Model`.
 
 ## A Model
 
@@ -20,28 +25,43 @@ methods that `@Apply` uses.
 ```java
 @Model
 @With
-public record Order(@EntityId OrderId orderId, UserId customerId, BigDecimal amount, OrderStatus status,
-                    DeliveryAddress address) {
+public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
 }
 
-public record DeliveryAddress(String street, String city, String country) {
+@With
+public record OrderDetails(@NotNull @Valid DeliveryAddress address, @NotBlank String contactEmail, String note) {
+}
+
+public record DeliveryAddress(@NotBlank String street, @NotBlank String city, @NotBlank String country) {
 }
 ```
 
-A value such as `DeliveryAddress` is a plain record without annotations.
+Put the descriptive data of a Model, which a user enters and edits, in one value such as `OrderDetails`. The Model
+then has few fields: its ID, its owner, the details, and what the system keeps itself, such as a status. The
+commands carry the same value, so the validation annotations are written once, on the fields of the value. Do this
+also when the details have one field today. `OrderDetails` and `DeliveryAddress` are records without `@Model`.
 
 ## Change a Model
 
 A command with an `@Apply` method creates, updates or deletes the Model. See `/docs/sdk/manuals/apply`.
 
 ```java
-public record PlaceOrder(@NotNull OrderId orderId, @NotNull BigDecimal amount, @NotNull @Valid DeliveryAddress address) {
+public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details) {
     @Apply
     Order apply(UserId customerId) {
-        return new Order(orderId, customerId, amount, OrderStatus.AWAITING_PAYMENT, address);
+        return new Order(orderId, customerId, details, OrderStatus.AWAITING_PAYMENT);
+    }
+}
+
+public record ChangeDeliveryAddress(@NotNull OrderId orderId, @NotNull @Valid DeliveryAddress address) {
+    @Apply
+    Order apply(Order order) {
+        return order.withDetails(order.details().withAddress(address));
     }
 }
 ```
+
+A command that replaces all details carries `OrderDetails`. A command that changes one part carries that part.
 
 ## Read a Model
 
@@ -49,7 +69,7 @@ public record PlaceOrder(@NotNull OrderId orderId, @NotNull BigDecimal amount, @
 | --- | --- |
 | In `@Apply`, `@AssertLegal` or a handler method | Take the Model as parameter |
 | In a query, by ID | `Fluxzero.loadModel(orderId).get()`; `null` when it does not exist |
-| With its children | `Fluxzero.loadGraph(orderId)`; see `/docs/sdk/manuals/parent` |
+| With its children or its owners | `Fluxzero.loadGraph(orderId)`; see `/docs/sdk/manuals/parent` |
 | By anything else than its ID | `@Model(searchable = true)` and `Fluxzero.search(Order.class)` |
 
 ```java
@@ -117,11 +137,12 @@ Leave these at their defaults unless a requirement names them.
 | --- | --- |
 | Put a collection of other Models in a Model | A `@Parent` field on the child |
 | Make one large Model that contains everything of a domain | One Model for each thing with its own identity |
+| Give the Model and its commands a separate field for every piece of descriptive data | One details value, such as `OrderDetails`, in the Model and in the commands |
 | Write a class with setters | An immutable record; return a new value from `@Apply` |
 | Load a Model, change it and store it in a handler | `@Apply` in the command |
 | Write a repository, DAO or cache for Models | Nothing; Fluxzero stores and loads them |
 | Use `@Aggregate` for new state | `@Model`; `@Aggregate` is legacy |
-| Store the progress of a process in a Model | A `@Stateful` handler |
+| Let a Model react to messages or keep the progress of a process | A `@Stateful` handler |
 | Check the stored state of a Model in a test | Expect the events, or the result of a query |
 
 ## Types

@@ -24,6 +24,7 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Domain state that is stored and changed by commands | An immutable `@Model` record for each thing with its own identity, such as an order, a shipment or a task; never one Model that contains the others | `/docs/sdk/manuals/model` |
+| The descriptive data of a Model, which a user enters and edits | One value record, such as `OrderDetails`, as a field of the Model and of the commands that set it; ID, owner and status stay fields of the Model | `/docs/sdk/manuals/model` |
 | The identity of a Model | `@EntityId` on a field of its typed ID class, such as `OrderId` | `/docs/sdk/manuals/ids` |
 | A Model that belongs to another, such as a task in a project | Its own `@Model` with a `@Parent` field holding the owner's typed ID; the owner gets no collection field | `/docs/sdk/manuals/parent` |
 | A Model that belongs to several others, such as a task in a project and in a sprint | One `@Parent` field per owner | `/docs/sdk/manuals/parent` |
@@ -174,7 +175,7 @@ does ask for one.
 | Need | Use | Reference |
 | --- | --- | --- |
 | **Domain modelling** | | |
-| A second identifier that also finds the Model | `@Alias` on the field | `/docs/sdk/entities/ids` |
+| A second identifier that also finds the Model | `@Alias` on the field | `/docs/sdk/manuals/ids` |
 | A child that must have a live parent, a maximum number of children, or a parent that cannot be deleted while children exist | `required`, `maxChildren`, `preventParentDeletion` on `@Parent` | `/docs/sdk/manuals/parent` |
 | A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/manuals/parent` |
 | A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
@@ -236,6 +237,7 @@ does ask for one.
 | Add `@TrackSelf` or `@LocalHandler` to a self-handling payload by default, or `@Consumer` to the payload instead of a handler class | Leave the payload without them; it is handled locally until it must go through the message log |
 | Fetch everything and filter, sort or count in Java | Put the constraints in `Fluxzero.search` |
 | Use `@Stateful` for business facts | A `@Model` |
+| Give a Model and its commands a separate field for every piece of descriptive data | One details value, such as `OrderDetails` |
 | Use `@Aggregate` for new state | `@Model`; `@Aggregate` is legacy |
 | Use `Instant.now()` | `Fluxzero.currentTime()` |
 | Mock Fluxzero with Mockito | `TestFixture` |
