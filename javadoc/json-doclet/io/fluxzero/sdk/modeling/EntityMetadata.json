@@ -956,6 +956,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "notSearchable",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#notSearchable",
+    "returnType" : "java.lang.IllegalArgumentException",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " The failure for searching this Model while it has no search document, naming the two ways to make it\n searchable.\n"
+  }, {
     "name" : "of",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#of",
     "returnType" : "io.fluxzero.sdk.modeling.EntityMetadata",

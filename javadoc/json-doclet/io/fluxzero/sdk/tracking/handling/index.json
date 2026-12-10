@@ -370,6 +370,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MutableHandler",
     "kind" : "class"
   }, {
+    "file" : "NotFoundException.json",
+    "name" : "NotFoundException",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.NotFoundException",
+    "kind" : "class"
+  }, {
     "file" : "PayloadFilter.json",
     "name" : "PayloadFilter",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.PayloadFilter",

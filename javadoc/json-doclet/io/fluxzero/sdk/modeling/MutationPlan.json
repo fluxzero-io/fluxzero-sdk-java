@@ -780,7 +780,7 @@
   }, {
     "name" : "nullId",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan#nullId",
-    "returnType" : "java.lang.IllegalArgumentException",
+    "returnType" : "java.lang.RuntimeException",
     "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -789,10 +789,20 @@
       "type" : "io.fluxzero.sdk.modeling.MutationPlan.Slot",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "input",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "payload",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " A required Model reference is null. A request that carries the payload itself can be corrected by its sender\n and is refused functionally; an event or an explicitly applied payload indicates a programming error.\n"
   }, {
     "name" : "payload",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan#payload",

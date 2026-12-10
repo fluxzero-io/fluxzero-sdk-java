@@ -1,0 +1,33 @@
+{
+  "name" : "NotFoundException",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.NotFoundException",
+  "packageName" : "io.fluxzero.sdk.tracking.handling",
+  "kind" : "class",
+  "modifiers" : [ "public" ],
+  "annotations" : [ ],
+  "documentation" : " Indicates that a request addressed something that does not exist, such as a Model that was never created or has\n been deleted.\n <p>\n It is an {@link IllegalCommandException}, so existing handling of that type keeps working. The default\n {@link io.fluxzero.sdk.web.WebResponseMapper} answers it with 404 Not Found.\n <p>\n The SDK reports a missing Model with this type when\n {@link io.fluxzero.sdk.configuration.ApplicationProperties#NOT_FOUND_EXCEPTION_PROPERTY} is enabled. An application\n that receives this exception as the result of a request needs an SDK version that contains this class; an older\n SDK cannot read the result and fails that request with a deserialization error instead.\n\n @see io.fluxzero.sdk.modeling.ModelErrors#notFound()\n",
+  "typeParameters" : [ ],
+  "superClass" : "io.fluxzero.sdk.tracking.handling.IllegalCommandException",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "NotFoundException",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.NotFoundException#NotFoundException",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}
