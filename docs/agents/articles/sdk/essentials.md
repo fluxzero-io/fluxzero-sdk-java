@@ -23,11 +23,11 @@ package layout and a complete Model, command, query, handler, stateful handler, 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Domain state that is stored and changed by commands | An immutable `@Model` record for each thing with its own identity, such as an order, a shipment or a task; never one Model that contains the others | `/docs/sdk/models` |
-| The identity of a Model | `@EntityId` on a field of its typed ID class, such as `OrderId` | `/docs/sdk/entities/ids` |
-| A Model that belongs to another, such as a task in a project | Its own `@Model` with a `@Parent` field holding the owner's typed ID; the owner gets no collection field | `/docs/sdk/entities/relationships` |
-| A Model that belongs to several others, such as a task in a project and in a sprint | One `@Parent` field per owner | `/docs/sdk/entities/relationships` |
-| Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/entities/relationships` |
+| Domain state that is stored and changed by commands | An immutable `@Model` record for each thing with its own identity, such as an order, a shipment or a task; never one Model that contains the others | `/docs/sdk/manuals/model` |
+| The identity of a Model | `@EntityId` on a field of its typed ID class, such as `OrderId` | `/docs/sdk/manuals/ids` |
+| A Model that belongs to another, such as a task in a project | Its own `@Model` with a `@Parent` field holding the owner's typed ID; the owner gets no collection field | `/docs/sdk/manuals/parent` |
+| A Model that belongs to several others, such as a task in a project and in a sprint | One `@Parent` field per owner | `/docs/sdk/manuals/parent` |
+| Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/manuals/parent` |
 | Descriptive data of one Model, such as a name and address | A plain value record as a field of the Model, without annotation | `/docs/sdk/models/state-java` |
 | Create, change or delete a Model | `@Apply` in the command; no command handler | `/docs/sdk/manuals/apply` |
 | Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with `ModelErrors.NOT_FOUND_EXCEPTION` when it does not | `/docs/sdk/manuals/apply` |
@@ -100,7 +100,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Make a Model findable by more than its ID | `@Model(searchable = true)` | `/docs/sdk/models/configuration` |
+| Make a Model findable by more than its ID | `@Model(searchable = true)` | `/docs/sdk/manuals/model` |
 | Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/entities/graph-search` |
 | Find, filter, sort, page or count | `Fluxzero.search(Type.class)` in a query | `/docs/recipes/search-list-count` |
 | Sort or filter by range on a field | `@Sortable` on the field | `/docs/sdk/search/sorting` |
@@ -155,8 +155,8 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Where a class goes | One package per domain: payloads, typed IDs and errors in `<domain>.api`, Models in `<domain>.api.model`, handlers and endpoints in `<domain>` | `/docs/sdk/essentials/example-app` |
-| A type for identifiers | A class that extends `Id<T>`, such as `OrderId extends Id<Order>` | `/docs/sdk/entities/ids` |
-| A new unique identifier | `Fluxzero.generateId(OrderId.class)` where the command is created | `/docs/sdk/entities/ids` |
+| A type for identifiers | A class that extends `Id<T>`, such as `OrderId extends Id<Order>` | `/docs/sdk/manuals/ids` |
+| A new unique identifier | `Fluxzero.generateId(OrderId.class)` where the command is created | `/docs/sdk/manuals/ids` |
 | The current time | `Fluxzero.currentTime()`, or an `Instant` parameter for the time of the message | `/docs/sdk/scheduling` |
 | Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/configuration/properties` |
 | Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/serialization` |
@@ -175,8 +175,8 @@ does ask for one.
 | --- | --- | --- |
 | **Domain modelling** | | |
 | A second identifier that also finds the Model | `@Alias` on the field | `/docs/sdk/entities/ids` |
-| A child that must have a live parent, a maximum number of children, or a parent that cannot be deleted while children exist | `required`, `maxChildren`, `preventParentDeletion` on `@Parent` | `/docs/sdk/entities/relationships` |
-| A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/entities/relationships` |
+| A child that must have a live parent, a maximum number of children, or a parent that cannot be deleted while children exist | `required`, `maxChildren`, `preventParentDeletion` on `@Parent` | `/docs/sdk/manuals/parent` |
+| A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/manuals/parent` |
 | A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
 | A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
 | Ignore, replace or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/entities/intercept-apply` |

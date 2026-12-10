@@ -8748,6 +8748,18 @@
         {
           "path": "/docs/sdk/testing/http",
           "description": "Routed HTTP Endpoint Testing"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
         }
       ]
     },
@@ -8824,6 +8836,126 @@
         {
           "path": "/docs/sdk/essentials/example-app",
           "description": "Example application"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/model",
+      "title": "@Model",
+      "summary": "Manual for @Model: the purpose, a Model as immutable record, changing and reading it, searching, Models that belong together, options and edge cases.",
+      "source": "articles/sdk/manuals/model.md",
+      "symbols": [
+        "Model",
+        "@Model",
+        "io.fluxzero.sdk.modeling.Model",
+        "Fluxzero.loadModel",
+        "Fluxzero.search",
+        "searchable",
+        "domain state",
+        "immutable record",
+        "persistence",
+        "snapshotPeriod"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/serialization",
+          "description": "Serialization And Schema Evolution"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/ids",
+      "title": "Typed IDs",
+      "summary": "Manual for typed IDs: an Id class per Model, @EntityId, generating IDs, meaningful and case-insensitive IDs, references, parent-scoped IDs and the sender ID.",
+      "source": "articles/sdk/manuals/ids.md",
+      "symbols": [
+        "Id",
+        "@EntityId",
+        "io.fluxzero.sdk.modeling.Id",
+        "io.fluxzero.sdk.modeling.EntityId",
+        "Fluxzero.generateId",
+        "typed ID",
+        "parentScoped",
+        "@SenderId",
+        "case-insensitive ID"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/parent",
+      "title": "@Parent",
+      "summary": "Manual for @Parent: a Model that belongs to another, what the relation gives, reading children, nested documents with pathInParent, several owners, moving a child, rules on the relation with their errors, options and edge cases.",
+      "source": "articles/sdk/manuals/parent.md",
+      "symbols": [
+        "Parent",
+        "@Parent",
+        "io.fluxzero.sdk.modeling.Parent",
+        "pathInParent",
+        "deleteOnParentDeletion",
+        "required",
+        "maxChildren",
+        "preventParentDeletion",
+        "ModelErrors.parentNotFound",
+        "Fluxzero.loadGraph",
+        "childModels"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
         }
       ]
     },
