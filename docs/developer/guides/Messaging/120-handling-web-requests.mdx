@@ -197,6 +197,10 @@ You can also use these to extract other parts of the request:
 All of these annotations support implicit naming and type conversion.
 </Aside>
 
+A parameter that is absent from the request is `null`. Declare a wrapper type such as `Integer` (or a nullable type in
+Kotlin) for an optional parameter: a primitive parameter is required. A missing primitive value, or a value that
+cannot be converted to the declared type, is answered with `400 Bad Request` and a message that names the parameter.
+
 Named body parameters that are missing or JSON `null` may fall back to another configured parameter source.
 See <Jdoclink className="WebRequestContext" /> for source precedence and conversion.
 
