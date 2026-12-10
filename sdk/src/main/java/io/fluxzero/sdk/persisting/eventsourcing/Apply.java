@@ -99,6 +99,9 @@ import java.lang.annotation.Target;
  * <p>
  * Note that empty entities (where the value of the entity is {@code null}) are not injected unless the parameter
  * is annotated with {@code @Nullable}.
+ * Any annotation whose simple name is {@code Nullable} is honoured; {@code jakarta.annotation.Nullable} is available
+ * through the SDK's own dependencies. A Kotlin nullable parameter type ({@code T?}) counts as well when
+ * {@code kotlin-reflect} is on the classpath.
  * A nullable read-only Model parameter also permits a null identifying property; write identities remain required.
  * A factory returning a non-null value without accepting current state requires absence. Incompatible creation or
  * a required missing current Model rejects a new action with the existing already-exists/not-found functional error.

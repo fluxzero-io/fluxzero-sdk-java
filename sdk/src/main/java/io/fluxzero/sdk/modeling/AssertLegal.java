@@ -45,6 +45,9 @@ import java.lang.annotation.Target;
  * Commit-scoped models injected into an assertion are read-only inputs; injection alone does not target or store them.
  * <p>
  * Note that empty entities (i.e., those with {@code null} values) are not injected unless the parameter is annotated with {@code @Nullable}.
+ * Any annotation whose simple name is {@code Nullable} is honoured; {@code jakarta.annotation.Nullable} is available
+ * through the SDK's own dependencies. A Kotlin nullable parameter type ({@code T?}) counts as well when
+ * {@code kotlin-reflect} is on the classpath.
  * A Model reference whose identifying payload property is {@code null} behaves like a missing Model: an assertion
  * that requires the Model is skipped, and one with a {@code @Nullable} parameter runs with {@code null}. Validate the
  * payload property itself when the reference is mandatory.
