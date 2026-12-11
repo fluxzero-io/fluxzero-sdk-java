@@ -68,6 +68,7 @@ import io.fluxzero.sdk.publishing.DefaultRequestHandler;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.scheduling.DefaultMessageScheduler;
 import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.scheduling.SchedulingInterceptor;
 import io.fluxzero.sdk.scheduling.ScheduledCommand;
 import io.fluxzero.sdk.scheduling.client.LocalSchedulingClient;
@@ -1959,6 +1960,25 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
+    /**
+     * When time advances in a single jump, a schedule that was due before the target time is handled as if it were
+     * due at the target time. A test clock only makes a schedule late by jumping over its deadline, and handlers that
+     * plan their next run from the deadline would otherwise plan it in the past and run again within the same jump.
+     */
+    private DeserializingMessage atJumpTime(DeserializingMessage message) {
+        if (!skipScheduleDeadlines || message.getMessageType() != MessageType.SCHEDULE) {
+            return message;
+        }
+        Long index = message.getIndex();
+        Instant now = getCurrentTime();
+        if (index == null || !IndexUtils.timestampFromIndex(index).isBefore(now)
+            || !(message.toMessage() instanceof Schedule schedule)) {
+            return message;
+        }
+        return message.withMessage(new Schedule(schedule.getPayload(), schedule.getMetadata(), schedule.getMessageId(),
+                                                schedule.getTimestamp(), schedule.getScheduleId(), now));
+    }
+
     private Instant getNextTaskDeadline(Instant target) {
         if (getFluxzero().taskScheduler() instanceof InMemoryTaskScheduler scheduler) {
             return scheduler.getScheduledDeadlines().stream().filter(deadline -> !deadline.isAfter(target)).findFirst()
@@ -2749,7 +2769,8 @@ public class TestFixture implements Given<TestFixture>, When {
 
         public Function<DeserializingMessage, Object> interceptHandling(
                 Function<DeserializingMessage, Object> function, HandlerInvoker invoker) {
-            return m -> testFixture.fluxzero.apply(ignored -> {
+            return received -> testFixture.fluxzero.apply(ignored -> {
+                DeserializingMessage m = testFixture.atJumpTime(received);
                 ActiveHandler activeHandler = testFixture.synchronous ? testFixture.activeHandler(m, invoker) : null;
                 Deque<ActiveHandler> activeHandlers = null;
                 if (activeHandler != null) {
