@@ -378,6 +378,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     public static Duration defaultResultTimeout = Duration.ofSeconds(2L);
     private static final String SDK_PACKAGE = Fluxzero.class.getPackageName() + ".";
+    private static final String HANDLING_FRAME_CLASS = GivenWhenThenInterceptor.class.getName();
     public static Duration defaultConsumerTimeout = Duration.ofSeconds(5L);
     private static final LocalDate PER_HANDLER_DEFAULTS_VERSION = LocalDate.of(2026, 5, 20);
     private static final LocalDate PER_PACKAGE_DEFAULTS_VERSION = LocalDate.of(2026, 7, 27);
@@ -2166,10 +2167,16 @@ public class TestFixture implements Given<TestFixture>, When {
                 .anyMatch(handleMessage -> handleMessage == null || handleMessage.value() == messageType);
     }
 
+    /**
+     * Whether the request being dispatched on this thread is sent with a blocking {@code sendAndWait} method. Only the
+     * frames of the current handler invocation count: an outer handler that waits says nothing about this send.
+     */
     private static boolean senderWaitsForResult() {
-        return StackWalker.getInstance().walk(frames -> frames.limit(48).anyMatch(
-                frame -> frame.getMethodName().startsWith("sendAndWait")
-                         && frame.getClassName().startsWith(SDK_PACKAGE)));
+        return StackWalker.getInstance().walk(frames -> frames
+                .takeWhile(frame -> !(frame.getClassName().equals(HANDLING_FRAME_CLASS)
+                                      && frame.getMethodName().contains("interceptHandling")))
+                .anyMatch(frame -> frame.getMethodName().startsWith("sendAndWait")
+                                   && frame.getClassName().startsWith(SDK_PACKAGE)));
     }
 
     private record Handling(DeserializingMessage message, HandlerInvoker invoker) {
@@ -2639,7 +2646,9 @@ public class TestFixture implements Given<TestFixture>, When {
             if (!localOnly) {
                 testFixture.registerAutomaticHandler(message);
             }
-            if (request) {
+            if (request && testFixture.synchronous
+                && (testFixture.activeHandlers.get().isEmpty() || senderWaitsForResult())) {
+                // a handler that sends a request and returns its future does not occupy its consumer
                 testFixture.requestDispatches.add(message.getMessageId());
             }
 

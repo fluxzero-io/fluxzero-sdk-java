@@ -121,6 +121,31 @@ class TestFixtureDeadlockDetectionTest {
     }
 
     @Test
+    void syncFixtureAllowsNestedRequestThatTheHandlerDoesNotWaitFor() {
+        TestFixture.create(defaultAppConsumerBuilder(), new FutureOuterHandler(), new InnerHandler())
+                .whenQuery(new OuterQuery())
+                .expectResult("inner");
+    }
+
+    @Test
+    void aWaitingOuterHandlerDoesNotMakeAnInnerSendCountAsWaiting() {
+        for (boolean async : new boolean[]{false, true}) {
+            FluxzeroBuilder builder = defaultAppConsumerBuilder();
+            builder.addConsumerConfiguration(consumer("relay", RelayHandler.class), MessageType.QUERY);
+            builder.addConsumerConfiguration(
+                    ConsumerConfiguration.builder().name("rest")
+                            .handlerFilter(handler -> !ReflectionUtils.asClass(handler).equals(RelayHandler.class))
+                            .build(), MessageType.QUERY);
+            (async ? TestFixture.createAsync(builder, new WaitingForRelayHandler(), new RelayHandler(),
+                                             new InnerHandler())
+                    : TestFixture.create(builder, new WaitingForRelayHandler(), new RelayHandler(),
+                                         new InnerHandler()))
+                    .whenQuery(new OuterQuery())
+                    .expectResult("relayed");
+        }
+    }
+
+    @Test
     void asyncFixtureFailsNestedRequestWhenConsumerIsSame() {
         TestFixture.createAsync(defaultAppConsumerBuilder(), new OuterHandler(), new InnerHandler())
                 .whenQuery(new OuterQuery())
@@ -293,6 +318,21 @@ class TestFixtureDeadlockDetectionTest {
         }
     }
 
+    private static class WaitingForRelayHandler {
+        @HandleQuery
+        String handle(OuterQuery query) {
+            return Fluxzero.queryAndWait(new RelayQuery());
+        }
+    }
+
+    private static class RelayHandler {
+        @HandleQuery
+        String handle(RelayQuery query) {
+            Fluxzero.query(new InnerQuery());
+            return "relayed";
+        }
+    }
+
     private static class FutureOuterHandler {
         @HandleQuery
         CompletableFuture<String> handle(OuterQuery query) {
@@ -353,6 +393,9 @@ class TestFixtureDeadlockDetectionTest {
     }
 
     private record OuterCommand() {
+    }
+
+    private record RelayQuery() {
     }
 
     private record FireAndForgetOuterCommand() {
