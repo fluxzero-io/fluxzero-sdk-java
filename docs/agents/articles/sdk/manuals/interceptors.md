@@ -73,10 +73,11 @@ consumer handles, for a resource that lives as long as the batch.
 - **Model commands.** A handler interceptor also wraps the handling of a command by a Model, not only the
   handler classes.
 - **An interceptor of a consumer** only runs for handlers that get their messages through that consumer. Test it
-  with `TestFixture.createAsync`.
+  with `TestFixture.createAsync`; a batch interceptor wraps one batch of the consumer there.
 - **A service file applies to every test.** An interceptor registered in `META-INF/services` also runs in every
   `TestFixture` of the project.
-- **The order** of several interceptors follows `@Order`: a lower value runs first.
+- **The order** of several interceptors follows `@Order` of Fluxzero or of Spring: a lower value runs first,
+  an interceptor without `@Order` counts as 0, and equal values run in the order of registration.
 
 ## Do not
 

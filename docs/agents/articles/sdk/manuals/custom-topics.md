@@ -57,7 +57,7 @@ check what was published.
 - **A consumer of its own.** `@Consumer` on the handler class gives the topic its own position and pace; see
   `/docs/sdk/manuals/consumers`.
 - **Listen without answering.** `@HandleCustom(value = "warehouse", passive = true)` gets requests without its
-  result being the answer.
+  result being the answer. A request with only a passive handler is not answered and times out.
 - **Retention.** A custom topic can keep its messages shorter or longer than the events; see
   `/docs/sdk/messages/custom-topics`.
 
