@@ -2082,6 +2082,17 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
+    /**
+     * Remembers the payload of a Model event, which inherits the protected-data metadata of the update it applies and
+     * therefore cannot be told apart from a message whose values are already protected.
+     */
+    private void rememberModelEventPayload(String messageId, Object payload) {
+        if (payload != null
+            && !ReflectionUtils.getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
+            unprotectedPayloads.put(messageId, payload);
+        }
+    }
+
     private boolean restoreProtectedData() {
         String configured = fluxzero.propertySource().get(RESTORE_PROTECTED_DATA_PROPERTY);
         return configured == null || Boolean.parseBoolean(configured.trim());
@@ -3058,6 +3069,23 @@ public class TestFixture implements Given<TestFixture>, When {
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
             testFixture.rememberUnprotectedPayload(message);
             return message;
+        }
+
+        /**
+         * Remembers the payload of a Model event under the ID it is stored with, which it only gets when the commit
+         * serializes it. The applied update holds the protected values; a payload that an interceptor replaced is
+         * still serialized with them at this point.
+         */
+        @Override
+        public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,
+                                                         MessageType messageType, String topic, String namespace) {
+            if (messageType == MessageType.EVENT && source != null) {
+                Object payload = serialized.getData() == source.getSerializedObject().getData()
+                        ? source.getPayload() : testFixture.fluxzero.serializer().deserialize(serialized.getData());
+                testFixture.rememberModelEventPayload(serialized.getMessageId(), payload);
+            }
+            return DispatchInterceptor.super.modifySerializedMessage(
+                    serialized, source, messageType, topic, namespace);
         }
     }
 
