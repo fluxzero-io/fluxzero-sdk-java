@@ -197,8 +197,8 @@ does ask for one.
 | Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class | `/docs/sdk/handlers` |
 | Handle a self-handling payload through the message log instead of locally | `@TrackSelf` on the payload | `/docs/sdk/messages/commands/self-handling` |
 | Get the message that caused the current one | A `@Trigger` parameter | `/docs/sdk/handlers/error-corrections` |
-| Publish to and handle from a message log of your own | `Fluxzero.get().customGateway(topic)`, `@HandleCustom` | `/docs/sdk/messages/custom-topics` |
-| The same behavior around every handler or every sent message | `HandlerInterceptor`, `DispatchInterceptor` | `/docs/sdk/extensions/interceptors` |
+| Publish to and handle from a message log of your own | `Fluxzero.get().customGateway(topic)`, `@HandleCustom` | `/docs/sdk/manuals/custom-topics` |
+| The same behavior around every handler or every sent message | `HandlerInterceptor`, `DispatchInterceptor` | `/docs/sdk/manuals/interceptors` |
 | A custom type as handler parameter | `ParameterResolver` | `/docs/sdk/configuration/advanced-builder` |
 | Remember a computed value for a while | `Fluxzero.memoize(...)` | `/docs/sdk/messages/queries` |
 | Trace which message caused which | Automatic; read it with `Fluxzero.currentCorrelationData()` | `/docs/sdk/tracking` |
@@ -216,7 +216,7 @@ does ask for one.
 | Give a reader that expects an older shape what it expects | `@Downcast` | `/docs/sdk/serialization` |
 | A secret in a properties file | A value that starts with `encrypted`; `ApplicationProperties` decrypts it | `/docs/sdk/configuration/encrypted-properties` |
 | **Metrics** | | |
-| Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/metrics` |
+| Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/manuals/metrics` |
 | Timing and counts of handlers, searches and commits | Automatic; handle them with `@HandleMetrics` | `/docs/sdk/metrics/built-in` |
 | **Testing** | | |
 | Test with each consumer in its own thread, as the application runs | `TestFixture.createAsync()` | `/docs/sdk/manuals/test-fixture` |
@@ -260,15 +260,15 @@ does ask for one.
 | Call an external API | `/docs/sdk/web/outbound-requests` |
 | Receive webhooks | `/docs/sdk/web` |
 | Send updates over WebSocket | `/docs/sdk/manuals/websocket` |
-| Use a message log of your own | `/docs/sdk/messages/custom-topics` |
+| Use a message log of your own | `/docs/sdk/manuals/custom-topics` |
 | Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/tracking` |
 | Correct errors afterwards | `/docs/sdk/handlers/error-corrections` |
 | Choose what happens when a handler fails | `/docs/sdk/tracking/error-policy` |
 | Split a consumer, or merge two consumers | `/docs/sdk/tracking` |
 | Use one handler for live and historical events | `/docs/sdk/tracking` |
-| Intercept messages | `/docs/sdk/extensions/interceptors` |
+| Intercept messages | `/docs/sdk/manuals/interceptors` |
 | Add a custom handler parameter | `/docs/sdk/configuration/advanced-builder` |
-| Publish and handle metrics | `/docs/sdk/metrics` |
+| Publish and handle metrics | `/docs/sdk/manuals/metrics` |
 | Use correlation data | `/docs/sdk/tracking` |
 | **Scheduling** | |
 | Schedule and cancel a deadline | `/docs/sdk/guides/schedule-and-cancel-deadline` |

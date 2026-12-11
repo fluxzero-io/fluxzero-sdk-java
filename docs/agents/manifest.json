@@ -8777,6 +8777,18 @@
         {
           "path": "/docs/sdk/manuals/websocket",
           "description": "Keep a browser up to date over a WebSocket"
+        },
+        {
+          "path": "/docs/sdk/manuals/custom-topics",
+          "description": "Messages on a topic of your own"
+        },
+        {
+          "path": "/docs/sdk/manuals/metrics",
+          "description": "Publish and handle metrics"
+        },
+        {
+          "path": "/docs/sdk/manuals/interceptors",
+          "description": "Add behavior around every message"
         }
       ]
     },
@@ -10022,6 +10034,105 @@
         {
           "path": "/docs/sdk/manuals/graph",
           "description": "Graph<T>"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/custom-topics",
+      "title": "Messages on a topic of your own",
+      "summary": "Manual for custom topics: publish with customGateway(topic), handle with @HandleCustom, request and reply, testing with whenCustom and expectCustom, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/custom-topics.md",
+      "symbols": [
+        "HandleCustom",
+        "io.fluxzero.sdk.tracking.handling.HandleCustom",
+        "customGateway",
+        "expectCustom",
+        "whenCustom",
+        "givenCustom"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/manuals/metrics",
+          "description": "Metrics"
+        },
+        {
+          "path": "/docs/sdk/messages/custom-topics",
+          "description": "Custom topics in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/metrics",
+      "title": "Publish and handle metrics",
+      "summary": "Manual for metrics: publish with Fluxzero.publishMetrics from an event handler, handle with @HandleMetrics, built-in metrics, DisableMetrics, testing with expectMetrics, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/metrics.md",
+      "symbols": [
+        "HandleMetrics",
+        "io.fluxzero.sdk.tracking.handling.HandleMetrics",
+        "publishMetrics",
+        "DisableMetrics",
+        "expectMetrics",
+        "expectNoMetricsLike",
+        "HandleMessageEvent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/metrics",
+          "description": "Custom metrics in depth"
+        },
+        {
+          "path": "/docs/sdk/metrics/built-in",
+          "description": "Built-in metrics"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/interceptors",
+      "title": "Add behavior around every message",
+      "summary": "Manual for dispatch, handler and batch interceptors: what the return value does, registering for the application, a consumer or a test, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/interceptors.md",
+      "symbols": [
+        "DispatchInterceptor",
+        "HandlerInterceptor",
+        "BatchInterceptor",
+        "FluxzeroCustomizer",
+        "addDispatchInterceptor",
+        "addHandlerInterceptor",
+        "io.fluxzero.sdk.publishing.DispatchInterceptor",
+        "io.fluxzero.sdk.tracking.handling.HandlerInterceptor"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/extensions/interceptors",
+          "description": "Interceptors in depth"
         }
       ]
     },
