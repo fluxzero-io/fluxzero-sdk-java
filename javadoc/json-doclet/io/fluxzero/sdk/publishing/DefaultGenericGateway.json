@@ -375,11 +375,6 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "alreadyStored",
-      "type" : "boolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
       "name" : "messages",
       "type" : "io.fluxzero.sdk.common.Message[]",
       "varArgs" : true,
@@ -387,22 +382,6 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : true,
-    "documentation" : null
-  }, {
-    "name" : "dispatchStoredEventLocally",
-    "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#dispatchStoredEventLocally",
-    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
-    "modifiers" : [ ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "event",
-      "type" : "io.fluxzero.sdk.common.Message",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
     "documentation" : null
   }, {
     "name" : "emptyReturnMessage",

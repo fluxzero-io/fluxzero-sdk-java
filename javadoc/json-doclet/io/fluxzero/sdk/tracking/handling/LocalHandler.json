@@ -48,7 +48,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Whether messages handled locally should also be **logged and published** to the event bus or event store.\n\n <p>\n This is useful when:\n <ul>\n   <li>You want local processing for speed, but still need visibility or downstream processing</li>\n   <li>Auditability is important (e.g. admin interfaces)</li>\n </ul>\n\n <p>\n Defaults to {@code false}.\n"
+    "documentation" : " Whether messages handled locally should also be **logged and published** to the event bus or event store.\n\n <p>\n This is useful when:\n <ul>\n   <li>You want local processing for speed, but still need visibility or downstream processing</li>\n   <li>Auditability is important (e.g. admin interfaces)</li>\n </ul>\n\n <p>\n An event that an aggregate or Model has already stored is not appended again.\n\n <p>\n Defaults to {@code false}.\n"
   }, {
     "name" : "logMetrics",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandler#logMetrics",

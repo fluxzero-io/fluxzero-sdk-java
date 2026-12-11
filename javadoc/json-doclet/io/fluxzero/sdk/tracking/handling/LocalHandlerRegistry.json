@@ -537,6 +537,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "markStored",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#markStored",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Marks an event that its store has already appended to the event log before local handlers receive it, so a\n {@link LocalHandler#logMessage() logging} local handler does not append it again.\n\n @param message the stored event\n @return the same message\n"
+  }, {
     "name" : "payloadClass",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#payloadClass",
     "returnType" : "java.lang.Class<?>",
@@ -705,6 +721,12 @@
     "name" : "RawPlanCache",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$RawPlanCache",
     "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "StoredMessage",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$StoredMessage",
+    "kind" : "enum",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   } ]

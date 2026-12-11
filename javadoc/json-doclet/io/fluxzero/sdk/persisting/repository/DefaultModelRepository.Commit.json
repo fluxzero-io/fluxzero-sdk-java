@@ -418,6 +418,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "handlePublishedEventsLocally",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#handlePublishedEventsLocally",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "localEventHandlers",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerRegistry",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "commit",
+      "type" : "io.fluxzero.common.api.modeling.CommitModels",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Gives the events an accepted commit published to local event handlers, as the event store does for the\n events of an aggregate. A failing handler is logged and does not affect the commit.\n"
+  }, {
     "name" : "intercept",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#intercept",
     "returnType" : "io.fluxzero.sdk.common.Message",

@@ -350,6 +350,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$RawPlanCache",
     "kind" : "record"
   }, {
+    "file" : "LocalHandlerRegistry.StoredMessage.json",
+    "name" : "LocalHandlerRegistry.StoredMessage",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$StoredMessage",
+    "kind" : "enum"
+  }, {
     "file" : "LocalHandlerResult.json",
     "name" : "LocalHandlerResult",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerResult",

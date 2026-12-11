@@ -154,6 +154,14 @@
     "documentation" : " Counts the mutations, commits, rejected commits and deletions of this instance; a Graph shared within a message\n predates none of them.\n",
     "constantValue" : null
   }, {
+    "name" : "localEventHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.localEventHandlers",
+    "type" : "io.fluxzero.sdk.tracking.handling.HandlerRegistry",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "migratedThrough",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.migratedThrough",
     "type" : "java.util.concurrent.atomic.AtomicLong",
@@ -990,6 +998,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Configures the application default before this repository is used. Namespace views inherit it. "
+  }, {
+    "name" : "configureLocalEventHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#configureLocalEventHandlers",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "localEventHandlers",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerRegistry",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Configures the local handlers that receive the events a Model commit publishes, as local handlers receive the\n events an aggregate publishes. Namespace views inherit it.\n"
   }, {
     "name" : "configureModelTypes",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#configureModelTypes",
