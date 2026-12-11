@@ -347,6 +347,31 @@ class ModelDeadlineMetadataTest {
         assertEquals(2, DeadlinePlan.inspect(TwoNamed.class).size());
     }
 
+    @org.junit.jupiter.api.Test
+    void inheritedDeadlinesCountAndOverridesDoNot() {
+        var failure = assertThrows(IllegalArgumentException.class, () -> DeadlinePlan.inspect(Clashing.class));
+        assertTrue(failure.getMessage().contains("with category \"default\": other(), reminder()"),
+                   failure::getMessage);
+        assertEquals(java.util.Set.of("default", "expiry", "extra"), DeadlinePlan.inspect(Overriding.class).stream()
+                .map(DeadlinePlan.Declaration::category).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(3, DeadlinePlan.inspect(Overriding.class).size());
+    }
+
+    static class DeadlineBase {
+        @Deadline(delay = 1) String reminder() { return "reminder"; }
+        @Deadline(value = "expiry", delay = 1) String expiry() { return "expiry"; }
+    }
+
+    static class Clashing extends DeadlineBase {
+        @Deadline(delay = 2) String other() { return "other"; }
+    }
+
+    static class Overriding extends DeadlineBase {
+        @Override @Deadline(delay = 2) String reminder() { return "later"; }
+        @Override String expiry() { return "later"; }
+        @Deadline(value = "extra", delay = 2) String extra() { return "extra"; }
+    }
+
     record TwoUnnamed(String id) {
         @Deadline(delay = 1) String reminder() { return "reminder"; }
         @Deadline(delay = 2) String expiry() { return "expiry"; }
