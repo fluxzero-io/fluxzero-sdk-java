@@ -26,7 +26,9 @@ import io.fluxzero.common.application.FluxzeroPropertiesSource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.application.SystemPropertiesSource;
 import io.fluxzero.common.encryption.Encryption;
+import io.fluxzero.common.encryption.NoOpEncryption;
 import io.fluxzero.sdk.Fluxzero;
+import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -69,6 +71,7 @@ import java.util.function.Supplier;
  * @see DefaultPropertySource
  * @see DecryptingPropertySource
  */
+@Slf4j
 public class ApplicationProperties {
 
     /**
@@ -246,6 +249,14 @@ public class ApplicationProperties {
     public static final String WEB_FORBIDDEN_STATUS_PROPERTY = "fluxzero.web.forbiddenStatus";
     private static final LocalDate ERROR_STATUS_DEFAULTS_VERSION = LocalDate.of(2026, 12, 10);
 
+    /**
+     * Makes {@link #encryptValue(String)} fail when no encryption key is configured, instead of returning a value that
+     * is marked as encrypted but holds the plaintext; environment variable FLUXZERO_ENCRYPTION_REQUIRE_KEY. Reading
+     * values is not affected.
+     */
+    public static final String REQUIRE_ENCRYPTION_KEY_PROPERTY = "fluxzero.encryption.requireKey";
+    private static final LocalDate REQUIRE_ENCRYPTION_KEY_DEFAULTS_VERSION = LocalDate.of(2026, 12, 12);
+
     /** Resolves the missing-Model error type from the active application. */
     public static boolean notFoundException() { return notFoundException(getPropertySource()); }
 
@@ -400,6 +411,13 @@ public class ApplicationProperties {
      *         otherwise. User IDs that are already stored stay readable through {@code getUserById}. Set
      *         {@code fluxzero.auth.useUserIdMetadata = true} to keep writing IDs without the interface, or
      *         {@code false} to write complete users.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.12}</td>
+     *         <td>{@code fluxzero.encryption.requireKey = true}</td>
+     *         <td>{@link #encryptValue(String)} fails when no encryption key is configured, instead of returning
+     *         {@code encrypted|no-op|<value>} with the value in readable form. Existing values, including that form,
+     *         stay readable. Set the property to false to retain the previous behavior.</td>
      *     </tr>
      * </table>
      * <p>
@@ -696,9 +714,34 @@ public class ApplicationProperties {
 
     /**
      * Encrypts the given value using the configured {@link Encryption} strategy.
+     * <p>
+     * Without an encryption key ({@code ENCRYPTION_KEY}) there is nothing to encrypt with. When
+     * {@link #REQUIRE_ENCRYPTION_KEY_PROPERTY} applies, this method then fails. Otherwise it logs a warning and
+     * returns {@code encrypted|no-op|<value>}, which holds the given value in readable form.
+     *
+     * @throws IllegalStateException if an encryption key is required and none is configured
      */
     public static String encryptValue(String value) {
-        return getEncryption().encrypt(value);
+        DecryptingPropertySource source = getPropertySource();
+        Encryption encryption = source.getEncryption();
+        if (NoOpEncryption.INSTANCE.getAlgorithm().equals(encryption.getAlgorithm())) {
+            if (requireEncryptionKey(source)) {
+                throw new IllegalStateException(
+                        "Cannot encrypt a value: no valid encryption key is configured. Provide the key as "
+                        + "ENCRYPTION_KEY; generate one with DefaultEncryption.generateNewEncryptionKey().");
+            }
+            log.warn("No valid encryption key is configured (ENCRYPTION_KEY): the value returned by encryptValue is "
+                     + "marked as encrypted but holds the given value in readable form. Set {}=true to fail instead.",
+                     REQUIRE_ENCRYPTION_KEY_PROPERTY);
+        }
+        return encryption.encrypt(value);
+    }
+
+    /** Resolves whether {@link #encryptValue(String)} needs an encryption key, from the given property source. */
+    public static boolean requireEncryptionKey(PropertySource source) {
+        String configured = source.get(REQUIRE_ENCRYPTION_KEY_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, REQUIRE_ENCRYPTION_KEY_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
     }
 
     /**

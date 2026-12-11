@@ -51,6 +51,7 @@ See [all versioned defaults](docs/developer/guides/Configuration/280-application
 | `2026.10.18` | `fluxzero.model.aliasTargets=true` (property-qualified alias mutation targets; requires Runtime identity-selection capability) |
 | `2026.12.10` | `fluxzero.errors.notFoundException=true`, `fluxzero.web.forbiddenStatus=true` (missing Model answers 404, unauthorized answers 403) |
 | `2026.12.11` | `fluxzero.auth.useUserIdMetadata` follows the user provider: the sender is stored as an ID only when the provider implements `ResolvesUsersById` |
+| `2026.12.12` | `fluxzero.encryption.requireKey=true` (`ApplicationProperties.encryptValue` fails without an encryption key) |
 
 ## Work on the SDK
 

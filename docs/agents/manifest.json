@@ -5855,6 +5855,7 @@
       "source": "articles/sdk/configuration/encrypted-properties.md",
       "symbols": [
         "ApplicationProperties.encryptValue",
+        "fluxzero.encryption.requireKey",
         "DefaultEncryption",
         "ENCRYPTION_KEY",
         "encrypted application properties"
