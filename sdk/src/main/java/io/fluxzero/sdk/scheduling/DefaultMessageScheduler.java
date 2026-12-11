@@ -30,7 +30,6 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.Entity;
-import io.fluxzero.sdk.modeling.ModelApplyPublicationGuard;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.scheduling.client.SchedulingClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
@@ -113,7 +112,6 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
 
     private CompletableFuture<Void> schedule(Schedule message, boolean ifAbsent, Guarantee guarantee,
                                               ParentSelection commandParents) {
-        ModelApplyPublicationGuard.checkPublication(SCHEDULE, message.getPayloadClass());
         Guarantee resolvedGuarantee = resolveGuarantee(guarantee);
         if (Entity.isLoading()) {
             return CompletableFuture.completedFuture(null);
@@ -296,7 +294,6 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
 
     @Override
     public CompletableFuture<Void> scheduleCommand(Schedule schedule, boolean ifAbsent, Guarantee guarantee) {
-        ModelApplyPublicationGuard.checkPublication(COMMAND, schedule.getPayloadClass());
         if (Entity.isLoading()) {
             return CompletableFuture.completedFuture(null);
         }

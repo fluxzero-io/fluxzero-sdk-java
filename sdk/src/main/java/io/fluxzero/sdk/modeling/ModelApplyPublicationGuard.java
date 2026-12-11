@@ -17,8 +17,15 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
+import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
+import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
+import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import lombok.SneakyThrows;
 
 import java.lang.reflect.Executable;
@@ -29,16 +36,54 @@ import java.util.concurrent.Callable;
  *
  * <p>An {@code @Apply} method of a Model computes the Model's next state. It also runs when a Model that is not
  * cached is rebuilt from its stored events, so anything it publishes would be published again on every rebuild, and
- * it is never part of the commit. Gateways therefore refuse a message dispatched while a Model's {@code @Apply}
- * method runs. Handle the applied event instead, or use a {@code @Deadline} for delayed work.
+ * it is never part of the commit. Model application marks the thread while such a method runs, and Fluxzero registers
+ * {@link #INSTANCE} as the first dispatch interceptor for commands, events, queries, custom messages, metrics, web
+ * requests and schedules, so a message dispatched in that scope fails before any other interceptor sees it. Handle the
+ * applied event instead, or use a {@code @Deadline} for delayed work.
  *
- * <p>Legacy {@code @Aggregate} applies are not affected. This class is part of the SDK's internal wiring between Model
- * application and the gateways; applications do not call it.
+ * <p>Model events published by the commit are not affected, and neither are legacy {@code @Aggregate} applies, which
+ * do not mark the thread. This class is part of the SDK's internal wiring between Model application and dispatch;
+ * applications do not call it.
  */
-public final class ModelApplyPublicationGuard {
+public final class ModelApplyPublicationGuard implements DispatchInterceptor, ModelEventDispatchInterceptor {
+    /**
+     * The dispatch interceptor that rejects messages published from a Model's {@code @Apply} method.
+     */
+    public static final ModelApplyPublicationGuard INSTANCE = new ModelApplyPublicationGuard();
+
     private static final ThreadLocal<Executable> currentApply = new ThreadLocal<>();
 
+    private static final PreparedLocalDispatch preparedLocalDispatch = new PreparedLocalDispatch() {
+        @Override
+        public boolean prepare(LocalExecution execution) {
+            return currentApply.get() == null;
+        }
+    };
+
     private ModelApplyPublicationGuard() {
+    }
+
+    @Override
+    public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+        checkPublication(messageType, message.getPayloadClass());
+        return message;
+    }
+
+    /**
+     * Leaves the Model events of a commit unchanged: Fluxzero publishes them, not an {@code @Apply} method.
+     */
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        return event;
+    }
+
+    /**
+     * Keeps prepared local dispatch available. Inside a Model's {@code @Apply} method the policy falls back to regular
+     * dispatch, where {@link #interceptDispatch} rejects the message.
+     */
+    @Override
+    public PreparedLocalDispatch prepareLocalDispatch(LocalDispatchDescriptor descriptor) {
+        return preparedLocalDispatch;
     }
 
     /**
@@ -63,15 +108,7 @@ public final class ModelApplyPublicationGuard {
         }
     }
 
-    /**
-     * Fails when a Model's {@code @Apply} method is running on this thread.
-     *
-     * @param messageType  the type of the message being published
-     * @param payloadClass the payload class of the message, or {@code null} when unknown
-     * @throws IllegalStateException with error code {@code FZ-SDK-0011} when called from a Model's {@code @Apply}
-     *                               method
-     */
-    public static void checkPublication(MessageType messageType, Class<?> payloadClass) {
+    private static void checkPublication(MessageType messageType, Class<?> payloadClass) {
         Executable applyMethod = currentApply.get();
         if (applyMethod != null) {
             throw new IllegalStateException(FluxzeroErrors.modelApplyPublished(
