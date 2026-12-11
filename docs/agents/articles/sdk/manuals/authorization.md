@@ -92,9 +92,10 @@ public record GetMyOrders() implements Request<List<Order>> {
 - **In a test.** A message without `ByUser` is sent as the system user. A sender without the role is tested with
   `whenCommandByUser(customer, command)`; a message without a sender is described in
   `/docs/sdk/manuals/test-fixture`.
-- **The role of a user in a test.** A message carries only the ID of its sender. The user provider builds the
-  user from that ID, so the role comes from what the application knows about the user and not from the object in
-  the test. Create the user with its role in a `given` before a test that depends on the role.
+- **The role of a user in a test.** A message carries the whole user, so the role of the object in the test
+  counts. A user provider that implements `ResolvesUsersById` stores only the ID and builds the user from it each
+  time; the role then comes from what the application knows about the user. Create the user with its role in a
+  `given` before a test that depends on the role.
 
 ## Do not
 
@@ -113,6 +114,7 @@ public record GetMyOrders() implements Request<List<Order>> {
 import io.fluxzero.sdk.tracking.handling.authentication.NoUserRequired;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresUser;
+import io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 ```

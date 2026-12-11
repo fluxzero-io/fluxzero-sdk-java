@@ -54,6 +54,13 @@ public record RenameProduct(@NotNull ProductId productId, @NotBlank String name)
 The event is the corrected command. A rename to the name that the product already has needs no
 `@InterceptApply`: a Model records no event for an `@Apply` that changes nothing.
 
+## Options
+
+- **Publish the command as well.** `@InterceptApply(input = InterceptedInput.PUBLISH)` also publishes the command,
+  before what replaces it, without storing it. A handler of the command gets it, and a rebuild of the Model never
+  sees it. Use it for a command that handlers need but the Model must not keep, such as one with a value that may
+  not stay; see `/docs/sdk/manuals/protected-data`.
+
 ## Edge cases
 
 - **The Model does not exist.** A method with a Model parameter needs the Model: for a missing Model the command
@@ -83,6 +90,7 @@ The event is the corrected command. A rename to the name that the product alread
 ```java
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput;
 import jakarta.annotation.Nullable;
 ```
 

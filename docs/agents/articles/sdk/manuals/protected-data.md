@@ -38,21 +38,16 @@ last throws the value away: after this handler it is gone for good.
 
 ```java
 public record RegisterCard(@NotNull WalletId walletId, @ProtectData @NotBlank String cardNumber) {
-    @InterceptApply
-    List<?> withSummary() {
-        return List.of(this, new CardSummaryAdded(walletId, cardNumber.substring(cardNumber.length() - 4)));
-    }
-
-    @Apply
-    Wallet apply() {
-        return new Wallet(walletId, null);
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    CardSummaryAdded summary() {
+        return new CardSummaryAdded(walletId, cardNumber.substring(cardNumber.length() - 4));
     }
 }
 
 public record CardSummaryAdded(WalletId walletId, String lastFour) {
     @Apply
-    Wallet apply(Wallet wallet) {
-        return wallet.withLastFour(lastFour);
+    Wallet apply() {
+        return new Wallet(walletId, lastFour);
     }
 }
 
@@ -65,10 +60,10 @@ public class CardVerification {
 }
 ```
 
-`@InterceptApply` adds a second event that holds what may stay, here the last four digits. The Model takes its
-state from that event, so nothing of the Model depends on the protected value. The first event still carries the
-card number for the handler that needs it, and that handler throws it away. The Model is the same when it is
-loaded afterwards.
+`@InterceptApply` replaces the command with an event that holds what may stay, here the last four digits, and
+`input = InterceptedInput.PUBLISH` publishes the command as well, without storing it. The Model takes its state
+only from the summary, so nothing of the Model depends on the protected value. The handler of `RegisterCard` gets
+the card number and throws it away. The Model is the same when it is loaded afterwards.
 
 ## Edge cases
 
@@ -100,7 +95,9 @@ loaded afterwards.
 ## Types
 
 ```java
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput;
 import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
 import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 ```

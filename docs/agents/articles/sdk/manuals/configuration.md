@@ -51,9 +51,9 @@ TestFixture.create(new Greeter())
 
 - **An empty value is a value.** A property that is set to nothing is present: `requireProperty` gives the empty
   text and the standard is not used. Check for blank where blank is wrong.
-- **Encrypting without a key.** Without `ENCRYPTION_KEY`, `encryptValue` gives `encrypted|no-op|` followed by
-  the plain value: nothing is encrypted. Check that the result does not hold the value before it is stored. A
-  value that was encrypted with another key fails when it is read.
+- **Encrypting without a key.** Without `ENCRYPTION_KEY`, `encryptValue` fails with an `IllegalStateException`.
+  In a `TestFixture` it gives `encrypted|no-op|` followed by the plain value, so a test needs no key. A value that
+  was encrypted with another key fails when it is read.
 - **A value in a test wins.** `withProperty` in a fixture wins over an environment variable and a system property.
 - **A missing switch.** `getBooleanProperty(name)` without a standard gives `false`.
 - **Where a value is read.** Read a value in the handler or in the payload that needs it. `@Apply` runs again

@@ -55,7 +55,7 @@ The old shape is a JSON file with the type and the revision it was stored with:
 ```
 
 ```java
-TestFixture.create().registerCasters(new RenameProductUpcaster())
+TestFixture.create(new RenameProductUpcaster())
         .givenCommands("/catalog/add-product.json")
         .whenCommand("/catalog/rename-product-revision-0.json")
         .expectEvents(new RenameProduct(new ProductId("p1"), new ProductDetails("Desk lamp")));
@@ -84,8 +84,8 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
 - **Rewrite stored documents.** An upcaster works each time a document is read; the stored document and what a
   search finds keep the old shape. A handler with `@HandleDocument` that returns the document stores it in the
   current shape; see `/docs/sdk/search/document-lifecycle`.
-- **Registering.** In a Spring application an upcaster class is a bean. In a test it is registered with
-  `registerCasters`; passing it to `TestFixture.create(...)` only registers it as a handler.
+- **Registering.** In a Spring application an upcaster class is a bean. In a test it is passed to
+  `TestFixture.create(...)` like a handler.
 - **A value type inside other types.** An upcaster works on a stored type as a whole. When a value type such as
   `ProductDetails` changes, every stored type that holds it gets a new revision and an upcaster.
 - **The Model itself.** The state of a Model is rebuilt from its events, so the events get the upcasters. The

@@ -67,10 +67,10 @@ A handler that does not catch the error fails with it, so a functional error tra
   To send as a user, give the user with the message:
   `Fluxzero.queryAndWait(new Message(query).addUser(sender))`.
 - **Waiting for a request that the same consumer handles.** A consumer handles its messages one after the
-  other, and handler classes share a consumer unless `@Consumer` gives them their own. A method that waits for a
-  command or query which its own consumer must handle waits for itself and gets a timeout. Give the other handler
-  its own consumer, or let the payload handle itself: a self-handling payload runs where it is sent. A test with
-  `TestFixture.create` fails on this with a message that names both handlers.
+  other, and the handler classes of one package share a consumer unless `@Consumer` gives them their own. A
+  method that waits for a command or query which its own consumer must handle waits for itself and gets a
+  timeout. Give the other handler its own consumer, or let the payload handle itself: a self-handling payload
+  runs where it is sent. A test fails on this with a message that names both handlers.
 - **Wait or forget.** Waiting makes the sender fail when the command fails. Use `sendAndForgetCommand` when the
   sender must go on whatever happens, such as for a notification.
 - **A forgotten command is not lost.** `sendAndForgetCommand` and `publishEvent` do not wait in the method, but a
