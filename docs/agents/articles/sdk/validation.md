@@ -80,6 +80,12 @@ Enable response/content filtering explicitly with `@FilterContent` on the handle
 When an annotated handler returns a `CompletableFuture`, its successful result is filtered in the original
 request context with the original viewer. Failures and cancellation bypass filtering.
 
+`TestFixture` expectations compare a message as a handler receives it: `expectEvents(new AddCard(id, "4111"))`
+matches a published `AddCard` with a protected `cardNumber`, and the value is absent only after a
+`@DropProtectedData` handler handled the message. To prove that a value is not stored in the message, set
+`fixture.withProperty("fluxzero.test.restoreProtectedData", false)` (or the same key in the test properties) and
+expect the stored form, `new AddCard(id, null)`.
+
 Use `@ProtectData` for fields that should not be stored in the normal message stream. Fluxzero stores protected values temporarily in KV and reinjects them for trusted handling. Nested protection works only when every segment of the nested path is annotated. Use `@DropProtectedData` only on the trusted handler that should consume the value for the last time. Deletion happens during restoration before the handler body runs and is not rolled back after handler failure. Read the protected-data lifecycle article before relying on ordering, retries, missing-data policy, or deletion tests.
 
 Test each independent constraint with all other fields valid, and assert `ValidationException` plus the relevant `ViolationSummary.path()`. A payload that makes two required fields blank proves only that validation ran, not that either individual constraint is protected. Use the authorization and validation behavior-matrix article for exact-role, inherited-role, roleless, unauthenticated, and one-cause-per-scenario examples.

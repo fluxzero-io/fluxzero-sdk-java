@@ -68,7 +68,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DataProtectionInterceptorTest {
-    private final TestFixture testFixture = TestFixture.createAsync();
+    // These tests assert what is stored and published, so they compare messages without their protected values.
+    private final TestFixture testFixture = TestFixture.createAsync()
+            .withProperty(TestFixture.RESTORE_PROTECTED_DATA_PROPERTY, false);
 
     @Test
     void testSerializedMessageDoesNotContainData() {
