@@ -2080,7 +2080,6 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         for (ActiveHandler waitingHandler : activeHandlers.get()) {
             List<ConsumerIdentity> sharedConsumers = nestedHandler.getConsumers().stream()
-                    .filter(ConsumerIdentity::isSingleThreaded)
                     .filter(waitingHandler.getConsumers()::contains)
                     .toList();
             if (!sharedConsumers.isEmpty()) {
@@ -3085,10 +3084,6 @@ public class TestFixture implements Given<TestFixture>, When {
         MessageType messageType;
         String topic;
         int threads;
-
-        boolean isSingleThreaded() {
-            return threads <= 1;
-        }
 
         @Override
         public String toString() {
