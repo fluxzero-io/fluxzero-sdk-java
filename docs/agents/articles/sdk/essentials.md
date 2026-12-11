@@ -185,7 +185,7 @@ does ask for one.
 | A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/manuals/parent` |
 | A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
 | A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
-| Ignore, replace or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
+| Replace, correct or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
 | Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |
 | **Sending and handling messages** | | |

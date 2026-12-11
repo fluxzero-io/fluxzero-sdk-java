@@ -4,34 +4,10 @@
 
 ## Purpose
 
-What a command asks is not always what must be recorded. A rename to the name that the product already has
-changes nothing, and one command with five tags is five facts. `@InterceptApply` looks at a command before it is
+What a command asks is not always what must be recorded. One command with five tags is five facts, and a
+command to discontinue a product may come down to a rename. `@InterceptApply` looks at a command before it is
 applied and decides what is recorded: the command as it is, another one, several, or nothing. The event log then
-holds what really happened and not what was asked.
-
-## Leave out what changes nothing
-
-```java
-public record RenameProduct(@NotNull ProductId productId, @NotBlank String name) {
-    @InterceptApply
-    RenameProduct ignoreSameName(Product product) {
-        return name.equals(product.details().name()) ? null : this;
-    }
-
-    @Apply
-    Product apply(Product product) {
-        return product.withDetails(product.details().withName(name));
-    }
-}
-```
-
-| The method returns | What is recorded |
-| --- | --- |
-| `this` | The command as it is |
-| `null` | Nothing: no event, and the sender gets no error |
-| Another instance of the same type | That instance, such as the command with a trimmed name |
-| A payload of another type | That payload, with its own `@InterceptApply`, `@AssertLegal` and `@Apply` |
-| A list | Each item in order, each with its own rules and `@Apply` |
+holds what happened and not what was asked.
 
 ## One command, several events
 
@@ -51,12 +27,40 @@ public record TagProduct(@NotNull ProductId productId, List<String> tags) {
 later one sees the Model as the earlier ones left it. They are stored together: when a rule refuses one of them,
 none is stored.
 
+| The method returns | What is recorded |
+| --- | --- |
+| `this` | The command as it is |
+| A payload of another type | That payload, with its own `@InterceptApply`, `@AssertLegal` and `@Apply` |
+| A list | Each item in order, each with its own rules and `@Apply` |
+| Another instance of the same type | That instance, such as the command with a trimmed name |
+| `null` or an empty list | Nothing: no event, and the sender gets no error |
+
+## A command that is corrected
+
+```java
+public record RenameProduct(@NotNull ProductId productId, @NotBlank String name) {
+    @InterceptApply
+    RenameProduct trimmed() {
+        return name.equals(name.strip()) ? this : new RenameProduct(productId, name.strip());
+    }
+
+    @Apply
+    Product apply(Product product) {
+        return product.withDetails(product.details().withName(name));
+    }
+}
+```
+
+The event is the corrected command. A rename to the name that the product already has needs no
+`@InterceptApply`: a Model records no event for an `@Apply` that changes nothing.
+
 ## Edge cases
 
 - **The Model does not exist.** A method with a Model parameter needs the Model: for a missing Model the command
-  fails with `Not found`. Mark the parameter `@Nullable` when the command may also create the Model.
-- **The rules of the command that is replaced.** Its `@AssertLegal` methods are checked before the method runs,
-  also when the method then returns `null`. Each payload that is returned has its own rules checked too.
+  fails with `Not found`. Mark the parameter `@Nullable` when the Model may be missing.
+- **The rules of the command that is replaced.** With the newest defaults its `@AssertLegal` methods are checked
+  before the method runs, also when the method then returns `null`; the setting is
+  `fluxzero.interceptApply.assertCurrent`. Each payload that is returned always has its own rules checked.
 - **The same type again.** A returned instance of the same type does not go through the same method again, so a
   method that corrects its own command does not loop.
 - **A command that is left out is not an event.** A handler of the event does not run and `expectNoEvents()`
@@ -66,6 +70,7 @@ none is stored.
 
 | Do not | Use instead |
 | --- | --- |
+| Return `null` for a command that changes nothing | Nothing: an `@Apply` that changes nothing gives no event |
 | Change the Model in `@InterceptApply` | `@Apply` of what the method returns |
 | Refuse a command by returning `null` | `@AssertLegal`, so the sender gets the error |
 | Send commands, publish events or call another party from the method | A handler of the event |

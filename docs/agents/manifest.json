@@ -9913,7 +9913,7 @@
     {
       "path": "/docs/sdk/manuals/intercept-apply",
       "title": "Change a command before it is applied",
-      "summary": "Manual for @InterceptApply: leave out a command that changes nothing, replace it, or split it into several events; what the method returns, the rules that are checked, edge cases and what not to do.",
+      "summary": "Manual for @InterceptApply: split a command into several events, replace or correct it; what the method returns, the rules that are checked, edge cases and what not to do.",
       "source": "articles/sdk/manuals/intercept-apply.md",
       "symbols": [
         "InterceptApply",
@@ -9981,7 +9981,7 @@
     {
       "path": "/docs/sdk/manuals/websocket",
       "title": "Keep a browser up to date over a WebSocket",
-      "summary": "Manual for @SocketEndpoint: one instance per open connection, sending the state on open, passing events on, @Association for the connections an event concerns, testing with WS_OPEN and WS_MESSAGE requests, edge cases and what not to do.",
+      "summary": "Manual for @SocketEndpoint: one instance per open connection, sending the state on open, passing every change of a Model on with @HandleNotification and Graph<T>, @Association for the connections an event concerns, testing with WS_OPEN and WS_MESSAGE requests, edge cases and what not to do.",
       "source": "articles/sdk/manuals/websocket.md",
       "symbols": [
         "SocketEndpoint",
@@ -9991,7 +9991,8 @@
         "HandleSocketMessage",
         "HandleSocketClose",
         "WS_OPEN",
-        "WS_MESSAGE"
+        "WS_MESSAGE",
+        "HandleNotification"
       ],
       "links": [
         {
@@ -10017,6 +10018,10 @@
         {
           "path": "/docs/sdk/handlers/specialized",
           "description": "Specialized handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
         }
       ]
     },

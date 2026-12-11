@@ -39,7 +39,7 @@ does, and otherwise the full name.
 | What is expected | `expectEvents(...)`, `expectCommands(...)`, `expectResult("/catalog/product.json")` |
 | The body of a web request | `whenPost("/products/p1", "/catalog/product-body.json")` |
 
-Only a query is built with its constructor: `whenQuery(new GetProduct(productId))`.
+A query can be a file too, but it is usually one ID: `whenQuery(new GetProduct(productId))` reads better.
 
 ## A file that differs in a few fields
 
@@ -70,8 +70,8 @@ difference.
 - **A body of a web request has no `@class`.** It is what a caller sends, and the endpoint decides the type.
 - **A file that is not found** fails the test with `File not found` and the path.
 - **A file of the wrong type as expectation** fails with a message that the result has an unexpected type.
-- **A long chain of `@extends`.** A file that extends a file that extends a file hides what is sent. Extend the
-  complete file directly.
+- **A file that extends a file that extends a file** works. What is sent is then spread over three files, so
+  keep a chain short.
 
 ## Do not
 
