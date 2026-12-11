@@ -716,8 +716,9 @@ public class ApplicationProperties {
      * Encrypts the given value using the configured {@link Encryption} strategy.
      * <p>
      * Without an encryption key ({@code ENCRYPTION_KEY}) there is nothing to encrypt with. When
-     * {@link #REQUIRE_ENCRYPTION_KEY_PROPERTY} applies, this method then fails. Otherwise it logs a warning and
-     * returns {@code encrypted|no-op|<value>}, which holds the given value in readable form.
+     * {@link #REQUIRE_ENCRYPTION_KEY_PROPERTY} applies, this method then fails. Otherwise it returns
+     * {@code encrypted|no-op|<value>}, which holds the given value in readable form, and logs a warning unless the
+     * property is explicitly false. A {@code TestFixture} does not require a key.
      *
      * @throws IllegalStateException if an encryption key is required and none is configured
      */
@@ -730,9 +731,11 @@ public class ApplicationProperties {
                         "Cannot encrypt a value: no valid encryption key is configured. Provide the key as "
                         + "ENCRYPTION_KEY; generate one with DefaultEncryption.generateNewEncryptionKey().");
             }
-            log.warn("No valid encryption key is configured (ENCRYPTION_KEY): the value returned by encryptValue is "
-                     + "marked as encrypted but holds the given value in readable form. Set {}=true to fail instead.",
-                     REQUIRE_ENCRYPTION_KEY_PROPERTY);
+            if (source.get(REQUIRE_ENCRYPTION_KEY_PROPERTY) == null) {
+                log.warn("No valid encryption key is configured (ENCRYPTION_KEY): the value returned by "
+                         + "encryptValue is marked as encrypted but holds the given value in readable form. "
+                         + "Set {}=true to fail instead.", REQUIRE_ENCRYPTION_KEY_PROPERTY);
+            }
         }
         return encryption.encrypt(value);
     }

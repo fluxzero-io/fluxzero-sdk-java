@@ -575,7 +575,10 @@ public class TestFixture implements Given<TestFixture>, When {
         public String get(String name) {
             return ofNullable(properties.get(name)).or(() -> ofNullable(base.get(name)))
                     .orElse(cleaningUp.get() && DefaultRequestHandler.SHUTDOWN_TIMEOUT_PROPERTY.equals(name)
-                                    ? "0" : null);
+                                    ? "0"
+                                    // A test may run without an encryption key; only an explicit property requires one.
+                                    : ApplicationProperties.REQUIRE_ENCRYPTION_KEY_PROPERTY.equals(name)
+                                    ? "false" : null);
         }
     }
 
