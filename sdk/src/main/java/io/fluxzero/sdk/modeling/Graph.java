@@ -100,6 +100,35 @@ import static io.fluxzero.common.api.search.ModelGraphComposition.UNBOUNDED;
 public interface Graph<T> {
 
     /**
+     * Indicates whether a Model's {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method, or that of one
+     * of its {@link Member @Member} entities, is running on this thread. This is the case for a live update as well as
+     * while a Model is rebuilt from its stored events.
+     * <p>
+     * Fluxzero rejects every message published in this scope (error code {@code FZ-SDK-0011}). Interceptors and
+     * other application hooks can use this method to skip work that must not run while a Model's state is computed.
+     * Legacy {@code @Aggregate} applies are reported by {@link Entity#isApplying()} instead.
+     *
+     * @return {@code true} while a Model's {@code @Apply} method runs on this thread
+     */
+    static boolean isApplying() {
+        return ModelApplyPublicationGuard.applying();
+    }
+
+    /**
+     * Indicates whether a Model that is not cached is being rebuilt from its stored events on this thread. Its
+     * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} methods run again in this scope, so
+     * {@link #isApplying()} is {@code true} as well. Loading a cached Model or reading its document does not rebuild
+     * it.
+     * <p>
+     * Legacy {@code @Aggregate} loading is reported by {@link Entity#isLoading()} instead.
+     *
+     * @return {@code true} while a Model is rebuilt from its stored events on this thread
+     */
+    static boolean isLoading() {
+        return ModelApplyPublicationGuard.loading();
+    }
+
+    /**
      * Returns the current model value, or {@code null} for a missing or deleted model. An unknown metadata node fails
      * explicitly instead of masquerading as absent; inspect {@link #knownType()} before accessing its value.
      */

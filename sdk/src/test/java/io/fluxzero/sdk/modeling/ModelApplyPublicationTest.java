@@ -35,6 +35,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,12 +44,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModelApplyPublicationTest {
     private static final List<String> METRICS = new CopyOnWriteArrayList<>();
+    private static final List<String> OBSERVED = new CopyOnWriteArrayList<>();
     private static volatile Publication rebuildPublication;
 
     @AfterEach
     void reset() {
         rebuildPublication = null;
         METRICS.clear();
+        OBSERVED.clear();
     }
 
     static Stream<Arguments> publications() {
@@ -110,7 +113,8 @@ class ModelApplyPublicationTest {
         fixture(async)
                 .whenCommand(new CreateLegacy("l"))
                 .expectMetrics(new Applied("legacy"))
-                .expectThat(fc -> assertEquals(List.of("legacy"), METRICS));
+                .expectThat(fc -> assertEquals(List.of("legacy"), METRICS))
+                .expectThat(fc -> assertEquals(List.of("legacy aggregate"), OBSERVED));
     }
 
     @ParameterizedTest
@@ -122,6 +126,28 @@ class ModelApplyPublicationTest {
                         (Throwable e) -> async || rejection(e, CreateViaAggregate.class.getName() + ".apply(..)"))
                 .expectNoEvents()
                 .expectThat(fc -> assertTrue(Fluxzero.loadModel("c", Counter.class).isEmpty()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void graphReportsApplyingAndLoading(boolean async) {
+        fixture(async)
+                .givenCommands(new CreateProbe("p"), new UpdateProbe("p"))
+                .whenExecuting(fc -> {
+                    assertEquals(List.of("create applying", "update applying"), OBSERVED);
+                    assertFalse(Graph.isApplying());
+                    assertFalse(Graph.isLoading());
+                    OBSERVED.clear();
+                    Fluxzero.loadModel("p", Probe.class).get();
+                    assertEquals(List.of("create applying loading", "update applying loading"), OBSERVED);
+                    assertFalse(Graph.isApplying());
+                    assertFalse(Graph.isLoading());
+                });
+    }
+
+    private static String observe(String step) {
+        return step + (Graph.isApplying() ? " applying" : "") + (Graph.isLoading() ? " loading" : "")
+               + (Entity.isApplying() && !Graph.isApplying() ? " aggregate" : "");
     }
 
     private static boolean rejection(Throwable error, String applyMethod) {
@@ -198,6 +224,26 @@ class ModelApplyPublicationTest {
         }
     }
 
+    @Model(searchable = false, cached = false)
+    record Probe(@EntityId String id) {
+    }
+
+    record CreateProbe(String id) {
+        @Apply
+        Probe apply() {
+            OBSERVED.add(observe("create"));
+            return new Probe(id);
+        }
+    }
+
+    record UpdateProbe(String id) {
+        @Apply
+        Probe apply(Probe probe) {
+            OBSERVED.add(observe("update"));
+            return probe;
+        }
+    }
+
     record CreateReading(String id, String otherId) {
         @Apply
         Counter apply() {
@@ -233,6 +279,7 @@ class ModelApplyPublicationTest {
         @Apply
         static Legacy create(LegacyCreated event) {
             Fluxzero.publishMetrics(new Applied("legacy"));
+            OBSERVED.add(observe("legacy"));
             return new Legacy(event.id());
         }
     }

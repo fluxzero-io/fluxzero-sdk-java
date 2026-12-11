@@ -97,6 +97,9 @@ and what it publishes is not part of the commit. Fluxzero rejects such a publica
 ([`FZ-SDK-0011`](/docs/errors#FZ-SDK-0011)), so the update fails. React to the applied event in a `@HandleEvent`
 handler instead, or use `@Deadline` for delayed work. Reading other Models and logging remain possible.
 
+Your own interceptors and other hooks can check this scope too: `Graph.isApplying()` is `true` while a Model's
+`@Apply` method runs, and `Graph.isLoading()` while a Model that is not cached is rebuilt from its stored events.
+
 ## Calling the model pipeline explicitly
 
 An explicit command handler can enter the same pipeline exactly once:
