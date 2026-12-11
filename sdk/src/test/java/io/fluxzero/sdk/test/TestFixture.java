@@ -3161,9 +3161,11 @@ public class TestFixture implements Given<TestFixture>, When {
 
     /**
      * Applies the handler and dispatch interceptors of the consumer a handler belongs to when the synchronous fixture
-     * invokes it, as a tracker does in production. Batch interceptors are not applied: synchronous handling has no
-     * batches. A local handler belongs to no consumer, and a handler assigned to several consumers runs once here, so
-     * neither gets consumer interceptors.
+     * invokes it, as a tracker does in production. The consumer's dispatch interceptors replace the ad hoc dispatch
+     * interceptors of the caller, because in production the handler runs on its own tracker rather than inside the
+     * handler that published its input. Batch interceptors are not applied: synchronous handling has no batches.
+     * Local handlers, including self-handled requests, run as part of their caller and keep its interceptors. A handler
+     * assigned to several consumers runs once here and gets no consumer interceptors.
      */
     private Function<DeserializingMessage, Object> withConsumerInterceptors(
             Function<DeserializingMessage, Object> next, HandlerInvoker invoker) {
@@ -3171,25 +3173,34 @@ public class TestFixture implements Given<TestFixture>, When {
             return next;
         }
         return message -> {
+            if (invoker.getTargetClass().isAssignableFrom(message.getPayloadClass())
+                && !ClientUtils.isSelfTracking(message.getPayloadClass(), invoker.getMethod())) {
+                return next.apply(message);
+            }
             MessageType type = invoker.getMethodAnnotation() instanceof HandleNotification
                     ? MessageType.NOTIFICATION : message.getMessageType();
             Set<ConsumerConfiguration> configurations = handlerConsumerConfigurations.get(
                     new HandlerConsumerKey(invoker.getTargetClass(), type));
-            if (configurations == null || configurations.size() != 1) {
-                return next.apply(message);
-            }
-            ConsumerConfiguration configuration = configurations.iterator().next();
+            ConsumerConfiguration configuration = configurations != null && configurations.size() == 1
+                    ? configurations.iterator().next() : null;
             Function<DeserializingMessage, Object> handling = next;
-            List<HandlerInterceptor> handlerInterceptors = configuration.getHandlerInterceptors();
-            for (int i = handlerInterceptors.size() - 1; i >= 0; i--) {
-                handling = handlerInterceptors.get(i).interceptHandling(handling, invoker);
+            Map<MessageType, DispatchInterceptor> dispatchInterceptors = Map.of();
+            if (configuration != null) {
+                List<HandlerInterceptor> handlerInterceptors = configuration.getHandlerInterceptors();
+                for (int i = handlerInterceptors.size() - 1; i >= 0; i--) {
+                    handling = handlerInterceptors.get(i).interceptHandling(handling, invoker);
+                }
+                DispatchInterceptor dispatchInterceptor = configuration.getDispatchInterceptors().stream()
+                        .reduce(DispatchInterceptor::andThen).orElse(null);
+                if (dispatchInterceptor != null) {
+                    Map<MessageType, DispatchInterceptor> all = new java.util.EnumMap<>(MessageType.class);
+                    Arrays.stream(MessageType.values()).forEach(t -> all.put(t, dispatchInterceptor));
+                    dispatchInterceptors = all;
+                }
             }
-            DispatchInterceptor dispatchInterceptor = configuration.getDispatchInterceptors().stream()
-                    .reduce(DispatchInterceptor::andThen).orElse(null);
             Function<DeserializingMessage, Object> intercepted = handling;
-            return dispatchInterceptor == null ? intercepted.apply(message)
-                    : AdhocDispatchInterceptor.runWithAdhocInterceptor(
-                            () -> intercepted.apply(message), dispatchInterceptor);
+            return AdhocDispatchInterceptor.runWithAdhocInterceptors(
+                    () -> intercepted.apply(message), dispatchInterceptors);
         };
     }
 

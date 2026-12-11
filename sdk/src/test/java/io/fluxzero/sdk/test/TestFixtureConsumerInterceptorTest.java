@@ -35,6 +35,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * The handler and dispatch interceptors of a handler's consumer apply in both fixture modes.
@@ -57,10 +58,19 @@ class TestFixtureConsumerInterceptorTest {
         fixture(async, new RelayHandler())
                 .whenCommand(new Relay("a"))
                 .expectEvents(Relayed.class)
-                .expectThat(fc -> assertEquals("relay", fc.client().getTrackingClient(MessageType.EVENT)
-                        .readFromIndex(0, 100).stream()
-                        .filter(e -> e.getData().getType().equals(Relayed.class.getName()))
-                        .findFirst().orElseThrow().getMetadata().get("consumer")));
+                .expectThat(fc -> assertEquals("relay", consumerMetadata(fc, Relayed.class)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void handlerInAnotherConsumerDoesNotInheritTheDispatchInterceptorsOfItsCaller(boolean async) {
+        fixture(async, new RelayHandler(), new ForwardHandler())
+                .whenCommand(new Relay("a"))
+                .expectEvents(Relayed.class, Forwarded.class)
+                .expectThat(fc -> {
+                    assertEquals("relay", consumerMetadata(fc, Relayed.class));
+                    assertNull(consumerMetadata(fc, Forwarded.class));
+                });
     }
 
     @ParameterizedTest
@@ -81,6 +91,12 @@ class TestFixtureConsumerInterceptorTest {
                 .expectThat(fc -> assertEquals(List.of("local:c"), CALLS));
     }
 
+    private static String consumerMetadata(Fluxzero fluxzero, Class<?> eventType) {
+        return fluxzero.client().getTrackingClient(MessageType.EVENT).readFromIndex(0, 100).stream()
+                .filter(e -> e.getData().getType().equals(eventType.getName()))
+                .findFirst().orElseThrow().getMetadata().get("consumer");
+    }
+
     private static TestFixture fixture(boolean async, Object... handlers) {
         return async ? TestFixture.createAsync(handlers) : TestFixture.create(handlers);
     }
@@ -95,6 +111,12 @@ class TestFixtureConsumerInterceptorTest {
     }
 
     record Relayed(String id) {
+    }
+
+    record Forward(String id) {
+    }
+
+    record Forwarded(String id) {
     }
 
     public static class Timing implements HandlerInterceptor {
@@ -115,7 +137,7 @@ class TestFixtureConsumerInterceptorTest {
     public static class MarkConsumer implements DispatchInterceptor {
         @Override
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
-            return message.addMetadata("consumer", "relay");
+            return messageType == MessageType.EVENT ? message.addMetadata("consumer", "relay") : message;
         }
     }
 
@@ -148,6 +170,15 @@ class TestFixtureConsumerInterceptorTest {
         @HandleCommand
         void handle(Relay relay) {
             Fluxzero.publishEvent(new Relayed(relay.id()));
+            Fluxzero.sendAndForgetCommand(new Forward(relay.id()));
+        }
+    }
+
+    @Consumer(name = "forward")
+    static class ForwardHandler {
+        @HandleCommand
+        void handle(Forward forward) {
+            Fluxzero.publishEvent(new Forwarded(forward.id()));
         }
     }
 }
