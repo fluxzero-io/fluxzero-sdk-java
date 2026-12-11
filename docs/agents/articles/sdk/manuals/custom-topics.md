@@ -42,15 +42,15 @@ The topic is a name. A handler gets the messages of the topic in its annotation 
 ```java
 TestFixture.create(new Warehouse())
         .whenCommand("/ordering/place-order.json")
-        .expectOnlyCustom("warehouse", new StockLevelReported("lamp", 4));
+        .expectCustom("warehouse", new StockLevelReported("lamp", 4));
 
 TestFixture.create(new StockView())
         .whenCustom("warehouse", new GetStockLevel("lamp"))
         .expectResult(7);
 ```
 
-`givenCustom(topic, ...)` gives messages of a topic before the `when`, `expectCustom` and `expectNoCustomLike`
-check what was published.
+`givenCustom(topic, ...)` gives messages of a topic before the `when`, and `expectNoCustomLike` checks that something
+was not published.
 
 ## Options
 
@@ -58,7 +58,7 @@ check what was published.
   `/docs/sdk/manuals/consumers`.
 - **Listen without answering.** `@HandleCustom(value = "warehouse", passive = true)` gets requests without its
   result being the answer. A request with only a passive handler is not answered and times out.
-- **Retention.** A custom topic can keep its messages shorter or longer than the events; see
+- **Retention.** A custom topic can keep its messages shorter or longer than other messages; see
   `/docs/sdk/messages/custom-topics`.
 
 ## Edge cases

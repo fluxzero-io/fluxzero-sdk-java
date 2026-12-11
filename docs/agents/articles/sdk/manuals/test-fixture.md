@@ -84,7 +84,6 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 | A result | `expectResult(value)`, `expectResult("/ordering/order.json")`, `expectResult(r -> r.size() == 1)`, `expectNoResult()` |
 | A Model changed | `expectEvents(MarkOrderPaid.class)` or `expectEvents(new MarkOrderPaid(orderId))`; the payload of an applied command is the event |
 | Nothing changed | `expectNoEvents()` |
-| Exactly these events | `expectOnlyEvents(...)` |
 | A handler sent a command | `expectCommands(...)`, `expectNoCommands()` |
 | A command was scheduled | `expectScheduledCommands(new MarkOrderPaid(orderId))` |
 | Something else | `expectThat(fluxzero -> ...)`, `expectTrue(fluxzero -> ...)` |
@@ -144,6 +143,7 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 | Expect an error by its message text | The error constant, such as `OrderErrors.cancelled` |
 | Wait or sleep for something that happens later | `whenTimeElapses` |
 | Build a large payload in Java | A JSON file |
+| Expect only these messages, such as `expectOnlyEvents(...)` | `expectEvents(...)`: a test that fails when a later change adds a message breaks without reason |
 
 ## Types
 

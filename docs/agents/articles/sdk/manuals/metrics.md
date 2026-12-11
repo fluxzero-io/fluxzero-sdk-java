@@ -4,10 +4,12 @@
 
 ## Purpose
 
-Some facts are for whoever runs the application and not for the application itself: how many orders came in,
-how long a payment took, which handler is slow. Metrics are messages for that. They have their own log, are kept
-for a short time, and no business rule may depend on them. Fluxzero also publishes metrics of its own about every
-handled message.
+Metrics are technical messages about how your application works: its consumers, handlers, searches and the rest.
+They are there to see, live or afterwards, how and what happened, for example which handler is slow or whether a
+consumer keeps up. Fluxzero publishes them itself for every handled message and every other interaction with the
+Runtime, so an application rarely needs metrics of its own. Publish one only when whoever runs the application must
+see a fact that the built-in metrics do not show. Metrics have their own log, are kept for a short time, and no
+business rule may depend on them.
 
 ## Publish after a change
 
@@ -58,7 +60,8 @@ always fails, because Fluxzero publishes its own metrics for every handled messa
 
 - **A metric does not wait for the outcome.** A metric published in a command handler that then fails is still
   published. Publish from a handler of the event when the metric must mean that something happened.
-- **Not in `@Apply`.** `@Apply` also runs when a Model is loaded again, so a metric there is published again.
+- **Not in `@Apply`.** A Model that is not in the cache, for example after a restart, is rebuilt by running all
+  its stored events through `@Apply` again. A metric there is then published again for every stored event.
 - **Short retention.** The metrics log is kept for a short time. Pass on what must be kept longer.
 - **Values that must stay private** do not belong in a metric; use IDs and counts.
 
