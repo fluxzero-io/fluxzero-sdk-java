@@ -67,6 +67,9 @@ import io.fluxzero.sdk.publishing.DefaultEventGateway;
 import io.fluxzero.sdk.publishing.DefaultMetricsGateway;
 import io.fluxzero.sdk.publishing.DefaultRequestHandler;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
 import io.fluxzero.sdk.scheduling.DefaultMessageScheduler;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.IndexUtils;
@@ -377,6 +380,12 @@ public class TestFixture implements Given<TestFixture>, When {
         return new TestFixture(fluxzeroBuilder, fc -> Arrays.asList(handlers), client, false);
     }
 
+    /**
+     * Whether expectations compare published messages with their {@link ProtectData} values restored, as a handler
+     * receives them (default {@code true}). Set it to {@code false}, with {@link #withProperty(String, Object)} or in
+     * the test properties, to compare the messages as they are stored: with protected values removed.
+     */
+    public static final String RESTORE_PROTECTED_DATA_PROPERTY = "fluxzero.test.restoreProtectedData";
     public static Duration defaultResultTimeout = Duration.ofSeconds(2L);
     private static final String SDK_PACKAGE = Fluxzero.class.getPackageName() + ".";
     private static final String HANDLING_FRAME_CLASS = GivenWhenThenInterceptor.class.getName();
@@ -401,6 +410,8 @@ public class TestFixture implements Given<TestFixture>, When {
     private final Map<ActiveConsumer, PendingConsumer> consumers = new ConcurrentHashMap<>();
     private final Map<HandlerConsumerKey, Set<ConsumerIdentity>> handlerConsumers = new ConcurrentHashMap<>();
     private final Set<String> requestDispatches = ConcurrentHashMap.newKeySet();
+    private final Map<String, Object> unprotectedPayloads = new ConcurrentHashMap<>();
+    private final Set<String> droppedProtectedData = ConcurrentHashMap.newKeySet();
     private final ThreadLocal<Deque<ActiveHandler>> activeHandlers = ThreadLocal.withInitial(ArrayDeque::new);
     private final ThreadLocal<Deque<Handling>> asyncHandlings = new ThreadLocal<>();
     private final List<Handler<DeserializingMessage>> asyncHandlers = new CopyOnWriteArrayList<>();
@@ -460,6 +471,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 .disableApplicationLifecycleMetrics()
                 .addParameterResolver(beanParameterResolver)
                 .addDispatchInterceptor(dispatchInterceptor)
+                .addDispatchInterceptor(new UnprotectedPayloadInterceptor(this))
                 .replaceIdentityProvider(p -> p == IdentityProvider.defaultIdentityProvider
                         ? PredictableIdentityProvider.defaultPredictableIdentityProvider() : p)
                 .replaceTaskScheduler(clock -> {
@@ -2021,6 +2033,54 @@ public class TestFixture implements Given<TestFixture>, When {
                 .findFirst().orElse(null);
     }
 
+    /**
+     * Returns the given captured messages as a handler receives them: with the values of {@link ProtectData}
+     * properties put back. A message whose values a {@link DropProtectedData} handler dropped keeps its stored form, in
+     * which those values are absent. With {@link #RESTORE_PROTECTED_DATA_PROPERTY} set to false every message is
+     * returned as it was stored.
+     */
+    @SuppressWarnings("unchecked")
+    <M extends Message> List<M> withProtectedData(List<M> messages) {
+        if (messages.stream().noneMatch(this::hasRestorableData) || !restoreProtectedData()) {
+            return messages;
+        }
+        return messages.stream().map(message -> !hasRestorableData(message) ? message
+                : (M) message.withPayload(unprotectedPayloads.get(message.getMessageId()))).toList();
+    }
+
+    Map<String, List<Message>> withProtectedData(Map<String, List<Message>> customMessages) {
+        if (customMessages.values().stream().flatMap(List::stream).noneMatch(this::hasRestorableData)
+            || !restoreProtectedData()) {
+            return customMessages;
+        }
+        Map<String, List<Message>> result = new HashMap<>();
+        customMessages.forEach((topic, messages) -> result.put(topic, withProtectedData(messages)));
+        return result;
+    }
+
+    private boolean hasRestorableData(Message message) {
+        return hasProtectedData(message) && unprotectedPayloads.containsKey(message.getMessageId())
+               && !droppedProtectedData.contains(message.getMessageId());
+    }
+
+    private static boolean hasProtectedData(Message message) {
+        return message.getMetadata().containsKey(DataProtectionInterceptor.METADATA_KEY);
+    }
+
+    /** Remembers a payload before its protected values are removed for dispatch. */
+    private void rememberUnprotectedPayload(Message message) {
+        Object payload = message.getPayload();
+        if (payload != null && !hasProtectedData(message)
+            && !ReflectionUtils.getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
+            unprotectedPayloads.put(message.getMessageId(), payload);
+        }
+    }
+
+    private boolean restoreProtectedData() {
+        String configured = fluxzero.propertySource().get(RESTORE_PROTECTED_DATA_PROPERTY);
+        return configured == null || Boolean.parseBoolean(configured.trim());
+    }
+
     protected void registerCommand(Message command) {
         fixtureResult.getCommands().add(command);
     }
@@ -2922,6 +2982,9 @@ public class TestFixture implements Given<TestFixture>, When {
                     activeHandlers.push(activeHandler);
                 }
                 try {
+                    if (m.containsMetadata(DataProtectionInterceptor.METADATA_KEY) && invoker.getMethod().isAnnotationPresent(DropProtectedData.class)) {
+                        testFixture.droppedProtectedData.add(m.getMessageId());
+                    }
                     testFixture.recordObservation(TestFixtureObservation.handling(m, invoker));
                     var traceScope = testFixture.fixtureResult.getTrace().beginHandling(m, invoker);
                     Object result = null;
@@ -2996,6 +3059,16 @@ public class TestFixture implements Given<TestFixture>, When {
             super(message.getPayload(), message.getMetadata(), message.getMessageId(), message.getTimestamp());
             this.document = null;
             this.stored = stored;
+        }
+    }
+
+    /** Runs as the last interceptor before the built-in chain, which removes protected values from the payload. */
+    @Order(Order.HIGHEST_PRECEDENCE)
+    private record UnprotectedPayloadInterceptor(TestFixture testFixture) implements DispatchInterceptor {
+        @Override
+        public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+            testFixture.rememberUnprotectedPayload(message);
+            return message;
         }
     }
 

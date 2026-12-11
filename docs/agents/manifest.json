@@ -4844,6 +4844,7 @@
       "summary": "Use Jakarta validation, role annotations, @FilterContent, and the @ProtectData lifecycle at the correct handler boundary.",
       "source": "articles/sdk/validation.md",
       "symbols": [
+        "fluxzero.test.restoreProtectedData",
         "@Valid",
         "@NotNull",
         "@AssertTrue",

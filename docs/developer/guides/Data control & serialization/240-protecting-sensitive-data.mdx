@@ -99,6 +99,18 @@ When tracking metrics are enabled, `SKIP` emits an `IgnoreMessageEvent` with rea
 
 ---
 
+## Testing protected data
+
+`TestFixture` expectations compare a published message as a handler receives it, with its protected values:
+`expectEvents(new CardAdded(walletId, "4111"))` passes when the event was published with that card number. After a
+`@DropProtectedData` handler has handled the message, the expectation sees the value as absent.
+
+To assert what is stored instead, set `fluxzero.test.restoreProtectedData=false` on the fixture
+(`fixture.withProperty("fluxzero.test.restoreProtectedData", false)`) or in the test properties. Expectations then
+compare the stored form, in which protected values are `null`.
+
+---
+
 ## Notes
 
 - Only **fields** can be annotated with `@ProtectData` (not method parameters).
