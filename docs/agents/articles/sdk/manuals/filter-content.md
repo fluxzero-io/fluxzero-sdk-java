@@ -54,9 +54,10 @@ The filter works through the whole result: also for an `Invoice` inside a list, 
 
 - **A handler without the annotation.** Its result is not filtered, also when the type has a filter method.
   Switch the filter on for the package of the queries, so that no query is forgotten.
-- **Counts next to a list.** The filter takes items out of a list, but a count or a total in the same result is
-  not changed. A page with `count` then says more than the user sees. Filter in the search as well when the
-  result has counts or pages: see `/docs/sdk/manuals/search`.
+- **Counts next to a list.** The filter takes items out of a list, but a count that is stored as a field of
+  the same result is not changed. Make the count a method that takes it from the list:
+  `@JsonProperty int count() { return invoices.size(); }`. A total over more than the page comes from the search,
+  which then needs the same restriction: see `/docs/sdk/manuals/search`.
 - **Without a user.** A query that the application sends itself has the system user as its sender, and the
   filter decides for that user as for any other.
 - **Not authorization.** The filter decides what is shown, not who may ask. Who may send a query is in
@@ -74,6 +75,7 @@ The filter works through the whole result: also for an `Invoice` inside a list, 
 ## Types
 
 ```java
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.serialization.FilterContent;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;

@@ -73,7 +73,8 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
 ## Edge cases
 
 - **No upcaster for an old shape.** Nothing fails: the old data is read into the new class and a field that is
-  not there is `null`. So a change of shape without an upcaster loses the value without a sign.
+  not there is `null`. This is by design, so a change of shape without an upcaster loses the value without a
+  sign.
 - **Registering.** In a Spring application an upcaster class is a bean. In a test it is registered with
   `registerCasters`; passing it to `TestFixture.create(...)` only registers it as a handler.
 - **A value type inside other types.** An upcaster works on a stored type as a whole. When a value type such as

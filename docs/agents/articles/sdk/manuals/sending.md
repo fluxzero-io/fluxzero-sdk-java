@@ -60,9 +60,10 @@ A handler that does not catch the error fails with it, so a functional error tra
 ## Edge cases
 
 - **The sender of what a handler sends.** A command or query that a handler sends has the system user as its
-  sender, not the user of the message that the handler is handling. An event that the handler publishes keeps
-  that user. What a web endpoint sends has the user of the request. Give the user's ID in the payload when a
-  command that a handler sends is about a user.
+  sender, not the user of the message that the handler is handling: a handler mostly acts for the application.
+  An event that the handler publishes keeps that user, and what a web endpoint sends has the user of the request.
+  To send as a user, give the user with the message:
+  `Fluxzero.queryAndWait(new Message(query).addUser(sender))`.
 - **Waiting for a command that the own handler class handles.** A handler class handles its messages one after
   the other. A method that waits for a command which the same class must handle waits for itself and gets a
   timeout. Put the other handler in its own class, or let the payload handle itself: a self-handling payload runs
@@ -88,6 +89,7 @@ A handler that does not catch the error fails with it, so a functional error tra
 ```java
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.publishing.Timeout;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.Request;
