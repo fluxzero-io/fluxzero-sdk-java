@@ -89,6 +89,24 @@ a real remote HTTP server. Use that server's credential contract. In async HTTP 
 can return an error WebResponse to the calling endpoint; the sync fixture may surface its exception directly.
 Assert the boundary actually under test rather than assuming every downstream rejection fails the outer handler.
 
+## Request body
+
+A handler of an absolute URL with any scheme (`https://`, `ws://`, a custom `scheme://`) receives the body as the
+external service would, in synchronous and asynchronous fixtures: the payload as the application serialized it, without its Java type. This matches a
+Fluxzero endpoint behind the proxy: `WebRequest.getPayload()` is a JSON tree when the request's `Content-Type` is
+`application/json` and bytes otherwise; a typed body parameter is read from the JSON either way.
+
+- Bind the body to a stub-owned type or `JsonNode`. Do not register a type alias to replace the application's request
+  type; the stub never sees that type.
+- Authorization and validation declared on the application's request type (for example a package-level
+  `@RequiresAnyRole`) do not apply to the stub. A body parameter of that type applies them again, like a production
+  endpoint would.
+- The sender (`$user`), headers, method-level authorization and interceptors still apply.
+- `expectWebRequests(...)` and `expectOnlyWebRequests(...)` still compare the request as the application published
+  it, with the Java payload.
+- Application routes (paths such as `/api/orders`) and bodies that are already bytes, text or a stream are delivered
+  unchanged.
+
 ## What this test does not simulate
 
 The fixture routes native-HTTP settings to registered handlers too. It preserves the retry count/status policy
