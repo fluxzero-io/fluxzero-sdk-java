@@ -22,7 +22,10 @@ import javax.annotation.processing.SupportedAnnotationTypes;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,8 +40,9 @@ import java.util.stream.Collectors;
  * <p>
  * The category of a deadline identifies its stored state and its schedule, so every deadline of a Model needs its
  * own.
- * Without this check the mistake only surfaces when the application first uses the Model. The check covers the
- * methods a type declares itself; a category that clashes with an inherited deadline is still reported at runtime.
+ * Without this check the mistake only surfaces when the application first uses the Model. Deadlines inherited from
+ * superclasses and interfaces are included when the type declares a deadline of its own; a type that only inherits
+ * deadlines is still checked at runtime.
  *
  * <h2>Example</h2>
  * <pre>{@code
@@ -64,21 +68,61 @@ public class DeadlineProcessor extends AbstractProcessor {
     }
 
     private void validate(TypeElement owner) {
-        Map<String, List<Element>> methodsByName = new LinkedHashMap<>();
-        for (Element member : owner.getEnclosedElements()) {
-            Deadline deadline = member.getKind() == ElementKind.METHOD ? member.getAnnotation(Deadline.class) : null;
-            if (deadline != null) {
-                methodsByName.computeIfAbsent(deadline.value(), name -> new ArrayList<>()).add(member);
+        Map<String, List<ExecutableElement>> methodsByCategory = new LinkedHashMap<>();
+        List<ExecutableElement> seen = new ArrayList<>();
+        collect(owner, owner, seen, new LinkedHashSet<>(), methodsByCategory);
+        methodsByCategory.forEach((category, methods) -> {
+            List<ExecutableElement> own = methods.stream().filter(m -> m.getEnclosingElement().equals(owner)).toList();
+            boolean sameSupertype = methods.stream().map(Element::getEnclosingElement).distinct().count() == 1;
+            if (methods.size() < 2 || (own.isEmpty() && sameSupertype)) {
+                return; // nothing to report, or already reported on the supertype that declares them all
             }
-        }
-        methodsByName.forEach((name, methods) -> {
-            if (methods.size() > 1) {
-                String message = duplicateName(owner.getQualifiedName().toString(), name, methods.stream()
-                        .map(method -> method.getSimpleName() + "()").collect(Collectors.joining(", ")));
-                methods.forEach(method -> processingEnv.getMessager()
-                        .printMessage(Diagnostic.Kind.ERROR, message, method));
+            String message = duplicateName(owner.getQualifiedName().toString(), category, methods.stream()
+                    .map(m -> (m.getEnclosingElement().equals(owner) ? ""
+                            : m.getEnclosingElement().getSimpleName() + ".") + m.getSimpleName() + "()")
+                    .collect(Collectors.joining(", ")));
+            if (own.isEmpty()) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, owner);
+            } else {
+                own.forEach(m -> processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, m));
             }
         });
+    }
+
+    /**
+     * Collects the deadline methods of a type and its supertypes. A method that is overridden counts once, as the
+     * overriding method, with the category of the most specific declaration that carries the annotation.
+     */
+    private void collect(TypeElement owner, TypeElement type, List<ExecutableElement> seen, Set<TypeElement> visited,
+                         Map<String, List<ExecutableElement>> methodsByCategory) {
+        if (!visited.add(type)) {
+            return;
+        }
+        for (Element member : type.getEnclosedElements()) {
+            if (member.getKind() != ElementKind.METHOD || member.getModifiers().contains(Modifier.STATIC)) {
+                continue;
+            }
+            ExecutableElement method = (ExecutableElement) member;
+            Deadline deadline = method.getAnnotation(Deadline.class);
+            ExecutableElement overrider = seen.stream().filter(
+                    s -> processingEnv.getElementUtils().overrides(s, method, owner)).findFirst().orElse(null);
+            if (overrider == null) {
+                seen.add(method);
+                if (deadline != null) {
+                    methodsByCategory.computeIfAbsent(deadline.value(), c -> new ArrayList<>()).add(method);
+                }
+            } else if (deadline != null && methodsByCategory.values().stream().noneMatch(m -> m.contains(overrider))) {
+                methodsByCategory.computeIfAbsent(deadline.value(), c -> new ArrayList<>()).add(overrider);
+            }
+        }
+        List<TypeMirror> supertypes = new ArrayList<>();
+        supertypes.add(type.getSuperclass());
+        supertypes.addAll(type.getInterfaces());
+        for (TypeMirror supertype : supertypes) {
+            if (processingEnv.getTypeUtils().asElement(supertype) instanceof TypeElement element) {
+                collect(owner, element, seen, visited, methodsByCategory);
+            }
+        }
     }
 
     /**

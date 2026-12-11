@@ -81,6 +81,51 @@ class DeadlineProcessorTest {
                 """)));
     }
 
+    @Test
+    void deadlineThatClashesWithAnInheritedOneFailsCompilation() {
+        List<String> errors = errors(compile("""
+                package sample;
+                import io.fluxzero.sdk.scheduling.Deadline;
+                public class Order {
+                    public static class Base {
+                        @Deadline(delay = 1) String reminder() { return "reminder"; }
+                    }
+                    public interface Expiring {
+                        @Deadline(value = "expiry", delay = 1) default String expiry() { return "expiry"; }
+                    }
+                    public static class Child extends Base implements Expiring {
+                        @Deadline(delay = 2) String other() { return "other"; }
+                        @Deadline(value = "expiry", delay = 2) String otherExpiry() { return "expiry"; }
+                    }
+                }
+                """));
+        assertEquals(2, errors.size(), errors::toString);
+        assertTrue(errors.stream().anyMatch(e -> e.contains(
+                "sample.Order.Child declares more than one @Deadline with category \"default\": other(), "
+                + "Base.reminder()")), errors::toString);
+        assertTrue(errors.stream().anyMatch(e -> e.contains(
+                "with category \"expiry\": otherExpiry(), Expiring.expiry()")), errors::toString);
+    }
+
+    @Test
+    void overridingADeadlineMethodIsNotADuplicate() {
+        assertEquals(List.of(), errors(compile("""
+                package sample;
+                import io.fluxzero.sdk.scheduling.Deadline;
+                public class Order {
+                    public static class Base {
+                        @Deadline(delay = 1) String reminder() { return "reminder"; }
+                        @Deadline(value = "expiry", delay = 1) String expiry() { return "expiry"; }
+                    }
+                    public static class Child extends Base {
+                        @Override @Deadline(delay = 2) String reminder() { return "later"; }
+                        @Override String expiry() { return "later"; }
+                        @Deadline(value = "extra", delay = 2) String extra() { return "extra"; }
+                    }
+                }
+                """)));
+    }
+
     private static List<String> errors(DiagnosticCollector<JavaFileObject> diagnostics) {
         return diagnostics.getDiagnostics().stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
                 .map(d -> d.getMessage(null)).toList();
