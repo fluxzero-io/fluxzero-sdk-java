@@ -391,6 +391,16 @@ public class ApplicationProperties {
      *         401. Applications that receive a {@code NotFoundException} as a request result need an SDK that contains
      *         the class. Set a property to false to retain the previous behavior.</td>
      *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.11}</td>
+     *         <td>{@code fluxzero.auth.useUserIdMetadata} follows the user provider</td>
+     *         <td>{@link io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider} writes the sender of a
+     *         message as a user ID only when the provider implements
+     *         {@link io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById}, and as a complete user
+     *         otherwise. User IDs that are already stored stay readable through {@code getUserById}. Set
+     *         {@code fluxzero.auth.useUserIdMetadata = true} to keep writing IDs without the interface, or
+     *         {@code false} to write complete users.</td>
+     *     </tr>
      * </table>
      * <p>
      * Consumer delivery filtering and fifteen-minute idle reads are enabled automatically on supporting Runtime

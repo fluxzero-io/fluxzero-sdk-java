@@ -1677,7 +1677,9 @@
         "@SenderId",
         "UserProvider.getUserId",
         "fluxzero.model.replayActiveUserFallback",
-        "fluxzero.aggregate.replayActiveUserFallback"
+        "fluxzero.aggregate.replayActiveUserFallback",
+        "ResolvesUsersById",
+        "fluxzero.auth.useUserIdMetadata"
       ],
       "links": [
         {
