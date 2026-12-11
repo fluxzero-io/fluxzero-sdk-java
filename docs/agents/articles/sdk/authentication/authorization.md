@@ -44,6 +44,14 @@ When ID metadata is enabled (`fluxzero.defaults.version >= 2026.08.04` or `fluxz
 complete-user JSON, without adding an automatic `id` property; new readers still accept that older format. If IDs
 change, explicitly resolve earlier stored identity values in the provider while old messages remain in flight.
 
+From `fluxzero.defaults.version >= 2026.12.11` the ID is written only when the provider implements the marker
+interface `ResolvesUsersById`; a provider without it writes the complete user. Implement it only when `getUserById(...)`
+returns the complete user, with roles, for every ID the application writes. Reading stored IDs stays enabled from
+`2026.08.04` regardless, so earlier messages remain resolvable. `fluxzero.auth.useUserIdMetadata=true|false` overrides
+the write choice; `true` without the interface logs a warning. A stored ID that `getUserById(...)` cannot resolve, or
+for which it throws, makes the message count as sent without a user (typically `UnauthenticatedException`); the
+provider logs the first occurrence with the ID and cause.
+
 Create roles in the app, not in the IDP client:
 
 ```java
@@ -123,7 +131,7 @@ If the application creates domain users, the provider is incomplete until `getUs
 ```java
 @Component
 final class SenderProvider extends AbstractUserProvider
-        implements RefreshingUserProvider<Sender> {
+        implements RefreshingUserProvider<Sender>, ResolvesUsersById {
 
     SenderProvider() {
         super(Sender.class);

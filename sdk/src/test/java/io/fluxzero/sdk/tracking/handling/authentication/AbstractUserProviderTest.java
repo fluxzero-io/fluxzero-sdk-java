@@ -33,10 +33,12 @@ class AbstractUserProviderTest {
 
     private static final String LEGACY_DEFAULTS_VERSION = "2026.08.03";
     private static final String USER_ID_DEFAULTS_VERSION = "2026.08.04";
+    private static final String RESOLVER_DEFAULTS_VERSION = "2026.12.11";
 
     private final MockUser resolvedUser = new MockUser("resolved");
     private final MockUser systemUser = new MockUser("system");
     private final TestUserProvider provider = new TestUserProvider();
+    private final ResolvingUserProvider resolvingProvider = new ResolvingUserProvider();
 
     @Test
     void legacyDefaultsStoreAndDeserializeCompleteUser() {
@@ -229,6 +231,91 @@ class AbstractUserProviderTest {
         });
     }
 
+    @Test
+    void beforeTheResolverThresholdTheInterfaceMakesNoDifference() {
+        for (String defaultsVersion : new String[]{null, LEGACY_DEFAULTS_VERSION}) {
+            withConfiguration(defaultsVersion, null, () -> {
+                MockUser user = new MockUser("metadata");
+                assertEquals(user, resolvingProvider.addToMetadata(Metadata.empty(), user)
+                        .get(DEFAULT_USER_KEY, MockUser.class));
+            });
+        }
+        for (String defaultsVersion : new String[]{USER_ID_DEFAULTS_VERSION, "2026.12.10"}) {
+            withConfiguration(defaultsVersion, null, () -> {
+                assertEquals("mockUser", provider.addToMetadata(Metadata.empty(), new MockUser("metadata"))
+                        .get(DEFAULT_USER_KEY));
+                assertEquals("mockUser", resolvingProvider.addToMetadata(Metadata.empty(), new MockUser("metadata"))
+                        .get(DEFAULT_USER_KEY));
+            });
+        }
+    }
+
+    @Test
+    void fromTheResolverThresholdOnlyAResolvingProviderStoresTheUserId() {
+        for (String defaultsVersion : new String[]{RESOLVER_DEFAULTS_VERSION, "2027.01.01"}) {
+            withConfiguration(defaultsVersion, null, () -> {
+                MockUser user = new MockUser("metadata");
+                Metadata complete = provider.addToMetadata(Metadata.empty(), user);
+                assertEquals(user, complete.get(DEFAULT_USER_KEY, MockUser.class));
+                assertEquals(user, provider.fromMessage(message(complete)));
+                assertNull(provider.requestedUserId);
+
+                Metadata id = resolvingProvider.addToMetadata(Metadata.empty(), user);
+                assertEquals("mockUser", id.get(DEFAULT_USER_KEY));
+                assertSame(resolvedUser, resolvingProvider.fromMessage(message(id)));
+                assertEquals(SYSTEM_USER_ID, resolvingProvider.addToMetadata(Metadata.empty(), systemUser)
+                        .get(DEFAULT_USER_KEY));
+            });
+        }
+    }
+
+    @Test
+    void explicitPropertyOverridesTheInterfaceInBothDirections() {
+        withConfiguration(RESOLVER_DEFAULTS_VERSION, true, () -> assertEquals(
+                "mockUser", provider.addToMetadata(Metadata.empty(), new MockUser("metadata")).get(DEFAULT_USER_KEY)));
+        withConfiguration(RESOLVER_DEFAULTS_VERSION, false, () -> {
+            MockUser user = new MockUser("metadata");
+            assertEquals(user, resolvingProvider.addToMetadata(Metadata.empty(), user)
+                    .get(DEFAULT_USER_KEY, MockUser.class));
+        });
+    }
+
+    @Test
+    void userIdsWrittenEarlierStayReadableAfterTheProviderStopsWritingThem() {
+        Metadata stored = Metadata.of(DEFAULT_USER_KEY, "user-123");
+        withConfiguration(RESOLVER_DEFAULTS_VERSION, null, () -> {
+            assertSame(resolvedUser, provider.fromMessage(message(stored)));
+            assertEquals("user-123", provider.requestedUserId);
+            assertSame(systemUser, provider.fromMessage(message(Metadata.of(DEFAULT_USER_KEY, SYSTEM_USER_ID))));
+        });
+        for (String defaultsVersion : new String[]{USER_ID_DEFAULTS_VERSION, RESOLVER_DEFAULTS_VERSION}) {
+            withConfiguration(defaultsVersion, false,
+                              () -> assertSame(resolvedUser, provider.fromMessage(message(stored))));
+        }
+        withConfiguration(LEGACY_DEFAULTS_VERSION, false, () -> assertThrows(
+                IllegalStateException.class, () -> provider.fromMessage(message(stored))));
+    }
+
+    @Test
+    void aSenderThatCannotBeResolvedIsReportedAsAbsentOrFailing() {
+        Metadata stored = Metadata.of(DEFAULT_USER_KEY, "user-123");
+        withConfiguration(RESOLVER_DEFAULTS_VERSION, null, () -> {
+            assertNull(new ResolvingUserProvider() {
+                @Override
+                public User getUserById(Object userId) {
+                    return null;
+                }
+            }.fromMessage(message(stored)));
+            var failure = assertThrows(IllegalStateException.class, () -> new ResolvingUserProvider() {
+                @Override
+                public User getUserById(Object userId) {
+                    throw new IllegalStateException("user store unavailable");
+                }
+            }.fromMessage(message(stored)));
+            assertEquals("user store unavailable", failure.getMessage());
+        });
+    }
+
     private static Message message(Metadata metadata) {
         return Message.asMessage("payload").withMetadata(metadata);
     }
@@ -264,5 +351,8 @@ class AbstractUserProviderTest {
         public User getSystemUser() {
             return systemUser;
         }
+    }
+
+    private class ResolvingUserProvider extends TestUserProvider implements ResolvesUsersById {
     }
 }
