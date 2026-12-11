@@ -304,7 +304,7 @@ class ModelCommitEngineTest {
     }
 
     @Test
-    void phasesPayloadBeforeModelForInterceptionAssertionsAndApply() {
+    void phasesPayloadBeforeModelForInterceptionAndApplyAndOrdersAssertionsByPriority() {
         PhasedOrderId id = new PhasedOrderId("update");
         List<String> observations = new ArrayList<>();
         PhasedOrderCommand command = new PhasedOrderCommand(
@@ -320,12 +320,13 @@ class ModelCommitEngineTest {
         assertEquals(List.of(
                 "payload-intercept-raw",
                 "model-intercept-payload",
-                "payload-before-initial-payload-model",
+                // Model assertions declare priority 100, payload assertions -100.
                 "model-before-initial-payload-model",
+                "payload-before-initial-payload-model",
                 "payload-apply-initial-payload-model",
                 "model-apply-initial-payload-payload-model",
-                "payload-after-initial-payload-model-payload-model",
-                "model-after-initial-payload-model-payload-model"), observations);
+                "model-after-initial-payload-model-payload-model",
+                "payload-after-initial-payload-model-payload-model"), observations);
         assertEquals(1, result.transitions().size());
         Change transition = result.transitions().getFirst();
         assertEquals(new PhasedOrder(id, "initial"), transition.before());
@@ -353,8 +354,8 @@ class ModelCommitEngineTest {
                 "payload-before-empty-payload",
                 "payload-apply-empty-payload",
                 "model-apply-created-payload-payload",
-                "payload-after-created-payload-model-payload",
-                "model-after-created-payload-model-payload"), observations);
+                "model-after-created-payload-model-payload",
+                "payload-after-created-payload-model-payload"), observations);
         assertEquals(1, result.transitions().size());
         assertNull(result.transitions().getFirst().before());
         assertEquals(
@@ -709,6 +710,44 @@ class ModelCommitEngineTest {
         assertTrue(((NormalizeInventory) result.steps().getFirst().message()
                 .getPayload()).normalized());
         assertEquals(3, ((Inventory) finalValues(result).get(id.toString())).available());
+    }
+
+    @Test
+    void retainedInterceptorInputIsPublishedBeforeItsReplacementAndSurvivesARebase() {
+        InventoryId id = new InventoryId("one");
+        ModelReducer.SubstepResolver resolver = (substep, requestedStateIndex, stagedValues) ->
+                resolveSubstep(substep, 91, Map.of(id.toString(), entity(id, new Inventory(id, 5))));
+
+        CommitAttempt result = evaluate(message(new RequestAdjustment(id, 2)), resolver);
+
+        assertEquals(2, result.steps().size());
+        CommitAttempt.Step retained = result.steps().getFirst();
+        assertEquals(new RequestAdjustment(id, 2), retained.message().getPayload());
+        assertEquals(1, retained.changes().size());
+        Change publication = retained.changes().getFirst();
+        assertEquals(id.toString(), publication.modelId());
+        assertTrue(publication.active() && publication.publishEvent());
+        assertTrue(!publication.storeEvent() && !publication.updateState());
+        assertEquals(new Inventory(id, 5), publication.before());
+        assertEquals(new Inventory(id, 5), publication.after());
+        assertEquals(AdjustInventory.class, result.steps().getLast().message().getPayloadClass());
+        Change stored = result.steps().getLast().changes().getFirst();
+        assertTrue(stored.storeEvent() && stored.publishEvent() && stored.updateState());
+        assertEquals(stored.beforeSequenceNumber(), publication.beforeSequenceNumber());
+        assertEquals(new Inventory(id, 7), finalValues(result).get(id.toString()));
+
+        CommitAttempt rebased = reapplySteps(result.steps(), (substep, requestedStateIndex, stagedValues) ->
+                resolveSubstep(substep, 92, Map.of(id.toString(), entity(id, new Inventory(id, 9)))));
+
+        assertEquals(2, rebased.steps().size());
+        assertEquals(new Inventory(id, 11), finalValues(rebased).get(id.toString()));
+        CommitAttempt.Step rebasedRetained = rebased.steps().getFirst();
+        assertEquals(new RequestAdjustment(id, 2), rebasedRetained.message().getPayload());
+        Change rebasedPublication = rebasedRetained.changes().getFirst();
+        assertTrue(rebasedPublication.active() && rebasedPublication.publishEvent());
+        assertTrue(!rebasedPublication.storeEvent() && !rebasedPublication.updateState());
+        assertEquals(new Inventory(id, 9), rebasedPublication.after());
+        assertEquals(AdjustInventory.class, rebased.steps().getLast().message().getPayloadClass());
     }
 
     @Test
@@ -1547,6 +1586,13 @@ class ModelCommitEngineTest {
         Inventory adjust(Inventory inventory) {
             return new Inventory(
                     inventory.inventoryId(), inventory.available() + delta);
+        }
+    }
+
+    private record RequestAdjustment(InventoryId inventoryId, int delta) {
+        @InterceptApply(input = io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput.PUBLISH)
+        AdjustInventory toUpdate() {
+            return new AdjustInventory(inventoryId, delta);
         }
     }
 

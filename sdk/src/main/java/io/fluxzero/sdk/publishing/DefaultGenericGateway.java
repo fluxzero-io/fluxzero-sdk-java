@@ -37,6 +37,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerResult;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
+import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -146,6 +147,11 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         if (messages.length >= PARALLEL_SERIALIZATION_THRESHOLD) {
             return sendAndForgetParallel(guarantee, interceptor, messages);
         }
+        return dispatchSequentially(guarantee, interceptor, messages);
+    }
+
+    private CompletableFuture<Void> dispatchSequentially(Guarantee guarantee, UnaryOperator<SerializedMessage> interceptor,
+                                                          Message... messages) {
         List<SerializedMessage> serializedMessages = new ArrayList<>();
         for (Message message : messages) {
             Message original = message;
@@ -615,9 +621,9 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     }
 
     private DeserializingMessage localMessage(Message message) {
-        return setConsumerNamespace(
+        return TriggerParameterResolver.rememberLocalTrigger(setConsumerNamespace(
                 new DeserializingMessage(message, messageType, topic, serializer),
-                applicationNamespace ? null : namespace);
+                applicationNamespace ? null : namespace));
     }
 
     private SerializedMessage updateRoute(SerializedMessage message) {

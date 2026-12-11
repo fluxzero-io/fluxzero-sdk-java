@@ -382,6 +382,19 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                         message, () -> handleInConsumerNamespace(message, allowExternalPublication)));
     }
 
+    /**
+     * Marks an event that its store has already appended to the event log before local handlers receive it, so a
+     * {@link LocalHandler#logMessage() logging} local handler does not append it again.
+     *
+     * @param message the stored event
+     * @return the same message
+     */
+    public static DeserializingMessage markStored(DeserializingMessage message) {
+        return message.putContext(StoredMessage.class, StoredMessage.INSTANCE);
+    }
+
+    private enum StoredMessage { INSTANCE }
+
     @SuppressWarnings("unchecked")
     private Optional<CompletableFuture<Object>> handleInConsumerNamespace(
             DeserializingMessage message, boolean allowExternalPublication) {
@@ -389,6 +402,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         if (localHandlers.isEmpty()) {
             return Optional.empty();
         }
+        boolean mayLogMessage = allowExternalPublication && message.getContext(StoredMessage.class).isEmpty();
         return message.apply(m -> {
             boolean handled = false;
             boolean logMessage = false;
@@ -403,7 +417,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     boolean passive = invoker.isPassive();
                     if (!handled || !request || passive) {
                         boolean invokerLogsMessage = logMessage(invoker);
-                        if (invokerLogsMessage && !logMessage && allowExternalPublication) {
+                        if (invokerLogsMessage && !logMessage && mayLogMessage) {
                             fluxzero = Fluxzero.getOptionally().orElse(null);
                             if (fluxzero != null) {
                                 dispatchInterceptor.beforeExternalDispatch(
@@ -457,7 +471,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             } finally {
                 if (deferredCompletions != null) {
                     Fluxzero publishingFluxzero = fluxzero == null ? Fluxzero.getOptionally().orElse(null) : fluxzero;
-                    boolean allowMirror = handled && !logMessage && allowExternalPublication;
+                    boolean allowMirror = handled && !logMessage && mayLogMessage;
                     AtomicBoolean mirrored = new AtomicBoolean();
                     var context = m.captureContext();
                     for (DeferredCompletion completion : deferredCompletions) {
@@ -487,7 +501,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                         }));
                     }
                 }
-                if (handled && logMessage && allowExternalPublication) {
+                if (handled && logMessage && mayLogMessage) {
                     Fluxzero publishingFluxzero = fluxzero == null
                             ? Fluxzero.getOptionally().orElse(null) : fluxzero;
                     logMessage(m, publishingFluxzero);

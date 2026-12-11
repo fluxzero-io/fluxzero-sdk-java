@@ -18,7 +18,9 @@ package io.fluxzero.common.api.modeling;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.api.Request;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 import java.util.List;
@@ -81,6 +83,17 @@ public class GetModelGraph extends Request {
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     Set<String> documentVersionTypes;
 
+    /**
+     * Optional start of a relationship period for an ancestor traversal. When set, the traversal follows, and the
+     * result contains, every relationship that was valid at any state from this index through the boundary, each
+     * with its own validity interval, so the ancestors at every state in that period can be derived from one
+     * response. A store that supports this repeats the value in {@link GetModelGraphResult#sinceStateIndex};
+     * a store that does not ignores it and returns the relationships at the boundary only.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @lombok.With
+    Long sinceStateIndex;
+
     public GetModelGraph(
             List<String> modelIds,
             ModelReadBoundary boundary,
@@ -98,12 +111,12 @@ public class GetModelGraph extends Request {
             int maxEventsPerModel, long maxBytes, TraversalDirection direction, boolean composableOnly,
             boolean includeDocumentVersions) {
         this(modelIds, boundary, maxDepth, maxModels, maxEventsPerModel, maxBytes, direction, composableOnly,
-             includeDocumentVersions, Set.of());
+             includeDocumentVersions, Set.of(), null);
     }
 
     @ConstructorProperties({
             "modelIds", "boundary", "maxDepth", "maxModels", "maxEventsPerModel", "maxBytes",
-            "direction", "composableOnly", "includeDocumentVersions", "documentVersionTypes"})
+            "direction", "composableOnly", "includeDocumentVersions", "documentVersionTypes", "sinceStateIndex"})
     public GetModelGraph(
             List<String> modelIds,
             ModelReadBoundary boundary,
@@ -112,7 +125,9 @@ public class GetModelGraph extends Request {
             int maxEventsPerModel,
             long maxBytes,
             TraversalDirection direction,
-            boolean composableOnly, boolean includeDocumentVersions, Set<String> documentVersionTypes) {
+            boolean composableOnly, boolean includeDocumentVersions, Set<String> documentVersionTypes,
+            Long sinceStateIndex) {
+        this.sinceStateIndex = sinceStateIndex;
         this.includeDocumentVersions = includeDocumentVersions;
         this.documentVersionTypes = documentVersionTypes == null ? Set.of() : Set.copyOf(documentVersionTypes);
         this.modelIds = modelIds == null ? null : List.copyOf(modelIds);
@@ -133,7 +148,7 @@ public class GetModelGraph extends Request {
         boolean include = !types.isEmpty();
         if (includeDocumentVersions == include && documentVersionTypes.equals(types)) { return this; }
         return new GetModelGraph(modelIds, boundary, maxDepth, maxModels, maxEventsPerModel, maxBytes, direction,
-                                 composableOnly, include, types);
+                                 composableOnly, include, types, sinceStateIndex);
     }
 
     /** Creates the ordinary single-root descendant query used by public Graph loads. */
@@ -165,15 +180,20 @@ public class GetModelGraph extends Request {
     @Override
     public Metric toMetric() {
         return new Metric(
-                modelIds == null ? 0 : modelIds.size(), boundary, maxDepth, maxModels,
-                maxEventsPerModel, maxBytes, direction, composableOnly);
+                modelIds == null ? 0 : modelIds.size(), ModelMetricSample.of(modelIds), boundary, maxDepth,
+                maxModels, maxEventsPerModel, maxBytes, direction, composableOnly, sinceStateIndex);
     }
 
     public enum TraversalDirection { DESCENDANTS, ANCESTORS }
 
+    /** Payload-free measurements of one Model Graph read. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
+        /** Number of requested root Models. */
         int rootCount;
+        /** Requested root Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> modelIds;
         ModelReadBoundary boundary;
         int maxDepth;
         int maxModels;
@@ -181,5 +201,12 @@ public class GetModelGraph extends Request {
         long maxBytes;
         TraversalDirection direction;
         boolean composableOnly;
+        /** Start of the requested relationship period, or null for a read at one boundary. */
+        Long sinceStateIndex;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelIds(null);
+        }
     }
 }

@@ -146,9 +146,12 @@ public class WebUtils {
      * @return a list of {@link WebPattern} instances associated with the method
      */
     public static List<WebPattern> getWebPatterns(Class<?> targetClass, @Nullable Object handler, Executable method) {
+        var annotations = ReflectionUtils.getMethodAnnotations(method, HandleWeb.class);
+        if (annotations.isEmpty()) {
+            return List.of();
+        }
         String root = getHandlerPath(targetClass, handler, method);
-        return ReflectionUtils.getMethodAnnotations(method, HandleWeb.class)
-                .stream().flatMap(a -> ReflectionUtils.getAnnotationAs(a, HandleWeb.class, WebParameters.class)
+        return annotations.stream().flatMap(a -> ReflectionUtils.getAnnotationAs(a, HandleWeb.class, WebParameters.class)
                         .stream().flatMap(webParameters -> webParameters.getWebPatterns(root))).toList();
     }
 

@@ -57,10 +57,10 @@ class ConsumerBlueprintContractTest {
     void manualReadsRemainUnfilteredAfterTheSameTrackerUsedABlueprint(WebSocketTransportFormat format)
             throws Exception {
         List<WebSocketTracker> reads = new CopyOnWriteArrayList<>();
-        var server = TestServer.startServer(0, reads::add);
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0), reads::add);
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(UUID.randomUUID().toString())
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(UUID.randomUUID().toString())
                 .name("manual-read-contract").id(UUID.randomUUID().toString()).disableMetrics(true)
                 .supportedTransportFormats(List.of(format)).build()
                 .withTrackingConfig(EVENT, WebSocketClient.TrackingClientConfig.builder().sessions(1).build()));
@@ -111,7 +111,7 @@ class ConsumerBlueprintContractTest {
             throws Exception {
         List<WebSocketTracker> reads = new CopyOnWriteArrayList<>();
         BlockingQueue<WebSocketTracker> references = new LinkedBlockingQueue<>();
-        var server = TestServer.startServer(0, tracker -> {
+        var server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0), tracker -> {
             reads.add(tracker);
             if (tracker.getConsumerFilter() != null && tracker.getConsumerFilter().referenceOnly()) {
                 references.add(tracker);
@@ -120,7 +120,7 @@ class ConsumerBlueprintContractTest {
         int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         List<SerializedMessage> delivered = new CopyOnWriteArrayList<>();
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                .runtimeBaseUrl("ws://localhost:" + port).namespace(UUID.randomUUID().toString())
+                .runtimeBaseUrl("ws://127.0.0.1:" + port).namespace(UUID.randomUUID().toString())
                 .name("blueprint-contract").id(UUID.randomUUID().toString()).disableMetrics(true)
                 .supportedTransportFormats(List.of(format)).build()
                 .withTrackingConfig(EVENT, WebSocketClient.TrackingClientConfig.builder().sessions(2).build()));

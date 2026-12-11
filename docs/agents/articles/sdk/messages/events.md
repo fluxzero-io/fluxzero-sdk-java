@@ -8,8 +8,11 @@ For events/notifications with Model-commit metadata, Fluxzero uses that event's 
 Use `@Association("property")` for a different payload/metadata ID or a qualified ancestor path;
 `excludeMetadata = true` excludes metadata lookup; payload IDs and reachable Graph ancestors remain usable.
 An empty `Graph<T>` can represent logical deletion; a non-null `T`
-requires a present value. An ordinary indexed event without a Model boundary resolves directly addressed Models at
-one current pinned boundary.
+requires a present value: without it an event, notification or schedule handler is skipped and a request handler
+answers `ModelErrors.notFound()` (`NOT_FOUND_EXCEPTION`, or a `NotFoundException` when `fluxzero.errors.notFoundException` is enabled; `ModelErrors.missingId(type)`, a `ValidationException`, when the request
+carries no ID, also for a Model received by that payload's `@Apply` or rule method); `@Nullable` receives `null`. An ordinary event without a Model boundary resolves
+directly addressed Models at one current pinned boundary; an event handled locally before it is stored has no index to
+pin and reads current state.
 
 Other handler kinds can resolve these parameters when the payload or metadata addresses a Model, using their
 coherent handler load context. Document-authoritative values remain current-only document reads; they are not an
@@ -23,6 +26,13 @@ Use `@HandleEvent` for side effects, projections, notifications, and follow-up c
 Do not put side effects in `@Apply`. Apply methods must be replayable. If an update should trigger email, metrics, or a secondary document, apply the state first and react from an event handler.
 
 `Fluxzero.publishEvent(...)` is for explicit side effects and projections. It does not mutate Model state; apply an update for a persisted state transition.
+
+New events published while handling `COMMAND`, `QUERY`, `WEBREQUEST` or `CUSTOM` inherit only the request's
+application metadata (keys without the reserved `$` prefix) and the user entry of the configured `UserProvider`.
+Explicit outgoing values always take precedence. No other `$` entry is inherited, including Model and aggregate
+identity, chunk, schedule, request-timeout and custom `$` keys; use an unprefixed key for application context that
+must reach the event. `$traceId` and `$trace.*` arrive through standard correlation data, as for every message type.
+The incoming message is unchanged.
 
 Use the specialized handlers when the stream is not a normal Model event:
 

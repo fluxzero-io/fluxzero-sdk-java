@@ -19,6 +19,7 @@ import io.fluxzero.common.api.RequestResult;
 import io.fluxzero.common.application.PropertySource;
 
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Controls how much diagnostic metadata websocket clients publish for {@link RequestResult} messages.
@@ -113,11 +114,14 @@ enum WebsocketResultDiagnostics {
      * mode defaults to {@link #DEFAULT}.
      */
     static WebsocketResultDiagnostics from(PropertySource propertySource) {
-        String configuredMode = propertySource.get(MODE_PROPERTY);
+        String configuredMode = Optional.ofNullable(propertySource.get("fluxzero.websocket.result.diagnostics"))
+                .orElseGet(() -> propertySource.get(MODE_PROPERTY));
         if (configuredMode != null && !configuredMode.isBlank()) {
             return valueOf(configuredMode.trim().replace('-', '_').toUpperCase(Locale.ROOT));
         }
-        return propertySource.getBoolean(LEGACY_TIMING_ENABLED_PROPERTY) ? HEAVY : DEFAULT;
+        String legacyTiming = Optional.ofNullable(propertySource.get("fluxzero.websocket.result.timing-metrics-enabled"))
+                .orElseGet(() -> propertySource.get(LEGACY_TIMING_ENABLED_PROPERTY));
+        return "true".equalsIgnoreCase(legacyTiming) ? HEAVY : DEFAULT;
     }
 
     /**

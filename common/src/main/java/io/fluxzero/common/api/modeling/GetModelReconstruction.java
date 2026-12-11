@@ -49,6 +49,7 @@ public class GetModelReconstruction extends Request {
         this.primaryOnly = primaryOnly;
     }
     @Override public GetModelEvents.Metric toMetric() {
-        return new GetModelEvents.Metric(1, maxSize == 0 ? 1 : 0, maxSize, boundary, maxBytes);
+        return new GetModelEvents.Metric(
+                1, ModelMetricSample.of(modelId), maxSize == 0 ? 1 : 0, maxSize, boundary, maxBytes);
     }
 }

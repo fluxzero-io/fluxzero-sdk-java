@@ -275,8 +275,9 @@ void on(RenameProject event,
 ```
 
 Directly affected event/notification models support `T` and `Graph<T>`. Use `Graph<T>` to observe an absent model after
-logical deletion or to compare `get()` with `previous()`. An ordinary indexed event without model-commit metadata may
-inject directly addressed Models at one current pinned boundary. If a migration has linked that global event to a
+logical deletion or to compare `get()` with `previous()`. An ordinary event without model-commit metadata may
+inject directly addressed Models at one current pinned boundary. An event handled locally before it is stored has no
+index to pin and reads current state. If a migration has linked an indexed global event to a
 Model commit, the same injection resolves its exact historical state instead. Such an event is not implicitly a
 complete graph-change subscription; that requires the durable Model commit metadata.
 
@@ -336,6 +337,10 @@ changes when values are reconstructed, not their authoritative persistence/repla
 
 Outside a mutation, `loadCurrentGraph` establishes a fresh storage boundary even when the root is cached;
 an older root observation cannot prove unchanged relationships. Event-sourced root values remain lazy.
+While one message is handled, a repeated `loadCurrentGraph` of the same Model returns the Graph resolved first,
+until this application instance starts a Model mutation, commits or deletes a Model, or its Model update tracking
+reports a newer change. A change made by another instance can be missing from that repeated call for a brief
+moment; `graph.current()` always resolves again.
 For a DOCUMENT-only root, the factory resolves its head and document coherently before returning and retains
 that value: subsequent replacement or deletion cannot change the returned root. Relationships and descendants
 remain lazy; this does not create historical document versions.

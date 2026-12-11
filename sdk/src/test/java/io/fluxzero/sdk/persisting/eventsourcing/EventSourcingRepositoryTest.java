@@ -172,6 +172,7 @@ class EventSourcingRepositoryTest {
         void notNullProtectedDataIsValidatedBeforeDispatchInterceptionAndApplySeesSanitizedEvent() {
             TestFixture.create(DefaultFluxzero.builder().disableAutomaticAggregateCaching(),
                                new ProtectedDataHandler())
+                    .withProperty(TestFixture.RESTORE_PROTECTED_DATA_PROPERTY, false)
                     .whenCommand(new ProtectedDataEvent("top-secret"))
                     .expectEvents(new ProtectedDataEvent(null))
                     .andThen()

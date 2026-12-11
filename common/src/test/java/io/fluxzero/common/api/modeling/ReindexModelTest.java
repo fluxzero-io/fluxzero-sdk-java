@@ -44,7 +44,8 @@ class ReindexModelTest {
         assertEquals(request.getExpectedProof(), decoded.getExpectedProof());
         assertEquals(request.getCutoff(), decoded.getCutoff());
         assertArrayEquals(document.getDocument().getValue(), decoded.getDocument().getDocument().getValue());
-        assertEquals("{\"documentBytes\":3,\"bounded\":true}", JsonUtils.writer.writeValueAsString(request.toMetric()));
+        assertEquals("{\"modelId\":\"private-id\",\"modelType\":\"private-type\",\"documentBytes\":3,\"bounded\":true}",
+                     JsonUtils.writer.writeValueAsString(request.toMetric()));
         assertThrows(IllegalArgumentException.class, () -> new ReindexModel(document,
                 new ModelHeadState("private-id", "private-type", 0, 1, false, false), null, null).validate());
     }

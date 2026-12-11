@@ -327,7 +327,14 @@ public class DefaultEntityHelper implements EntityHelper {
         boolean previouslyAsserted = checks != null && checks.take(value);
         return getInterceptInvoker(m)
                 .map(i -> {
-                    InterceptApply annotation = checks == null ? null : i.getMethodAnnotation();
+                    InterceptApply interceptApply = i.getMethodAnnotation();
+                    if (interceptApply != null && interceptApply.input().retained()) {
+                        throw new IllegalStateException(
+                                "@InterceptApply(input = %s) on %s is supported for @Model types only; %s is not a Model"
+                                        .formatted(interceptApply.input(), i.getMethod().toGenericString(),
+                                                   entity.root().type().getName()));
+                    }
+                    InterceptApply annotation = checks == null ? null : interceptApply;
                     boolean assertCurrent = checks != null && annotation != null
                                             && annotation.assertCurrent().enabled(assertCurrentDefault);
                     if (assertCurrent && !previouslyAsserted) { assertLegal(m, entity); }

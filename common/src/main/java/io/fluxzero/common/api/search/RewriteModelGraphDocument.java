@@ -17,6 +17,7 @@ package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.NonNull;
 import lombok.Value;
@@ -30,7 +31,7 @@ import lombok.Value;
  */
 @EqualsAndHashCode(callSuper = true)
 @Value
-public class RewriteModelGraphDocument extends Command {
+public class RewriteModelGraphDocument extends Command implements ModelIdentifierMetric {
     @NonNull SerializedDocument document;
     @NonNull String expectedManifest;
     @NonNull Guarantee guarantee;
@@ -39,4 +40,13 @@ public class RewriteModelGraphDocument extends Command {
     public String routingKey() {
         return document.getId();
     }
+
+    /** This command is its own metric; without the Model identifier only its collection and guarantee remain. */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return new Metric(document.getCollection(), guarantee);
+    }
+
+    /** One rewrite of a Model graph document, without the Model it concerns. */
+    public record Metric(String collection, Guarantee guarantee) {}
 }

@@ -19,6 +19,8 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.common.exception.FunctionalException;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.tracking.handling.NotFoundException;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
@@ -38,7 +40,11 @@ import java.util.concurrent.TimeoutException;
  *   <li>If the response is a known {@link Throwable}, a corresponding HTTP error code and message are assigned:
  *     <ul>
  *       <li>{@link ValidationException} or {@link DeserializationException} → 400 Bad Request</li>
- *       <li>{@link UnauthorizedException} or {@link UnauthenticatedException} → 401 Unauthorized</li>
+ *       <li>{@link UnauthenticatedException} → 401 Unauthorized</li>
+ *       <li>{@link UnauthorizedException} → 401 Unauthorized, or 403 Forbidden when
+ *       {@link ApplicationProperties#WEB_FORBIDDEN_STATUS_PROPERTY} is enabled, which
+ *       {@code fluxzero.defaults.version} 2026.12.10 and later do by default</li>
+ *       <li>{@link NotFoundException} → 404 Not Found</li>
  *       <li>other {@link FunctionalException}s → 403 Forbidden</li>
  *       <li>{@link java.util.concurrent.TimeoutException} or Fluxzero's own {@code TimeoutException} → 503 Service Unavailable</li>
  *       <li>Any other {@code Throwable} → 500 Internal Server Error</li>
@@ -83,8 +89,13 @@ public class DefaultWebResponseMapper implements WebResponseMapper {
                 builder.status(400).payload("The request could not be read. Please check its format.");
             } else if (response instanceof ValidationException) {
                 builder.status(400).payload(((Exception) response).getMessage());
-            } else if (response instanceof UnauthorizedException || response instanceof UnauthenticatedException) {
+            } else if (response instanceof UnauthenticatedException) {
                 builder.status(401).payload(((Exception) response).getMessage());
+            } else if (response instanceof UnauthorizedException) {
+                builder.status(ApplicationProperties.webForbiddenStatus() ? 403 : 401)
+                        .payload(((Exception) response).getMessage());
+            } else if (response instanceof NotFoundException) {
+                builder.status(404).payload(((Exception) response).getMessage());
             } else if (response instanceof FunctionalException) {
                 builder.status(403).payload(((Exception) response).getMessage());
             } else if (response instanceof TimeoutException

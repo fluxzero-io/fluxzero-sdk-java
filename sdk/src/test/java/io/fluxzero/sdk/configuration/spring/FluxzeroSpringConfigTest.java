@@ -92,6 +92,35 @@ import static org.mockito.Mockito.when;
 })
 @Slf4j
 public class FluxzeroSpringConfigTest {
+    @Test
+    void dottedSpringSettingsSelectConnectedClientFromBuilderSource() {
+        var context = mock(org.springframework.context.ApplicationContext.class);
+        var environment = new org.springframework.core.env.StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("connection", Map.of(
+                "fluxzero.base-url", "ws://localhost:8080", "fluxzero.application.name", "spring-app",
+                "fluxzero.namespace", "spring-namespace")));
+        var builder = mock(FluxzeroBuilder.class);
+        when(builder.propertySource()).thenReturn(new SpringPropertySource(environment));
+        var result = mock(Fluxzero.class);
+        var selected = new java.util.concurrent.atomic.AtomicReference<Client>();
+        when(builder.build(any(Client.class))).thenAnswer(invocation -> {
+            selected.set(invocation.getArgument(0));
+            return result;
+        });
+        var configuration = new FluxzeroSpringConfig(context);
+        try {
+            assertEquals(result, configuration.fluxzero(builder, List.of()));
+            assertTrue(selected.get() instanceof io.fluxzero.sdk.configuration.client.WebSocketClient);
+            assertEquals("spring-app", selected.get().name());
+            assertEquals("spring-namespace", selected.get().namespace());
+        } finally {
+            if (selected.get() != null) {
+                selected.get().shutDown();
+            }
+            configuration.destroy();
+        }
+    }
+
     private static final User mockUser = mock(User.class);
     private static final UserProvider mockUserProvider = mock(UserProvider.class);
     private static final List<String> shutdownOrder = new CopyOnWriteArrayList<>();
@@ -282,7 +311,7 @@ public class FluxzeroSpringConfigTest {
     }
 
     @Test
-    void stopsTrackingBeforeClosingSpringBeansAndFluxzero() {
+    void closesFluxzeroAndRemovesHandlersBeforeDestroyingSpringBeans() {
         shutdownOrder.clear();
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(
@@ -290,7 +319,7 @@ public class FluxzeroSpringConfigTest {
             context.register(LifecycleConfig.class);
             context.refresh();
         }
-        assertEquals(List.of("registration", "tracker", "fluxzero"), shutdownOrder);
+        assertEquals(List.of("fluxzero", "registration", "bean"), shutdownOrder);
     }
 
     private void assertRegisteredAsPrototype(Class<?> type) {
@@ -427,7 +456,7 @@ public class FluxzeroSpringConfigTest {
     static class TrackerShutdownProbe implements AutoCloseable {
         @Override
         public void close() {
-            shutdownOrder.add("tracker");
+            shutdownOrder.add("bean");
         }
     }
 

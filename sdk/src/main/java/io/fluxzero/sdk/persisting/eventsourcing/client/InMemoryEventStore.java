@@ -436,10 +436,10 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                 "Model '%s' was hard-deleted and cannot be recreated"
                                         .formatted(modelId));
                     });
-            if (commit.getReadStateIndex() > modelStateIndex) {
+            if (commit.getNewestReadStateIndex() > modelStateIndex) {
                 throw new IllegalArgumentException(
                         "Model readStateIndex %d is newer than visible stateIndex %d"
-                                .formatted(commit.getReadStateIndex(), modelStateIndex));
+                                .formatted(commit.getNewestReadStateIndex(), modelStateIndex));
             }
             ModelCommitAssignment.Description description =
                     ModelCommitAssignment.describe(commit);
@@ -531,6 +531,10 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             CommitModelsResult result = assignment.result();
             List<ModelUpdate> updates = result.getUpdates();
             Map<String, Set<ModelRelationship>> commitRelationshipView = new HashMap<>();
+            // Every read was current when this commit was accepted, so a replay reads its dependencies at the
+            // state just before the commit. One boundary for all reads is that boundary already.
+            long replayBoundary = commit.hasReadStateIndices()
+                    ? updates.getFirst().getStateIndex() - 1L : commit.getReadStateIndex();
             int headIndex = 0;
             for (int substepNumber = 0; substepNumber < commit.getSubsteps().size(); substepNumber++) {
                 ModelCommitStep substep = commit.getSubsteps().get(substepNumber);
@@ -563,7 +567,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                 target.getModelId(), ignored -> new CopyOnWriteArrayList<>()).add(
                                 new ModelStreamMembership(
                                         head.sequenceNumber(), stateIndex,
-                                        commit.getReadStateIndex(),
+                                        replayBoundary,
                                         commit.getCommitId(), substepNumber,
                                         storedEvent));
                     }
@@ -572,7 +576,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                         description.relationshipStep(substepNumber);
                 for (ModelCommitAssignment.RelationshipChange change : relationshipStep.changes()) {
                     updateModelRelationships(
-                            commit.getReadStateIndex(), change, stateIndex, commitRelationshipView,
+                            commit.readModelStateIndex(change.childId()), change, stateIndex, commitRelationshipView,
                             relationshipStep.finalDeletedParentIds());
                 }
                 cascadeDeletedModelRelationships(
@@ -2014,7 +2018,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         var reader = documentVersionReader;
         var events = reader == null ? selected.getEvents() : withDocumentVersions(selected.getEvents(), reader,
                 request.getDocumentVersionTypes(), ignored -> true);
-        return new GetModelGraphResult(request.getRequestId(), selected.getEdges(), events);
+        return new GetModelGraphResult(
+                request.getRequestId(), selected.getEdges(), events, selected.getSinceStateIndex());
     }
 
     private synchronized GetModelGraphResult selectModelGraph(GetModelGraph request) {
@@ -2044,6 +2049,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 frontier -> request.getDirection() == GetModelGraph.TraversalDirection.ANCESTORS
                         ? relationshipsByChildren(frontier, boundary, before)
                         : relationshipsByParents(frontier, boundary, before),
+                (frontier, since) -> relationshipsByChildrenDuring(frontier, since, boundary),
                 this::getModelEvents);
     }
 
@@ -2158,6 +2164,17 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         return modelRelationshipHistory.stream()
                 .filter(relation -> children.contains(relation.childId())
                                     && (before ? relation.isValidBefore(stateIndex) : relation.isValidAt(stateIndex)))
+                .toList();
+    }
+
+    /** Every relationship that was valid at any point from immediately before the first state through the last. */
+    private List<MutableModelRelationship> relationshipsByChildrenDuring(
+            Collection<String> childIds, long firstStateIndex, long lastStateIndex) {
+        Set<String> children = Set.copyOf(childIds);
+        return modelRelationshipHistory.stream()
+                .filter(relation -> children.contains(relation.childId())
+                                    && relation.validFrom <= lastStateIndex
+                                    && (relation.validUntil == null || firstStateIndex <= relation.validUntil))
                 .toList();
     }
 

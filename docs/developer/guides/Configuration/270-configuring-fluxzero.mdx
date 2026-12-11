@@ -147,7 +147,7 @@ These methods disable internal features as needed:
 | Method                               | Disables                                                           |
 |--------------------------------------|--------------------------------------------------------------------|
 | `disableErrorReporting()`            | Suppresses error publishing to `ErrorGateway`                      |
-| `disableShutdownHook()`              | Prevents the JVM shutdown hook                                     |
+| `disableShutdownHook()`              | Prevents the JVM shutdown hook (always off for the instance that the Spring configuration builds) |
 | `disableMessageCorrelation()`        | Skips automatic correlation ID injection                           |
 | `disablePayloadValidation()`         | Turns off payload type validation                                  |
 | `disableDataProtection()`            | Disables `@ProtectData` and `@DropProtectedData` filtering         |
@@ -225,6 +225,49 @@ If you're using Spring without Spring Boot, be sure to add `@Import(FluxzeroSpri
 </Aside>
 
 You can always override or customize behavior via a `FluxzeroCustomizer`.
+
+### Shutdown
+
+When the Spring context closes, Fluxzero shuts down before Spring destroys your beans. Message tracking stops first
+and accepted work gets its usual grace period, so handlers finish while their dependencies are still available. Then
+Fluxzero and its Runtime client close.
+
+After that, publishing a message or sending a request fails with an exception. This already holds while Spring
+stops its own lifecycle components, such as scheduled tasks, and later destroys the beans. Cleanup that needs
+Fluxzero therefore does not belong in `@PreDestroy` or `DisposableBean`. Register it with `beforeShutdown` instead:
+it runs after tracking has stopped, while Fluxzero can still publish. Tracked handlers of this application no
+longer receive messages at that point, so do not wait there for a result they would have to produce.
+
+Warnings and errors that are logged from this point on are no longer reported to Fluxzero by the Logback appender;
+they still reach your other log appenders.
+
+<Tabs>
+  <TabItem label="Java">
+
+  ```java
+  @Component
+  public class InstanceLifecycle {
+      InstanceLifecycle(Fluxzero fluxzero) {
+          fluxzero.beforeShutdown(() -> fluxzero.eventGateway().publish(new InstanceStopped()));
+      }
+  }
+  ```
+  </TabItem>
+  <TabItem label="Kotlin">
+
+  ```kotlin
+  @Component
+  class InstanceLifecycle(fluxzero: Fluxzero) {
+      init {
+          fluxzero.beforeShutdown { fluxzero.eventGateway().publish(InstanceStopped()) }
+      }
+  }
+  ```
+  </TabItem>
+</Tabs>
+
+This applies to the Fluxzero instance that Spring creates. If you provide your own `Fluxzero` bean, you decide when
+it closes.
 
 ### Injectable beans
 
@@ -312,3 +355,15 @@ A response handler completes remaining requests exceptionally when it closes.
 
 See [DefaultGenericGateway](https://fluxzero-io.github.io/fluxzero-sdk-java/javadoc/apidocs/io/fluxzero/sdk/publishing/DefaultGenericGateway.html) and <Jdoclink className="DefaultRequestHandler" /> for custom
 shutdown configuration.
+
+## Consumer shutdown timeout
+
+When the application shuts down, all consumers stop fetching at once and share one budget to finish: batches that
+are already being handled may complete and store their position, and the time that is left is available for
+outstanding asynchronous results. The default budget is 10 seconds. Set
+`fluxzero.shutdown.trackingTimeoutMillis` (`FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS`) to change it; `0` does not
+wait. Choose a value below the termination grace period of your platform.
+
+Fluxzero logs a warning naming the consumers that were still handling a batch when the budget ended. Such a batch
+continues while the application closes its client, so its remaining work can fail. Cancelling a single handler
+registration in a running application waits at most one second and is not affected by this setting.

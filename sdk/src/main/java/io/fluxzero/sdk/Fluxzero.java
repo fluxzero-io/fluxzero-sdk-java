@@ -371,8 +371,8 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Publishes the given application event. The event may be an instance of a {@link Message} in which case it will be
-     * published as is. Otherwise the event is published using the passed value as payload without additional metadata.
+     * Publishes the given application event. A {@link Message} supplies explicit identity and metadata; other values
+     * are wrapped as payloads. Normal dispatch interception still applies; see {@link EventGateway}.
      * Uses {@link Guarantee#DEFAULT} without waiting for remote acknowledgement. Participating tracking scopes await
      * delivery before committing their position; see {@link io.fluxzero.sdk.tracking.Consumer#awaitOutgoingWrites()}
      * for asynchronous and streaming boundaries. Outside tracking, use {@link EventGateway#publish(Message, Guarantee)}
@@ -400,9 +400,8 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Publishes given application events. The events may be instances of {@link Message} in which case they will be
-     * published as is. Otherwise, the events are published using the passed value as payload without additional
-     * metadata.
+     * Publishes given application events. A {@link Message} supplies explicit identity and metadata; other values
+     * are wrapped as payloads. Normal dispatch interception still applies; see {@link #publishEvent(Object)}.
      * <p><strong>Note:</strong> These events are <em>not</em> persisted for event sourcing. To publish domain events
      * as part of an aggregate lifecycle, apply the events using {@link Entity#apply} after loading an entity.</p>
      *
@@ -1270,6 +1269,14 @@ public interface Fluxzero extends AutoCloseable {
      * cannot be replayed. Concurrent changes during this fresh resolution cause bounded retries of the complete
      * lookup; an already returned Graph never advances. Descendants remain lazy. This is not the document-only
      * {@link #loadCurrentModelState(String, Class)} read contract.
+     * <p>
+     * While one message is handled, a repeated call for the same Model returns the Graph that was resolved first
+     * instead of pinning another boundary. That sharing ends as soon as this application instance starts a Model
+     * mutation, commits or deletes a Model, or its Model update tracking reports a newer change; the next call then
+     * resolves again. A change made elsewhere, such as by a nested command that another instance handled, can
+     * therefore be missing from a repeated call for a brief moment. Use {@link Graph#current()} on the earlier Graph
+     * when the view must be resolved again regardless. Calls outside a message, and calls that see pending changes
+     * of the surrounding message batch, always resolve.
      * <p>
      * Use this when deliberately inspecting current intent, such as after a synchronous nested command or when
      * reconciling schedules triggered by an older event. Ordinary {@link #loadGraph(Object, Class)} reads remain
@@ -2168,6 +2175,13 @@ public interface Fluxzero extends AutoCloseable {
 
     /**
      * Register a task to run before this Fluxzero instance is closed.
+     * <p>
+     * Tasks run while the instance can still publish messages and send requests. Once the instance has closed,
+     * requests and dispatched messages are rejected. In a Spring application the instance closes before Spring destroys the
+     * beans, so cleanup that needs Fluxzero belongs here and not in a bean destruction callback.
+     *
+     * @param task the task to run when shutdown starts
+     * @return a registration that removes the task again
      */
     Registration beforeShutdown(Runnable task);
 

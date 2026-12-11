@@ -14,11 +14,13 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.handling.authentication.DelegatingUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 
-import java.util.Optional;
+import java.util.function.Supplier;
+
 
 /**
  * Default {@link UserProvider} used in test fixtures.
@@ -58,16 +60,55 @@ public class TestUserProvider extends DelegatingUserProvider {
         super(delegate);
     }
 
+    private static final ThreadLocal<DeserializingMessage> handledMessage = new ThreadLocal<>();
+
+    /**
+     * Runs an action while the fixture selects or invokes a handler for the given message, so that
+     * {@link #getActiveUser()} recognizes a message that was sent without a sender even before that message has
+     * become the {@linkplain DeserializingMessage#getCurrent() current message}.
+     */
+    static <T> T whileHandling(DeserializingMessage message, Supplier<T> action) {
+        DeserializingMessage previous = handledMessage.get();
+        handledMessage.set(message);
+        try {
+            return action.get();
+        } finally {
+            if (previous == null) {
+                handledMessage.remove();
+            } else {
+                handledMessage.set(previous);
+            }
+        }
+    }
+
     /**
      * Returns the currently active user.
      * <p>
      * If the delegate returns {@code null}, this method returns the {@linkplain #getSystemUser() system user}
-     * instead. This guarantees an identity is always available in test scenarios.
+     * instead, so an identity is available in test scenarios without providing one.
      *
-     * @return the active user, or the system user if none is active
+     * <p>The exception is a message that was explicitly sent without a sender, such as
+     * {@code whenCommandByUser(null, command)}: its metadata carries an empty user entry, and while it is being
+     * handled this method returns {@code null}, as the production provider would.
+     *
+     * @return the active user, the system user if none is active, or {@code null} while handling a message that
+     * was sent without a sender
      */
     @Override
     public User getActiveUser() {
-        return Optional.ofNullable(delegate.getActiveUser()).orElseGet(delegate::getSystemUser);
+        User active = delegate.getActiveUser();
+        if (active != null) {
+            return active;
+        }
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        if (current == null) {
+            // Some local paths authorize a message before it becomes the current message.
+            current = handledMessage.get();
+        }
+        if (current != null && delegate.containsUser(current.getMetadata())) {
+            // The message was explicitly sent without a sender, e.g. whenCommandByUser(null, ...).
+            return null;
+        }
+        return delegate.getSystemUser();
     }
 }

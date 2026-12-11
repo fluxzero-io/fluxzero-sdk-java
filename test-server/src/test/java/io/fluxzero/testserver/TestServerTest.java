@@ -237,7 +237,7 @@ class TestServerTest {
 
     private static synchronized void startServerIfNecessary() {
         if (server == null) {
-            server = TestServer.startServer(0);
+            server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
             port = localPort(server);
         }
     }
@@ -264,7 +264,7 @@ class TestServerTest {
         @Bean
         public WebSocketClient.ClientConfig webSocketClientProperties() {
             return WebSocketClient.ClientConfig.builder()
-                    .runtimeBaseUrl("ws://localhost:" + port())
+                    .runtimeBaseUrl("ws://127.0.0.1:" + port())
                     .namespace("clienttest-" + UUID.randomUUID())
                     .name("GivenWhenThenSpringCustom Client Test")
                     .build();

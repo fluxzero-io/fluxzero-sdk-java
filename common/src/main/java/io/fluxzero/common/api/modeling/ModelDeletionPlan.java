@@ -17,7 +17,9 @@
 package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.api.AbstractRequestResult;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.util.List;
 
@@ -103,11 +105,11 @@ public class ModelDeletionPlan extends AbstractRequestResult {
                 externallySharedModelCount,
                 storedEventMembershipCount,
                 publishedEventCount,
-                sampleModelIds.size(), timestamp);
+                sampleModelIds.size(), ModelMetricSample.of(sampleModelIds), timestamp);
     }
 
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         ModelDeletionCascade cascade;
         int maxDepth;
         int maxModels;
@@ -117,6 +119,14 @@ public class ModelDeletionPlan extends AbstractRequestResult {
         long storedEventMembershipCount;
         long publishedEventCount;
         int sampleSize;
+        /** Selected Model identifiers from the plan's sample, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> sampleModelIds;
         long timestamp;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withSampleModelIds(null);
+        }
     }
 }

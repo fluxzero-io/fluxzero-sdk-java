@@ -33,6 +33,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelReadBoundaryTest {
 
     @Test
+    void callersCannotMutateTheSharedIdentityKeySet() {
+        assertThrows(UnsupportedOperationException.class,
+                     () -> ModelEventMetadata.IDENTITY_KEYS.add(ModelEventMetadata.COMMIT_ID));
+    }
+
+    @Test
     void validatesOptionalCascadeReferencesWithoutAssumingAnEvaluationStepLimit() {
         assertEquals(List.of(), ModelEventMetadata.cascadeSubsteps(null));
         assertEquals(List.of(), ModelEventMetadata.cascadeSubsteps(Metadata.empty()));

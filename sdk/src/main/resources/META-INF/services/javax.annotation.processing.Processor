@@ -1,4 +1,5 @@
 io.fluxzero.sdk.modeling.ModelTypeProcessor
+io.fluxzero.sdk.scheduling.DeadlineProcessor
 io.fluxzero.sdk.tracking.handling.RequestAnnotationProcessor
 io.fluxzero.sdk.web.OpenApiProcessor
 io.fluxzero.sdk.web.WebParameterProcessor

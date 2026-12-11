@@ -71,7 +71,8 @@ final class DeadlinePlan {
                         "@Deadline requires an instance method returning a payload or Schedule: "
                                 + method);
             }
-            String category = method.getAnnotation(Deadline.class).value();
+            Deadline deadline = annotation(method);
+            String category = deadline.value();
             if (category.isBlank()) {
                 throw new IllegalArgumentException("@Deadline category must not be blank");
             }
@@ -98,18 +99,31 @@ final class DeadlinePlan {
                     new Declaration(
                             method,
                             category,
-                            method.getAnnotation(Deadline.class).command(),
-                            method.getAnnotation(Deadline.class).cancelOnDeletion(),
+                            deadline.command(),
+                            deadline.cancelOnDeletion(),
                             List.copyOf(parameters)));
         }
         Set<String> categories = new LinkedHashSet<>();
         for (Declaration declaration : result) {
             if (!categories.add(declaration.category())) {
-                throw new IllegalArgumentException(
-                        "Duplicate @Deadline category: " + declaration.category());
+                throw duplicateCategory(type, declaration.category(), result);
             }
         }
         return List.copyOf(result);
+    }
+
+    /** The annotation of a deadline method, also when an override inherits it without repeating it. */
+    private static Deadline annotation(Method method) {
+        return ReflectionUtils.<Deadline>getMethodAnnotation(method, Deadline.class).orElseThrow();
+    }
+
+    /** Names the Model, the conflicting methods and the fix; the category is the stored key of a deadline. */
+    private static IllegalArgumentException duplicateCategory(
+            Class<?> type, String category, List<Declaration> declarations) {
+        String methods = declarations.stream().filter(d -> d.category().equals(category))
+                .map(d -> d.method().getName() + "()").sorted().collect(java.util.stream.Collectors.joining(", "));
+        return new IllegalArgumentException(
+                io.fluxzero.sdk.scheduling.DeadlineProcessor.duplicateName(type.getName(), category, methods));
     }
 
     private final DefaultModelRepository repository;
@@ -366,7 +380,7 @@ final class DeadlinePlan {
                     try {
                         return Schedule.forDeadline(
                                 declaration.method().invoke(value, arguments),
-                                declaration.method().getAnnotation(Deadline.class),
+                                annotation(declaration.method()),
                                 referenceTime);
                     } catch (InvocationTargetException e) {
                         throw new IllegalStateException("Deadline evaluation failed", e.getCause());

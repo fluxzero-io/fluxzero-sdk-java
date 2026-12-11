@@ -109,6 +109,7 @@ import io.fluxzero.sdk.tracking.handling.ResponseMapper;
 import io.fluxzero.sdk.tracking.handling.TimestampParameterResolver;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.SenderIdParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
@@ -912,6 +913,7 @@ public class DefaultFluxzero implements Fluxzero {
             var deliveryGuarantee = ApplicationProperties.getDefaultDeliveryGuarantee(propertySource);
             PropertySource shutdownProperties = propertySource;
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.
+            Duration trackingShutdownTimeout = trackingShutdownTimeout(shutdownProperties);
             configureTypeAliases();
             TaskScheduler taskScheduler = taskScheduler();
             if (client.unwrap() instanceof LocalClient localClient) {
@@ -1139,15 +1141,21 @@ public class DefaultFluxzero implements Fluxzero {
             List<ParameterResolver<? super DeserializingMessage>> parameterResolvers =
                     new ArrayList<>(registeredParameterResolvers);
             if (userProvider != null) {
-                parameterResolvers.add(new UserParameterResolver(userProvider));
+                parameterResolvers.add(new UserParameterResolver(
+                        userProvider, ApplicationProperties.modelReplayActiveUserFallback(propertySource),
+                        ApplicationProperties.aggregateReplayActiveUserFallback(propertySource)));
             }
             parameterResolvers.addAll(List.of(new TriggerParameterResolver(client, serializer),
                                               new MessageParameterResolver(),
                                               new MetadataParameterResolver(),
                                               websocketHandlerDecorator,
                                               new WebParamParameterResolver(),
-                                              new TimestampParameterResolver(),
-                                              new WebPayloadParameterResolver(
+                                              new TimestampParameterResolver()));
+            if (userProvider != null) {
+                // after the resolvers that claim a parameter by its own annotation, before the payload resolvers
+                parameterResolvers.add(new SenderIdParameterResolver(userProvider));
+            }
+            parameterResolvers.addAll(List.of(new WebPayloadParameterResolver(
                                                       !disablePayloadValidation, userProvider != null),
                                               new MaterializedGraphParameterResolver(
                                                       documentSerializer,
@@ -1181,12 +1189,12 @@ public class DefaultFluxzero implements Fluxzero {
             boolean assertCurrentDefault = ApplicationProperties.assertCurrent(propertySource);
             var entityMatcher = new DefaultEntityHelper(runtimeParameterResolvers, disablePayloadValidation,
                                                        assertCurrentDefault);
+            // Stored events reach local handlers through one registry, whether an aggregate or a Model stored them.
+            HandlerRegistry storedEventLocalHandlers = localHandlerRegistry(
+                    EVENT, handlerChains, runtimeParameterResolvers, dispatchChains, handlerRepositorySupplier,
+                    repositorySupplier);
             EventStore eventStore = new DefaultEventStore(client, serializer, dispatchChains.get(EVENT),
-                                                          localHandlerRegistry(EVENT, handlerChains,
-                                                                               runtimeParameterResolvers,
-                                                                               dispatchChains,
-                                                                               handlerRepositorySupplier,
-                                                                               repositorySupplier));
+                                                          storedEventLocalHandlers);
             var snapshotStore = new DefaultSnapshotStore(documentStore.get(), snapshotSerializer, eventStore);
 
             AggregateRepository aggregateRepository = new DefaultAggregateRepository(
@@ -1209,6 +1217,7 @@ public class DefaultFluxzero implements Fluxzero {
                             propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY), assertCurrentDefault,
                             ApplicationProperties.modelAliasTargets(propertySource));
             commandModelRepository.configureReplayRestoration(modelReplayRestoration);
+            commandModelRepository.configureLocalEventHandlers(storedEventLocalHandlers);
             commandModelRepository.configureGraphStrict(ApplicationProperties.graphStrict(propertySource));
             graphRepository.set(commandModelRepository);
             modelCommitHandlerRegistry = new ModelCommitHandlerRegistry(
@@ -1338,7 +1347,8 @@ public class DefaultFluxzero implements Fluxzero {
                                                                 configuration
                                                                         .getNamespace())
                                         : (target, configuration) -> {
-                                        });
+                                        },
+                                trackingShutdownTimeout);
                     }));
 
             //misc
@@ -1757,6 +1767,15 @@ public class DefaultFluxzero implements Fluxzero {
             return configuration.getHandlingMode() == DEFAULT
                     ? configuration.toBuilder().handlingMode(fallbackMode).build()
                     : configuration;
+        }
+
+        private static Duration trackingShutdownTimeout(PropertySource propertySource) {
+            int millis = propertySource.getInteger(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY, 10_000);
+            if (millis < 0) {
+                throw new IllegalArgumentException(DefaultTracking.SHUTDOWN_TIMEOUT_PROPERTY
+                                                   + " must not be negative");
+            }
+            return Duration.ofMillis(millis);
         }
 
         private static Duration requestShutdownTimeout(PropertySource propertySource) {

@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -307,6 +308,7 @@ class GraphReadTrackingTest {
     void currentFactoryPreservesTheCustomTypedIdentityEntryPoint() {
         NavigableRepository source = mock(NavigableRepository.class);
         when(source.graphStagedValues(ModelReadBoundary.current())).thenReturn(ModelBatchScope.Snapshot.EMPTY);
+        when(source.currentGraphInMessage(any(), any(), anyBoolean(), any())).thenCallRealMethod();
         when(source.resolveCurrentGraphIdentity("parent", false, Node.class, ModelBatchScope.Snapshot.EMPTY))
                 .thenCallRealMethod();
         when(source.resolveCurrentGraphIdentity("parent", false, Node.class))

@@ -325,6 +325,34 @@ class WebSocketTransportCodecsTest {
     }
 
     @Test
+    void modelCommitRoundTripPreservesPerReadStateIndices() throws Exception {
+        CommitModels commit = new CommitModels(
+                "commit-with-read-state-indices", 3L, List.of("order-1", "customer-1"),
+                List.of(ModelCommitStep.builder()
+                                .event(serializedMessage())
+                                .publishEvent(true)
+                                .targets(List.of(ModelCommitTarget.builder()
+                                                         .modelId("order-1")
+                                                         .modelType("example.Order")
+                                                         .expectedSequenceNumber(0L)
+                                                         .storeEvent(true)
+                                                         .updateState(true)
+                                                         .relationships(List.of())
+                                                         .build()))
+                                .build()),
+                ModelConflictPolicy.RETRY, Guarantee.STORED, false);
+        commit.setReadModelStateIndices(List.of(3L, 7L));
+
+        for (WebSocketTransportCodec codec : List.of(jsonCodec, cborCodec, binaryCodec)) {
+            CommitModels decoded = assertInstanceOf(CommitModels.class, roundTrip(codec, commit));
+            assertEquals(List.of(3L, 7L), decoded.getReadModelStateIndices());
+        }
+        String json = JsonUtils.asJson(new CommitModels("plain", 3L, List.of("order-1"), commit.getSubsteps(),
+                                                        ModelConflictPolicy.RETRY, Guarantee.STORED, false));
+        assertFalse(json.contains("StateIndices"), "A commit with one boundary keeps its existing wire form");
+    }
+
+    @Test
     void cborRoundTripsReadResultAndMessageBatch() throws Exception {
         MessageBatch batch = new MessageBatch(new int[]{0, 7}, List.of(serializedMessage()), 99L, null, true);
         ReadResult result = new ReadResult(123L, batch);
@@ -830,9 +858,16 @@ class WebSocketTransportCodecsTest {
                     ModelReadBoundary.commit("commit-991", 3),
                     decodedRequest.getBoundary());
             assertTrue(decodedRequest.isComposableOnly());
+            assertNull(decodedRequest.getSinceStateIndex());
+            assertEquals(70L, assertInstanceOf(GetModelGraph.class, roundTrip(codec, GetModelGraph.ancestors(
+                    List.of("line-1"), ModelReadBoundary.state(91L, false), 12, 1_000, 0, 0L)
+                    .withSinceStateIndex(70L))).getSinceStateIndex());
 
             GetModelGraphResult decodedResult = assertInstanceOf(
                     GetModelGraphResult.class, roundTrip(codec, result));
+            assertNull(decodedResult.getSinceStateIndex());
+            assertEquals(70L, assertInstanceOf(GetModelGraphResult.class, roundTrip(codec, new GetModelGraphResult(
+                    request.getRequestId(), result.getEdges(), result.getEvents(), 70L))).getSinceStateIndex());
             assertEquals(91L, decodedResult.getEvents().getStateIndex());
             assertEquals("lines", decodedResult.getEdges().getFirst().getPath());
             assertEquals(

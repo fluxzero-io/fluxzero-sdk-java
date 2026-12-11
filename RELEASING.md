@@ -35,7 +35,7 @@ Normal changes flow from `main` to `next/2.0`; only deliberately selected 2.0 fi
 ## 2.0 GA
 
 1. Make sure the final 1.x release is green and `next/2.0` contains that exact `main` tip.
-2. Create and protect `1.x` from the final 1.x tip. Ordinary pushes to this branch never publish.
+2. Create and protect `1.x` from the final 1.x tip. It publishes maintenance patches under its own workflow.
 3. Merge `next/2.0`, including `.github/release-major` set to `2`, into `main`.
 4. The resulting `main` run publishes `2.0.0`, because no stable major-2 tag exists yet.
 5. Remove `next/2.0` only after the SDK and Runtime GA releases and downstream checks are green.
@@ -50,8 +50,9 @@ for reruns. Prerelease tags and stable tags outside the current history do not s
 version already reserved elsewhere fails instead of overwriting it.
 
 For example, a fix after `2.1.0` produces `2.1.1`; a feature produces `2.2.0`.
-Explicit dispatch versions remain subject to the branch's major/prerelease restrictions. An exceptional critical 1.x repair is
-published manually from `1.x` with an explicit patch version such as `1.247.1`; it is then forward-ported to `main`.
+Explicit dispatch versions remain subject to the branch's major/prerelease restrictions. A non-documentation push to
+`1.x` publishes the next 1.x patch automatically; the `1.x` branch's own RELEASING.md owns that process. Keep each
+maintenance repair on `main` as well when applicable.
 
 ## Documentation-only changes
 
@@ -80,7 +81,8 @@ assets remain immutable. Skipped commits remain in history and participate in th
 Validated documentation-only pushes affecting `docs/developer/` still send `fluxzero-sdk-updated` to the website
 with the exact SDK SHA and before/after range, without inventing an SDK version. The website refreshes changed
 pages and assets from that commit. Stable SDK releases retain their existing website notification. Manual Deploy
-dispatch always keeps the complete release path and requires explicit publication authorization. Deploy runs queue
+dispatch always keeps the complete release path and requires explicit publication authorization; a release
+started by an authorized merge needs no separate authorization. Deploy runs queue
 instead of replacing pending releases when a later documentation-only push arrives.
 
 ## Local policy check

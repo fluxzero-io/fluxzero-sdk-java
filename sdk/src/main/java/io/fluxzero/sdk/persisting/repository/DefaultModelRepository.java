@@ -32,6 +32,7 @@ import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.api.modeling.ModelDeletionPlan;
 import io.fluxzero.common.api.modeling.ModelDeletionResult;
 import io.fluxzero.common.api.modeling.ModelDocumentMutation;
+import io.fluxzero.common.api.modeling.ModelEventMembership;
 import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionConfiguration;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionStatus;
@@ -86,6 +87,8 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
+import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
@@ -112,6 +115,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -168,9 +172,30 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private boolean automaticModelRouting;
     private GraphProjectionCompletion reindexProjectionCompletion = GraphProjectionCompletion.ASYNC;
     private boolean documentFallback = true;
+    private volatile io.fluxzero.sdk.tracking.handling.HandlerRegistry localEventHandlers =
+            io.fluxzero.sdk.tracking.handling.HandlerRegistry.noOp();
 
     /** Configures the application default before this repository is used. Namespace views inherit it. */
     public void configureGraphStrict(boolean strict) { documentFallback = !strict; }
+    /** Highest state index assigned to a commit of this instance. */
+    private final AtomicLong latestLocalCommit = new AtomicLong(-1L);
+    /**
+     * Counts the mutations, commits, rejected commits and deletions of this instance; a Graph shared within a message
+     * predates none of them.
+     */
+    private final AtomicLong localChanges = new AtomicLong();
+    private static final int MAX_SHARED_CURRENT_GRAPHS = 64;
+    /** Models that a commit showed to exist after they were assumed absent; these are read like any other. */
+    private final Set<String> refutedAbsence = ConcurrentHashMap.newKeySet();
+    private static final int REFUTED_ABSENCE_MAX_SIZE = 4096;
+
+    /**
+     * Configures the local handlers that receive the events a Model commit publishes, as local handlers receive the
+     * events an aggregate publishes. Namespace views inherit it.
+     */
+    public void configureLocalEventHandlers(io.fluxzero.sdk.tracking.handling.HandlerRegistry localEventHandlers) {
+        this.localEventHandlers = Objects.requireNonNull(localEventHandlers);
+    }
 
     @Override
     public boolean documentFallbackEnabled() { return documentFallback; }
@@ -309,6 +334,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
         result.configureReplayRestoration(replayRestoration);
+        result.configureLocalEventHandlers(localEventHandlers);
         return result;
     }
 
@@ -534,6 +560,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return client.getEventStoreClient()
                 .deleteModel(request)
                 .thenApply(result -> {
+                    localChanges.incrementAndGet();
                     if (result.getCascade()
                         == ModelDeletionCascade.DESCENDANTS) {
                         if (modelCacheTracker != null) {
@@ -835,6 +862,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (primary.equals(requested) || !metadata.hasAliases()) {
             return current ? loadCurrent(primary, modelType) : load(primary, modelType);
         }
+        if (!current) {
+            Entity<T> scoped = Graphs.loadModelInScope(modelId, modelType, this, ModelIdResolution.FUNCTIONAL);
+            if (scoped != null) { return scoped; }
+        }
         PinnedBoundary handler = current ? null : handlerBoundary();
         ModelReadBoundary boundary = boundary(handler);
         var probe = new ModelReplayCursor.HeadProbe(requested);
@@ -861,6 +892,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     @Override
     public <T> Entity<T> load(@NonNull String modelId, @NonNull Class<T> modelType) {
+        Entity<T> scoped = Graphs.loadModelInScope(modelId, modelType, this, ModelIdResolution.LITERAL);
+        if (scoped != null) { return scoped; }
         return ModelBatchScope.overlayCurrent(
                 messageBatchNamespace(), modelId, modelType,
                 loadDurable(modelId, modelType), modelDefinitionCompiler);
@@ -918,9 +951,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         MutationPlan.ResolvedModel target = new MutationPlan.ResolvedModel(
                 modelId, modelType, MutationPlan.Access.READ_ONLY,
                 List.of(metadata.entityId().orElseThrow().name()));
-        CommitAttempt context = replayCursor.contextWithHeadProbe(
-                new MutationPlan.Resolution(List.of(target), List.of()),
-                boundary, modelCacheTracker, handlerBoundary != null, probe);
+        var resolution = new MutationPlan.Resolution(List.of(target), List.of());
+        CommitAttempt context = coveredReplayContext(resolution, boundary, handlerBoundary);
+        if (context == null) {
+            context = replayCursor.contextWithHeadProbe(resolution, boundary, modelCacheTracker,
+                                                       handlerBoundary != null, probe);
+        }
         pin(handlerBoundary, context.readStateIndex());
         return context;
     }
@@ -956,6 +992,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     }
                 })
                 .toList();
+        List<Entity<T>> scoped = Graphs.loadModelsInScope(ids, modelType, this);
+        if (scoped != null) { return scoped; }
         List<MutationPlan.ResolvedModel> targets = ids.stream()
                 .map(modelId -> new MutationPlan.ResolvedModel(
                         modelId,
@@ -963,12 +1001,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         MutationPlan.Access.READ_ONLY,
                         List.of(idProperty)))
                 .toList();
-        PinnedBoundary handlerBoundary = handlerBoundary();
-        CommitAttempt context = loadContext(
-                new MutationPlan.Resolution(targets, List.of()),
-                boundary(handlerBoundary),
-                Map.of(), true);
-        pin(handlerBoundary, context.readStateIndex());
+        CommitAttempt context = loadContext(new MutationPlan.Resolution(targets, List.of()));
         return context.modelIds().stream()
                 .map(context::entity)
                 .map(DefaultModelRepository::<T>cast)
@@ -1011,6 +1044,64 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         modelName(rootType);
         return replayCursor.graphAtBoundary(rootId, rootType, Graph.Options.DEFAULT, boundary.withoutMessageBatch(),
                                             messageBatchNamespace(), Map.of(), historical, resolvedRoot);
+    }
+
+    /**
+     * Shares one deliberately current Graph per Model within a message. The Graph resolved first is handed out again
+     * until this instance starts a mutation, commits or deletes a Model, has a commit rejected, or until its tracker
+     * has observed a newer Model update. Without a message or a healthy tracker there is nothing to notice such a
+     * change with, and every call loads.
+     */
+    @Override
+    public <T> Graph<T> currentGraphInMessage(Object modelId, Class<T> modelType, boolean applyAffixes,
+                                              Supplier<Graph<T>> loader) {
+        DeserializingMessage message = DeserializingMessage.getCurrent();
+        Long observed = message == null || modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
+        if (observed == null) {
+            return loader.get();
+        }
+        // Read both markers before loading: a change during the load must not be mistaken for one the Graph includes.
+        long changes = localChanges.get();
+        CurrentGraphs shared = message.computeContextIfAbsent(CurrentGraphs.class, ignored -> new CurrentGraphs());
+        var key = new CurrentGraphs.Key(this, modelId, modelType, applyAffixes);
+        CurrentGraphs.Resolved known = shared.graphs.get(key);
+        if (known != null && known.observed() == observed && known.localChanges() == changes) {
+            @SuppressWarnings("unchecked") Graph<T> graph = (Graph<T>) known.graph();
+            return graph;
+        }
+        Graph<T> graph = loader.get();
+        if (known != null || shared.graphs.size() < MAX_SHARED_CURRENT_GRAPHS) {
+            shared.graphs.put(key, new CurrentGraphs.Resolved(graph, observed, changes));
+        }
+        return graph;
+    }
+
+    /**
+     * Internal: makes the next deliberately current Graph load resolve again instead of returning a Graph shared
+     * earlier in the same message.
+     */
+    public void endCurrentGraphSharing() {
+        localChanges.incrementAndGet();
+    }
+
+    /** The current Graphs resolved while one message is handled; kept in that message's context. */
+    private static final class CurrentGraphs {
+        private final Map<Key, Resolved> graphs = new ConcurrentHashMap<>();
+
+        private record Key(Object repository, Object modelId, Class<?> modelType, boolean applyAffixes) {
+            @Override
+            public boolean equals(Object other) {
+                return other instanceof Key key && repository == key.repository && modelId.equals(key.modelId)
+                       && modelType == key.modelType && applyAffixes == key.applyAffixes;
+            }
+
+            @Override
+            public int hashCode() {
+                return Objects.hash(System.identityHashCode(repository), modelId, modelType, applyAffixes);
+            }
+        }
+
+        private record Resolved(Graph<?> graph, long observed, long localChanges) {}
     }
 
     @Override
@@ -1251,7 +1342,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     @Override
     public Map<String, Entity<?>> loadGraphValues(Map<String, Class<?>> modelTypes, ModelReadBoundary boundary,
                                                  Map<String, Entity<?>> staged, boolean historical) {
-        return replayCursor.graphValues(modelTypes, boundary, staged, historical);
+        return replayCursor.graphValues(modelTypes, boundary, staged, historical, modelCacheTracker);
     }
 
     /** Pins cascade revision evidence, keeping event-sourced values lazy and verifying exact document revisions. */
@@ -1267,7 +1358,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         PinnedBoundary handlerBoundary = boundary.historical() ? null : handlerBoundary();
         ModelGraphResolver.Relations result = replayCursor.graphRelations(
                 modelIds, direction, handlerBoundary == null ? boundary : boundary(handlerBoundary), staged,
-                historical || handlerBoundary != null && boundary(handlerBoundary).historical());
+                historical || handlerBoundary != null && boundary(handlerBoundary).historical(), modelCacheTracker);
         pin(handlerBoundary, result.boundary().stateIndex());
         return result;
     }
@@ -1497,6 +1588,16 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                && current.getMessageType() != NOTIFICATION) {
             return null;
         }
+        CommitAttempt replay = CommitAttempt.currentReplayContext(this);
+        if (replay != null) {
+            // Do not share a replay-derived pin through the message's context with other repositories.
+            ModelReadBoundary published = ModelEventMetadata.readBoundary(current.getMetadata());
+            ModelEventMembership membership = replay.replayMembership();
+            if (published != null && published.commitId().equals(membership.getCommitId())
+                && published.substep() == membership.getSubstep()) {
+                return new PinnedBoundary(published, membership.getStateIndex(), replay.replayStorageFence());
+            }
+        }
         return current.computeContextIfAbsent(
                         PinnedBoundary.class,
                         message -> {
@@ -1508,10 +1609,17 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     private static final class PinnedBoundary {
         private final ModelReadBoundary source;
+        private final LongSupplier replayStorageFence;
         private Long stateIndex;
 
         private PinnedBoundary(ModelReadBoundary source) {
+            this(source, null, null);
+        }
+
+        private PinnedBoundary(ModelReadBoundary source, Long stateIndex, LongSupplier replayStorageFence) {
             this.source = source;
+            this.replayStorageFence = replayStorageFence;
+            this.stateIndex = stateIndex;
         }
 
         private synchronized ModelReadBoundary request() {
@@ -1560,10 +1668,22 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             MutationPlan.Resolution resolution) {
         PinnedBoundary handlerBoundary =
                 handlerBoundary();
-        CommitAttempt context = loadContext(
-                resolution, boundary(handlerBoundary), Map.of(), true);
+        ModelReadBoundary boundary = boundary(handlerBoundary);
+        CommitAttempt context = coveredReplayContext(resolution, boundary, handlerBoundary);
+        if (context != null) {
+            return overlayPendingContext(context);
+        }
+        context = loadContext(resolution, boundary, Map.of(), true);
         pin(handlerBoundary, context.readStateIndex());
         return context;
+    }
+
+    private CommitAttempt coveredReplayContext(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
+                                               PinnedBoundary handlerBoundary) {
+        return handlerBoundary != null && handlerBoundary.replayStorageFence != null
+                ? replayCursor.coveredReplayContext(
+                        resolution, boundary, modelCacheTracker, handlerBoundary.replayStorageFence)
+                : null;
     }
 
     /**
@@ -1640,6 +1760,35 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             return loadCurrentContext(resolution, Map.of(), true);
         }
         return replayCursor.deferredDocumentContext(resolution);
+    }
+
+    /**
+     * Internal preparation of a Model that is assumed not to exist, or {@code null} when this instance holds a value
+     * for it, the surrounding message batch has a pending value for it, or no observed state is available.
+     */
+    public CommitAttempt assumeAbsentContext(MutationPlan.ResolvedModel target) {
+        Long observed = modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
+        if (observed == null || refutedAbsence.contains(target.modelId())
+            || modelCache.get(target.modelId()) != null
+            // Only a pending value of this Model matters; asking for it orders this commit after its producer.
+            || ModelBatchScope.currentValue(messageBatchNamespace(), target.modelId(), modelDefinitionCompiler)
+               != null) {
+            return null;
+        }
+        // This instance's own commits may be ahead of what its tracker has examined.
+        return replayCursor.assumedAbsentContext(target, Math.max(observed, latestLocalCommit.get()));
+    }
+
+    /**
+     * Records that storage rejected a commit because of these Models, so that none of them is assumed absent again.
+     * The next command reads the Model, which also makes it resident where its type is cached.
+     */
+    public void rememberConflicts(Collection<String> modelIds) {
+        if (refutedAbsence.size() + modelIds.size() > REFUTED_ABSENCE_MAX_SIZE) {
+            // Forgetting only costs one rejected commit for a Model that is created again while it exists.
+            refutedAbsence.clear();
+        }
+        refutedAbsence.addAll(modelIds);
     }
 
     private String messageBatchNamespace() {
@@ -1766,10 +1915,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
      */
     public void updateAfterCommit(
             List<Commit.Outcome> outcomes) {
+        localChanges.incrementAndGet();
         LinkedHashMap<String, List<CommittedRevision>> byModel = new LinkedHashMap<>();
         outcomes.stream().flatMap(outcome -> outcome.revisions().stream())
-                .forEach(revision -> byModel.computeIfAbsent(
-                        revision.change().modelId(), ignored -> new ArrayList<>()).add(revision));
+                .forEach(revision -> {
+                    latestLocalCommit.accumulateAndGet(revision.result().getStateIndex(), Math::max);
+                    byModel.computeIfAbsent(
+                            revision.change().modelId(), ignored -> new ArrayList<>()).add(revision);
+                });
         if (byModel.isEmpty()) {
             return;
         }
@@ -1833,8 +1986,30 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         } else if (transition.configuration().cached()) {
             modelCacheTracker.committed(
                     modelId, transition.modelType(),
-                    revision.result().getStateIndex());
+                    revision.result().getStateIndex(),
+                    retainsRelationships(modelId, committed.getValue()));
         }
+    }
+
+    private static final int RETAINED_RELATIONSHIP_MAX_STEP_TARGETS = 8;
+
+    /** Whether one committed step left the Model in existence with the parent relationships it already had. */
+    private static boolean retainsRelationships(String modelId, List<CommittedRevision> revisions) {
+        // Presence only: materializing the previous value would replay Models that a cascade never needs to read.
+        if (revisions.size() != 1 || !revisions.getFirst().change().existedBefore()) {
+            return false;
+        }
+        List<ModelCommitTarget> targets = revisions.getFirst().request().getTargets();
+        if (targets.size() > RETAINED_RELATIONSHIP_MAX_STEP_TARGETS) {
+            // Keeps this per-Model lookup linear for wide steps; their relationships are simply read again.
+            return false;
+        }
+        for (ModelCommitTarget target : targets) {
+            if (modelId.equals(target.getModelId())) {
+                return !target.isDelete() && !target.isUpdateRelationships();
+            }
+        }
+        return false;
     }
 
     private void updateAfterCommit(
@@ -2274,10 +2449,27 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 throw failure;
             }
             CompletableFuture<Optional<CommitModelsResult>> completion = batch != null
-                    ? committed.thenApply(Optional::of)
+                    ? committed.thenApply(result -> processed(prepared, result))
                     : committed.thenCompose(result -> result.isAccepted()
-                            ? processCommits(List.of(prepared.accepted(result))).thenApply(ignored -> Optional.of(result))
-                            : CompletableFuture.completedFuture(Optional.of(result)));
+                            ? processCommits(List.of(prepared.accepted(result)))
+                                    .thenApply(ignored -> processed(prepared, result))
+                            : CompletableFuture.completedFuture(Optional.of(rejected(result))));
+            var localEventHandlers = DefaultModelRepository.this.localEventHandlers;
+            if (localEventHandlers != null && localEventHandlers.hasLocalHandlers()
+                && prepared.commit().getSubsteps().stream().anyMatch(ModelCommitStep::isPublishEvent)) {
+                var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
+                java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> deliver =
+                        context.wrap((result, failure) -> {
+                            if (failure == null && result.isPresent() && result.get().isAccepted()) {
+                                handlePublishedEventsLocally(localEventHandlers, prepared.commit());
+                            }
+                        });
+                // A local commit delivers in the committing thread; a remote reply must not run handlers on its worker.
+                completion = (completion.isDone() ? completion.whenComplete(deliver)
+                        : completion.whenCompleteAsync(deliver, task -> Thread.ofVirtual()
+                                .name("Fluxzero-model-event-local-handling").start(task)))
+                        .thenApply(java.util.function.Function.identity());
+            }
             if (deadlineCompletion != null) {
                 var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
                 java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> activate = context.wrap((result, failure) ->
@@ -2291,6 +2483,44 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 return activated.thenApply(java.util.function.Function.identity());
             }
             return completion;
+        }
+
+        /** Completes the caller of a commit whose result has been processed with the rest of its result group. */
+        private static Optional<CommitModelsResult> processed(Outcome prepared, CommitModelsResult result) {
+            if (result.isAccepted()) {
+                prepared.requireCreatedHistories(result);
+            }
+            return Optional.of(result);
+        }
+
+        /** A rejected commit proves that a Model is newer than this instance read it, before its tracker says so. */
+        private CommitModelsResult rejected(CommitModelsResult result) {
+            endCurrentGraphSharing();
+            return result;
+        }
+
+        /**
+         * Gives the events an accepted commit published to local event handlers, as the event store does for the
+         * events of an aggregate. A failing handler is logged and does not affect the commit.
+         */
+        private void handlePublishedEventsLocally(
+                io.fluxzero.sdk.tracking.handling.HandlerRegistry localEventHandlers, CommitModels commit) {
+            for (ModelCommitStep step : commit.getSubsteps()) {
+                if (!step.isPublishEvent() || step.getEvent() == null) {
+                    continue;
+                }
+                try {
+                    DeserializingMessage event = io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.markStored(
+                            ClientUtils.setConsumerNamespace(
+                            serializer.deserializeMessages(java.util.stream.Stream.of(step.getEvent()), EVENT).findFirst().orElseThrow(),
+                            publicationNamespace));
+                    localEventHandlers.handle(event).ifPresent(handled -> handled.getNow(null));
+                } catch (Throwable e) {
+                    org.slf4j.LoggerFactory.getLogger(DefaultModelRepository.class).error(
+                            "Failed to locally handle Model event {}. Continuing..",
+                            step.getEvent().getData().getType(), io.fluxzero.common.ObjectUtils.unwrapException(e));
+                }
+            }
         }
 
         private CompletableFuture<Void> processCommitResults(
@@ -2313,6 +2543,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 CommitModelsResult result = results.get(index);
                 if (result.isAccepted()) {
                     committed.add(prepared.accepted(result));
+                } else {
+                    rejected(result);
                 }
             }
             return committed.isEmpty()
@@ -2503,7 +2735,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             return doPrepare(commitId, evaluation, conflictPolicy, migration, existingEvent,
                              evaluation.steps().isEmpty() ? EventCreationTime.now().value()
                                      : evaluation.steps().getFirst().message().getContext(EventCreationTime.class)
-                                             .orElseGet(EventCreationTime::now).value());
+                                             .orElseGet(EventCreationTime::now).value(),
+                             EventCause.current());
         }
 
         private Outcome doPrepare(
@@ -2512,7 +2745,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 ModelConflictPolicy conflictPolicy,
                 boolean migration,
                 boolean existingEvent,
-                Instant eventCreationTime) {
+                Instant eventCreationTime,
+                EventCause eventCause) {
             Objects.requireNonNull(commitId, "commitId");
             if (commitId.isBlank()) {
                 throw new IllegalArgumentException("Model commit ID must not be blank");
@@ -2583,18 +2817,21 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     && !ordinaryEventIds.contains(message.getMessageId())) {
                     SerializedMessage publication = serialize(
                             message, commitId, protocolSteps.size(), false,
-                            routingTarget(graphPublished, List.of()), eventTime);
-                    publication.setSource(source);
-                    publication = BinaryWire.prepareEnvelope(publication);
-                    Change anchor = graphPublished.getFirst();
-                    ModelCommitTarget publicationTarget = target(
-                            anchor.withEffects(false, true, false), message,
-                            anchor.beforeSequenceNumber(), false, migration, eventTime)
-                            .toBuilder().expectedSequenceNumber(null).build();
-                    protocolSteps.add(new ModelCommitStep(
-                            publication, true, List.of(publicationTarget)));
-                    if (!cascadeRoots.isEmpty()) {
-                        publicationSteps.put(message.getMessageId(), protocolSteps.size() - 1);
+                            routingTarget(graphPublished, List.of()), eventTime, eventCause);
+                    // A suppressed publication is simply not published; the direct mutation itself is unaffected.
+                    if (publication != null) {
+                        publication.setSource(source);
+                        publication = BinaryWire.prepareEnvelope(publication);
+                        Change anchor = graphPublished.getFirst();
+                        ModelCommitTarget publicationTarget = target(
+                                anchor.withEffects(false, true, false), message,
+                                anchor.beforeSequenceNumber(), false, migration, eventTime)
+                                .toBuilder().expectedSequenceNumber(null).build();
+                        protocolSteps.add(new ModelCommitStep(
+                                publication, true, List.of(publicationTarget)));
+                        if (!cascadeRoots.isEmpty()) {
+                            publicationSteps.put(message.getMessageId(), protocolSteps.size() - 1);
+                        }
                     }
                 }
                 Long existingEventIndex = existingEventIndex(message);
@@ -2612,7 +2849,16 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         : serialize(
                                 message, commitId, protocolSteps.size(),
                                 transitions.stream().anyMatch(Change::cascadedDeletion),
-                                routingTarget(transitions, graphPublished), eventTime);
+                                routingTarget(transitions, graphPublished), eventTime, eventCause);
+                if (event == null && eventRequired && !direct) {
+                    // Only reachable for an update that was not intercepted before it was applied.
+                    if (existingEventIndex != null || committedTransitions.stream().anyMatch(Change::storeEvent)) {
+                        throw new IllegalStateException(
+                                "A dispatch interceptor suppressed the event of Model update %s after it was applied"
+                                        .formatted(message.getPayloadClass().getName()));
+                    }
+                    publishEvent = false;
+                }
                 if (event != null) {
                     event.setSource(source);
                     event = BinaryWire.prepareEnvelope(event);
@@ -2673,7 +2919,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             boolean possibleDuplicate = possibleDuplicate(evaluation, preparedChanges.values());
             if (protocolSteps.isEmpty()) {
-                return new Outcome(null, preparedChanges, existingEvent, eventCreationTime);
+                return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause);
             }
             CommitModels commit = new CommitModels(
                     commitId, evaluation.readStateIndex(), evaluation.readModelIds(conflictPolicy),
@@ -2700,7 +2946,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
-            return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime);
+            return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
         }
 
         /**
@@ -2723,7 +2969,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         public Outcome prepareRetry(String commitId, Outcome original, CommitAttempt evaluation,
                                     ModelConflictPolicy policy) {
             return doPrepare(commitId, evaluation, policy, original.commit().isMigration(),
-                             original.existingEvent, original.eventCreationTime);
+                             original.existingEvent, original.eventCreationTime, original.eventCause);
         }
 
         private Outcome prepareUpdated(String commitId, Outcome original, CommitAttempt evaluation,
@@ -2734,7 +2980,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             Outcome rebased = doPrepare(
                     commitId, evaluation, policy,
-                    original.commit().isMigration(), original.existingEvent, original.eventCreationTime);
+                    original.commit().isMigration(), original.existingEvent, original.eventCreationTime,
+                    original.eventCause);
             requireSameShape(original, rebased);
             CommitModels candidate = rebased.commit();
             CommitModels commit = new CommitModels(
@@ -2763,7 +3010,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (candidate instanceof io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
-            return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime);
+            return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
+                               original.eventCause);
         }
 
         private static void requireSameShape(
@@ -2875,7 +3123,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 int substep,
                 boolean internalLifecycleEvent,
                 String routingTarget,
-                Instant eventTime) {
+                Instant eventTime,
+                EventCause eventCause) {
             SerializedMessage source = message.getSerializedObject(serializer);
             io.fluxzero.sdk.common.Message logicalMessage =
                     message.toMessage();
@@ -2892,12 +3141,25 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             // random ID here would not. Keep the logical update untouched for evaluation and interceptors.
             String eventId = !internalLifecycleEvent && message.getMessageType() != EVENT
                     ? commitId + "$model-event-" + substep : logicalMessage.getMessageId();
+            Long existingEventIndex = existingEventIndex(message);
+            /*
+             * An update that becomes an event passes dispatch interception like any other new event, with the
+             * message that caused the commit as its trigger. An existing or internal event keeps its own metadata.
+             */
+            io.fluxzero.sdk.common.Message event = internalLifecycleEvent || existingEventIndex != null
+                                                   || message.getMessageType() == EVENT
+                    ? logicalMessage : message.getContext(InterceptedEvent.class)
+                    .map(intercepted -> logicalMessage.withMetadata(intercepted.metadata()))
+                    .orElseGet(() -> intercept(logicalMessage, message, eventId, eventTime, eventCause));
+            if (event == null) {
+                return null;
+            }
             SerializedMessage candidate = new SerializedMessage(
-                    source.getData(),
-                    logicalMessage.getMetadata(),
+                    event.getPayload() == logicalMessage.getPayload()
+                            ? source.getData() : serializer.serialize(event.getPayload()),
+                    event.getMetadata(),
                     eventId,
                     eventTime.toEpochMilli());
-            Long existingEventIndex = existingEventIndex(message);
             if (existingEventIndex != null) {
                 candidate.setIndex(existingEventIndex);
                 return candidate;
@@ -2923,6 +3185,42 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     ModelEventMetadata.COMMIT_ID, commitId,
                     ModelEventMetadata.SUBSTEP, substep));
             return serialized;
+        }
+
+        /**
+         * Passes an update that is about to be applied through event dispatch interception, with the message that
+         * caused the commit as the current message. The intercepted metadata is retained on the returned update for
+         * serialization. Returns {@code null} when an interceptor suppressed the event.
+         */
+        public DeserializingMessage interceptEvent(DeserializingMessage update) {
+            io.fluxzero.sdk.common.Message intercepted = intercept(
+                    update.toMessage(), update, update.getMessageId(), update.getTimestamp(), EventCause.current());
+            if (intercepted == null) {
+                return null;
+            }
+            Object payload = intercepted.getPayload();
+            if (payload != update.getPayload()) {
+                if (payload == null || payload.getClass() != update.getPayloadClass()) {
+                    throw new IllegalStateException(
+                            "A dispatch interceptor replaced Model update %s with %s; a replacement must have the "
+                            + "same type".formatted(update.getPayloadClass().getName(),
+                                                    payload == null ? null : payload.getClass().getName()));
+                }
+                update = update.withPayload(payload);
+            }
+            return update.putContext(InterceptedEvent.class, new InterceptedEvent(intercepted.getMetadata()));
+        }
+
+        private io.fluxzero.sdk.common.Message intercept(
+                io.fluxzero.sdk.common.Message update, DeserializingMessage message, String eventId,
+                Instant eventTime, EventCause eventCause) {
+            DeserializingMessage cause = eventCause == null ? null : eventCause.message();
+            io.fluxzero.sdk.common.Message event = new io.fluxzero.sdk.common.Message(
+                    update.getPayload(), CorrelatingInterceptor.modelEventMetadata(update.getMetadata(), cause),
+                    eventId, eventTime);
+            return DeserializingMessage.withCurrent(
+                    cause, () -> ModelEventDispatchInterceptor.intercept(
+                            dispatchInterceptor, event, message, publicationNamespace));
         }
 
         private String routingTarget(List<Change> changes, List<Change> graphChanges) {
@@ -2975,7 +3273,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             logical.getMessageId() + "$direct-model-update",
                             eventTime),
                     EVENT, null, serializer);
-            return serialize(direct, commitId, substep, true, null, eventTime);
+            return serialize(direct, commitId, substep, true, null, eventTime, null);
         }
 
         private static boolean possibleDuplicate(
@@ -3091,6 +3389,35 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     .orElse(null);
         }
 
+        /** The metadata event dispatch interception produced for an update, kept with the update until it is stored. */
+        private record InterceptedEvent(Metadata metadata) {
+        }
+
+        /**
+         * The message whose handling caused a Model commit, recorded on an update that entered the Model pipeline
+         * from application code. A handled message that is applied itself is its own cause and carries no record.
+         *
+         * @param message the handled message, or {@code null} when the update was applied outside message handling
+         */
+        public record EventCause(DeserializingMessage message) {
+            /** Marks an update entering the Model pipeline with the message that is being handled right now. */
+            public static DeserializingMessage mark(DeserializingMessage update) {
+                DeserializingMessage current = DeserializingMessage.getCurrent();
+                return update.putContext(EventCause.class, current == null ? new EventCause(null)
+                        : current.getContext(EventCause.class).orElseGet(() -> new EventCause(current)));
+            }
+
+            /**
+             * Returns the cause of the commit that is first prepared on this thread. Later preparations of the same
+             * commit, such as a conflict retry, reuse this result.
+             */
+            static EventCause current() {
+                DeserializingMessage current = DeserializingMessage.getCurrent();
+                return current == null ? new EventCause(null)
+                        : current.getContext(EventCause.class).orElseGet(() -> new EventCause(current));
+            }
+        }
+
         /** Internal lifecycle time shared by live evaluation and its independently created event envelopes. */
         public record EventCreationTime(Instant value) {
             /** Captures the application clock at millisecond precision. */
@@ -3147,13 +3474,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             private final List<CommittedRevision> revisions;
             private final boolean existingEvent;
             private final Instant eventCreationTime;
+            private final EventCause eventCause;
 
             private Outcome(
                     CommitModels commit,
                     Map<ModelCommitTarget, Change> changes,
                     boolean existingEvent,
-                    Instant eventCreationTime) {
-                this(commit, changes, null, List.of(), existingEvent, eventCreationTime);
+                    Instant eventCreationTime,
+                    EventCause eventCause) {
+                this(commit, changes, null, List.of(), existingEvent, eventCreationTime, eventCause);
             }
 
             private Outcome(
@@ -3162,13 +3491,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     CommitModelsResult result,
                     List<CommittedRevision> revisions,
                     boolean existingEvent,
-                    Instant eventCreationTime) {
+                    Instant eventCreationTime,
+                    EventCause eventCause) {
                 this.commit = commit;
                 this.changes = new IdentityHashMap<>(Objects.requireNonNull(changes));
                 this.result = result;
                 this.revisions = revisions;
                 this.existingEvent = existingEvent;
                 this.eventCreationTime = eventCreationTime;
+                this.eventCause = eventCause;
             }
 
             /**
@@ -3229,7 +3560,39 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     }
                 }
                 return new Outcome(
-                        commit, changes, accepted, List.copyOf(revisions), existingEvent, eventCreationTime);
+                        commit, changes, accepted, List.copyOf(revisions), existingEvent, eventCreationTime,
+                        eventCause);
+            }
+
+            /**
+             * Fails the caller of this commit when storage accepted a creation of an event-sourced Model over state
+             * that no stored event produced. A Model created from stored events has a complete history; an incomplete
+             * one means storage held state for this identifier that the commit has now replaced.
+             * <p>
+             * The commit was accepted and is processed like any other before this check. Only its own caller fails,
+             * not the other commits or requests whose results arrived together with this one.
+             */
+            void requireCreatedHistories(CommitModelsResult accepted) {
+                int substeps = Math.min(commit.getSubsteps().size(), accepted.getUpdates().size());
+                for (int substep = 0; substep < substeps; substep++) {
+                    ModelCommitStep requestStep = commit.getSubsteps().get(substep);
+                    List<ModelCommitTargetResult> resultTargets = accepted.getUpdates().get(substep).getTargets();
+                    int targets = Math.min(requestStep.getTargets().size(), resultTargets.size());
+                    for (int target = 0; target < targets; target++) {
+                        Change change = changes.get(requestStep.getTargets().get(target));
+                        if (change != null && change.storeEvent() && !change.existedBefore()
+                            && change.configuration().eventSourced()
+                            && !resultTargets.get(target).isHistoryComplete()) {
+                            throw new EventSourcingException(
+                                    ("Model '%s' of event-sourced type %s was created over state that storage already "
+                                     + "held without stored events; that state has been replaced. This happens when "
+                                     + "a type becomes event-sourced over existing document-only data. Migrate the "
+                                     + "existing Models before creating them under the event-sourced type.")
+                                            .formatted(requestStep.getTargets().get(target).getModelId(),
+                                                       change.modelType().getName()));
+                        }
+                    }
+                }
             }
 
             List<CommittedRevision> revisions() {

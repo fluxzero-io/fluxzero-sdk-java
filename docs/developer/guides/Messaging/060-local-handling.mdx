@@ -48,6 +48,10 @@ class GreetingHandler {
 Register the handler normally, then call `Fluxzero.queryAndWait(...)`. `@LocalHandler` can also be placed on a
 method or package. Add `logMetrics = true` if you need metrics for these local calls; they are off by default.
 
+Local event handlers also receive the events that a Model or aggregate stores, in the thread that stores them, after
+the store has accepted them. Those events are already in the event log, so `logMessage = true` does not append them
+again. An event that a dispatch interceptor suppresses is not stored and does not reach local handlers.
+
 ## Require local handling
 
 Use `@LocalOnly` sparingly on a payload or package when external publication would cross a security boundary. Fluxzero

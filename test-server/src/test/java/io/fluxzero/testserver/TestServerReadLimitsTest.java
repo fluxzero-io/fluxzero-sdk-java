@@ -52,7 +52,7 @@ class TestServerReadLimitsTest {
 
     @BeforeAll
     static void beforeAll() {
-        server = TestServer.startServer(0);
+        server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
         port = localPort(server);
     }
 
@@ -110,7 +110,7 @@ class TestServerReadLimitsTest {
     private static WebSocketClient client(String testName) {
         String uniqueId = testName + "-" + UUID.randomUUID();
         return WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
-                                                   .runtimeBaseUrl("ws://localhost:" + port)
+                                                   .runtimeBaseUrl("ws://127.0.0.1:" + port)
                                                    .namespace("contract-" + uniqueId)
                                                    .name("TestServer contract " + testName)
                                                    .id("contract-client-" + uniqueId)

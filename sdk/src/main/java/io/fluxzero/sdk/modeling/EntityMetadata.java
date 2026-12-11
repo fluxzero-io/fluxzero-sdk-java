@@ -565,6 +565,17 @@ public final class EntityMetadata {
         return isSearchable();
     }
 
+    /**
+     * The failure for searching this Model while it has no search document, naming the two ways to make it
+     * searchable.
+     */
+    public IllegalArgumentException notSearchable() {
+        return new IllegalArgumentException(
+                ("%s is not searchable. Set @Model(searchable = true) on it, or compose it into a searchable parent "
+                 + "with @Parent(pathInParent = \"...\"). A non-searchable Model can be loaded by its ID or through a "
+                 + "parent Graph.").formatted(type.getName()));
+    }
+
     /** Whether an explicit request on this type or a composed ancestor includes this node type in search. */
     public boolean isSearchable() {
         Boolean result = searchable;
@@ -1265,12 +1276,16 @@ public final class EntityMetadata {
             if (sameType.size() < 2) {
                 continue;
             }
+            // One parameter may keep the default identity; every other one needs its own qualifier. Whether the
+            // default identity exists and differs from those qualifiers depends on the payload and is checked there.
             Set<String> qualifiers = new LinkedHashSet<>();
-            boolean valid = sameType.stream().allMatch(parameter ->
-                    parameter.associationProperty() != null && qualifiers.add(parameter.associationProperty()));
+            boolean valid = sameType.stream().filter(parameter -> parameter.associationProperty() == null).count() <= 1
+                    && sameType.stream().filter(parameter -> parameter.associationProperty() != null)
+                            .allMatch(parameter -> qualifiers.add(parameter.associationProperty()));
             if (!valid) {
-                throw invalid("Handler %s has multiple %s model parameters. Qualify each with a unique "
+                throw invalid("Handler %s has multiple %s model parameters. At most one may rely on the default "
                                       .formatted(executable.toGenericString(), entry.getKey().getName())
+                              + "identity; qualify every other one with a unique "
                               + "@Association(\"payloadProperty\") value.");
             }
         }

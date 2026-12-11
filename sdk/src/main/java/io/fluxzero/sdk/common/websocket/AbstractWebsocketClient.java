@@ -35,6 +35,7 @@ import io.fluxzero.common.api.RequestBatch;
 import io.fluxzero.common.api.RequestResult;
 import io.fluxzero.common.api.RetryAwareRequest;
 import io.fluxzero.common.api.ResultBatch;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.jfr.FluxzeroJfr;
@@ -54,6 +55,7 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.configuration.client.WebSocketClient.ClientConfig;
+import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.GatewayException;
@@ -65,10 +67,11 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import lombok.Value;
-import lombok.experimental.Accessors;
 import lombok.experimental.Delegate;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
+import org.slf4j.event.Level;
 
 import java.io.IOException;
 import java.net.URI;
@@ -152,12 +155,22 @@ import static java.util.Optional.ofNullable;
  * @see RequestResult
  * @see ResultBatch
  */
+@Slf4j(topic = "io.fluxzero.sdk.websocket")
 public abstract class AbstractWebsocketClient implements WebsocketEndpoint, AutoCloseable {
     private static final CompletionStage<Void> COMPLETED_RUNTIME_MESSAGE = CompletableFuture.completedFuture(null);
     private static final RuntimeIngressController.MessageDispatch COMPLETED_RUNTIME_DISPATCH =
             RuntimeIngressController.MessageDispatch.admitted(COMPLETED_RUNTIME_MESSAGE);
     static final String TRANSPORT_METRICS_ENABLED_PROPERTY =
             "fluxzero.websocket.transportMetrics.enabled";
+    /**
+     * Whether metrics of Model requests name the Models by identifier. Defaults to {@code true}; set it to
+     * {@code false} (environment variable {@code FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED}) for an application whose
+     * metrics log must not keep the identifier of a Model, for example after that Model is erased. Counts and Model
+     * types remain. The property applies to metrics that implement {@link ModelIdentifierMetric}, including the Model
+     * requests that are published whole as their own metric.
+     */
+    public static final String MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY =
+            "fluxzero.metrics.modelIdentifiers.enabled";
     static final String RECONNECT_BACKOFF_ENABLED_PROPERTY =
             "fluxzero.websocket.reconnectBackoff.enabled";
     static final LocalDate RECONNECT_BACKOFF_DEFAULTS_VERSION = LocalDate.of(2026, 9, 9);
@@ -200,9 +213,40 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             .enable(READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE)
             .findAndAddModules().disable(WRITE_DATES_AS_TIMESTAMPS).build();
 
-    @Getter(lazy = true)
-    @Accessors(fluent = true)
-    private final Logger log = LoggerFactory.getLogger("%s.%s".formatted(getClass().getPackageName(), this));
+    /**
+     * Returns the shared {@code io.fluxzero.sdk.websocket} logger. Concrete client, message type and
+     * topic context are included in log arguments rather than the logger name.
+     */
+    public Logger log() {
+        return log;
+    }
+
+    /** Context rendered as an argument, keeping the log template independent of the concrete client. */
+    protected String logContext() {
+        return getClass().getSimpleName();
+    }
+
+    /** Logs with this client's context while preserving placeholders and a trailing exception. */
+    protected void log(Level level, String template, Object... arguments) {
+        log(level, (Marker) null, template, arguments);
+    }
+
+    /** Logs with the original marker, including markers that suppress console error publication. */
+    protected void log(Level level, Marker marker, String template, Object... arguments) {
+        // Let the backend decide using the complete marker, template and arguments. An enabled check
+        // here would hide those values from filters that accept events below the configured level.
+        Object[] contextualArguments = new Object[arguments.length + 1];
+        contextualArguments[0] = logContext();
+        System.arraycopy(arguments, 0, contextualArguments, 1, arguments.length);
+        String contextualTemplate = "[{}] " + template;
+        switch (level) {
+            case TRACE -> log.trace(marker, contextualTemplate, contextualArguments);
+            case DEBUG -> log.debug(marker, contextualTemplate, contextualArguments);
+            case INFO -> log.info(marker, contextualTemplate, contextualArguments);
+            case WARN -> log.warn(marker, contextualTemplate, contextualArguments);
+            case ERROR -> log.error(marker, contextualTemplate, contextualArguments);
+        }
+    }
 
     private final SessionPool sessionPool;
     private final WebSocketClient client;
@@ -228,6 +272,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     private final boolean allowMetrics;
     private final boolean transportMetricsEnabled;
     private final boolean reconnectBackoffEnabled;
+    private final boolean modelIdentifierMetricsEnabled;
     private final boolean monitorRuntimeIngressProgress;
     private final WebsocketResultDiagnostics resultDiagnostics;
     private final SdkRuntimeWebsocketEndpoint sdkRuntimeEndpoint = new SdkRuntimeWebsocketEndpoint(this);
@@ -297,6 +342,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         this.transportMetricsEnabled = allowMetrics && !clientConfig.isDisableMetrics()
                                        && transportMetricsEnabled(propertySource);
         this.reconnectBackoffEnabled = reconnectBackoffEnabled(propertySource);
+        this.modelIdentifierMetricsEnabled = modelIdentifierMetricsEnabled(propertySource);
         this.monitorRuntimeIngressProgress = transportMetricsEnabled
                                              || !clientConfig.getRuntimeIngressStallCloseTimeout().isZero();
         this.inFlightWebSocketBytes = new Semaphore(Math.max(1, clientConfig.getMaxInFlightWebSocketBytes()));
@@ -312,7 +358,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 createConnectionRetryConfiguration(endpointUri, reconnectDelay)));
     }
 
-    private static TaskScheduler createPingScheduler(AbstractWebsocketClient client, int numberOfSessions) {
+    static TaskScheduler createPingScheduler(AbstractWebsocketClient client, int numberOfSessions) {
         return new InMemoryTaskScheduler(client + "-pingScheduler",
                                          ObjectUtils.newWorkerPool(client + "-ping",
                                                                    Math.max(1, numberOfSessions)));
@@ -331,7 +377,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 .delay(reconnectDelay)
                 .errorTest(e -> {
                     if (e instanceof Error) {
-                        log().error("Error while connecting to endpoint {}", endpointUri, e);
+                        log(Level.ERROR, "Error while connecting to endpoint {}", endpointUri, e);
                     }
                     return !closed.get();
                 })
@@ -363,7 +409,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     }
 
     protected void logSuccessfulReconnect(URI endpointUri, RetryStatus status) {
-        log().info("Successfully reconnected to endpoint {} after {} {}",
+        log(Level.INFO, "Successfully reconnected to endpoint {} after {} {}",
                    endpointUri, status.getNumberOfTimesRetried(),
                    status.getNumberOfTimesRetried() == 1 ? "retry" : "retries");
     }
@@ -371,16 +417,12 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     protected void logConnectionRetryStatus(URI endpointUri, RetryStatus status) {
         int retryCount = status.getNumberOfTimesRetried();
         if (retryCount == 0) {
-            if (reconnectBackoffEnabled) {
-                log().warn("Failed to connect to endpoint {}; reason: {}. Retrying with capped exponential backoff "
-                           + "and jitter...", endpointUri, status.getException().getMessage());
-            } else {
-                log().warn("Failed to connect to endpoint {}; reason: {}. Retrying every {} ms...",
-                           endpointUri, status.getException().getMessage(),
-                           status.getRetryConfiguration().getDelay().toMillis());
-            }
+            log(Level.WARN, "Failed to connect to {}. Reason: {}. Retrying {}",
+                endpointUri, status.getException().getMessage(), reconnectBackoffEnabled
+                        ? "with capped exponential backoff and jitter..."
+                        : "every " + status.getRetryConfiguration().getDelay().toMillis() + " ms...");
         } else if (retryCount > 0 && retryCount % CONNECTION_RETRY_LOG_INTERVAL == 0) {
-            log().warn("Still trying to connect to endpoint {} after {} retries. Last error: {}.",
+            log(Level.WARN, "Still trying to connect to endpoint {} after {} retries. Last error: {}.",
                        endpointUri, retryCount, status.getException().getMessage());
         }
     }
@@ -396,7 +438,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             try {
                 replacedSessionId = getNegotiatedSessionId(previousSession);
             } catch (RuntimeException e) {
-                log().debug("Could not determine the replaced websocket session id", e);
+                log(Level.DEBUG, "Could not determine the replaced websocket session id", e);
             }
         }
         ConnectionSetup connectionSetup = createConnectionSetup(
@@ -437,7 +479,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                             ofNullable(configurator.getSelectedTransportFormat())
                                     .orElse(WebSocketTransportFormat.JSON));
                 });
-        log().info("Session {} is connected to endpoint {} (runtime version: {}, transport: {}, compression: {})",
+        log(Level.INFO, "Session {} is connected to endpoint {} (runtime version: {}, transport: {}, compression: {})",
                    getNegotiatedSessionId(session), session.getRequestURI(),
                    getRuntimeVersion(session).orElse("unknown"), getTransportFormat(session),
                    getCompressionAlgorithm(session));
@@ -628,12 +670,16 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         }
     }
 
-    private Object captureCorrelationData() {
+    Object captureCorrelationData() {
         CorrelationDataProvider provider = Fluxzero.getOptionally().map(Fluxzero::correlationDataProvider)
                 .orElse(DefaultCorrelationDataProvider.INSTANCE);
-        return provider == DefaultCorrelationDataProvider.INSTANCE
-                ? DefaultCorrelationDataProvider.INSTANCE.getCorrelationMetadata(DeserializingMessage.getCurrent())
-                : provider.getCorrelationData();
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        DeserializingMessage trigger = ImmutableRoot.storageRequestTrigger(current);
+        if (provider == DefaultCorrelationDataProvider.INSTANCE) {
+            return DefaultCorrelationDataProvider.INSTANCE.getCorrelationMetadata(trigger);
+        }
+        return trigger == current ? provider.getCorrelationData()
+                : DeserializingMessage.withCurrent(trigger, provider::getCorrelationData);
     }
 
     @SuppressWarnings("unchecked")
@@ -761,7 +807,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         if (closed.get() && closedChannel) {
             return CompletableFuture.completedFuture(null);
         }
-        log().error(ignoreMarker, "Failed to send request {} (session {})",
+        log(Level.ERROR, ignoreMarker, "Failed to send request {} (session {})",
                     object, getNegotiatedSessionId(session), e);
         if (closedChannel) {
             abort(session, "Channel closed while sending");
@@ -777,7 +823,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         if (closed.get() && transportSendFailure) {
             return CompletableFuture.completedFuture(null);
         }
-        log().error(ignoreMarker, "Failed to send request {} (session {})",
+        log(Level.ERROR, ignoreMarker, "Failed to send request {} (session {})",
                     object, getNegotiatedSessionId(session), e);
         if (transportSendFailure) {
             abort(session, "Websocket send failed: " + sendFailureReason(e));
@@ -838,7 +884,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             value = transportCodec(session).decode(decompressed);
         } catch (Exception e) {
             FluxzeroJfr.finish(decodeEvent, e);
-            log().error("Could not parse input. Expected a {} websocket message.",
+            log(Level.ERROR, "Could not parse input. Expected a {} websocket message.",
                         getTransportFormat(session), e);
             RuntimeMessageDispatchCapture dispatchCapture = runtimeMessageDispatch.get();
             if (dispatchCapture != null && dispatchCapture.active) {
@@ -1190,7 +1236,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                     ? context.request
                     : requests.remove(result.getRequestId());
             if (webSocketRequest == null) {
-                log().warn("Could not find outstanding read request for id {}", result.getRequestId());
+                log(Level.WARN, "Could not find outstanding read request for id {}", result.getRequestId());
             } else {
                 try {
                     if (metricsEnabled()) {
@@ -1207,7 +1253,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 }
             }
         } catch (Throwable e) {
-            log().error("Failed to handle result {}", result, e);
+            log(Level.ERROR, "Failed to handle result {}", result, e);
         }
     }
 
@@ -1272,7 +1318,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         Metadata metadata = applyCorrelationData(baseMetadata, webSocketRequest.correlationData)
                 .with("batchId", batchId)
                 .with("sessionId", sessionId)
-                .with("request", webSocketRequest.request.toMetric());
+                .with("request", metricOf(webSocketRequest.request));
         Fluxzero.getOptionally().or(() -> ofNullable(webSocketRequest.fluxzero))
                 .ifPresent(fc -> fc.execute(f -> ofNullable(webSocketRequest.adhocMetricsInterceptor)
                         .ifPresentOrElse(
@@ -1333,7 +1379,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 try {
                     session.sendPing(ByteBuffer.wrap(registration.getId().getBytes()));
                 } catch (Exception e) {
-                    log().warn("Failed to send ping message", e);
+                    log(Level.WARN, "Failed to send ping message", e);
                 }
             }
         }
@@ -1344,7 +1390,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         if (current != null && current.getId().equals(pingId) && pingDeadlines.remove(sessionId, current)) {
             JdkWebSocketSession.RuntimeDataState metricState = shouldEmitTransportMetrics()
                     ? transportMetricState(session, null) : null;
-            log().warn("Failed to get a ping response in time for session {}. Resetting connection", sessionId);
+            log(Level.WARN, "Failed to get a ping response in time for session {}. Resetting connection", sessionId);
             abort(session, "Ping failed");
             emitTransportMetricAsync(WebsocketTransportMetric.Event.PING_TIMEOUT, session, metricState);
         }
@@ -1420,12 +1466,12 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     @SneakyThrows
     protected void abort(WebsocketSession session, String reason) {
         WebsocketCloseReason closeReason = new WebsocketCloseReason(WebsocketCloseReason.UNEXPECTED_CONDITION, reason);
-        log().warn("Closing session {} due to {}", getNegotiatedSessionId(session), reason);
+        log(Level.WARN, "Closing session {} due to {}", getNegotiatedSessionId(session), reason);
         CompletableFuture<Void> closeFuture;
         try {
             closeFuture = session.closeAsync(closeReason);
         } catch (Throwable e) {
-            log().warn("Failed to start an orderly close for session {}. Aborting transport.",
+            log(Level.WARN, "Failed to start an orderly close for session {}. Aborting transport.",
                        getNegotiatedSessionId(session), e);
             session.abort(closeReason);
             return;
@@ -1437,7 +1483,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         closeFuture.orTimeout(getCloseHandshakeTimeout().toMillis(), TimeUnit.MILLISECONDS)
                 .whenComplete((ignored, error) -> {
                     if (error != null) {
-                        log().warn("Orderly close did not complete for session {}. Aborting transport.",
+                        log(Level.WARN, "Orderly close did not complete for session {}. Aborting transport.",
                                    getNegotiatedSessionId(session), error);
                         session.abort(closeReason);
                     }
@@ -1468,7 +1514,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         }
         sessionPool.disconnected(session);
         if (closeReason.code() > WebsocketCloseReason.GOING_AWAY) {
-            log().warn("Connection to endpoint {} closed with reason {} (session: {})", session.getRequestURI(),
+            log(Level.WARN, "Connection to endpoint {} closed with reason {} (session: {})", session.getRequestURI(),
                        closeReason, getNegotiatedSessionId(session));
         }
         String sessionId = getNegotiatedSessionId(session);
@@ -1502,7 +1548,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             synchronized (sessionId.intern()) {
                 requests.values().stream().filter(r -> sessionId.equals(r.sessionId)).toList().forEach(
                         r -> {
-                            log().info("Retrying request {} using a new session (old session {})",
+                            log(Level.INFO, "Retrying request {} using a new session (old session {})",
                                        r.request.getRequestId(), r.sessionId);
                             r.send();
                         });
@@ -1531,7 +1577,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                             : WebsocketTransportMetric.Event.RUNTIME_EXECUTOR_REJECTED,
                     session, state);
         }
-        log().error("Client side error for web socket session {}, connected to endpoint {}",
+        log(Level.ERROR, "Client side error for web socket session {}, connected to endpoint {}",
                     getNegotiatedSessionId(session), session.getRequestURI(), e);
     }
 
@@ -1540,7 +1586,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             resultExecutor.execute(task);
         } catch (RejectedExecutionException e) {
             if (closed.get()) {
-                log().info("Ignoring websocket {} callback because the client is already closed", callbackType);
+                log(Level.INFO, "Ignoring websocket {} callback because the client is already closed", callbackType);
                 return;
             }
             throw e;
@@ -1587,8 +1633,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 runtimeIngressLiveness.values().forEach(RuntimeIngressLiveness::cancel);
                 runtimeIngressLiveness.clear();
                 if (!requests.isEmpty()) {
-                    log().warn("{}: Closed websocket session to endpoint with {} outstanding requests",
-                               getClass().getSimpleName(), requests.size());
+                    log(Level.WARN, "Closed websocket session to endpoint with {} outstanding requests", requests.size());
                 }
             }
         }
@@ -1601,11 +1646,11 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         }
         try {
             if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
-                log().info("Timed out while waiting for {} to terminate", name);
+                log(Level.INFO, "Timed out while waiting for {} to terminate", name);
             }
         } catch (InterruptedException e) {
             currentThread().interrupt();
-            log().info("Interrupted while waiting for {} to terminate", name);
+            log(Level.INFO, "Interrupted while waiting for {} to terminate", name);
         }
     }
 
@@ -1615,26 +1660,46 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         }
     }
 
+    private static void publishCorrelatedMetric(Object metric, Metadata metadata) {
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        DeserializingMessage trigger = ImmutableRoot.storageRequestTrigger(current);
+        if (trigger == current) {
+            publishMetrics(metric, metadata);
+        } else {
+            // Metric dispatch also adds correlation metadata, so it must see the same trigger as capture.
+            DeserializingMessage.withCurrent(trigger, () -> {
+                publishMetrics(metric, metadata);
+                return null;
+            });
+        }
+    }
+
+    private Object metricOf(JsonType message) {
+        Object metric = message.toMetric();
+        return !modelIdentifierMetricsEnabled && metric instanceof ModelIdentifierMetric named
+                ? named.withoutModelIdentifiers() : metric;
+    }
+
     protected void tryPublishMetrics(JsonType message, Metadata metadata) {
         if (!metricsEnabled()) {
             return;
         }
         try {
-            Object metric = message.toMetric();
+            Object metric = metricOf(message);
             if (metric != null) {
                 Fluxzero.getOptionally().ifPresentOrElse(
-                        f -> publishMetrics(metric, metadata),
+                        f -> publishCorrelatedMetric(metric, metadata),
                         () -> client.getGatewayClient(METRICS).append(
                                 STORED, asMessage(metric).addMetadata(metadata).serialize(getFallbackSerializer())));
             }
         } catch (SessionPool.ClientClosedException ignored) {
         } catch (GatewayException e) {
             if (!closed.get() && !(e.getCause() instanceof SessionPool.ClientClosedException)) {
-                log().warn("Failed to publish websocket metric", e);
+                log(Level.WARN, "Failed to publish websocket metric", e);
             }
         } catch (Exception e) {
             if (!closed.get()) {
-                log().warn("Failed to publish websocket metric", e);
+                log(Level.WARN, "Failed to publish websocket metric", e);
             }
         }
     }
@@ -1674,7 +1739,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                     "compression", getCompressionAlgorithm(session)));
         } catch (Exception e) {
             if (!closed.get()) {
-                log().warn("Failed to emit websocket transport metric", e);
+                log(Level.WARN, "Failed to emit websocket transport metric", e);
             }
         }
     }
@@ -1704,7 +1769,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             transportMetricPublicationInFlight.set(false);
             publication.completeExceptionally(e);
             if (!closed.get()) {
-                log().warn("Failed to schedule websocket transport metric publication", e);
+                log(Level.WARN, "Failed to schedule websocket transport metric publication", e);
             }
         }
         return publication;
@@ -1771,11 +1836,11 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         } catch (SessionPool.ClientClosedException ignored) {
         } catch (GatewayException e) {
             if (!closed.get() && !(e.getCause() instanceof SessionPool.ClientClosedException)) {
-                log().warn("Failed to publish websocket transport metric", e);
+                log(Level.WARN, "Failed to publish websocket transport metric", e);
             }
         } catch (Exception e) {
             if (!closed.get()) {
-                log().warn("Failed to publish websocket transport metric", e);
+                log(Level.WARN, "Failed to publish websocket transport metric", e);
             }
         }
     }
@@ -1831,7 +1896,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 return null;
             } catch (Exception e) {
                 if (!closed.get()) {
-                    log().error("Failed to get websocket session to send request {}", request, e);
+                    log(Level.ERROR, "Failed to get websocket session to send request {}", request, e);
                 }
                 result.completeExceptionally(e);
                 return null;
@@ -1922,6 +1987,11 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
 
     static boolean transportMetricsEnabled(PropertySource propertySource) {
         return propertySource.getBoolean(TRANSPORT_METRICS_ENABLED_PROPERTY);
+    }
+
+    static boolean modelIdentifierMetricsEnabled(PropertySource propertySource) {
+        String configured = propertySource.get(MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY);
+        return configured == null || configured.isBlank() || Boolean.parseBoolean(configured.trim());
     }
 
     static boolean reconnectBackoffEnabled(PropertySource propertySource) {

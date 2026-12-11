@@ -87,6 +87,7 @@ Use `io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider`,
 `io.fluxzero.sdk.configuration.client.Client`, and `io.fluxzero.common.MessageType`.
 The two paths support handling-context and serialized/asynchronous dispatch. Kotlin can implement the same two
 overrides on an `object : CorrelationDataProvider`; it is not a Kotlin SAM interface either.
+Add only the intended application context rather than copying all incoming metadata into the provider.
 Resolve deployment configuration once through the builder's `PropertySource`, not on each dispatch. The second
 provider wins on duplicate keys, so do not overwrite reserved trace keys accidentally or add tokens, private payload
 fields, or high-cardinality sensitive data. Verify preservation and addition on both dispatch paths.
@@ -127,3 +128,15 @@ responses arriving during graceful shutdown. Request timeouts, timeout metadata 
 
 When tracking closes, incomplete chunked payloads fail so their handlers cannot remain blocked waiting for missing
 input. A fully received body remains readable, and ordinary asynchronous handler results retain their shutdown grace.
+
+## Consumer shutdown timeout
+
+When the application shuts down, all consumers stop fetching at once and share one budget to finish: batches that
+are already being handled may complete and store their position, and the time that is left is available for
+outstanding asynchronous results. The default budget is 10 seconds. Set
+`fluxzero.shutdown.trackingTimeoutMillis` (`FLUXZERO_SHUTDOWN_TRACKING_TIMEOUT_MILLIS`) to change it; `0` does not
+wait. Choose a value below the termination grace period of your platform.
+
+Fluxzero logs a warning naming the consumers that were still handling a batch when the budget ended. Such a batch
+continues while the application closes its client, so its remaining work can fail. Cancelling a single handler
+registration in a running application waits at most one second and is not affected by this setting.

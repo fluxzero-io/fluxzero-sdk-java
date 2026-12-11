@@ -539,8 +539,7 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
         if (expanded == events) {
             return result;
         }
-        GetModelGraphResult expandedResult = new GetModelGraphResult(
-                result.getRequestId(), result.getEdges(), expanded);
+        GetModelGraphResult expandedResult = result.withEvents(expanded);
         expandedResult.setRequestReceivedTimestamp(
                 result.getRequestReceivedTimestamp());
         expandedResult.setResponseQueuedTimestamp(

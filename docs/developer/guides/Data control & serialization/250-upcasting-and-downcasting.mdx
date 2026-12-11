@@ -473,7 +473,7 @@ TestFixture.create().registerCasters(CreateUserUpcaster())
 </Tabs>
 
 The resource's type and revision must match that caster; `expectedCurrentCommand` must retain the old ID and business
-values. `TestFixture.create(caster)` registers a handler, not a caster. Kotlin uses
+values. An object passed to `TestFixture.create(...)` as a handler has its caster methods registered as well. Kotlin uses
 `TestFixture.create().registerCasters(CreateUserUpcaster()).whenUpcasting<CreateUser>(resource)`.
 For a complete value-preserving `name` → `details.name` example, Model event reconstruction and an old-writer/new-reader
 storage test, use [Testing Model migrations](../../modeling-and-persistence/model-migration-tests).

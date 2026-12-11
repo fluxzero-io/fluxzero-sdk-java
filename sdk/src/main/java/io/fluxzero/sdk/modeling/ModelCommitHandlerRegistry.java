@@ -240,14 +240,26 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
         if (!EntityMetadata.of(targetType).isModel()) {
             return List.of(target);
         }
-        LinkedHashSet<Class<?>> payloadTypes = Stream.concat(EntityMetadata.of(targetType)
-                .handlerMethods().stream(), EmbeddedModelPlan.methods(targetType).stream())
+        List<Class<?>> payloadTypes = trackedPayloadTypes(targetType, handlerFilter);
+        return payloadTypes.isEmpty() ? List.of(target) : payloadTypes;
+    }
+
+    /**
+     * Returns the payload types that registering the given Model as a handler starts tracking: the payloads its own
+     * and its members' {@code @Apply} and {@code @InterceptApply} methods name. Registering one of these payload types
+     * as well would track it twice.
+     */
+    public static List<Class<?>> trackedPayloadTypes(Class<?> modelType, HandlerFilter handlerFilter) {
+        if (!EntityMetadata.of(modelType).isModel()) {
+            return List.of();
+        }
+        return List.copyOf(Stream.concat(EntityMetadata.of(modelType)
+                .handlerMethods().stream(), EmbeddedModelPlan.methods(modelType).stream())
                 .filter(handler -> handler.kind() != EntityMetadata.HandlerKind.ASSERT_LEGAL)
                 .filter(handler -> handlerFilter.test(
                         handler.executable().getDeclaringClass(), handler.executable()))
                 .flatMap(handler -> commandPayloadTypes(handler).stream())
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
-        return payloadTypes.isEmpty() ? List.of(target) : List.copyOf(payloadTypes);
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
     }
 
     private static List<Class<?>> commandPayloadTypes(EntityMetadata.HandlerMethod handler) {

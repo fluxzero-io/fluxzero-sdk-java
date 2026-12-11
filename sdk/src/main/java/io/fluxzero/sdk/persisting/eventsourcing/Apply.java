@@ -93,10 +93,15 @@ import java.lang.annotation.Target;
  * including when another apply deletes the child in the same atomic commit. An explicit direct write ID retains
  * precedence; ambiguous ancestors must be qualified with
  * {@link io.fluxzero.sdk.tracking.handling.Association @Association}.
+ * Among several injected parameters of one Model type, one may stay unqualified when the payload has a property
+ * named after that Model's ID; the others are qualified with {@code @Association}.
  *
  * <p>
  * Note that empty entities (where the value of the entity is {@code null}) are not injected unless the parameter
  * is annotated with {@code @Nullable}.
+ * Any annotation whose simple name is {@code Nullable} is honoured; {@code jakarta.annotation.Nullable} is available
+ * through the SDK's own dependencies. A Kotlin nullable parameter type ({@code T?}) counts as well when
+ * {@code kotlin-reflect} is on the classpath.
  * A nullable read-only Model parameter also permits a null identifying property; write identities remain required.
  * A factory returning a non-null value without accepting current state requires absence. Incompatible creation or
  * a required missing current Model rejects a new action with the existing already-exists/not-found functional error.
@@ -218,10 +223,14 @@ public @interface Apply {
 
     /**
      * Controls how the applied update is stored and/or published, and whether publish-only updates advance aggregate
-     * state for the owning aggregate type. This strategy takes precedence over {@link #eventPublication()} if explicitly
-     * set. A publish-only apply cannot change an event-sourced {@link Model}; Fluxzero rejects such a transition before
-     * commit because its stored stream could not reconstruct the new state. Publish-only no-ops and changes to
-     * document-loaded models remain supported.
+     * state for the owning aggregate type. An explicit strategy replaces the strategy of the enclosing Model or
+     * aggregate. {@link #eventPublication()} still decides first whether the update takes effect at all: with
+     * {@link EventPublication#IF_MODIFIED IF_MODIFIED}, the default, an update that leaves the entity unchanged is
+     * neither stored nor published, whatever the strategy. A publish-only apply cannot change an event-sourced
+     * {@link Model}; Fluxzero rejects such a transition before commit because its stored stream could not reconstruct
+     * the new state. To publish a publish-only notification that leaves the Model unchanged, combine
+     * {@link EventPublicationStrategy#PUBLISH_ONLY PUBLISH_ONLY} with
+     * {@link EventPublication#ALWAYS eventPublication = ALWAYS}. Changes to document-loaded models remain supported.
      *
      * @return strategy for persisting and/or publishing the applied update
      */

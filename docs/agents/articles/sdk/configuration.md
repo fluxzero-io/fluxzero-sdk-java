@@ -24,8 +24,13 @@ Property precedence is:
 
 `FLUXZERO_CONFIG_LOCATIONS` accepts comma-separated `file:/path/to/config.properties`, plain file paths, and `classpath:config.properties` locations. Prefix a location with `optional:` when a missing file should be ignored; later listed locations override earlier ones.
 
-Core SDK properties include `FLUXZERO_BASE_URL`, `FLUXZERO_APPLICATION_NAME`, `FLUXZERO_NAMESPACE`,
-`FLUXZERO_APPLICATION_ID`, `FLUXZERO_TASK_ID`, `FLUXZERO_CLIENT_ID`, `ENCRYPTION_KEY`, and `fluxzero.defaults.version`.
+Use `fluxzero.base-url`, `fluxzero.application.name`, `fluxzero.namespace`, `fluxzero.application.id`,
+`fluxzero.task.id` and `fluxzero.client.id` for the core client settings. Their uppercase environment/file/JVM
+spellings remain supported. The same names drive explicit client configuration, builder defaults, Spring client
+selection and applicable proxy settings. Preferred names still precede legacy names across the source chain:
+for example, a file namespace wins over an environment project-ID alias. Read
+`/docs/sdk/configuration/property-names` for exact spellings and component scope.
+Other core settings include `ENCRYPTION_KEY` and `fluxzero.defaults.version`.
 The task ID identifies the platform task and supplies `$taskId` correlation metadata; the client ID uniquely identifies
 a process/client instance. By default the latter contains a task-ID prefix and a UUID, or just a random UUID when
 there is no task ID. Do not use task identity as an exact client-readiness identity.
@@ -48,6 +53,8 @@ Custom clients default to an explicitly failed future until they implement disco
 Spring client selection prefers a user-provided `Client`, then a `WebSocketClient.ClientConfig`, then URL/name properties such as `FLUXZERO_BASE_URL` and `FLUXZERO_APPLICATION_NAME`; otherwise it falls back to the in-memory local client.
 
 Spring auto-configuration registers annotated handlers, upcasters, downcasters, user providers, and other SDK integration beans in normal Spring Boot apps. Use a `FluxzeroCustomizer` when the app needs to adjust the default client/builder instead of forking setup code.
+
+When the Spring context closes, the Fluxzero instance that Spring created shuts down at the context-closed event, before Spring stops lifecycle components (scheduled tasks, an embedded web server) and before any bean is destroyed: tracking closes with its bounded grace periods while handlers and their dependencies are still available, `Fluxzero.beforeShutdown(Runnable)` tasks run and can still publish and reach local handlers, then the gateways and `Client` close and the Spring-managed handlers are removed. Tracked handlers of the same application no longer consume during `beforeShutdown`, so do not wait there for their results. Afterwards a request, or a message dispatched through a gateway, fails explicitly (caused by an `IllegalStateException`) instead of reaching the Runtime; the in-memory client rejects gateway dispatch the same way, while its in-memory stores stay usable. `FluxzeroLogbackAppender` stops reporting warnings and errors to an instance from that instance's `beforeShutdown` phase on; other log appenders still receive them. Do not use Fluxzero from `@PreDestroy` or `DisposableBean.destroy()`; register that cleanup with `beforeShutdown`. An application-provided `Fluxzero` bean keeps its own lifecycle.
 
 `DefaultFluxzero.builder()` is for infrastructure-level tuning: custom property resolvers, validator, consumer defaults, replay behavior, secondary behavior, correlation, host metrics, web request forwarding, and fetch byte limits. Keep these settings centralized near application bootstrap.
 

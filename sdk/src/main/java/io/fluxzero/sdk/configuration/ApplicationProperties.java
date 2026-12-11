@@ -26,7 +26,9 @@ import io.fluxzero.common.application.FluxzeroPropertiesSource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.application.SystemPropertiesSource;
 import io.fluxzero.common.encryption.Encryption;
+import io.fluxzero.common.encryption.NoOpEncryption;
 import io.fluxzero.sdk.Fluxzero;
+import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -69,10 +71,11 @@ import java.util.function.Supplier;
  * @see DefaultPropertySource
  * @see DecryptingPropertySource
  */
+@Slf4j
 public class ApplicationProperties {
 
     /**
-     * Identity of the platform task that hosts the application. The default environment-variable name is
+     * Identity of the platform task that hosts the application, configured by {@code fluxzero.task.id}. The environment name is
      * {@code FLUXZERO_TASK_ID}; {@code FLUX_TASK_ID} remains supported as a legacy alias.
      */
     public static final String TASK_ID_PROPERTY = "FLUXZERO_TASK_ID";
@@ -81,7 +84,7 @@ public class ApplicationProperties {
     public static final String LEGACY_TASK_ID_PROPERTY = "FLUX_TASK_ID";
 
     /**
-     * Optional explicit unique client-instance ID. The default environment-variable name is
+     * Optional unique client-instance ID, configured by {@code fluxzero.client.id}. The environment name is
      * {@code FLUXZERO_CLIENT_ID}; {@code FLUX_CLIENT_ID} remains supported as a legacy alias.
      */
     public static final String CLIENT_ID_PROPERTY = "FLUXZERO_CLIENT_ID";
@@ -165,6 +168,38 @@ public class ApplicationProperties {
         return propertySource.getBoolean(GRAPH_STRICT_PROPERTY);
     }
 
+    /**
+     * Selects whether a {@code User} parameter of a replayed Model event falls back to the active user, that is, the
+     * user that triggers the replay, when the event itself identifies no user. Environment variable:
+     * {@code FLUXZERO_MODEL_REPLAY_ACTIVE_USER_FALLBACK}. Defaults to {@code false}, independently of
+     * {@code fluxzero.defaults.version}: the user then comes from the user or user ID in the event's metadata and is
+     * {@code null} when it has neither. Set it to {@code true} to restore the fallback.
+     */
+    public static final String MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY = "fluxzero.model.replayActiveUserFallback";
+
+    /**
+     * Same choice as {@link #MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY} for events of legacy aggregates. Environment
+     * variable: {@code FLUXZERO_AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK}. Defaults to {@code true}, which retains the
+     * fallback to the user that triggers the replay; set it to {@code false} to resolve the user from the event only.
+     */
+    public static final String AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY =
+            "fluxzero.aggregate.replayActiveUserFallback";
+
+    /** Resolves the replay fallback for Models from the owning application's source at configuration time. */
+    public static boolean modelReplayActiveUserFallback(PropertySource source) {
+        return replayActiveUserFallback(source, MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY, false);
+    }
+
+    /** Resolves the replay fallback for legacy aggregates from the owning application's source. */
+    public static boolean aggregateReplayActiveUserFallback(PropertySource source) {
+        return replayActiveUserFallback(source, AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY, true);
+    }
+
+    private static boolean replayActiveUserFallback(PropertySource source, String property, boolean defaultValue) {
+        String configured = source.get(property);
+        return configured == null ? defaultValue : Boolean.parseBoolean(configured.trim());
+    }
+
     /** Interceptor input validation override; environment variable FLUXZERO_INTERCEPT_APPLY_ASSERT_CURRENT. */
     public static final String ASSERT_CURRENT_PROPERTY = "fluxzero.interceptApply.assertCurrent";
     private static final LocalDate ASSERT_CURRENT_DEFAULTS_VERSION = LocalDate.of(2026, 10, 4);
@@ -198,6 +233,47 @@ public class ApplicationProperties {
     public static boolean modelAliasTargets(PropertySource source) {
         String configured = source.get(MODEL_ALIAS_TARGETS_PROPERTY);
         return configured == null ? defaultsVersionAtLeast(source, MODEL_ALIAS_TARGETS_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
+
+    /**
+     * Reports a missing Model or entity as a {@link io.fluxzero.sdk.tracking.handling.NotFoundException}, which the
+     * default web response mapper answers with 404; environment variable FLUXZERO_ERRORS_NOT_FOUND_EXCEPTION.
+     * Applications that receive the error as a request result need an SDK that contains that class.
+     */
+    public static final String NOT_FOUND_EXCEPTION_PROPERTY = "fluxzero.errors.notFoundException";
+    /**
+     * Answers an {@link io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException} with 403 Forbidden
+     * instead of 401 in the default web response mapper; environment variable FLUXZERO_WEB_FORBIDDEN_STATUS.
+     */
+    public static final String WEB_FORBIDDEN_STATUS_PROPERTY = "fluxzero.web.forbiddenStatus";
+    private static final LocalDate ERROR_STATUS_DEFAULTS_VERSION = LocalDate.of(2026, 12, 10);
+
+    /**
+     * Makes {@link #encryptValue(String)} fail when no encryption key is configured, instead of returning a value that
+     * is marked as encrypted but holds the plaintext; environment variable FLUXZERO_ENCRYPTION_REQUIRE_KEY. Reading
+     * values is not affected.
+     */
+    public static final String REQUIRE_ENCRYPTION_KEY_PROPERTY = "fluxzero.encryption.requireKey";
+    private static final LocalDate REQUIRE_ENCRYPTION_KEY_DEFAULTS_VERSION = LocalDate.of(2026, 12, 12);
+
+    /** Resolves the missing-Model error type from the active application. */
+    public static boolean notFoundException() { return notFoundException(getPropertySource()); }
+
+    /** Resolves the missing-Model error type from the owning application's property source. */
+    public static boolean notFoundException(PropertySource source) {
+        String configured = source.get(NOT_FOUND_EXCEPTION_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, ERROR_STATUS_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
+
+    /** Resolves the status for an unauthorized web request from the active application. */
+    public static boolean webForbiddenStatus() { return webForbiddenStatus(getPropertySource()); }
+
+    /** Resolves the status for an unauthorized web request from the owning application's property source. */
+    public static boolean webForbiddenStatus(PropertySource source) {
+        String configured = source.get(WEB_FORBIDDEN_STATUS_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, ERROR_STATUS_DEFAULTS_VERSION)
                 : Boolean.parseBoolean(configured.trim());
     }
 
@@ -317,6 +393,32 @@ public class ApplicationProperties {
      *         <td>Model mutation ID properties select primary IDs; matching alias properties select canonical owners.
      *         Requires Runtime identity-selection version 1. Set false to retain compatibility selection.</td>
      *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.10}</td>
+     *         <td>{@code fluxzero.errors.notFoundException = true}<br>{@code fluxzero.web.forbiddenStatus = true}</td>
+     *         <td>A missing Model or entity is reported as a {@code NotFoundException} (an
+     *         {@code IllegalCommandException}), which the default web response mapper answers with 404 instead of 403.
+     *         An {@code UnauthorizedException} is answered with 403 instead of 401; an unauthenticated request stays
+     *         401. Applications that receive a {@code NotFoundException} as a request result need an SDK that contains
+     *         the class. Set a property to false to retain the previous behavior.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.11}</td>
+     *         <td>{@code fluxzero.auth.useUserIdMetadata} follows the user provider</td>
+     *         <td>{@link io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider} writes the sender of a
+     *         message as a user ID only when the provider implements
+     *         {@link io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById}, and as a complete user
+     *         otherwise. User IDs that are already stored stay readable through {@code getUserById}. Set
+     *         {@code fluxzero.auth.useUserIdMetadata = true} to keep writing IDs without the interface, or
+     *         {@code false} to write complete users.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.12}</td>
+     *         <td>{@code fluxzero.encryption.requireKey = true}</td>
+     *         <td>{@link #encryptValue(String)} fails when no encryption key is configured, instead of returning
+     *         {@code encrypted|no-op|<value>} with the value in readable form. Existing values, including that form,
+     *         stay readable. Set the property to false to retain the previous behavior.</td>
+     *     </tr>
      * </table>
      * <p>
      * Consumer delivery filtering and fifteen-minute idle reads are enabled automatically on supporting Runtime
@@ -406,6 +508,61 @@ public class ApplicationProperties {
     }
 
     /**
+     * Maps the first configured value from the preferred name and its ordered fallback names.
+     * Names are tried across the configured source chain in order; only the selected value is parsed.
+     * Empty values count as configured. The default supplier runs only when every name is absent.
+     */
+    public static <T> T mapProperty(String name, Function<String, T> mapper, Supplier<T> defaultValueSupplier,
+                                    String... fallbackNames) {
+        String value = getProperty(name, null, fallbackNames);
+        return value == null ? defaultValueSupplier.get() : mapper.apply(value);
+    }
+
+    /**
+     * Returns the first configured value from the preferred name and its ordered fallback names, or the default.
+     * This is explicit name fallback, not normalization: each name uses the existing property-source contract.
+     * Empty values count as configured; lower-priority names are not read once a value is found.
+     */
+    public static String getProperty(String name, String defaultValue, String... fallbackNames) {
+        PropertySource source = getPropertySource();
+        String value = source.get(name);
+        if (value != null) {
+            return value;
+        }
+        for (String fallback : fallbackNames) {
+            value = source.get(fallback);
+            if (value != null) {
+                return value;
+            }
+        }
+        return defaultValue;
+    }
+
+    /**
+     * Resolves the first configured name as a boolean, with the same parser as {@link #getBooleanProperty(String)}.
+     * Only absent values fall through to the next name or the default.
+     */
+    public static boolean getBooleanProperty(String name, boolean defaultValue, String... fallbackNames) {
+        return mapProperty(name, "true"::equalsIgnoreCase, () -> defaultValue, fallbackNames);
+    }
+
+    /**
+     * Resolves the first configured name as an integer, or the default if all names are absent.
+     * @throws NumberFormatException if the selected value is not a valid integer
+     */
+    public static Integer getIntegerProperty(String name, Integer defaultValue, String... fallbackNames) {
+        return mapProperty(name, Integer::valueOf, () -> defaultValue, fallbackNames);
+    }
+
+    /**
+     * Resolves the first configured name as a long, or the default if all names are absent.
+     * @throws NumberFormatException if the selected value is not a valid long
+     */
+    public static Long getLongProperty(String name, Long defaultValue, String... fallbackNames) {
+        return mapProperty(name, Long::valueOf, () -> defaultValue, fallbackNames);
+    }
+
+    /**
      * Returns an {@link Optional} containing the first non-null property value
      * among the provided property names, if any exist. If no properties are resolved,
      * returns an empty {@link Optional}.
@@ -426,7 +583,8 @@ public class ApplicationProperties {
      * Returns the platform task ID from the given property source, or {@code null} when absent or blank.
      */
     public static String getTaskId(PropertySource propertySource) {
-        return Arrays.stream(new String[]{TASK_ID_PROPERTY, LEGACY_TASK_ID_PROPERTY})
+        return Arrays.stream(new String[]{"fluxzero.task.id", TASK_ID_PROPERTY, "flux.task.id",
+                LEGACY_TASK_ID_PROPERTY})
                 .map(propertySource::get).filter(Objects::nonNull).map(String::strip)
                 .filter(value -> !value.isEmpty()).findFirst().orElse(null);
     }
@@ -445,7 +603,8 @@ public class ApplicationProperties {
      */
     public static String createClientId(PropertySource propertySource) {
         Objects.requireNonNull(propertySource, "propertySource");
-        String configuredClientId = Arrays.stream(new String[]{CLIENT_ID_PROPERTY, LEGACY_CLIENT_ID_PROPERTY})
+        String configuredClientId = Arrays.stream(new String[]{"fluxzero.client.id", CLIENT_ID_PROPERTY,
+                "flux.client.id", LEGACY_CLIENT_ID_PROPERTY})
                 .map(propertySource::get).filter(Objects::nonNull).map(String::strip)
                 .filter(value -> !value.isEmpty()).findFirst().orElse(null);
         if (configuredClientId != null) {
@@ -555,9 +714,37 @@ public class ApplicationProperties {
 
     /**
      * Encrypts the given value using the configured {@link Encryption} strategy.
+     * <p>
+     * Without an encryption key ({@code ENCRYPTION_KEY}) there is nothing to encrypt with. When
+     * {@link #REQUIRE_ENCRYPTION_KEY_PROPERTY} applies, this method then fails. Otherwise it returns
+     * {@code encrypted|no-op|<value>}, which holds the given value in readable form, and logs a warning unless the
+     * property is explicitly false. A {@code TestFixture} does not require a key.
+     *
+     * @throws IllegalStateException if an encryption key is required and none is configured
      */
     public static String encryptValue(String value) {
-        return getEncryption().encrypt(value);
+        DecryptingPropertySource source = getPropertySource();
+        Encryption encryption = source.getEncryption();
+        if (NoOpEncryption.INSTANCE.getAlgorithm().equals(encryption.getAlgorithm())) {
+            if (requireEncryptionKey(source)) {
+                throw new IllegalStateException(
+                        "Cannot encrypt a value: no valid encryption key is configured. Provide the key as "
+                        + "ENCRYPTION_KEY; generate one with DefaultEncryption.generateNewEncryptionKey().");
+            }
+            if (source.get(REQUIRE_ENCRYPTION_KEY_PROPERTY) == null) {
+                log.warn("No valid encryption key is configured (ENCRYPTION_KEY): the value returned by "
+                         + "encryptValue is marked as encrypted but holds the given value in readable form. "
+                         + "Set {}=true to fail instead.", REQUIRE_ENCRYPTION_KEY_PROPERTY);
+            }
+        }
+        return encryption.encrypt(value);
+    }
+
+    /** Resolves whether {@link #encryptValue(String)} needs an encryption key, from the given property source. */
+    public static boolean requireEncryptionKey(PropertySource source) {
+        String configured = source.get(REQUIRE_ENCRYPTION_KEY_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, REQUIRE_ENCRYPTION_KEY_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
     }
 
     /**

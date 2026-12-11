@@ -15,6 +15,7 @@
 package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import java.beans.ConstructorProperties;
@@ -22,7 +23,7 @@ import java.beans.ConstructorProperties;
 /** Fail-closed wire envelope for reads requiring annotation-independent value semantics. */
 @Getter
 @EqualsAndHashCode(callSuper = true)
-public final class CollectionSearchRequest extends Request {
+public final class CollectionSearchRequest extends Request implements ModelIdentifierMetric {
     private final Request search;
     @ConstructorProperties("search")
     public CollectionSearchRequest(Request search) {
@@ -32,5 +33,34 @@ public final class CollectionSearchRequest extends Request {
                 || search instanceof GetFacetStats || search instanceof GetSearchHistogram))
             throw new IllegalArgumentException("Unsupported collection search request");
         this.search = search;
+    }
+
+    /** Reduces nested cursors while preserving the envelope and nested request types and identifiers. */
+    @Override
+    public CollectionSearchRequest toMetric() {
+        Request metric = switch (search) {
+            case SearchDocuments request -> request.toMetric();
+            case SearchModelDocuments request -> new SearchModelDocuments(request);
+            case SearchModelGraphDocuments request -> new SearchModelGraphDocuments(request);
+            default -> search;
+        };
+        return metric == search ? this : new CollectionSearchRequest(metric);
+    }
+
+    /**
+     * A Model search names its starting-point Models in the enveloped request, and a search of Model snapshots names
+     * its Model. Without Model identifiers such a search is reported as its measurements; any other search is
+     * unchanged.
+     */
+    @Override
+    public Object withoutModelIdentifiers() {
+        if (search instanceof SearchModelDocuments || search instanceof SearchModelGraphDocuments) {
+            return ((ModelIdentifierMetric) search.toMetric()).withoutModelIdentifiers();
+        }
+        if (search instanceof SearchDocuments request) {
+            Object summary = request.toMetric().withoutModelIdentifiers();
+            return summary instanceof SearchDocuments ? this : summary;
+        }
+        return this;
     }
 }

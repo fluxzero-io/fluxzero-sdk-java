@@ -85,7 +85,11 @@ data class Product(@EntityId val productId: ProductId, val details: ProductDetai
 </Tabs>
 
 Register the model class as a handler when receiver methods are used. Payload-side applies are discovered from the
-registered command payload.
+registered command payload. When a payload handler returns or injects one Model that the payload identifies,
+that Model's own `@AssertLegal`, `@InterceptApply` and `@Apply` methods also take part without registration. The
+payload may carry a plain or a typed ID, under the name of the Model's `@EntityId` or under the single
+`@Association` property its handlers use for that Model. Models returned in a collection run their own `@AssertLegal`
+and `@Apply` methods per returned instance.
 
 ## Calling the model pipeline explicitly
 
@@ -290,6 +294,9 @@ fun credit(@Association("destinationId") destination: Account): Account = destin
 </TabItem>
 </Tabs>
 
+Within one handler, a single parameter of that type may omit `@Association` when the payload has a property named
+after the Model's ID field. It uses that property; the other parameters keep their qualifier.
+
 ## Selecting a Model by alias
 
 A command can identify a customer by email when it does not have the internal customer ID. With
@@ -380,6 +387,7 @@ Ambiguous ancestors must be qualified rather than selected arbitrarily.
 A nullable read-only value parameter also permits a null identifying property (for example an optional enclosing
 folder ID). A non-null ID pointing to no Model and a null ID both inject null there. This does not permit null write
 identities: a create/update target must still have a valid ID. Non-nullable parameters require an existing value.
+An `@AssertLegal` rule that requires the Model is skipped when that Model is missing or its ID property is null.
 
 ## One action, multiple models
 
@@ -517,6 +525,46 @@ With current-input checks disabled, interception selects the payloads to which a
 | Suppress the payload | Neither its assertions nor its apply methods run |
 | Replace the payload | Only the replacement's matching assertions and apply methods run |
 | Split the payload | Each part's immediate assertions and apply run in order; later parts see earlier changes |
+
+## Map a command to its stored event
+
+An interceptor on a command can return the event to store, looking up or computing what the command does not carry.
+Set `input = InterceptedInput.PUBLISH` to publish the command as an event as well:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+record RegisterCard(WalletId walletId, String cardNumber) {
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    CardRegistered toEvent(Wallet wallet) {
+        return new CardRegistered(walletId, lastFour(cardNumber), wallet.cards().size() + 1);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+data class RegisterCard(val walletId: WalletId, val cardNumber: String) {
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    fun toEvent(wallet: Wallet) =
+        CardRegistered(walletId, lastFour(cardNumber), wallet.cards.size + 1)
+}
+```
+
+</TabItem>
+</Tabs>
+
+`CardRegistered` is asserted, applied, stored and published as usual. `RegisterCard` is published just before it in
+the same commit and is not stored, so it needs no `@Apply` method and a replay of the Model never sees it. Without
+`input`, the replaced command is discarded.
+
+The interceptor may return several updates or staged `Graph` changes; the command is published once, before them. It is published only when
+a replacement takes effect: not when the interceptor returns `null`, and not when the replacements leave every Model
+unchanged. An interceptor that sets `input` returns only the replacements: returning the command itself fails.
+`InterceptedInput` is in `io.fluxzero.sdk.persisting.eventsourcing`.
 
 ## Validate the current interceptor input
 

@@ -192,12 +192,27 @@ operation; inspect the result for its outcome. See <Jdoclink className="JsonType
 
 ### Model commits
 
+Synchronous storage work during Model replay is correlated to the request that initiated reconstruction. The stored
+event remains the message used by the reducer. A background replay does not inherit a historical event's trace.
+
+Model metrics name the Models an operation involves: the identifiers a read requests, the identifiers and types a
+commit changes, and the identifiers whose stale read caused a conflict. A count gives the exact number, and each list
+names at most 16 of them, so a metric stays small when one operation touches many Models. Metrics contain no payloads,
+proofs or event data. A Model identifier in the metrics log remains there after the Model itself is erased.
+
+Set `fluxzero.metrics.modelIdentifiers.enabled=false` (`FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED`) to leave the
+identifiers out of these metrics; the counts and Model types remain. Requests that are published whole as their own
+metric, such as `AwaitModelGraphProjection`, `GetModelMigration` and a Model search sent in a
+`CollectionSearchRequest`, are then published as a summary without the identifiers they name. A `GetDocument` read
+is published without its document identifier, because a Model read from its document is read by its identifier. The
+message of an `ErrorResult` is published as it is and can still name a Model.
+
 | Metric message | Description |
 |----------------|-------------|
-| **CommitModels$Metric** | Summarizes an atomic Model commit request. |
-| **CommitModelsResult$Metric** | Reports accepted, duplicate, rebase and conflict outcomes. |
+| **CommitModels$Metric** | Summarizes an atomic Model commit request, including how many distinct Models it reads and changes. |
+| **CommitModelsResult$Metric** | Reports accepted, duplicate, rebase and conflict outcomes, and the Models that conflicted. |
 | **GetModelEvents$Metric** | Batch-loads modelstream memberships at one state boundary. |
-| **GetModelEventsResult$Metric** | Reports stream, payload, membership and byte counts. |
+| **GetModelEventsResult$Metric** | Reports stream, payload, membership and byte counts, and the returned Model types. |
 | **GetModelGraph$Metric / GetModelGraphResult$Metric** | Loads a bounded current or historical model graph. |
 | **GetModelChange$Metric / GetModelChangeResult$Metric** | Resolves the target count and exact boundary of one durable model-commit substep for a graph-change handler. |
 | **PlanModelDeletion$Metric / ModelDeletionPlan$Metric** | Plans Model erasure and reports its scope. |
@@ -242,7 +257,7 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 | Metric message | Description |
 |----------------|--------------|
 | **IndexDocuments$Metric** | Indexes one or more documents for search. |
-| **SearchDocuments** | Executes a search query on a document collection. |
+| **SearchDocuments** | Describes a search query; `lastHit` contains only the previous document ID. |
 | **SearchDocumentsResult$Metric** | Reports match count, returned bytes and response time. |
 | **GetDocument** | Retrieves a document by ID. |
 | **GetDocumentResult$Metric** | Reports whether a document was found and its size. |
@@ -261,6 +276,10 @@ See [Parent-owned schedules](./086-parent-owned-schedules.mdx) for the lifecycle
 | **GetSearchHistogram / GetSearchHistogramResult** | Computes a search histogram. |
 | **GetSearchCollections / GetSearchCollectionsResult$Metric** | Lists available search collections. |
 | **SearchModelDocuments$Metric / SearchModelGraphDocuments$Metric** | Searches Model documents or stored Graph projections. |
+
+Search request metrics retain `lastHit` as an object containing only `id`, including in response
+`metadata.request` and collection-search envelopes. Request types and correlation IDs remain unchanged.
+The actual search request retains the full last-hit document; the metric alone cannot reproduce that position.
 
 Model migration and rematerialization operations also emit request/result metrics. See
 [Tracking & updating documents](../Modeling%20&%20persistence/230-tracking-and-updating-documents.mdx)

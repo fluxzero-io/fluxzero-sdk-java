@@ -44,6 +44,14 @@ When ID metadata is enabled (`fluxzero.defaults.version >= 2026.08.04` or `fluxz
 complete-user JSON, without adding an automatic `id` property; new readers still accept that older format. If IDs
 change, explicitly resolve earlier stored identity values in the provider while old messages remain in flight.
 
+From `fluxzero.defaults.version >= 2026.12.11` the ID is written only when the provider implements the marker
+interface `ResolvesUsersById`; a provider without it writes the complete user. Implement it only when `getUserById(...)`
+returns the complete user, with roles, for every ID the application writes. Reading stored IDs stays enabled from
+`2026.08.04` regardless, so earlier messages remain resolvable. `fluxzero.auth.useUserIdMetadata=true|false` overrides
+the write choice; `true` without the interface logs a warning. A stored ID that `getUserById(...)` cannot resolve, or
+for which it throws, makes the message count as sent without a user (typically `UnauthenticatedException`); the
+provider logs the first occurrence with the ID and cause.
+
 Create roles in the app, not in the IDP client:
 
 ```java
@@ -123,7 +131,7 @@ If the application creates domain users, the provider is incomplete until `getUs
 ```java
 @Component
 final class SenderProvider extends AbstractUserProvider
-        implements RefreshingUserProvider<Sender> {
+        implements RefreshingUserProvider<Sender>, ResolvesUsersById {
 
     SenderProvider() {
         super(Sender.class);
@@ -179,6 +187,8 @@ Put fine-grained checks near the behavior:
 
 - Use `Sender` injection in command handlers or `@AssertLegal` methods.
 - When actor identity becomes persisted state, inject `Sender` directly into `@Apply`; Fluxzero resolves it from stored message metadata during replay. Do not call `User.getCurrent()` inside `@Apply` and do not accept an actor ID from an untrusted client payload.
+- When only the actor's identity is needed, inject the sender's ID instead of `Sender`: annotate the application's ID class with `@SenderId` (`@SenderId public class UserId extends Id<UserProfile>`) and declare a `UserId senderId` parameter in the handler, `@Apply`, `@AssertLegal` or `@InterceptApply` method, or annotate a single parameter (`@SenderId String senderId`). The value is `User.id()` read from message metadata through `UserProvider.getUserId(...)`, converted to the parameter type, without a user lookup. It is `null` for a message without a sender. During replay it always comes from the stored event, for Models and aggregates alike, so replay does not depend on `getUserById(...)`. A parameter of the tagged type is not replaced by the sender ID when it carries another annotation such as `@PathParam`, when the payload is itself that ID type, or when it is the first parameter of a handler outside the payload class (there it stays the payload parameter); put `@SenderId` on the parameter to force sender injection.
+- During replay of a `@Model`, `Sender` comes from the stored event only: its user metadata, or `null` when the event has none or `getUserById(...)` no longer resolves the stored ID. There is no fallback to the active user that triggers the replay, so make the parameter nullable when such events can exist. `fluxzero.model.replayActiveUserFallback` (`FLUXZERO_MODEL_REPLAY_ACTIVE_USER_FALLBACK`, default `false`) restores that fallback when `true`. Legacy `@Aggregate` events keep it unless `fluxzero.aggregate.replayActiveUserFallback` (`FLUXZERO_AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK`, default `true`) is `false`. Both are resolved once at application start. Only `@Apply` methods are affected: every message handler (`@HandleEvent`, `@HandleCommand` and other `@HandleMessage` annotations) still receives the active user, or its ID, for a message without a sender.
 - Keep object ownership checks in domain rules.
 - Keep elevated-role checks in command annotations or legal assertions.
 - Do not trust frontend route guards as the only authorization layer.

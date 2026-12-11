@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -144,7 +145,7 @@ class AdaptiveObjectCacheTest {
         AdaptiveObjectCache cache = new AdaptiveObjectCache(10, 1, (key, value) -> 1,
                                                             MemoryPressureController.none(), Duration.ofSeconds(10),
                                                             Duration.ofMillis(1), clock);
-        List<CacheEviction> evictions = new ArrayList<>();
+        List<CacheEviction> evictions = new CopyOnWriteArrayList<>();
         cache.registerEvictionListener(evictions::add);
 
         try {

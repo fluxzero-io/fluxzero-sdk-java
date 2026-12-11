@@ -16,6 +16,7 @@ package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.NonNull;
 import lombok.Value;
@@ -36,7 +37,7 @@ import java.beans.ConstructorProperties;
 @EqualsAndHashCode(callSuper = true)
 @Value
 @NonFinal
-public class AdoptModelMigration extends Command {
+public class AdoptModelMigration extends Command implements ModelIdentifierMetric {
     @NonNull String modelId;
     @NonNull String collection;
     Long expectedDocumentIndex;
@@ -69,4 +70,14 @@ public class AdoptModelMigration extends Command {
 
     /** Internal source destination; older adoption requests share their production collection. */
     public String sourceCollection() { return collection; }
+
+    /** This command is its own metric; without the Model identifier its other fields remain. */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return new Metric(collection, expectedDocumentIndex, expectedStateIndex, guarantee);
+    }
+
+    /** One Model migration adoption, without the Model it concerns. */
+    public record Metric(String collection, Long expectedDocumentIndex, long expectedStateIndex,
+                         Guarantee guarantee) {}
 }

@@ -17,7 +17,11 @@
 package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
+import io.fluxzero.common.api.modeling.ModelMetricSample;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 import java.util.List;
@@ -65,20 +69,50 @@ public class SearchModelDocuments extends Request {
         }
     }
 
+    /** Copies an enveloped request for metrics without changing its type or correlation ID. */
+    SearchModelDocuments(SearchModelDocuments source) {
+        super(source.getRequestId());
+        this.search = source.search.toMetric();
+        this.relations = source.relations;
+    }
+
     @Override
     public Metric toMetric() {
+        ModelMetricSample relatedModelIds = relatedModelIds(relations);
         return new Metric(
-                relations.size(),
+                relations.size(), relatedModelIds.count(), relatedModelIds.values(),
                 relations.stream()
                         .mapToInt(ModelRelationConstraint::getMaxDepth)
                         .max().orElse(0),
                 search.getMaxSize());
     }
 
+    /** Collects the distinct starting-point Models of the relationship constraints. */
+    static ModelMetricSample relatedModelIds(List<ModelRelationConstraint> relations) {
+        ModelMetricSample sample = new ModelMetricSample();
+        for (ModelRelationConstraint relation : relations) {
+            if (relation.getRelatedModelIds() != null) {
+                relation.getRelatedModelIds().forEach(sample::add);
+            }
+        }
+        return sample;
+    }
+
+    /** Payload-free measurements of one Model search. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         int relationCount;
+        /** Number of distinct Models the relationship constraints name as starting points. */
+        int relatedModelCount;
+        /** Starting-point Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> relatedModelIds;
         int maxDepth;
         Integer maxSize;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withRelatedModelIds(null);
+        }
     }
 }

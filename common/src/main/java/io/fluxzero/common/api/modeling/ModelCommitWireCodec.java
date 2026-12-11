@@ -218,7 +218,8 @@ public final class ModelCommitWireCodec {
             if (!(request instanceof CommitModels commit)) {
                 return false;
             }
-            if (commit instanceof CommitModelsWithIdentityReads || commit instanceof CommitModelsWithDeadlines || commit.isMigration() || !commit.getReadRelationships().isEmpty() || !commit.getReadAliasIds().isEmpty()) {
+            if (commit instanceof CommitModelsWithIdentityReads || commit instanceof CommitModelsWithDeadlines || commit.isMigration() || !commit.getReadRelationships().isEmpty() || !commit.getReadAliasIds().isEmpty()
+                || commit.hasReadStateIndices()) {
                 return false;
             }
             ModelCommitTarget target = commit.singleTarget();
@@ -436,7 +437,7 @@ public final class ModelCommitWireCodec {
         @Override
         public Object toMetric() {
             return new CommitModelsResult.Metric(
-                    1, 1, 0, false, false, false, timestamp);
+                    1, 1, 0, List.of(), false, false, false, timestamp);
         }
     }
 

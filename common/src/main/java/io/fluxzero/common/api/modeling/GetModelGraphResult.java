@@ -16,6 +16,7 @@
 
 package io.fluxzero.common.api.modeling;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.api.AbstractRequestResult;
 import lombok.Value;
 
@@ -29,17 +30,37 @@ import java.util.List;
 public class GetModelGraphResult extends AbstractRequestResult {
     long requestId;
     List<ModelGraphEdge> edges;
+
+    /** Replacing the page, for example with its expanded form, keeps the edges and the period they cover. */
+    @lombok.With
     GetModelEventsResult events;
+
+    /**
+     * The {@link GetModelGraph#sinceStateIndex requested start} of the relationship period that {@link #edges}
+     * cover through the state boundary, or {@code null} when they are the relationships at the boundary only.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    Long sinceStateIndex;
     long timestamp = System.currentTimeMillis();
 
-    @ConstructorProperties({"requestId", "edges", "events"})
+    /** Creates the result of a traversal at one state boundary. */
     public GetModelGraphResult(
             long requestId,
             List<ModelGraphEdge> edges,
             GetModelEventsResult events) {
+        this(requestId, edges, events, null);
+    }
+
+    @ConstructorProperties({"requestId", "edges", "events", "sinceStateIndex"})
+    public GetModelGraphResult(
+            long requestId,
+            List<ModelGraphEdge> edges,
+            GetModelEventsResult events,
+            Long sinceStateIndex) {
         this.requestId = requestId;
         this.edges = edges;
         this.events = events;
+        this.sinceStateIndex = sinceStateIndex;
     }
 
     @Override

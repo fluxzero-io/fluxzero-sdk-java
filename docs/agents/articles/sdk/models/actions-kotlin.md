@@ -129,6 +129,10 @@ A nullable read-only Model parameter also accepts a null identifying property, s
 folder ID. Both a missing Model at a non-null ID and a null reference inject null there. A write target still needs
 a non-null identity; nullable read support does not turn invalid writes or ambiguous ancestors into silent absence.
 
+For `@AssertLegal`, a rule whose Model parameter is not nullable is skipped when the identifying property is null,
+just as when the Model does not exist. Validate the property itself when the reference is mandatory. A non-nullable
+Model parameter of an `@Apply` still rejects a null identity.
+
 With current-input checks disabled, interception selects the payloads to which assertions apply:
 
 | Interceptor outcome | Assertions and application |
@@ -137,6 +141,29 @@ With current-input checks disabled, interception selects the payloads to which a
 | Suppress the payload | Neither its assertions nor its apply methods run |
 | Replace the payload | Only the replacement's matching assertions and apply methods run |
 | Split the payload | Each part's immediate assertions and apply run in order; later parts see earlier changes |
+
+## Map a command to its stored event
+
+`@InterceptApply(input = InterceptedInput.PUBLISH)` on a command returns the event to store and also publishes the
+command, without storing it. The command needs no `@Apply`; the interceptor may inject Models, `Graph`, `Message`
+and `User` to look up or compute what the event needs.
+
+```kotlin
+data class RegisterCard(val walletId: WalletId, val cardNumber: String) {
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    fun toEvent(wallet: Wallet) =
+        CardRegistered(walletId, lastFour(cardNumber), wallet.cards.size + 1)
+}
+```
+
+- The replacements are asserted, applied, stored and published; the command is published once, before them, in the
+  same commit. Several replacements are allowed, including staged `Graph` changes, and they may create or delete
+  the Model.
+- Nothing extra is published when the interceptor returns `null` or when the replacements change no Model.
+- Such an interceptor returns only the replacements. Returning the command itself or another update of its type
+  (alone or in a list), and use on a legacy `@Aggregate` fail with `IllegalStateException`.
+- Without `input` (default `DISCARD`) the replaced command is neither stored nor published. Do not combine a list
+  return with a publish-only `@Apply` to get this effect.
 
 ## Validate the current interceptor input
 
@@ -289,11 +316,24 @@ non-cascading handlers, Fluxzero evaluates the payload phase before
 the Model phase for each annotation family:
 
 1. payload `@InterceptApply`, then Model `@InterceptApply`;
-2. payload immediate `@AssertLegal`, then Model immediate `@AssertLegal`;
+2. immediate `@AssertLegal` of payload and Model together, by `priority`; payload first at equal priority;
 3. all payload `@Apply` results, then all Model `@Apply` results;
-4. payload `afterHandler = true` assertions, then Model after-handler assertions.
+4. `afterHandler = true` assertions of payload and Model together, in the same order.
 
-`priority` orders handlers only within a phase. Model applies receive the complete intermediate state produced by all
+A Model's own `@AssertLegal`, `@InterceptApply` and `@Apply` methods take part in a payload when the payload
+identifies that Model (a property named after its `@EntityId`, a typed `Id`, or the single `@Association` property
+through which the payload's own handlers inject it) and a selected handler names the Model as its single `@Apply`
+result or as an injected parameter. This holds with a plain or a typed ID and whether or not the Model class is
+registered, so live handling and replay use the same methods in every application.
+
+A collection or dynamically typed `@Apply` result names its Models only once the apply has returned. Each returned
+Model then runs its own methods for that payload: `@AssertLegal` rules against the previous value when it existed,
+its own `@Apply` on the returned value, and `afterHandler` rules on the result, all before the commit. Such a Model's
+own `@InterceptApply` does not run, and its own `@Apply` cannot inject other Models. Model-declared methods also do
+not run for a Model the payload addresses through several associations or reaches only through an ancestor.
+
+`@AssertLegal(priority)` orders assertions across payload and Model but only within a phase; `@InterceptApply`
+and `@Apply` have no priority. Model applies receive the complete intermediate state produced by all
 payload applies. This lets an instance Model apply finalize a newly created Model and makes multi-Model finalization
 independent of Model-handler iteration order. Both phases are reduced to one atomic `Change` per Model ID. Static Model
 applies remain valid; an independent static creation factory is used only when the payload did not already create its
@@ -345,7 +385,9 @@ data class ReserveStock(
 The SDK loads all targets at one state boundary and commits their events, direct documents, snapshots and relationship
 deltas as one model commit. The event is globally published once.
 
-Typed IDs resolve automatically. If two payload properties refer to the same model type, qualify the model parameter:
+Typed IDs resolve automatically. If two payload properties refer to the same model type, qualify the model parameter.
+One parameter of one Model type may stay unqualified when the payload has a property named after the Model's ID field;
+it then uses that property, and the other parameters keep their `@Association`. For example:
 
 ```kotlin
 @Apply

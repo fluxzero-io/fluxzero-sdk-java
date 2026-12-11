@@ -105,6 +105,16 @@ class HttpStubConsumerTest {
                         assertTrue(failure.getMessage().contains("production deadlock risk")));
     }
 
+    @Test
+    void samePackageUnconfiguredHttpStubTriggersTheDeadlockDiagnosticInTheAsyncFixture() {
+        var builder = DefaultFluxzero.builder().replacePropertySource(existing -> new SimplePropertySource(Map.of(
+                ConsumerConfiguration.UNCONFIGURED_HANDLER_CONSUMER_MODE_PROPERTY, "perPackage")).andThen(existing));
+        TestFixture.createAsync(builder, new UnconfiguredEndpoint(), new UnconfiguredStub())
+                .whenWebRequest(WebRequest.get("/app").build())
+                .verifyExceptionalResult((IllegalStateException failure) ->
+                        assertTrue(failure.getMessage().contains("TestFixture detected a consumer deadlock")));
+    }
+
     @Consumer(name = "app-http")
     static class Endpoint {
         @HandleGet("/ready") WebResponse ready() { return WebResponse.builder().status(204).build(); }

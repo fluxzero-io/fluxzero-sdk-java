@@ -103,16 +103,16 @@ public class ResultValidator<R> implements Then<R> {
         fluxzero = testFixture.getFluxzero();
         var fixtureResult = testFixture.getFixtureResult();
         result = fixtureResult.getResult();
-        events = fixtureResult.getEvents();
-        commands = fixtureResult.getCommands();
-        queries = fixtureResult.getQueries();
+        events = testFixture.withProtectedData(fixtureResult.getEvents());
+        commands = testFixture.withProtectedData(fixtureResult.getCommands());
+        queries = testFixture.withProtectedData(fixtureResult.getQueries());
         webRequests = fixtureResult.getWebRequests();
         webResponses = fixtureResult.getWebResponses();
         metrics = fixtureResult.getMetrics();
-        newSchedules = fixtureResult.getSchedules();
-        allSchedules = List.copyOf(testFixture.getFutureSchedules());
+        newSchedules = testFixture.withProtectedData(fixtureResult.getSchedules());
+        allSchedules = testFixture.withProtectedData(List.copyOf(testFixture.getFutureSchedules()));
         errors = fixtureResult.getErrors();
-        customMessages = fixtureResult.getCustomMessages();
+        customMessages = testFixture.withProtectedData(fixtureResult.getCustomMessages());
     }
 
     @SuppressWarnings("unchecked")

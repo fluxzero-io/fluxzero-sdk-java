@@ -47,6 +47,9 @@ import java.lang.annotation.Target;
  * {@link io.fluxzero.sdk.modeling.Parent#pathInParent() @Parent.pathInParent}. On any message-handler model parameter,
  * the association value selects a direct model ID from message metadata or payload. If neither contains the value, it can
  * qualify a reachable ancestor path. {@link #excludeMetadata()} restricts this lookup to the payload and graph.
+ * When one handler has several parameters of the same Model type, at most one of them may omit the association. It
+ * is then selected by the payload property named after the Model's {@link io.fluxzero.sdk.modeling.EntityId}, which
+ * no other parameter may name; every other parameter needs its own association value.
  *
  * <h2>Matching Semantics</h2>
  * A message is associated with a handler instance if:

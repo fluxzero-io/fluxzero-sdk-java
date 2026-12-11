@@ -1489,6 +1489,51 @@ class ModelCacheTrackerTest {
     }
 
     @Test
+    void commitWithoutAnInFlightMarkerIsAdmittedAfterTheTrackedPageThatCarriesIt() throws Exception {
+        EventStoreClient eventStore = mock(EventStoreClient.class);
+        var polls = polls(eventStore);
+        ModelCache cache = new ModelCache(new DefaultCache());
+        CountDownLatch processing = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        AtomicInteger refreshes = new AtomicInteger();
+        List<ModelCommitTargetResult> blockingTargets = new AbstractList<>() {
+            @Override
+            public int size() {
+                return 1;
+            }
+
+            @Override
+            public ModelCommitTargetResult get(int index) {
+                processing.countDown();
+                awaitLatch(proceed);
+                return new ModelCommitTargetResult("sample-1", 0L, true);
+            }
+        };
+        try (ModelCacheTracker tracker = new ModelCacheTracker(eventStore, cache, (targets, boundary) -> {
+            refreshes.incrementAndGet();
+            return new ModelCacheTracker.RefreshedBatch(boundary, Map.of());
+        })) {
+            assertTrue(tracker.readiness().get(5, TimeUnit.SECONDS));
+            awaitNext(polls).complete(new TrackModelUpdatesResult(1L, 15L, 15L, 15L, List.of(
+                    new ModelUpdate(ModelUpdateKind.COMMIT, "local-commit", 0, 15L, null, blockingTargets))));
+            assertTrue(processing.await(5, TimeUnit.SECONDS));
+            // A commit that began before tracking had started holds no in-flight marker, so its new Model has no
+            // entry when the accepted revision arrives while the page carrying that commit is still being applied.
+            Entity<?> committed = modelEntity(15L);
+            cache.put("sample-1", committed);
+            tracker.committed("sample-1", SampleModel.class, 15L);
+            assertNull(tracker.current("sample-1", SampleModel.class));
+            proceed.countDown();
+            awaitNext(polls);
+            assertSame(committed, tracker.current("sample-1", SampleModel.class));
+            assertEquals(0, refreshes.get());
+        } finally {
+            proceed.countDown();
+            cache.close();
+        }
+    }
+
+    @Test
     void localCommitAdvancesItsBoundaryWhileATrackedPageIsBeingProcessed()
             throws Exception {
         EventStoreClient eventStore = mock(EventStoreClient.class);

@@ -1673,7 +1673,13 @@
         "Entity.get()",
         "withProductionUserProvider()",
         "UserProvider.defaultUserProvider",
-        "@ForbidsAnyRole"
+        "@ForbidsAnyRole",
+        "@SenderId",
+        "UserProvider.getUserId",
+        "fluxzero.model.replayActiveUserFallback",
+        "fluxzero.aggregate.replayActiveUserFallback",
+        "ResolvesUsersById",
+        "fluxzero.auth.useUserIdMetadata"
       ],
       "links": [
         {
@@ -2087,6 +2093,9 @@
         "Fluxzero.publishEvent(...)",
         "@Consumer",
         "storeOnly",
+        "CorrelatingInterceptor",
+        "ModelEventMetadata",
+        "ModelEventMetadata.IDENTITY_KEYS",
         "Guarantee.DEFAULT",
         "Guarantee.STORED",
         "fluxzero.publishing.defaultGuarantee",
@@ -3662,7 +3671,10 @@
         "@HandleSocketOpen",
         "@HandleSocketMessage",
         "whenPostByUser",
-        "whenGetByUser"
+        "whenGetByUser",
+        "NotFoundException",
+        "fluxzero.web.forbiddenStatus",
+        "fluxzero.errors.notFoundException"
       ],
       "links": [
         {
@@ -4832,6 +4844,7 @@
       "summary": "Use Jakarta validation, role annotations, @FilterContent, and the @ProtectData lifecycle at the correct handler boundary.",
       "source": "articles/sdk/validation.md",
       "symbols": [
+        "fluxzero.test.restoreProtectedData",
         "@Valid",
         "@NotNull",
         "@AssertTrue",
@@ -5468,7 +5481,10 @@
         "FLUXZERO_NAMESPACE",
         "WebSocketClient.ClientConfig",
         "/health",
-        "/ready"
+        "/ready",
+        "fluxzero.base-url",
+        "fluxzero.namespace",
+        "fluxzero.application.name"
       ],
       "links": [
         {
@@ -5510,6 +5526,10 @@
         {
           "description": "Configure bounded reconnect retries and distinguish task identity from unique client identity.",
           "path": "/docs/sdk/configuration/websocket-recovery"
+        },
+        {
+          "description": "Use canonical SDK property names while retaining uppercase and legacy aliases",
+          "path": "/docs/sdk/configuration/property-names"
         }
       ]
     },
@@ -5648,6 +5668,10 @@
         "expectOnlyCustom"
       ],
       "links": [
+        {
+          "description": "Understand request metadata inherited by new events",
+          "path": "/docs/sdk/messages/events"
+        },
         {
           "description": "Choose ordinary built-in application message semantics",
           "path": "/docs/sdk/messages"
@@ -5832,6 +5856,7 @@
       "source": "articles/sdk/configuration/encrypted-properties.md",
       "symbols": [
         "ApplicationProperties.encryptValue",
+        "fluxzero.encryption.requireKey",
         "DefaultEncryption",
         "ENCRYPTION_KEY",
         "encrypted application properties"
@@ -7539,6 +7564,7 @@
         "@Apply",
         "@AssertLegal",
         "@InterceptApply",
+        "InterceptedInput",
         "Fluxzero.assertAndApply",
         "Fluxzero.commit",
         "automaticHandling",
@@ -7799,6 +7825,7 @@
         "@Apply",
         "@AssertLegal",
         "@InterceptApply",
+        "InterceptedInput",
         "Fluxzero.assertAndApply",
         "Fluxzero.commit",
         "automaticHandling",
@@ -8313,6 +8340,25 @@
         {
           "path": "/docs/sdk/validation/capabilities",
           "description": "Supported validation profile"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/configuration/property-names",
+      "title": "SDK Property Names",
+      "summary": "Canonical names, retained uppercase spellings and legacy precedence for clients, proxy, local test runtime and diagnostics.",
+      "source": "articles/sdk/configuration/property-names.md",
+      "symbols": [
+        "fluxzero.base-url",
+        "fluxzero.namespace",
+        "fluxzero.application.name",
+        "FLUXZERO_PROJECT_ID",
+        "getProperty(String, String, String...)"
+      ],
+      "links": [
+        {
+          "description": "Understand configuration sources and application setup",
+          "path": "/docs/sdk/configuration"
         }
       ]
     }

@@ -1,0 +1,10 @@
+version: 1
+branches:
+- name: main
+  ecosystems:
+  - maven
+  - github-actions
+- name: 1.x
+  ecosystems:
+  - maven
+  - github-actions

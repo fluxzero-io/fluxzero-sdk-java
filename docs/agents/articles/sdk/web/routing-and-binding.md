@@ -71,6 +71,8 @@ Missing JSON body fields and explicit JSON nulls provide no parameter value. Whe
 The same rule applies in Java and Kotlin. `ReflectionUtils.hasProperty` distinguishes an absent JSON field
 (`false`) from a present field with a null value (`true`); `readProperty` returns an empty optional for both.
 
+An absent parameter is `null`. A primitive parameter (`int`, `boolean`, Kotlin `Int`) is required: when it is missing, or when any parameter value cannot be converted to its declared type, the resolver throws a `ValidationException` such as `The query parameter 'offset' is required.` or `... is invalid.`, which the default mapper answers with 400. Use a wrapper or nullable type for optional parameters.
+
 Name injected parameters explicitly when the route or public contract depends on a different name. Java annotation processing records method parameter metadata, but an explicit `@PathParam("articleId")` or `@QueryParam("offset")` keeps the binding and OpenAPI intent visible.
 
 The same method-parameter boundary applies in Kotlin:

@@ -516,6 +516,28 @@ fixture
 The string `"pete"` is automatically resolved to a `User` instance using the active `UserProvider`.
 </Aside>
 
+Without a `...ByUser` method, the fixture sends a message as the system user. Pass `null` as the user to send it
+without a sender, for example to test how a handler treats an unauthenticated request:
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+fixture.whenCommandByUser(null, "confirm-user.json")
+       .expectExceptionalResult(UnauthenticatedException.class);
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+fixture.whenCommandByUser(null, "confirm-user.json")
+    .expectExceptionalResult(UnauthenticatedException::class.java)
+```
+
+  </TabItem>
+</Tabs>
+
 ## Verifying side effects
 
 Use `expectThat()` or `expectTrue()` to verify side effects, such as interactions with external services (e.g., using Mockito):
@@ -578,9 +600,14 @@ methods and ordinary local self-handling commands/queries bypass consumer select
 
 The application property `fluxzero.tracking.consumerFiltering=false`
 (`FLUXZERO_TRACKING_CONSUMER_FILTERING`) or a per-consumer `consumerFiltering(false)` override disables this check.
-This applies to both Java and Kotlin fixtures. Synchronous execution still skips the external serialized-dispatch
-phase: use an asynchronous fixture to verify a custom `DispatchInterceptor.modifySerializedMessage` transformation,
-consumer retries, batching, or delivery timing. Use a connected Test Server/Runtime test for transport negotiation.
+This applies to both Java and Kotlin fixtures.
+
+The handler and dispatch interceptors of a handler's `@Consumer` also apply in synchronous fixtures, and a handler
+does not inherit the dispatch interceptors of the handler that published its input, just as on separate trackers.
+Batch interceptors do not apply, because synchronous handling has no batches. Synchronous execution also skips the external
+serialized-dispatch phase: use an asynchronous fixture to verify a custom
+`DispatchInterceptor.modifySerializedMessage` transformation, batch interceptors, consumer retries, batching, or
+delivery timing. Use a connected Test Server/Runtime test for transport negotiation.
 
 However, in production, handlers are typically dispatched **asynchronously** via consumers. To simulate this behavior in tests,
 especially for event-driven workflows or stateful consumers, you can use:

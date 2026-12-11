@@ -48,6 +48,12 @@ public interface Tracking extends AutoCloseable {
     /**
      * Closes the tracking process, releasing any resources held by it. This method is invoked automatically when
      * {@link Fluxzero} is shut down.
+     * <p>
+     * Batches that are already being handled get a bounded time to finish. An application shares one budget
+     * between all consumers, ten seconds unless {@code fluxzero.shutdown.trackingTimeoutMillis} says otherwise.
+     * If handler processing is still unfinished when that time ends, the uncertain batch remains eligible for
+     * replay. Already executed effects may repeat. Completion continues to follow the settings in
+     * {@link ConsumerConfiguration}.
      */
     @Override
     void close();

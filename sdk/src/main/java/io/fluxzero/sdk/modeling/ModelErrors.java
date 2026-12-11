@@ -16,10 +16,14 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.NotFoundException;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** Customer-facing errors for SDK-provided Model checks. */
@@ -30,6 +34,23 @@ public final class ModelErrors {
     public static final IllegalCommandException ALREADY_EXISTS_EXCEPTION = Entity.ALREADY_EXISTS_EXCEPTION;
     /** Existing Entity lookup rejection, retained as the same instance. */
     public static final IllegalCommandException NOT_FOUND_EXCEPTION = Entity.NOT_FOUND_EXCEPTION;
+    private static final NotFoundException TYPED_NOT_FOUND_EXCEPTION =
+            new NotFoundException(Entity.NOT_FOUND_EXCEPTION.getMessage());
+
+    /**
+     * The rejection for a Model or entity that does not exist: a shared {@link NotFoundException} when
+     * {@link ApplicationProperties#NOT_FOUND_EXCEPTION_PROPERTY} is enabled for the active application, otherwise
+     * {@link #NOT_FOUND_EXCEPTION}. Both are {@link IllegalCommandException}s with the same message.
+     */
+    public static IllegalCommandException notFound() {
+        return ApplicationProperties.notFoundException() ? TYPED_NOT_FOUND_EXCEPTION : NOT_FOUND_EXCEPTION;
+    }
+
+    /** The same rejection with an application-configured message. */
+    static IllegalCommandException notFound(String message) {
+        return ApplicationProperties.notFoundException()
+                ? new NotFoundException(message) : new IllegalCommandException(message);
+    }
 
     /** Required reference is absent. */
     public static IllegalCommandException parentRequired(Class<?> parentType) {
@@ -61,9 +82,42 @@ public final class ModelErrors {
                 : "Cannot delete this " + parent + " while a dependent " + child + " exists.");
     }
 
+    /** A Model would be written under a blank ID. Stored data with blank references remains readable. */
+    public static ValidationException blankId() {
+        return new ValidationException("Id value should not be blank", Set.of());
+    }
+
+    /**
+     * A request addresses a required Model but carries no ID for it.
+     *
+     * @param modelType the Model type the request has to identify
+     */
+    public static ValidationException missingId(Class<?> modelType) {
+        String name = label(modelType);
+        return new ValidationException(
+                name == null ? "An ID is required." : "The ID of the %s is required.".formatted(name), Set.of());
+    }
+
+    /**
+     * A mutation targets an ID under which a Model of another type is already stored. IDs are shared by all Model
+     * types of an application unless an {@link Id} prefix separates them.
+     *
+     * @param modelId    the ID as stored, including any prefix
+     * @param storedName the stored Model's logical name or class, or {@code null} when it is unknown
+     */
+    public static IllegalCommandException idUsedByOtherModel(String modelId, String storedName) {
+        String name = label(storedName);
+        return new IllegalCommandException(name == null ? "ID '%s' is already in use.".formatted(modelId)
+                : "ID '%s' is already used by %s %s.".formatted(modelId, article(name).toLowerCase(Locale.ROOT), name));
+    }
+
     private static String label(Class<?> type) {
-        if (type == null || type.getSimpleName().isBlank()) { return null; }
-        return Arrays.stream(type.getSimpleName().split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
+        return type == null ? null : label(type.getSimpleName());
+    }
+
+    private static String label(String simpleName) {
+        if (simpleName == null || simpleName.isBlank()) { return null; }
+        return Arrays.stream(simpleName.split("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
                 .map(word -> word.length() > 1 && word.equals(word.toUpperCase(Locale.ROOT))
                         ? word : word.toLowerCase(Locale.ROOT))
                 .collect(Collectors.joining(" "));

@@ -149,8 +149,12 @@ public class GetModelEventsResult extends AbstractRequestResult {
     public Metric toMetric() {
         int membershipCount = 0;
         long bytes = 0L;
+        ModelMetricSample modelTypes = new ModelMetricSample();
         for (ModelEventStream stream : streams) {
             membershipCount += stream.getMemberships().size();
+            if (stream.getHead() != null) {
+                modelTypes.add(stream.getHead().getModelType());
+            }
         }
         for (ModelEventPayload payload : payloads) {
             long eventBytes = payload.getEvent().getBytes();
@@ -165,13 +169,20 @@ public class GetModelEventsResult extends AbstractRequestResult {
                     ? Long.MAX_VALUE : bytes + block.length();
         }
         return new Metric(
-                streams.size(), payloads.size() + payloadStateIndices.length,
+                streams.size(), modelTypes.count(), modelTypes.values(),
+                payloads.size() + payloadStateIndices.length,
                 membershipCount, bytes, stateIndex, timestamp);
     }
 
+    /** Payload-free measurements of one Model event read result. */
     @Value
     public static class Metric {
+        /** Number of returned Model streams. */
         int streamCount;
+        /** Number of distinct Model types among the returned heads. */
+        int modelTypeCount;
+        /** Distinct Model types among the returned heads, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> modelTypes;
         int payloadCount;
         int membershipCount;
         long bytes;
