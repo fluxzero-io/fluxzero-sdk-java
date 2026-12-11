@@ -26,7 +26,8 @@ Check that the result starts with `encrypted|ChaCha20|`. Without a valid key, `e
 `encrypted|no-op|<value>`: it looks encrypted but holds the plaintext, and only a warning is logged. With
 `fluxzero.defaults.version >= 2026.12.12` or `fluxzero.encryption.requireKey=true`
 (`FLUXZERO_ENCRYPTION_REQUIRE_KEY`) it throws `IllegalStateException` instead; `false` keeps the old result. Reading
-existing values is not affected.
+existing values is not affected. A `TestFixture` does not require a key, whatever the defaults version, so tests
+without `ENCRYPTION_KEY` keep working; set the property to `true` in the fixture to test the failure.
 
 Store only the complete `encrypted|<algorithm>|<ciphertext>` value:
 

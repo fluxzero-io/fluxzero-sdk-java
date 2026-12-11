@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ApplicationPropertiesTest {
     @Test
@@ -122,6 +123,21 @@ class ApplicationPropertiesTest {
             assertEquals("bar", fluxzero.apply(fc -> ApplicationProperties.getProperty("legacy")));
             assertEquals("bar", fluxzero.apply(fc -> ApplicationProperties.decryptValue("encrypted|no-op|bar")));
         }
+    }
+
+    @Test
+    void aTestFixtureEncryptsWithoutKeyUnlessAKeyIsExplicitlyRequired() {
+        assumeTrue("no-op".equals(testFixture.getFluxzero().apply(fc -> ApplicationProperties.getEncryption())
+                                          .getAlgorithm()), "an encryption key is configured in this environment");
+        TestFixture.create().withProperty(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, "2026.12.12")
+                .whenApplying(fc -> ApplicationProperties.encryptValue("secret"))
+                .expectResult("encrypted|no-op|secret");
+        TestFixture.createAsync().withProperty(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, "2026.12.12")
+                .whenApplying(fc -> ApplicationProperties.encryptValue("secret"))
+                .expectResult("encrypted|no-op|secret");
+        TestFixture.create().withProperty(ApplicationProperties.REQUIRE_ENCRYPTION_KEY_PROPERTY, "true")
+                .whenApplying(fc -> ApplicationProperties.encryptValue("secret"))
+                .expectExceptionalResult(IllegalStateException.class);
     }
 
     private static String encryptWithoutKey(String defaultsVersion, String requireKey) {

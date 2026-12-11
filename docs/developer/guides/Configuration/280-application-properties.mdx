@@ -214,7 +214,8 @@ Fluxzero supports secure storage of secrets using its built-in encryption utilit
 
    Without an encryption key the result is `encrypted|no-op|secret-google-key`: marked as encrypted, but readable.
    With `fluxzero.defaults.version >= 2026.12.12`, or `fluxzero.encryption.requireKey=true`
-   (`FLUXZERO_ENCRYPTION_REQUIRE_KEY`), `encryptValue` fails instead.
+   (`FLUXZERO_ENCRYPTION_REQUIRE_KEY`), `encryptValue` fails instead. A `TestFixture` does not require a key, so
+   tests can run without one.
 
 4. **Add encrypted values to your config**:
 
