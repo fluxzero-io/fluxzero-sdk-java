@@ -8741,6 +8741,18 @@
         {
           "path": "/docs/sdk/manuals/web-requests",
           "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Show each user what they may see"
         }
       ]
     },
@@ -9642,6 +9654,127 @@
         {
           "path": "/docs/sdk/testing/http-stubs",
           "description": "HTTP stubs"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/sending",
+      "title": "Send messages",
+      "summary": "Manual for sending commands, queries and events from a handler: wait or forget, the result type from Request, what the sender gets when the other side fails, metadata, timeouts, who the sender of a sent message is, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/sending.md",
+      "symbols": [
+        "Fluxzero.sendCommandAndWait",
+        "Fluxzero.queryAndWait",
+        "Fluxzero.publishEvent",
+        "Fluxzero.sendAndForgetCommand",
+        "Fluxzero.sendCommand",
+        "Fluxzero.query",
+        "Metadata",
+        "Timeout",
+        "io.fluxzero.sdk.publishing.Timeout"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/messages/request-timeouts",
+          "description": "Request timeouts"
+        },
+        {
+          "path": "/docs/sdk/messages/local-only",
+          "description": "Local-only payloads"
+        },
+        {
+          "path": "/docs/sdk/messages/custom-topics",
+          "description": "Custom message logs"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/versioning",
+      "title": "Change the shape of stored data",
+      "summary": "Manual for changing a stored command, event or document type: @Revision on the class, an @Upcast method per old revision, which changes need one, testing with a JSON file of the old shape, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/versioning.md",
+      "symbols": [
+        "Revision",
+        "io.fluxzero.common.serialization.Revision",
+        "Upcast",
+        "io.fluxzero.sdk.common.serialization.casting.Upcast",
+        "registerCasters",
+        "whenUpcasting",
+        "@revision"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/serialization",
+          "description": "Serialization"
+        },
+        {
+          "path": "/docs/sdk/serialization/type-aliases",
+          "description": "Type aliases"
+        },
+        {
+          "path": "/docs/sdk/serialization/split-event-upcasters",
+          "description": "Split-event upcasters"
+        },
+        {
+          "path": "/docs/sdk/serialization/metadata-upcasting",
+          "description": "Metadata upcasting"
+        },
+        {
+          "path": "/docs/sdk/testing/revisioned-json",
+          "description": "Revisioned JSON"
+        },
+        {
+          "path": "/docs/sdk/models/migration",
+          "description": "Model migration"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/filter-content",
+      "title": "Show each user what they may see",
+      "summary": "Manual for @FilterContent: a filter method on the type that is shown, switched on per handler, class or package; what the method returns, counts next to a filtered list, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/filter-content.md",
+      "symbols": [
+        "FilterContent",
+        "io.fluxzero.sdk.common.serialization.FilterContent",
+        "Fluxzero.filterContent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/validation",
+          "description": "Validation and data"
         }
       ]
     },

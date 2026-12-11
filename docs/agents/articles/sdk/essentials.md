@@ -65,8 +65,8 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Send a command or query and use the result | `Fluxzero.sendCommandAndWait(...)`, `Fluxzero.queryAndWait(...)`; the sender never knows where it is handled | `/docs/sdk/messages` |
-| Announce a fact that is not a Model change | `Fluxzero.publishEvent(...)` | `/docs/sdk/messages/events` |
+| Send a command or query and use the result | `Fluxzero.sendCommandAndWait(...)`, `Fluxzero.queryAndWait(...)`; the sender never knows where it is handled | `/docs/sdk/manuals/sending` |
+| Announce a fact that is not a Model change | `Fluxzero.publishEvent(...)` | `/docs/sdk/manuals/sending` |
 | React after something happened | `@HandleEvent` in a handler class; the payload of an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
 | Get the sender, the time, the metadata or a Model in a method | A parameter of that type | `/docs/sdk/manuals/parameters` |
 | Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/tracking` |
@@ -131,14 +131,14 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/manuals/authorization` |
 | Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/manuals/authorization` |
 | Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/manuals/assert-legal` |
-| Leave parts out of a result depending on the user | `@FilterContent` | `/docs/sdk/validation` |
+| Leave parts out of a result depending on the user | `@FilterContent` | `/docs/sdk/manuals/filter-content` |
 
 ## Versioning
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Mark that the stored shape of a type changed | `@Revision` on the type | `/docs/sdk/serialization` |
-| Read data that was stored in an older shape | `@Upcast` | `/docs/sdk/serialization` |
+| Mark that the stored shape of a type changed | `@Revision` on the type | `/docs/sdk/manuals/versioning` |
+| Read data that was stored in an older shape | `@Upcast` | `/docs/sdk/manuals/versioning` |
 
 ## Testing
 
@@ -189,7 +189,7 @@ does ask for one.
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
 | Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |
 | **Sending and handling messages** | | |
-| Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/messages/commands` |
+| Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |
 | Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/tracking` |
 | A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/handlers` |
 | Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/handlers` |
