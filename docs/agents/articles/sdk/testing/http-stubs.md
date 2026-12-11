@@ -5,8 +5,10 @@ selects a route; it does not classify a handler as a remote service or give it a
 
 If an application endpoint waits for an external HTTP response, give its test stub a separate explicit consumer.
 Keep the application's configured consumers unchanged. Otherwise `perPackage` can put a same-package endpoint
-and stub on one single-threaded consumer. The synchronous fixture detects that potential production deadlock;
-the async fixture really uses tracking and can wait for work the occupied consumer cannot execute.
+and stub on one consumer. Both fixtures report that deadlock when the endpoint waits with a blocking send such as
+`sendAndWait`: the synchronous fixture as a potential production deadlock, the async fixture as a consumer deadlock,
+at the moment the handler sends the request. The async fixture really uses tracking, so a handler that blocks in
+another way, for example on the future of `send(...)`, still waits for work the occupied consumer cannot execute.
 
 ```java
 class AppEndpoint {
