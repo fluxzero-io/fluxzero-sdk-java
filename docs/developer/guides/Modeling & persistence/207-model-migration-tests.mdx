@@ -88,8 +88,9 @@ data. Register a separate caster on each changed top-level event, snapshot or Mo
 `ProjectDetails` alone cannot migrate every enclosing serialized type. An unchanged `RenameProject(id, name)` message
 can still wrap its name in details during current replay.
 
-Spring discovers caster beans; a standalone fixture does not. `TestFixture.create(caster)` registers handlers, not
-casters. The first test must call `.registerCasters(...)`, even if production uses `@Component`.
+Spring discovers caster beans; a standalone fixture only knows the casters it is given. The first test must call
+`.registerCasters(...)`, even if production uses `@Component`. A handler object passed to `TestFixture.create(...)`
+has its own caster methods registered as well.
 
 ## Three separate proofs
 
