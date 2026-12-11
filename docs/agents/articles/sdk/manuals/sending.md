@@ -67,7 +67,7 @@ A handler that does not catch the error fails with it, so a functional error tra
 - **Waiting for a command that the own handler class handles.** A handler class handles its messages one after
   the other. A method that waits for a command which the same class must handle waits for itself and gets a
   timeout. Put the other handler in its own class, or let the payload handle itself: a self-handling payload runs
-  where it is sent.
+  where it is sent. A test with `TestFixture.create` fails on this with a message that names both handlers.
 - **Wait or forget.** Waiting makes the sender fail when the command fails. Use `sendAndForgetCommand` when the
   sender must go on whatever happens, such as for a notification.
 - **In a test.** `expectCommands(...)` and `expectEvents(...)` see everything that was sent while the `when` ran,

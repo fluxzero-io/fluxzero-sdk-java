@@ -57,7 +57,8 @@ The filter works through the whole result: also for an `Invoice` inside a list, 
 - **Counts next to a list.** The filter takes items out of a list, but a count that is stored as a field of
   the same result is not changed. Make the count a method that takes it from the list:
   `@JsonProperty int count() { return invoices.size(); }`. A total over more than the page comes from the search,
-  which then needs the same restriction: see `/docs/sdk/manuals/search`.
+  with the same restriction as the list; a count per category comes from a `@Facet`. See
+  `/docs/sdk/manuals/search`.
 - **Without a user.** A query that the application sends itself has the system user as its sender, and the
   filter decides for that user as for any other.
 - **Not authorization.** The filter decides what is shown, not who may ask. Who may send a query is in
