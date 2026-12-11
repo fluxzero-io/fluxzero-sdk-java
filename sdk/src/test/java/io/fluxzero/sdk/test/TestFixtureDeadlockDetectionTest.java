@@ -66,7 +66,7 @@ class TestFixtureDeadlockDetectionTest {
     }
 
     @Test
-    void syncFixtureAllowsNestedRequestWhenSharedConsumerHasMultipleThreads() {
+    void syncFixtureFailsNestedRequestWhenSharedConsumerHasMultipleThreads() {
         FluxzeroBuilder builder = defaultAppConsumerBuilder();
         builder.addConsumerConfiguration(
                 ConsumerConfiguration.builder()
@@ -77,9 +77,11 @@ class TestFixtureDeadlockDetectionTest {
                         .build(),
                 MessageType.QUERY);
 
+        // The nested request can land on the tracker that is waiting, however many threads the consumer has.
         TestFixture.create(builder, new OuterHandler(), new InnerHandler())
                 .whenQuery(new OuterQuery())
-                .expectResult("inner");
+                .verifyExceptionalResult((IllegalStateException e) -> assertTrue(
+                        e.getMessage().contains("production deadlock risk")));
     }
 
     @Test
