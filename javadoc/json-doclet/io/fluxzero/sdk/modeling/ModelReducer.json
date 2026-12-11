@@ -2613,6 +2613,12 @@
     "modifiers" : [ "final", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "RetainedInput",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "SubstepResolver",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver",
     "kind" : "interface",

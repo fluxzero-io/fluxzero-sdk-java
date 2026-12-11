@@ -111,7 +111,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Controls how the applied update is stored and/or published, and whether publish-only updates advance aggregate\n state for the owning aggregate type. This strategy takes precedence over {@link #eventPublication()} if explicitly\n set. A publish-only apply cannot change an event-sourced {@link Model}; Fluxzero rejects such a transition before\n commit because its stored stream could not reconstruct the new state. Publish-only no-ops and changes to\n document-loaded models remain supported.\n\n @return strategy for persisting and/or publishing the applied update\n"
+    "documentation" : " Controls how the applied update is stored and/or published, and whether publish-only updates advance aggregate\n state for the owning aggregate type. An explicit strategy replaces the strategy of the enclosing Model or\n aggregate. {@link #eventPublication()} still decides first whether the update takes effect at all: with\n {@link EventPublication#IF_MODIFIED IF_MODIFIED}, the default, an update that leaves the entity unchanged is\n neither stored nor published, whatever the strategy. A publish-only apply cannot change an event-sourced\n {@link Model}; Fluxzero rejects such a transition before commit because its stored stream could not reconstruct\n the new state. To publish a publish-only notification that leaves the Model unchanged, combine\n {@link EventPublicationStrategy#PUBLISH_ONLY PUBLISH_ONLY} with\n {@link EventPublication#ALWAYS eventPublication = ALWAYS}. Changes to document-loaded models remain supported.\n\n @return strategy for persisting and/or publishing the applied update\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

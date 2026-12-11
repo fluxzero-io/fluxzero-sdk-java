@@ -1,0 +1,261 @@
+{
+  "name" : "RetainedInput",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "record",
+  "modifiers" : [ "final", "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : " The input of an interceptor that asked to retain it. {@code slot} is the step reserved for its publication,\n ahead of its replacements; {@code anchors} limits the Models it is published against when they are already known.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "anchors",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput.anchors",
+    "type" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "interceptor",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput.interceptor",
+    "type" : "java.lang.reflect.Executable",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "option",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput.option",
+    "type" : "io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "slot",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput.slot",
+    "type" : "int",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "RetainedInput",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#RetainedInput",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "interceptor",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "option",
+      "type" : "io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "slot",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "anchors",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "anchors",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#anchors",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "interceptor",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#interceptor",
+    "returnType" : "java.lang.reflect.Executable",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "of",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#of",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.RetainedInput",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "step",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt.Step",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "option",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#option",
+    "returnType" : "io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "publish",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#publish",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "steps",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.CommitAttempt.Step>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Publishes the input in its reserved step, against the state that every Model its replacements changed had\n before them. Without an effective replacement the reserved step stays empty and nothing is published.\n"
+  }, {
+    "name" : "replaces",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#replaces",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "outputs",
+      "type" : "java.util.List<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the given outputs replace the input; the input itself may not be among them. "
+  }, {
+    "name" : "reserve",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#reserve",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.RetainedInput",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "steps",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.CommitAttempt.Step>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Reserves the next step, so the input precedes its replacements without moving any later step. "
+  }, {
+    "name" : "slot",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#slot",
+    "returnType" : "int",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "anchors",
+    "type" : "java.util.List<java.lang.String>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "interceptor",
+    "type" : "java.lang.reflect.Executable",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "option",
+    "type" : "io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "slot",
+    "type" : "int",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

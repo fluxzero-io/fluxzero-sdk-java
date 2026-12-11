@@ -50,6 +50,11 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.InterceptApply",
     "kind" : "annotation_type"
   }, {
+    "file" : "InterceptedInput.json",
+    "name" : "InterceptedInput",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput",
+    "kind" : "enum"
+  }, {
     "file" : "NoOpSnapshotStore.json",
     "name" : "NoOpSnapshotStore",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.NoOpSnapshotStore",

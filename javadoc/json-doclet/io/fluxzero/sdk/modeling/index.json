@@ -765,6 +765,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ResolvedSubstep",
     "kind" : "record"
   }, {
+    "file" : "ModelReducer.RetainedInput.json",
+    "name" : "ModelReducer.RetainedInput",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$RetainedInput",
+    "kind" : "record"
+  }, {
     "file" : "ModelReducer.SubstepResolver.json",
     "name" : "ModelReducer.SubstepResolver",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver",

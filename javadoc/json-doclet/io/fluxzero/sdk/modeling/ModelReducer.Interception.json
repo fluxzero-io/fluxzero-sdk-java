@@ -25,6 +25,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "retainedInput",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Interception.retainedInput",
+    "type" : "io.fluxzero.sdk.modeling.ModelReducer.RetainedInput",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "Interception",
@@ -40,6 +48,11 @@
     }, {
       "name" : "asserted",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "retainedInput",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.RetainedInput",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -97,6 +110,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "retainedInput",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Interception#retainedInput",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.RetainedInput",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Interception#toString",
     "returnType" : "java.lang.String",
@@ -117,6 +141,11 @@
   }, {
     "name" : "output",
     "type" : "java.lang.Object",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "retainedInput",
+    "type" : "io.fluxzero.sdk.modeling.ModelReducer.RetainedInput",
     "annotations" : [ ],
     "documentation" : null
   } ],
