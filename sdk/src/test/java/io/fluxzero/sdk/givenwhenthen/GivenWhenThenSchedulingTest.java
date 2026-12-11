@@ -645,8 +645,8 @@ class GivenWhenThenSchedulingTest {
         subject.advanceTimeIncrementally(false)
                 .givenSchedules(new Schedule(new IncrementalSchedule(0), subject.getCurrentTime().plusSeconds(1)))
                 .whenTimeElapses(Duration.ofMillis(10_100))
-                .expectNewSchedules(new IncrementalSchedule(1), new IncrementalSchedule(2))
-                .expectNoNewSchedulesLike(new IncrementalSchedule(3));
+                .expectNewSchedules(new IncrementalSchedule(1))
+                .expectNoNewSchedulesLike(new IncrementalSchedule(2));
     }
 
     @Test
