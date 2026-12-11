@@ -4,8 +4,11 @@
   "packageName" : "io.fluxzero.sdk.tracking.handling.authentication",
   "kind" : "class",
   "modifiers" : [ "abstract", "public" ],
-  "annotations" : [ ],
-  "documentation" : " Abstract base class for implementing {@link UserProvider}s that resolve user identities via a metadata key.\n <p>\n This implementation provides a reusable foundation for extracting, injecting, and managing {@link User} instances\n within {@link Metadata}, commonly used in message handling scenarios. Most concrete {@code UserProvider}\n implementations can extend this class to inherit standard behavior for:\n <ul>\n   <li>Retrieving a user or resolving a user ID from message metadata via a configured key</li>\n   <li>Checking whether a user is present in metadata</li>\n   <li>Inserting or removing user entries in metadata</li>\n </ul>\n\n <h2>Metadata key</h2>\n The default metadata key is {@link #DEFAULT_USER_KEY}, which resolves to {@code \"$user\"}. With compatibility\n defaults, this key stores a serialized user object. With defaults version {@code 2026.08.04} or newer, or when\n {@link #USE_USER_ID_METADATA_PROPERTY} is enabled, it stores {@link User#id()} for regular users and\n {@link #SYSTEM_USER_ID} for the system user. Regular IDs resolve through {@link #getUserById(Object)} and the system\n ID resolves through {@link #getSystemUser()}.\n Custom keys can also be provided via the constructor for flexibility across different application contexts.\n\n @see User\n @see UserProvider\n @see Metadata\n @see io.fluxzero.sdk.common.HasMessage\n",
+  "annotations" : [ {
+    "annotationType" : "lombok.extern.slf4j.Slf4j",
+    "values" : {}
+  } ],
+  "documentation" : " Abstract base class for implementing {@link UserProvider}s that resolve user identities via a metadata key.\n <p>\n This implementation provides a reusable foundation for extracting, injecting, and managing {@link User} instances\n within {@link Metadata}, commonly used in message handling scenarios. Most concrete {@code UserProvider}\n implementations can extend this class to inherit standard behavior for:\n <ul>\n   <li>Retrieving a user or resolving a user ID from message metadata via a configured key</li>\n   <li>Checking whether a user is present in metadata</li>\n   <li>Inserting or removing user entries in metadata</li>\n </ul>\n\n <h2>Metadata key</h2>\n The default metadata key is {@link #DEFAULT_USER_KEY}, which resolves to {@code \"$user\"}. With compatibility\n defaults, this key stores a serialized user object. With defaults version {@code 2026.08.04} or newer, or when\n {@link #USE_USER_ID_METADATA_PROPERTY} is enabled, it stores {@link User#id()} for regular users and\n {@link #SYSTEM_USER_ID} for the system user. Regular IDs resolve through {@link #getUserById(Object)} and the system\n ID resolves through {@link #getSystemUser()}. With defaults version {@code 2026.12.11} or newer, IDs are only written\n by a provider that implements {@link ResolvesUsersById}; other providers write the serialized user object again. The\n property overrides that choice in both directions, and IDs that are already stored stay readable.\n Custom keys can also be provided via the constructor for flexibility across different application contexts.\n\n @see User\n @see UserProvider\n @see Metadata\n @see io.fluxzero.sdk.common.HasMessage\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.tracking.handling.authentication.UserProvider" ],
@@ -34,17 +37,33 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "USER_ID_REQUIRES_RESOLVER_DEFAULTS_VERSION",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USER_ID_REQUIRES_RESOLVER_DEFAULTS_VERSION",
+    "type" : "java.time.LocalDate",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "USE_USER_ID_METADATA_PROPERTY",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY",
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : " Property that explicitly selects whether user metadata contains user IDs instead of serialized user objects.\n",
+    "documentation" : " Property that explicitly selects whether user metadata is written as user IDs instead of serialized user objects\n (environment: {@code FLUXZERO_AUTH_USE_USER_ID_METADATA}). When absent, the defaults version and\n {@link ResolvesUsersById} decide. Enabling it also enables reading user IDs below defaults version\n {@code 2026.08.04}; from that version stored user IDs are always readable.\n",
     "constantValue" : "fluxzero.auth.useUserIdMetadata"
   }, {
     "name" : "metadataKey",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.metadataKey",
     "type" : "java.lang.String",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "unresolvedSenderLogged",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.unresolvedSenderLogged",
+    "type" : "java.util.concurrent.atomic.AtomicBoolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -224,9 +243,25 @@
     "varArgs" : false,
     "documentation" : " Removes the user entry from the metadata.\n\n @param metadata the original metadata\n @return a new {@link Metadata} instance without the user entry\n"
   }, {
-    "name" : "useUserIdMetadata",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider#useUserIdMetadata",
-    "returnType" : "boolean",
+    "name" : "resolveSender",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider#resolveSender",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.User",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "userId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Resolves a sender that was stored as an ID. A sender that cannot be resolved makes the message count as sent\n without a user, so the first failure of this provider is logged with its cause.\n"
+  }, {
+    "name" : "userMetadataConfiguration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider#userMetadataConfiguration",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.UserMetadataConfiguration",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],

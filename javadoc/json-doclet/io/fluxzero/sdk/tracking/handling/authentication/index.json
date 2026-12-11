@@ -90,6 +90,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.RequiresUser",
     "kind" : "annotation_type"
   }, {
+    "file" : "ResolvesUsersById.json",
+    "name" : "ResolvesUsersById",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById",
+    "kind" : "interface"
+  }, {
     "file" : "SenderId.json",
     "name" : "SenderId",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.SenderId",

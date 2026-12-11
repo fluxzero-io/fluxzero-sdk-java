@@ -26,8 +26,16 @@
     "documentation" : null,
     "constantValue" : null
   }, {
-    "name" : "useUserIdMetadata",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration.useUserIdMetadata",
+    "name" : "readUserIds",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration.readUserIds",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "writeUserIds",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration.writeUserIds",
     "type" : "boolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
@@ -51,7 +59,12 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "useUserIdMetadata",
+      "name" : "writeUserIds",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "readUserIds",
       "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
@@ -110,6 +123,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "readUserIds",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration#readUserIds",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration#toString",
     "returnType" : "java.lang.String",
@@ -121,8 +145,8 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "useUserIdMetadata",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration#useUserIdMetadata",
+    "name" : "writeUserIds",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider$UserMetadataConfiguration#writeUserIds",
     "returnType" : "boolean",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
@@ -144,7 +168,12 @@
     "annotations" : [ ],
     "documentation" : null
   }, {
-    "name" : "useUserIdMetadata",
+    "name" : "readUserIds",
+    "type" : "boolean",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "writeUserIds",
     "type" : "boolean",
     "annotations" : [ ],
     "documentation" : null

@@ -1,0 +1,37 @@
+{
+  "name" : "ResolvesUsersById",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById",
+  "packageName" : "io.fluxzero.sdk.tracking.handling.authentication",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Marks a {@link UserProvider} that can rebuild every user it has written to message metadata from that user's ID.\n <p>\n With defaults version {@code 2026.12.11} or newer, an {@link AbstractUserProvider} stores only {@link User#id()} as\n the sender of a message when it implements this interface, and the complete user otherwise. A sender stored as an ID\n is resolved through {@link #getUserById(Object)} whenever the message is handled, including later replays and\n messages handled by another application that shares the provider. Implement this interface only when\n {@code getUserById} returns the complete user, with the roles that authorization needs, for every ID the application\n writes. A provider whose {@code getUserById} is a stub or a test aid must not implement it.\n <p>\n {@link AbstractUserProvider#USE_USER_ID_METADATA_PROPERTY} overrides this selection in both directions.\n\n @see AbstractUserProvider\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ "io.fluxzero.sdk.tracking.handling.authentication.UserProvider" ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ {
+    "name" : "getUserById",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById#getUserById",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.User",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "userId",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the complete user for an ID that this provider wrote as the sender of a message, or {@code null} when\n that user no longer exists.\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}
