@@ -8753,6 +8753,18 @@
         {
           "path": "/docs/sdk/manuals/filter-content",
           "description": "Show each user what they may see"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/manuals/configuration",
+          "description": "Read configuration values"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Keep sensitive values out of the message log"
         }
       ]
     },
@@ -9779,6 +9791,110 @@
         {
           "path": "/docs/sdk/validation",
           "description": "Validation and data"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/consumers",
+      "title": "Give handlers their own consumer",
+      "summary": "Manual for @Consumer: when a handler class needs its own consumer, threads, handling the past again with minIndex, the error handlers, edge cases such as waiting on the own consumer and a renamed consumer, and what not to do.",
+      "source": "articles/sdk/manuals/consumers.md",
+      "symbols": [
+        "Consumer",
+        "io.fluxzero.sdk.tracking.Consumer",
+        "minIndex",
+        "maxIndexExclusive",
+        "typeFilter",
+        "RetryingErrorHandler",
+        "ForeverRetryingErrorHandler",
+        "ThrowingErrorHandler",
+        "LoggingErrorHandler",
+        "IndexUtils.indexFromTimestamp"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Tracking"
+        },
+        {
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Error policy"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/configuration",
+      "title": "Read configuration values",
+      "summary": "Manual for ApplicationProperties: required values, values with a standard, numbers and switches, environment variables and properties files, values in a test, encrypted values, placeholders, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/configuration.md",
+      "symbols": [
+        "ApplicationProperties",
+        "io.fluxzero.sdk.configuration.ApplicationProperties",
+        "requireProperty",
+        "getProperty",
+        "getIntegerProperty",
+        "getBooleanProperty",
+        "substituteProperties",
+        "withProperty"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/configuration",
+          "description": "Configuration"
+        },
+        {
+          "path": "/docs/sdk/configuration/properties",
+          "description": "Properties in depth"
+        },
+        {
+          "path": "/docs/sdk/configuration/property-names",
+          "description": "Property names"
+        },
+        {
+          "path": "/docs/sdk/configuration/encrypted-properties",
+          "description": "Encrypted properties"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/protected-data",
+      "title": "Keep sensitive values out of the message log",
+      "summary": "Manual for @ProtectData and @DropProtectedData: a field that is stored apart from the message, the handler that deletes it, use in a command with @Apply, edge cases such as deletion before the handler runs, and what not to do.",
+      "source": "articles/sdk/manuals/protected-data.md",
+      "symbols": [
+        "ProtectData",
+        "io.fluxzero.sdk.publishing.dataprotection.ProtectData",
+        "DropProtectedData",
+        "io.fluxzero.sdk.publishing.dataprotection.DropProtectedData"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/validation/protected-data",
+          "description": "Protected data in depth"
+        },
+        {
+          "path": "/docs/sdk/models/migration",
+          "description": "Model migration"
         }
       ]
     },

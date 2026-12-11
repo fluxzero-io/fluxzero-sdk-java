@@ -1,0 +1,105 @@
+# Give handlers their own consumer
+
+`io.fluxzero.sdk.tracking.Consumer`
+
+## Purpose
+
+A consumer reads a message log and remembers how far it is. Handlers get their messages through a consumer, and
+Fluxzero gives every handler class one without any code. `@Consumer` is for a handler class that needs something
+of its own: its own pace, more threads, another reaction to a failure, or a start at the beginning of the log.
+
+## A consumer of its own
+
+```java
+@Consumer(name = "shipping-mails", threads = 2)
+public class ShippingMails {
+    @HandleEvent
+    void handle(OrderShipped event) {
+        Fluxzero.sendCommandAndWait(new SendShippingMail(event.orderId()));
+    }
+}
+```
+
+The name is what Fluxzero remembers the position under. Every running instance of the application with this
+consumer shares the work, and a restart continues where the consumer was. Without `@Consumer`, the handler
+classes of one package share a consumer per kind of message.
+
+| Need | Use |
+| --- | --- |
+| Slow work that must not hold up other handlers | An own consumer for the class |
+| More work at the same time | `threads = 4`; messages about the same thing stay in order |
+| The same consumer for a whole package | `@Consumer` in `package-info.java` |
+| Try again when a handler fails | `errorHandler = RetryingErrorHandler.class` |
+| Handle messages that are already in the log | A new name and `minIndex = 0` |
+| Only some types of the log | `typeFilter = ".*Shipped"`, a regular expression on the type name |
+
+## Handle the past again
+
+```java
+@Consumer(name = "order-statistics-v2", minIndex = 0)
+public class OrderStatistics {
+    @HandleEvent
+    void handle(PlaceOrder event) {
+        ...
+    }
+}
+```
+
+A consumer with a new name starts at the end of the log and only gets what comes after. `minIndex = 0` lets it
+start at the beginning, so it handles every message that was ever stored. This is how a new view is filled, and
+how a changed handler is run again: give it a new name. `maxIndexExclusive` ends the range;
+`IndexUtils.indexFromTimestamp(instant)` gives the index of a moment.
+
+## When a handler fails
+
+| `errorHandler` | What it does |
+| --- | --- |
+| `LoggingErrorHandler` (the standard) | Logs the failure and goes on with the next message |
+| `RetryingErrorHandler` | Tries up to five times, then goes on |
+| `ForeverRetryingErrorHandler` | Keeps trying; nothing else of this consumer is handled meanwhile |
+| `ThrowingErrorHandler` | Stops the consumer until the application restarts |
+
+The standard is right for most handlers: a failure is logged, an `@HandleError` method can react, and the work
+can be repaired later; see `/docs/sdk/manuals/errors`.
+
+## Edge cases
+
+- **Waiting for a request that the same consumer handles.** A consumer with one thread handles one message at a
+  time. A handler that sends a command or query and waits for a handler of its own consumer waits for itself.
+  Give one of the two an own consumer; see `/docs/sdk/manuals/sending`.
+- **A new name forgets the position.** Renaming a consumer makes a new one, which starts at the end of the log
+  and misses what was not handled under the old name.
+- **Handling the past again repeats the effects.** A handler that sends mail or calls another party does that
+  again for every old message. Filling a view again is safe; anything that reaches outside needs a check first.
+- **Order with more threads.** Messages with the same routing key, such as the commands and events of one Model,
+  are handled in order. Messages about different things are not.
+- **A returned future.** The consumer goes on with the next messages before the future is done.
+  `awaitAsyncResults = true` makes it wait.
+- **In a test.** The fixture runs every consumer, and a consumer that is registered later reads the test's log
+  from the beginning, with or without `minIndex`.
+
+## Do not
+
+| Do not | Use instead |
+| --- | --- |
+| Give every handler class a `@Consumer` | Nothing; a handler has a consumer already |
+| Keep a position or a "last handled" marker yourself | The consumer keeps it |
+| Put `@Consumer` on a payload | On the handler class |
+| Use `ThrowingErrorHandler` to try again | `RetryingErrorHandler`; throwing stops the consumer |
+| Change the name of a consumer to tidy up | Keep the name; a new name is a new consumer |
+| Start threads or a queue of your own in a handler | `threads` on the consumer |
+
+## Types
+
+```java
+import io.fluxzero.sdk.tracking.Consumer;
+import io.fluxzero.sdk.tracking.ForeverRetryingErrorHandler;
+import io.fluxzero.sdk.tracking.IndexUtils;
+import io.fluxzero.sdk.tracking.RetryingErrorHandler;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+```
+
+## More
+
+All settings of a consumer are in the Javadoc of `Consumer`. `/docs/sdk/tracking` describes tracking as a whole
+and `/docs/sdk/tracking/error-policy` the choice of what happens after a failure.

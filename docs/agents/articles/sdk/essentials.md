@@ -69,7 +69,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | Announce a fact that is not a Model change | `Fluxzero.publishEvent(...)` | `/docs/sdk/manuals/sending` |
 | React after something happened | `@HandleEvent` in a handler class; the payload of an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
 | Get the sender, the time, the metadata or a Model in a method | A parameter of that type | `/docs/sdk/manuals/parameters` |
-| Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/tracking` |
+| Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/manuals/consumers` |
 | React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/manuals/errors` |
 
 ## Reacting to Model changes
@@ -164,7 +164,7 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | A type for identifiers | A class that extends `Id<T>`, such as `OrderId extends Id<Order>` | `/docs/sdk/manuals/ids` |
 | A new unique identifier | `Fluxzero.generateId(OrderId.class)` where the command is created | `/docs/sdk/manuals/ids` |
 | The current time | `Fluxzero.currentTime()`, or an `Instant` parameter for the time of the message | `/docs/sdk/scheduling` |
-| Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/configuration/properties` |
+| Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/manuals/configuration` |
 | Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/serialization` |
 | Money and other exact decimal values | `Decimal` | `/docs/sdk/serialization/decimal` |
 | Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/models/conflicts` |
@@ -212,7 +212,7 @@ does ask for one.
 | Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/web/advanced-transport` |
 | OpenAPI documentation for endpoints | `@ApiDoc` | `/docs/sdk/web/api-discovery` |
 | **Data protection and versioning** | | |
-| Keep a sensitive value out of the message log | `@ProtectData` on the field; `@DropProtectedData` on the handler that uses it last | `/docs/sdk/validation/protected-data` |
+| Keep a sensitive value out of the message log | `@ProtectData` on the field; `@DropProtectedData` on the handler that uses it last | `/docs/sdk/manuals/protected-data` |
 | Give a reader that expects an older shape what it expects | `@Downcast` | `/docs/sdk/serialization` |
 | A secret in a properties file | A value that starts with `encrypted`; `ApplicationProperties` decrypts it | `/docs/sdk/configuration/encrypted-properties` |
 | **Metrics** | | |
