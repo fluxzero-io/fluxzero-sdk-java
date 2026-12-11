@@ -38,6 +38,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
@@ -989,6 +990,80 @@ class DefaultModelRepositoryCommitTest {
     }
 
     @Test
+    void createOverStateWithoutStoredEventsFailsOnlyItsOwnCallerInABatchedResultGroup() throws Exception {
+        Commit batchProtocol = repository.new Commit(
+                eventStoreClient, serializer, serializer,
+                DispatchInterceptor.noOp, "client-1", serializer,
+                GraphProjectionCompletion.ASYNC);
+        Commit.Outcome ordinary = batchProtocol.prepare("ordinary", creation(new SnapshotId("ordinary")));
+        Commit.Outcome replacing = batchProtocol.prepare("replacing", creation(new SnapshotId("replacing")));
+        CommitModelsResult ordinaryResult = result(ordinary.commit());
+        CommitModelsResult replacingResult = result(replacing.commit(), false);
+        List<ModelCommitBatchingClient.ModelCommitCompletion> completions = new CopyOnWriteArrayList<>();
+        CompletableFuture<Void> transport = new CompletableFuture<>();
+        ModelCommitBatchingClient.ModelCommitBatch batch = new ModelCommitBatchingClient.ModelCommitBatch() {
+            @Override
+            public CompletableFuture<CommitModelsResult> add(int slot, CommitModels commit) {
+                throw new AssertionError("Missing request-owned completion context");
+            }
+
+            @Override
+            public CompletableFuture<CommitModelsResult> add(
+                    int slot,
+                    CommitModels commit,
+                    ModelCommitBatchingClient.ModelCommitCompletion completion) {
+                completions.add(completion);
+                return transport.thenApply(ignored -> slot == 0 ? ordinaryResult : replacingResult);
+            }
+
+            @Override
+            public void skip(int slot) {
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void fail(Throwable failure) {
+                transport.completeExceptionally(failure);
+            }
+        };
+
+        CompletableFuture<Optional<CommitModelsResult>> ordinaryCompletion =
+                batchProtocol.commitPrepared(ordinary, batch, 0);
+        CompletableFuture<Optional<CommitModelsResult>> replacingCompletion =
+                batchProtocol.commitPrepared(replacing, batch, 1);
+        // Both results arrive in one frame and are processed as one group before either caller completes.
+        completions.getFirst().processor().process(
+                List.of(ordinaryResult, replacingResult),
+                List.of(completions.get(0).value(), completions.get(1).value())).join();
+        transport.complete(null);
+
+        assertSame(ordinaryResult, ordinaryCompletion.join().orElseThrow());
+        CompletionException failure = assertThrows(CompletionException.class, replacingCompletion::join);
+        assertInstanceOf(EventSourcingException.class, failure.getCause());
+        assertTrue(failure.getCause().getMessage().contains("replacing")
+                   && failure.getCause().getMessage().contains("without stored events"),
+                   failure.getCause().getMessage());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Commit.Outcome>> outcomes = ArgumentCaptor.forClass(List.class);
+        verify(repository).updateAfterCommit(outcomes.capture());
+        assertEquals(List.of(ordinaryResult, replacingResult),
+                     outcomes.getValue().stream().map(Commit.Outcome::result).toList(),
+                     "Storage accepted both commits, so both are processed");
+    }
+
+    private static CommitAttempt creation(SnapshotId id) throws Exception {
+        SnapshotModel after = new SnapshotModel(id, "created");
+        return evaluation(
+                List.of(id.toString()),
+                substep(new UpdateSnapshot(id), transition(
+                        id, SnapshotModel.class, null, after, UpdateSnapshot.class, "apply", SnapshotModel.class)),
+                Map.of(id.toString(), after));
+    }
+
+    @Test
     void alwaysPublishedStoredTransitionDoesNotCompareModelState()
             throws Exception {
         EqualsProbeModel.equalsCalls.set(0);
@@ -1694,6 +1769,10 @@ class DefaultModelRepositoryCommitTest {
     }
 
     private static CommitModelsResult result(CommitModels request) {
+        return result(request, true);
+    }
+
+    private static CommitModelsResult result(CommitModels request, boolean historyComplete) {
         List<ModelUpdate> updates = new java.util.ArrayList<>();
         for (int i = 0; i < request.getSubsteps().size(); i++) {
             var substep = request.getSubsteps().get(i);
@@ -1703,7 +1782,7 @@ class DefaultModelRepositoryCommitTest {
                     substep.getTargets().stream().map(target ->
                             new ModelCommitTargetResult(
                                     target.getModelId(), target.isStoreEvent() ? 0L : -1L,
-                                    target.isStoreEvent())).toList()));
+                                    target.isStoreEvent() && historyComplete)).toList()));
         }
         return CommitModelsResult.accepted(
                 request.getRequestId(), request.getCommitId(), updates);
