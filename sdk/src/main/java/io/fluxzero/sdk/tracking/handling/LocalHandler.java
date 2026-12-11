@@ -88,6 +88,9 @@ public @interface LocalHandler {
      * </ul>
      *
      * <p>
+     * An event that an aggregate or Model has already stored is not appended again.
+     *
+     * <p>
      * Defaults to {@code false}.
      */
     boolean logMessage() default false;

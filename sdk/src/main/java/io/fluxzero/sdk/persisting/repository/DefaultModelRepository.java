@@ -2510,9 +2510,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     continue;
                 }
                 try {
-                    DeserializingMessage event = ClientUtils.setConsumerNamespace(
+                    DeserializingMessage event = io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.markStored(
+                            ClientUtils.setConsumerNamespace(
                             serializer.deserializeMessages(java.util.stream.Stream.of(step.getEvent()), EVENT).findFirst().orElseThrow(),
-                            publicationNamespace);
+                            publicationNamespace));
                     localEventHandlers.handle(event).ifPresent(handled -> handled.getNow(null));
                 } catch (Throwable e) {
                     org.slf4j.LoggerFactory.getLogger(DefaultModelRepository.class).error(

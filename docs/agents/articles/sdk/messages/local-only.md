@@ -50,6 +50,12 @@ This is an intentional local execution boundary, not a reason to add pass-throug
 commands. Assertions, compatibility checks and atomic multi-Model commits still use the normal Model pipeline.
 The resulting Model writes/events keep their own persistence/publication policies; LocalOnly does not hide them.
 
+Local event handlers receive the published events of an accepted Model commit, as they receive stored aggregate
+events: in the committing thread for a local commit, and after the store accepted the commit. These events are already
+in the event log, so `@LocalHandler(logMessage = true)` does not append them again. A Model event suppressed by a
+dispatch interceptor is neither stored nor handed to local handlers. A failing local handler is logged and does not
+affect the commit.
+
 Both synchronous and asynchronous `TestFixture` modes preserve this boundary. Synchronous tracking simulation must
 not satisfy an absent local handler, including after interceptor replacement. Dispatch attempts remain observable,
 but unpublished local-only messages do not become pending external consumer work.

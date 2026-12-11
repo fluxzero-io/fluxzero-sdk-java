@@ -30,6 +30,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.With;
@@ -126,7 +127,8 @@ public class DefaultEventStore extends AbstractNamespaced<EventStore> implements
             case DEFAULT, STORE_AND_PUBLISH, PUBLISH_ONLY -> {
                 for (DeserializingMessage message : messages) {
                     try {
-                        localHandlerRegistry.handle(message).ifPresent(f -> f.getNow(null));
+                        localHandlerRegistry.handle(LocalHandlerRegistry.markStored(message))
+                                .ifPresent(f -> f.getNow(null));
                     } catch (Throwable e) {
                         log.error("Failed to locally handle event {}. Continuing..",
                                   message.getPayloadClass().getSimpleName(), ObjectUtils.unwrapException(e));
