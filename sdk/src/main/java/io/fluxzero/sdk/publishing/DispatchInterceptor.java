@@ -168,7 +168,7 @@ public interface DispatchInterceptor {
      */
     default DispatchInterceptor withNamespace(String namespace) {
         DispatchInterceptor delegate = this;
-        return new DispatchInterceptor() {
+        final class NamespaceView implements DispatchInterceptor, ModelEventDispatchInterceptor {
             @Override
             public Message interceptDispatch(Message message, MessageType messageType, String topic) {
                 return delegate.interceptDispatch(message, messageType, topic, namespace);
@@ -224,6 +224,12 @@ public interface DispatchInterceptor {
             }
 
             @Override
+            public Message interceptModelEvent(Message event, DeserializingMessage update,
+                                               String dispatchNamespace) {
+                return ModelEventDispatchInterceptor.intercept(delegate, event, update, dispatchNamespace);
+            }
+
+            @Override
             public SerializedMessage modifySerializedMessage(SerializedMessage serializedMessage,
                                                              DeserializingMessage source, MessageType messageType,
                                                              String topic, String dispatchNamespace) {
@@ -236,7 +242,8 @@ public interface DispatchInterceptor {
                                         String dispatchNamespace, boolean request) {
                 delegate.monitorDispatch(message, messageType, topic, dispatchNamespace, request);
             }
-        };
+        }
+        return new NamespaceView();
     }
 
     /**

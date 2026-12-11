@@ -39,6 +39,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -134,7 +135,8 @@ import static java.util.stream.Collectors.toCollection;
  * @see HandlerInterceptor
  */
 @Slf4j
-public class DataProtectionInterceptor implements DispatchInterceptor, HandlerInterceptor {
+public class DataProtectionInterceptor
+        implements DispatchInterceptor, ModelEventDispatchInterceptor, HandlerInterceptor {
 
     public static String METADATA_KEY = "$protectedData";
     public static final String NAMESPACE_METADATA_KEY = "$protectedDataNamespace";
@@ -238,6 +240,17 @@ public class DataProtectionInterceptor implements DispatchInterceptor, HandlerIn
         } finally {
             completeLocalDispatch(message);
         }
+    }
+
+    /**
+     * Leaves a Model event unchanged, so the Model applies the update with its protected values, as it does when it
+     * is reconstructed. The values are replaced in the serialized form by
+     * {@link #modifySerializedMessage(SerializedMessage, DeserializingMessage, MessageType, String, String)}, which
+     * reuses the references of the applied update.
+     */
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        return event;
     }
 
     @Override
