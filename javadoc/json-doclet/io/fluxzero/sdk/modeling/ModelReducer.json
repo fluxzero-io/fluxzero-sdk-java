@@ -2202,6 +2202,37 @@
     "varArgs" : false,
     "documentation" : "Replays with late-bound embedded dependencies at the stored event's historical boundary. "
   }, {
+    "name" : "replayTransition",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#replayTransition",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "context",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "targetModelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "loader",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "requiresCascadeStorageBoundary",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#requiresCascadeStorageBoundary",
     "returnType" : "boolean",

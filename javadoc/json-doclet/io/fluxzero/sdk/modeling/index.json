@@ -575,6 +575,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.Model",
     "kind" : "annotation_type"
   }, {
+    "file" : "ModelApplyPublicationGuard.json",
+    "name" : "ModelApplyPublicationGuard",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard",
+    "kind" : "class"
+  }, {
     "file" : "ModelBatchScope.json",
     "name" : "ModelBatchScope",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelBatchScope",

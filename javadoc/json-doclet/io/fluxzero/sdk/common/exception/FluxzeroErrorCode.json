@@ -108,6 +108,11 @@
     "annotations" : [ ],
     "documentation" : " One or more messages could not be dispatched.\n"
   }, {
+    "name" : "MODEL_APPLY_PUBLISHED",
+    "qualifiedName" : "io.fluxzero.sdk.common.exception.FluxzeroErrorCode.MODEL_APPLY_PUBLISHED",
+    "annotations" : [ ],
+    "documentation" : " A Model's {@code @Apply} method published a message.\n"
+  }, {
     "name" : "PERIODIC_SCHEDULE_INVALID",
     "qualifiedName" : "io.fluxzero.sdk.common.exception.FluxzeroErrorCode.PERIODIC_SCHEDULE_INVALID",
     "annotations" : [ ],

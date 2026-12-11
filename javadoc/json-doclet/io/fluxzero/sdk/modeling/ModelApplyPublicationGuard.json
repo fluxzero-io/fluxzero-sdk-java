@@ -1,0 +1,239 @@
+{
+  "name" : "ModelApplyPublicationGuard",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Rejects messages that a Model's {@link Apply @Apply} method publishes.\n\n <p>An {@code @Apply} method of a Model computes the Model's next state. It also runs when a Model that is not\n cached is rebuilt from its stored events, so anything it publishes would be published again on every rebuild, and\n it is never part of the commit. Model application marks the thread while such a method runs, and Fluxzero registers\n {@link #INSTANCE} as the first dispatch interceptor for commands, events, queries, custom messages, metrics, web\n requests and schedules, so a message dispatched in that scope fails before any other interceptor sees it. Handle the\n applied event instead, or use a {@code @Deadline} for delayed work.\n\n <p>Model events published by the commit are not affected, and neither are legacy {@code @Aggregate} applies, which\n do not mark the thread. This class is part of the SDK's internal wiring between Model application and dispatch;\n applications do not call it.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor", "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor" ],
+  "fields" : [ {
+    "name" : "INSTANCE",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard.INSTANCE",
+    "type" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " The dispatch interceptor that rejects messages published from a Model's {@code @Apply} method.\n",
+    "constantValue" : null
+  }, {
+    "name" : "currentApply",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard.currentApply",
+    "type" : "java.lang.ThreadLocal<java.lang.reflect.Executable>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "preparedLocalDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard.preparedLocalDispatch",
+    "type" : "io.fluxzero.sdk.publishing.PreparedLocalDispatch",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "rebuilding",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard.rebuilding",
+    "type" : "java.lang.ThreadLocal<java.lang.Boolean>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "ModelApplyPublicationGuard",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#ModelApplyPublicationGuard",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "applying",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#applying",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "checkPublication",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#checkPublication",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageType",
+      "type" : "io.fluxzero.common.MessageType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "payloadClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "describe",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#describe",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "interceptDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#interceptDispatch",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageType",
+      "type" : "io.fluxzero.common.MessageType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "topic",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "interceptModelEvent",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#interceptModelEvent",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Leaves the Model events of a commit unchanged: Fluxzero publishes them, not an {@code @Apply} method.\n"
+  }, {
+    "name" : "loading",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#loading",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "prepareLocalDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#prepareLocalDispatch",
+    "returnType" : "io.fluxzero.sdk.publishing.PreparedLocalDispatch",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "descriptor",
+      "type" : "io.fluxzero.sdk.publishing.LocalDispatchDescriptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Keeps prepared local dispatch available. Inside a Model's {@code @Apply} method the policy falls back to regular\n dispatch, where {@link #interceptDispatch} rejects the message.\n"
+  }, {
+    "name" : "rebuild",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#rebuild",
+    "returnType" : "T",
+    "modifiers" : [ "static" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.SneakyThrows",
+      "values" : {}
+    } ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "task",
+      "type" : "java.util.concurrent.Callable<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Rebuilds a Model from a stored event, for {@link Graph#isLoading()}.\n"
+  }, {
+    "name" : "run",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#run",
+    "returnType" : "T",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.SneakyThrows",
+      "values" : {}
+    } ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "applyMethod",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "task",
+      "type" : "java.util.concurrent.Callable<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Runs a Model's {@code @Apply} method, rejecting any message it publishes.\n\n @param applyMethod the {@code @Apply} method that the task invokes\n @param task        the invocation\n @return the result of the invocation\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

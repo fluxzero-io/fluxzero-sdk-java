@@ -138,6 +138,32 @@
     "varArgs" : false,
     "documentation" : " Creates the report used when a message cannot be dispatched.\n"
   }, {
+    "name" : "modelApplyPublished",
+    "qualifiedName" : "io.fluxzero.sdk.common.exception.FluxzeroErrors#modelApplyPublished",
+    "returnType" : "io.fluxzero.sdk.common.exception.FluxzeroErrorReport",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "applyMethod",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageType",
+      "type" : "io.fluxzero.common.MessageType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "payloadType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Creates the report used when a Model's {@code @Apply} method publishes a message.\n"
+  }, {
     "name" : "periodicScheduleAnnotationMissing",
     "qualifiedName" : "io.fluxzero.sdk.common.exception.FluxzeroErrors#periodicScheduleAnnotationMissing",
     "returnType" : "io.fluxzero.sdk.common.exception.FluxzeroErrorReport",

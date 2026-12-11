@@ -939,6 +939,17 @@
     "varArgs" : false,
     "documentation" : "Applies a graph operation only when a current model value is present. "
   }, {
+    "name" : "isApplying",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Graph#isApplying",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Indicates whether a Model's {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method, or that of one\n of its {@link Member @Member} entities, is running on this thread. This is the case for a live update as well as\n while a Model is rebuilt from its stored events.\n <p>\n Fluxzero rejects every message published in this scope (error code {@code FZ-SDK-0011}). Interceptors and\n other application hooks can use this method to skip work that must not run while a Model's state is computed.\n Legacy {@code @Aggregate} applies are reported by {@link Entity#isApplying()} instead.\n\n @return {@code true} while a Model's {@code @Apply} method runs on this thread\n"
+  }, {
     "name" : "isEmpty",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Graph#isEmpty",
     "returnType" : "boolean",
@@ -949,6 +960,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Returns whether this graph currently represents a missing or deleted model. "
+  }, {
+    "name" : "isLoading",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Graph#isLoading",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Indicates whether a Model that is not cached is being rebuilt from its stored events on this thread. Its\n {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} methods run again in this scope, so\n {@link #isApplying()} is {@code true} as well. Loading a cached Model or reading its document does not rebuild\n it.\n <p>\n Legacy {@code @Aggregate} loading is reported by {@link Entity#isLoading()} instead.\n\n @return {@code true} while a Model is rebuilt from its stored events on this thread\n"
   }, {
     "name" : "isPresent",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Graph#isPresent",
