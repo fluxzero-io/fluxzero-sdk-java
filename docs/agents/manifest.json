@@ -526,6 +526,8 @@
         "Fluxzero.search(...)",
         "Request<T>",
         "Fluxzero.publishEvent(...)",
+        "Graph.isApplying()",
+        "Graph.isLoading()",
         "details value object",
         "RenameProject"
       ],

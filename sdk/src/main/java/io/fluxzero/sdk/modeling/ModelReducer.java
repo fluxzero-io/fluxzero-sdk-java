@@ -1071,6 +1071,11 @@ public final class ModelReducer {
 
     private Object replay(DeserializingMessage event, CommitAttempt context,
                           String targetModelId, DependencyLoader loader) {
+        return ModelApplyPublicationGuard.rebuild(() -> replayTransition(event, context, targetModelId, loader));
+    }
+
+    private Object replayTransition(DeserializingMessage event, CommitAttempt context,
+                                    String targetModelId, DependencyLoader loader) {
         Objects.requireNonNull(targetModelId, "targetModelId");
         List<Change> transitions = apply(
                 event, context, true, false, null, loader);
