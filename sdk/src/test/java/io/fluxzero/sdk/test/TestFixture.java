@@ -1851,7 +1851,6 @@ public class TestFixture implements Given<TestFixture>, When {
 
     protected void waitForConsumers() {
         if (synchronous) {
-            interceptor.dispatchStoredEvents();
             return;
         }
         synchronized (consumers) {
@@ -2608,12 +2607,9 @@ public class TestFixture implements Given<TestFixture>, When {
         private record ScheduleInputKey(String namespace, String scheduleId) {}
         private final Map<LocalSchedulingClient, Registration> schedulingMonitors = new ConcurrentHashMap<>();
         private final Map<InterceptedMessage, DispatchOrigin> dispatchOrigins = new ConcurrentHashMap<>();
-        private final ConcurrentLinkedQueue<Message> storedEvents = new ConcurrentLinkedQueue<>();
 
         protected void interceptClientDispatch(MessageType messageType, String topic,
                                                String namespace, List<SerializedMessage> messages) {
-            boolean dispatchStoredEvent = testFixture.synchronous && messageType == EVENT
-                                          && testFixture.fluxzero.eventGateway() instanceof DefaultEventGateway;
             for (SerializedMessage serializedMessage : messages) {
                 InterceptedMessage key = new InterceptedMessage(
                         messageType, topic, serializedMessage.getMessageId());
@@ -2651,10 +2647,6 @@ public class TestFixture implements Given<TestFixture>, When {
                         message = testFixture.fluxzero.serializer()
                                 .deserializeMessages(Stream.of(serializedMessage), messageType).findFirst().orElseThrow();
                     }
-                    if (dispatchStoredEvent) {
-                        storedEvents.add(message.toMessage());
-                        continue;
-                    }
                     DispatchOrigin previous = dispatchOrigins.putIfAbsent(key, DispatchOrigin.STORED);
                     if (previous == DispatchOrigin.SDK) {
                         dispatchOrigins.remove(key, DispatchOrigin.SDK);
@@ -2667,16 +2659,6 @@ public class TestFixture implements Given<TestFixture>, When {
                     dispatchOrigins.remove(key, DispatchOrigin.STORED);
                     log.warn("Failed to intercept a published message. This may cause your test to fail.");
                 }
-            }
-        }
-
-        private void dispatchStoredEvents() {
-            if (!(testFixture.fluxzero.eventGateway() instanceof DefaultEventGateway gateway)) {
-                return;
-            }
-            Message event;
-            while ((event = storedEvents.poll()) != null) {
-                gateway.dispatchStoredLocally(event).join();
             }
         }
 

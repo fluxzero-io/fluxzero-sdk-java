@@ -52,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModelEventDispatchInterceptionTest {
     private static final List<String> APPLIED_NAMES = new CopyOnWriteArrayList<>();
+    private static final List<String> HANDLED = new CopyOnWriteArrayList<>();
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -141,6 +142,24 @@ class ModelEventDispatchInterceptionTest {
                     assertEquals("EVENT", metadata.get("$triggerType"));
                     assertNull(metadata.get("$external"), "reserved metadata of the handled event is not copied");
                     assertNotNull(metadata.get("$correlationId"));
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void modelEventPassesEventInterceptorsOnceAndReachesHandlersOnce(boolean async) {
+        List<String> intercepted = new CopyOnWriteArrayList<>();
+        HANDLED.clear();
+        DispatchInterceptor probe = (message, type, topic) -> {
+            intercepted.add(message.getPayloadClass().getSimpleName());
+            return message;
+        };
+        fixture(async, builder -> builder.addDispatchInterceptor(probe, MessageType.EVENT))
+                .whenCommand(new OpenAccount("a"))
+                .expectEvents(OpenAccount.class)
+                .expectThat(fc -> {
+                    assertEquals(List.of("OpenAccount"), intercepted);
+                    assertEquals(List.of("a"), HANDLED);
                 });
     }
 
@@ -318,6 +337,11 @@ class ModelEventDispatchInterceptionTest {
     }
 
     static class Handler {
+        @HandleEvent
+        void on(OpenAccount event) {
+            HANDLED.add(event.id());
+        }
+
         @HandleCommand
         void handle(RenameViaHandler command) {
             Fluxzero.assertAndApply(new AccountRenamed(command.id(), command.name()),

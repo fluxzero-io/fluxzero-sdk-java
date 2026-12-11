@@ -1189,12 +1189,12 @@ public class DefaultFluxzero implements Fluxzero {
             boolean assertCurrentDefault = ApplicationProperties.assertCurrent(propertySource);
             var entityMatcher = new DefaultEntityHelper(runtimeParameterResolvers, disablePayloadValidation,
                                                        assertCurrentDefault);
+            // Stored events reach local handlers through one registry, whether an aggregate or a Model stored them.
+            HandlerRegistry storedEventLocalHandlers = localHandlerRegistry(
+                    EVENT, handlerChains, runtimeParameterResolvers, dispatchChains, handlerRepositorySupplier,
+                    repositorySupplier);
             EventStore eventStore = new DefaultEventStore(client, serializer, dispatchChains.get(EVENT),
-                                                          localHandlerRegistry(EVENT, handlerChains,
-                                                                               runtimeParameterResolvers,
-                                                                               dispatchChains,
-                                                                               handlerRepositorySupplier,
-                                                                               repositorySupplier));
+                                                          storedEventLocalHandlers);
             var snapshotStore = new DefaultSnapshotStore(documentStore.get(), snapshotSerializer, eventStore);
 
             AggregateRepository aggregateRepository = new DefaultAggregateRepository(
@@ -1217,6 +1217,7 @@ public class DefaultFluxzero implements Fluxzero {
                             propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY), assertCurrentDefault,
                             ApplicationProperties.modelAliasTargets(propertySource));
             commandModelRepository.configureReplayRestoration(modelReplayRestoration);
+            commandModelRepository.configureLocalEventHandlers(storedEventLocalHandlers);
             commandModelRepository.configureGraphStrict(ApplicationProperties.graphStrict(propertySource));
             graphRepository.set(commandModelRepository);
             modelCommitHandlerRegistry = new ModelCommitHandlerRegistry(
