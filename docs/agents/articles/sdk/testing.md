@@ -25,8 +25,12 @@ message. Logical inputs use `Serializer.describeSerialization` without body eval
 custom envelopes and generic containers stay broad. Supplied legacy `SerializedMessage` inputs retain their original type and revision for selection. Genuine
 local handlers bypass the check. The shared `fluxzero.tracking.consumerFiltering=false` property
 (`FLUXZERO_TRACKING_CONSUMER_FILTERING`) or a per-consumer `consumerFiltering(false)` override disables it.
+Synchronous fixtures also apply the `handlerInterceptors` and `dispatchInterceptors` of a tracked handler's
+`@Consumer` around each invocation, as a tracker does. `batchInterceptors` do not run, because there are no batches;
+a handler assigned to several consumers runs once without consumer interceptors, and local handlers never get them.
 The fixture retains synchronous execution: custom `DispatchInterceptor.modifySerializedMessage` transformations,
-batching, retries and delivery timing require async coverage; transport negotiation needs a connected server test.
+batching, batch interceptors, retries and delivery timing require async coverage; transport negotiation needs a
+connected server test.
 
 Use the fixture APIs rather than mocking internals:
 

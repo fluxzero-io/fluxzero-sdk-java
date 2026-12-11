@@ -66,6 +66,7 @@ import io.fluxzero.sdk.persisting.search.Search;
 import io.fluxzero.sdk.publishing.DefaultEventGateway;
 import io.fluxzero.sdk.publishing.DefaultMetricsGateway;
 import io.fluxzero.sdk.publishing.DefaultRequestHandler;
+import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
@@ -85,6 +86,7 @@ import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleMessage;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
+import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.LocalDispatchFilter;
@@ -172,7 +174,7 @@ import static java.util.stream.Stream.empty;
  * <p>
  * The fixture operates in one of two modes:
  * <ul>
- *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection</li>
+ *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection and the handler and dispatch interceptors of their consumer, but not its batch interceptors, as there are no batches</li>
  *   <li>{@link #createAsync(Object...)} — asynchronous mode: messages are dispatched and consumed across threads, closely simulating production runtime behavior</li>
  * </ul>
  * In async mode, handlers behave as they would in real deployments. This means:
@@ -409,6 +411,8 @@ public class TestFixture implements Given<TestFixture>, When {
 
     private final Map<ActiveConsumer, PendingConsumer> consumers = new ConcurrentHashMap<>();
     private final Map<HandlerConsumerKey, Set<ConsumerIdentity>> handlerConsumers = new ConcurrentHashMap<>();
+    private final Map<HandlerConsumerKey, Set<ConsumerConfiguration>> handlerConsumerConfigurations =
+            new ConcurrentHashMap<>();
     private final Set<String> requestDispatches = ConcurrentHashMap.newKeySet();
     private final Map<String, Object> unprotectedPayloads = new ConcurrentHashMap<>();
     private final Set<String> droppedProtectedData = ConcurrentHashMap.newKeySet();
@@ -840,6 +844,9 @@ public class TestFixture implements Given<TestFixture>, When {
         Arrays.stream(MessageType.values()).forEach(messageType -> assignHandlersToConsumers(messageType, handlers)
                 .forEach((configuration, assignedHandlers) -> assignedHandlers.forEach(handler -> {
                     Class<?> handlerType = handlerType(handler);
+                    handlerConsumerConfigurations.computeIfAbsent(new HandlerConsumerKey(handlerType, messageType),
+                                                                  ignored -> ConcurrentHashMap.newKeySet())
+                            .add(configuration);
                     trackingTopics(messageType, handlerType).forEach(topic -> handlerConsumers
                             .computeIfAbsent(new HandlerConsumerKey(handlerType, messageType),
                                              ignored -> ConcurrentHashMap.newKeySet())
@@ -3146,8 +3153,44 @@ public class TestFixture implements Given<TestFixture>, When {
         @Override
         public Function<DeserializingMessage, Object> interceptHandling(Function<DeserializingMessage, Object> function,
                                                                         HandlerInvoker invoker) {
-            return delegate.interceptHandling(function, invoker);
+            TestFixture fixture = delegate.testFixture;
+            return delegate.interceptHandling(
+                    fixture.synchronous ? fixture.withConsumerInterceptors(function, invoker) : function, invoker);
         }
+    }
+
+    /**
+     * Applies the handler and dispatch interceptors of the consumer a handler belongs to when the synchronous fixture
+     * invokes it, as a tracker does in production. Batch interceptors are not applied: synchronous handling has no
+     * batches. A local handler belongs to no consumer, and a handler assigned to several consumers runs once here, so
+     * neither gets consumer interceptors.
+     */
+    private Function<DeserializingMessage, Object> withConsumerInterceptors(
+            Function<DeserializingMessage, Object> next, HandlerInvoker invoker) {
+        if (ClientUtils.getLocalHandlerAnnotation(invoker).isPresent()) {
+            return next;
+        }
+        return message -> {
+            MessageType type = invoker.getMethodAnnotation() instanceof HandleNotification
+                    ? MessageType.NOTIFICATION : message.getMessageType();
+            Set<ConsumerConfiguration> configurations = handlerConsumerConfigurations.get(
+                    new HandlerConsumerKey(invoker.getTargetClass(), type));
+            if (configurations == null || configurations.size() != 1) {
+                return next.apply(message);
+            }
+            ConsumerConfiguration configuration = configurations.iterator().next();
+            Function<DeserializingMessage, Object> handling = next;
+            List<HandlerInterceptor> handlerInterceptors = configuration.getHandlerInterceptors();
+            for (int i = handlerInterceptors.size() - 1; i >= 0; i--) {
+                handling = handlerInterceptors.get(i).interceptHandling(handling, invoker);
+            }
+            DispatchInterceptor dispatchInterceptor = configuration.getDispatchInterceptors().stream()
+                    .reduce(DispatchInterceptor::andThen).orElse(null);
+            Function<DeserializingMessage, Object> intercepted = handling;
+            return dispatchInterceptor == null ? intercepted.apply(message)
+                    : AdhocDispatchInterceptor.runWithAdhocInterceptor(
+                            () -> intercepted.apply(message), dispatchInterceptor);
+        };
     }
 
     @Value

@@ -600,9 +600,13 @@ methods and ordinary local self-handling commands/queries bypass consumer select
 
 The application property `fluxzero.tracking.consumerFiltering=false`
 (`FLUXZERO_TRACKING_CONSUMER_FILTERING`) or a per-consumer `consumerFiltering(false)` override disables this check.
-This applies to both Java and Kotlin fixtures. Synchronous execution still skips the external serialized-dispatch
-phase: use an asynchronous fixture to verify a custom `DispatchInterceptor.modifySerializedMessage` transformation,
-consumer retries, batching, or delivery timing. Use a connected Test Server/Runtime test for transport negotiation.
+This applies to both Java and Kotlin fixtures.
+
+The handler and dispatch interceptors of a handler's `@Consumer` also apply in synchronous fixtures. Batch
+interceptors do not, because synchronous handling has no batches. Synchronous execution also skips the external
+serialized-dispatch phase: use an asynchronous fixture to verify a custom
+`DispatchInterceptor.modifySerializedMessage` transformation, batch interceptors, consumer retries, batching, or
+delivery timing. Use a connected Test Server/Runtime test for transport negotiation.
 
 However, in production, handlers are typically dispatched **asynchronously** via consumers. To simulate this behavior in tests,
 especially for event-driven workflows or stateful consumers, you can use:
