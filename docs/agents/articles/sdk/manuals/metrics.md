@@ -60,8 +60,9 @@ always fails, because Fluxzero publishes its own metrics for every handled messa
 
 - **A metric does not wait for the outcome.** A metric published in a command handler that then fails is still
   published. Publish from a handler of the event when the metric must mean that something happened.
-- **Not in `@Apply`.** A Model that is not in the cache, for example after a restart, is rebuilt by running all
-  its stored events through `@Apply` again. A metric there is then published again for every stored event.
+- **Not in `@Apply`.** A Model that is not in the cache, for example after a restart, is rebuilt by running its
+  stored events through `@Apply` again. A metric that your `@Apply` publishes is then published again for every
+  stored event. Loading a Model publishes no metric of its own.
 - **Short retention.** The metrics log is kept for a short time. Pass on what must be kept longer.
 - **Values that must stay private** do not belong in a metric; use IDs and counts.
 
