@@ -40,7 +40,9 @@ TestFixture.create(new Greeter())
 - **Per environment.** `application-<environment>.properties` holds the values of one environment and wins over
   `application.properties`. The environment variable `ENVIRONMENT` chooses the file.
 - **A secret in a file.** A value that starts with `encrypted|` is decrypted when it is read; the code reads it
-  like any other value. See `/docs/sdk/configuration/encrypted-properties`.
+  like any other value. The key is in the environment variable `ENCRYPTION_KEY`, and
+  `ApplicationProperties.encryptValue(value)` makes the encrypted value. See
+  `/docs/sdk/configuration/encrypted-properties`.
 - **A value in an annotation.** `${name}` and `${name:standard}` in the text of an annotation, such as
   `@Periodic(cron = "${poll.cron:0 * * * *}")`.
 - **A value in a text.** `ApplicationProperties.substituteProperties("Welcome to ${shop.name}")`.
@@ -49,6 +51,10 @@ TestFixture.create(new Greeter())
 
 - **An empty value is a value.** A property that is set to nothing is present: `requireProperty` gives the empty
   text and the standard is not used. Check for blank where blank is wrong.
+- **Encrypting without a key.** Without `ENCRYPTION_KEY`, `encryptValue` gives `encrypted|no-op|` followed by
+  the plain value: nothing is encrypted. Check that the result does not hold the value before it is stored. A
+  value that was encrypted with another key fails when it is read.
+- **A value in a test wins.** `withProperty` in a fixture wins over an environment variable and a system property.
 - **A missing switch.** `getBooleanProperty(name)` without a standard gives `false`.
 - **Where a value is read.** Read a value in the handler or in the payload that needs it. `@Apply` runs again
   when a Model is loaded and would then use the value of that moment; pass the value in the command.
