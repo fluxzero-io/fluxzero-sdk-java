@@ -113,6 +113,17 @@ class ModelApplyPublicationTest {
                 .expectThat(fc -> assertEquals(List.of("legacy"), METRICS));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anAggregateUpdateInsideAModelApplyFails(boolean async) {
+        fixture(async)
+                .whenCommand(new CreateViaAggregate("c"))
+                .expectExceptionalResult(
+                        (Throwable e) -> async || rejection(e, CreateViaAggregate.class.getName() + ".apply(..)"))
+                .expectNoEvents()
+                .expectThat(fc -> assertTrue(Fluxzero.loadModel("c", Counter.class).isEmpty()));
+    }
+
     private static boolean rejection(Throwable error, String applyMethod) {
         for (Throwable e = error; e != null; e = e.getCause()) {
             if (e instanceof IllegalStateException && e.getMessage() != null
@@ -176,6 +187,14 @@ class ModelApplyPublicationTest {
                 rebuildPublication.publish();
             }
             return new Counter(counter.id(), counter.count() + 1);
+        }
+    }
+
+    record CreateViaAggregate(String id) {
+        @Apply
+        Counter apply() {
+            Fluxzero.loadAggregate("legacy-" + id, Legacy.class).apply(new LegacyCreated("legacy-" + id));
+            return new Counter(id, 0);
         }
     }
 
