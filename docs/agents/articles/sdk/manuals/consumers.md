@@ -33,6 +33,9 @@ classes of one package share a consumer per kind of message.
 | Handle messages that are already in the log | A new name and `minIndex = 0` |
 | Only some types of the log | `typeFilter = ".*Shipped"`, a regular expression on the type name |
 
+A type filter is seldom needed: Fluxzero already leaves out the messages that no handler of the consumer can
+handle.
+
 ## Handle the past again
 
 ```java
@@ -55,8 +58,8 @@ how a changed handler is run again: give it a new name. `maxIndexExclusive` ends
 | `errorHandler` | What it does |
 | --- | --- |
 | `LoggingErrorHandler` (the standard) | Logs the failure and goes on with the next message |
-| `RetryingErrorHandler` | Tries up to five times, then goes on |
-| `ForeverRetryingErrorHandler` | Keeps trying; nothing else of this consumer is handled meanwhile |
+| `RetryingErrorHandler` | Tries a technical error up to five times, then goes on; a functional error is not tried again |
+| `ForeverRetryingErrorHandler` | Keeps trying a technical error; nothing else of this consumer is handled meanwhile |
 | `ThrowingErrorHandler` | Stops the consumer until the application restarts |
 
 The standard is right for most handlers: a failure is logged, an `@HandleError` method can react, and the work
@@ -84,7 +87,7 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
 | --- | --- |
 | Give every handler class a `@Consumer` | Nothing; a handler has a consumer already |
 | Keep a position or a "last handled" marker yourself | The consumer keeps it |
-| Put `@Consumer` on a payload | On the handler class |
+| Put `@Consumer` on a payload | On the handler class, or on the package, such as for a group of commands with `@Apply` |
 | Use `ThrowingErrorHandler` to try again | `RetryingErrorHandler`; throwing stops the consumer |
 | Change the name of a consumer to tidy up | Keep the name; a new name is a new consumer |
 | Start threads or a queue of your own in a handler | `threads` on the consumer |

@@ -37,19 +37,38 @@ last throws the value away: after this handler it is gone for good.
 ## What a Model keeps
 
 ```java
-public class Cards {
-    @HandleCommand
+public record RegisterCard(@NotNull WalletId walletId, @ProtectData @NotBlank String cardNumber) {
+    @InterceptApply
+    List<?> withSummary() {
+        return List.of(this, new CardSummaryAdded(walletId, cardNumber.substring(cardNumber.length() - 4)));
+    }
+
+    @Apply
+    Wallet apply() {
+        return new Wallet(walletId, null);
+    }
+}
+
+public record CardSummaryAdded(WalletId walletId, String lastFour) {
+    @Apply
+    Wallet apply(Wallet wallet) {
+        return wallet.withLastFour(lastFour);
+    }
+}
+
+public class CardVerification {
+    @HandleEvent
     @DropProtectedData
-    void handle(RegisterCard command) {
-        String number = command.cardNumber();
-        Fluxzero.sendCommandAndWait(new AddCard(command.walletId(), number.substring(number.length() - 4)));
+    void handle(RegisterCard event) {
+        Fluxzero.sendCommandAndWait(new VerifyCard(event.walletId(), event.cardNumber()));
     }
 }
 ```
 
-`RegisterCard` carries the protected card number and has no `@Apply`. The handler takes from it what may stay,
-here the last four digits, and sends that in the command that changes the Model. The Model and its events then
-never hold the card number, and the Model does not change when the value is thrown away.
+`@InterceptApply` adds a second event that holds what may stay, here the last four digits. The Model takes its
+state from that event, so nothing of the Model depends on the protected value. The first event still carries the
+card number for the handler that needs it, and that handler throws it away. The Model is the same when it is
+loaded afterwards.
 
 ## Edge cases
 
@@ -59,7 +78,8 @@ never hold the card number, and the Model does not change when the value is thro
 - **Another handler of the same message.** A handler that runs after the dropping handler gets `null`.
 - **A protected field in a command with `@Apply`.** `@Apply` gets the value and the stored event has `null`.
   But `@Apply` runs again when the Model is loaded, and after the value is thrown away it gets `null` then: what
-  the Model took from the value is lost. So take what may stay in a handler, as above, and not in `@Apply`.
+  the Model took from the value is lost. So put what may stay in an event of its own, as above, and do not
+  use the protected field in `@Apply`.
 - **What is copied is not protected.** A value that `@Apply` puts in the Model, that a handler puts in another
   message, a document or a log line, is stored there as it is. Only the annotated field is protected.
 - **A field inside a field.** Every step of the path needs `@ProtectData`: the field that holds the value object
@@ -80,6 +100,7 @@ never hold the card number, and the Model does not change when the value is thro
 ## Types
 
 ```java
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
 import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 ```
