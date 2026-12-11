@@ -36,8 +36,14 @@ class ModelReconstructionDocumentationTest {
     }
 
     @Test
-    void casterIsNotAHandlerComponent() {
+    void casterGivenToCreateIsRegisteredAsCaster() {
         TestFixture.create(new ProjectUpcaster()).whenUpcasting(RESOURCE)
+                .expectResult(new CreateProject("project-1", new ProjectDetails("Legacy name")));
+    }
+
+    @Test
+    void withoutTheCasterTheOldShapeLosesTheName() {
+        TestFixture.create().whenUpcasting(RESOURCE)
                 .expectResult(new CreateProject("project-1", null));
     }
 

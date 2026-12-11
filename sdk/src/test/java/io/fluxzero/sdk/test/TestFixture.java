@@ -47,6 +47,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.Order;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.common.serialization.casting.CastInspector;
 import io.fluxzero.sdk.common.serialization.casting.Downcast;
 import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
@@ -702,6 +703,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 return;
             }
             warnIfDuplicateHandlers(handlers);
+            fixture.registerCastersOf(handlers);
             if (fixture.synchronous) {
                 fixture.rememberConsumerAssignments(handlers);
             }
@@ -795,6 +797,23 @@ public class TestFixture implements Given<TestFixture>, When {
         duplicateHandlerTypes.forEach(handlerType -> log.warn(
                 "Handler of type {} is registered more than once. Please make sure this is intentional.",
                 handlerType));
+    }
+
+    /**
+     * Registers the {@link Upcast} and {@link Downcast} methods of the given handlers, as Spring does for its beans.
+     * A class is only used when it can be instantiated without arguments; registering the same caster again has no
+     * effect.
+     */
+    private void registerCastersOf(List<?> handlers) {
+        Object[] casters = handlers.stream()
+                .filter(handler -> !(handler instanceof Handler<?>))
+                .filter(handler -> !(ifClass(handler) instanceof Class<?> type)
+                                   || ReflectionUtils.getDefaultConstructor(type).isPresent())
+                .filter(handler -> CastInspector.hasCasterMethods(handlerType(handler)))
+                .toArray();
+        if (casters.length > 0) {
+            getFluxzero().serializer().registerCasters(casters);
+        }
     }
 
     private Class<?> handlerType(Object handler) {
@@ -1074,7 +1093,9 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     /**
-     * Registers {@link Upcast}/{@link Downcast} handlers for the test fixture's serializer.
+     * Registers {@link Upcast}/{@link Downcast} handlers for the test fixture's serializer. Objects passed as handlers
+     * to {@code create(...)} or {@link #registerHandlers(List)} have their caster methods registered automatically; use
+     * this method for casters that are not handlers.
      */
     public TestFixture registerCasters(Object... casterCandidates) {
         return modifyFixture(fixture -> fixture.getFluxzero().serializer().registerCasters(casterCandidates));
