@@ -24,13 +24,16 @@ import io.fluxzero.sdk.publishing.Timeout;
 import io.fluxzero.sdk.publishing.TimeoutException;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TestFixtureDeadlockDetectionTest {
@@ -117,6 +120,128 @@ class TestFixtureDeadlockDetectionTest {
                 .expectResult("inner");
     }
 
+    @Test
+    void asyncFixtureFailsNestedRequestWhenConsumerIsSame() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new OuterHandler(), new InnerHandler())
+                .whenQuery(new OuterQuery())
+                .verifyExceptionalResult((IllegalStateException e) -> {
+                    assertTrue(e.getMessage().contains("TestFixture detected a consumer deadlock"));
+                    assertTrue(e.getMessage()
+                                       .contains("`OuterHandler#handle(OuterQuery)` is handling `QUERY OuterQuery`"));
+                    assertTrue(e.getMessage().contains("sends `QUERY InnerQuery` while waiting for a result"));
+                    assertTrue(e.getMessage().contains("`InnerHandler#handle(InnerQuery)` handles that request"));
+                    assertTrue(e.getMessage().contains("Put these handlers on separate consumers"));
+                    assertFalse(e.getMessage().contains(TestFixtureDeadlockDetectionTest.class.getPackageName()));
+                });
+    }
+
+    @Test
+    void asyncFixtureFailsNestedRequestWithinOneHandlerClass() {
+        TestFixture.createAsync(new SameConsumerHandler())
+                .whenQuery(new OuterQuery())
+                .verifyExceptionalResult((IllegalStateException e) -> {
+                    assertTrue(e.getMessage().contains("TestFixture detected a consumer deadlock"));
+                    assertTrue(e.getMessage().contains("same consumer"));
+                });
+    }
+
+    @Test
+    void asyncFixtureFailsNestedRequestWhenSharedConsumerHasMultipleThreads() {
+        FluxzeroBuilder builder = defaultAppConsumerBuilder();
+        builder.addConsumerConfiguration(
+                ConsumerConfiguration.builder()
+                        .name("shared")
+                        .threads(2)
+                        .handlerFilter(handler -> ReflectionUtils.asClass(handler).equals(OuterHandler.class)
+                                || ReflectionUtils.asClass(handler).equals(InnerHandler.class))
+                        .build(),
+                MessageType.QUERY);
+
+        TestFixture.createAsync(builder, new OuterHandler(), new InnerHandler())
+                .whenQuery(new OuterQuery())
+                .verifyExceptionalResult((IllegalStateException e) -> assertTrue(
+                        e.getMessage().contains("TestFixture detected a consumer deadlock")));
+    }
+
+    @Test
+    void asyncFixtureFailsWhenAGivenCommandDeadlocks() {
+        TestFixture fixture = TestFixture.createAsync(new SameConsumerHandler());
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                                               () -> fixture.givenCommands(new OuterCommand()));
+        assertTrue(e.getMessage().contains("sends `QUERY InnerQuery` while waiting for a result"));
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedRequestWhenConsumersAreConfiguredSeparately() {
+        FluxzeroBuilder builder = defaultAppConsumerBuilder();
+        builder.addConsumerConfiguration(consumer("outer", OuterHandler.class), MessageType.QUERY);
+        builder.addConsumerConfiguration(consumer("inner", InnerHandler.class), MessageType.QUERY);
+
+        TestFixture.createAsync(builder, new OuterHandler(), new InnerHandler())
+                .whenQuery(new OuterQuery())
+                .expectResult("inner");
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedRequestOfAnotherMessageType() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new SameConsumerHandler())
+                .whenCommand(new OuterCommand())
+                .expectExceptionalResult(IllegalStateException.class);
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new CommandToQueryHandler(), new InnerHandler())
+                .whenCommand(new OuterCommand())
+                .expectResult("inner");
+    }
+
+    @Test
+    void asyncFixtureIgnoresHandlersOfAnotherMessageTypeForTheSamePayload() {
+        FluxzeroBuilder builder = defaultAppConsumerBuilder();
+        builder.addConsumerConfiguration(
+                ConsumerConfiguration.builder().name("outer")
+                        .handlerFilter(handler -> !ReflectionUtils.asClass(handler).equals(InnerHandler.class))
+                        .build(), MessageType.QUERY);
+        builder.addConsumerConfiguration(consumer("inner", InnerHandler.class), MessageType.QUERY);
+
+        TestFixture.createAsync(builder, new OuterHandler(), new InnerHandler(), new InnerQueryEventHandler())
+                .whenQuery(new OuterQuery())
+                .expectResult("inner");
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedRequestThatTheHandlerDoesNotWaitFor() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new FutureOuterHandler(), new InnerHandler())
+                .whenQuery(new OuterQuery())
+                .expectResult("inner");
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedFireAndForgetCommandOnSameConsumer() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new FireAndForgetOuterHandler(),
+                                new FireAndForgetInnerHandler())
+                .whenCommand(new FireAndForgetOuterCommand())
+                .expectEvents(new FireAndForgetHandledEvent());
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedRequestToLocalHandlerOnSameConsumer() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new OuterHandler(), new LocalInnerHandler())
+                .whenQuery(new OuterQuery())
+                .expectResult("inner");
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedRequestToPassiveHandlerOnSameConsumer() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), new PassiveOuterHandler(), new PassiveInnerHandler())
+                .whenQuery(new PassiveOuterQuery())
+                .expectResult("timed-out");
+    }
+
+    @Test
+    void asyncFixtureAllowsNestedRequestBetweenRegisteredLocalSelfHandlers() {
+        TestFixture.createAsync(defaultAppConsumerBuilder(), LocalOuterQuery.class, LocalInnerQuery.class)
+                .whenQuery(new LocalOuterQuery("outer"))
+                .expectResult("inner");
+    }
+
     private static FluxzeroBuilder defaultAppConsumerBuilder() {
         return DefaultFluxzero.builder().replacePropertySource(existing -> new SimplePropertySource(Map.of(
                 ConsumerConfiguration.UNCONFIGURED_HANDLER_CONSUMER_MODE_PROPERTY,
@@ -145,6 +270,11 @@ class TestFixtureDeadlockDetectionTest {
     }
 
     private static class SameConsumerHandler {
+        @HandleCommand
+        String handle(OuterCommand command) {
+            return Fluxzero.queryAndWait(new OuterQuery());
+        }
+
         @HandleQuery
         String handle(OuterQuery query) {
             return Fluxzero.queryAndWait(new InnerQuery());
@@ -153,6 +283,26 @@ class TestFixtureDeadlockDetectionTest {
         @HandleQuery
         String handle(InnerQuery query) {
             return "inner";
+        }
+    }
+
+    private static class CommandToQueryHandler {
+        @HandleCommand
+        String handle(OuterCommand command) {
+            return Fluxzero.queryAndWait(new InnerQuery());
+        }
+    }
+
+    private static class FutureOuterHandler {
+        @HandleQuery
+        CompletableFuture<String> handle(OuterQuery query) {
+            return Fluxzero.query(new InnerQuery());
+        }
+    }
+
+    private static class InnerQueryEventHandler {
+        @HandleEvent
+        void handle(InnerQuery event) {
         }
     }
 
@@ -200,6 +350,9 @@ class TestFixtureDeadlockDetectionTest {
     }
 
     private record InnerQuery() {
+    }
+
+    private record OuterCommand() {
     }
 
     private record FireAndForgetOuterCommand() {
