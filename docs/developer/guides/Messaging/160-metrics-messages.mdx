@@ -203,7 +203,9 @@ proofs or event data. A Model identifier in the metrics log remains there after 
 Set `fluxzero.metrics.modelIdentifiers.enabled=false` (`FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED`) to leave the
 identifiers out of these metrics; the counts and Model types remain. Requests that are published whole as their own
 metric, such as `AwaitModelGraphProjection`, `GetModelMigration` and a Model search sent in a
-`CollectionSearchRequest`, are then published as a summary without the identifiers they name.
+`CollectionSearchRequest`, are then published as a summary without the identifiers they name. A `GetDocument` read
+is published without its document identifier, because a Model read from its document is read by its identifier. The
+message of an `ErrorResult` is published as it is and can still name a Model.
 
 | Metric message | Description |
 |----------------|-------------|

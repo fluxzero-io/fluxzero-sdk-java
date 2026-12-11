@@ -2438,9 +2438,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 throw failure;
             }
             CompletableFuture<Optional<CommitModelsResult>> completion = batch != null
-                    ? committed.thenApply(Optional::of)
+                    ? committed.thenApply(result -> processed(prepared, result))
                     : committed.thenCompose(result -> result.isAccepted()
-                            ? processCommits(List.of(prepared.accepted(result))).thenApply(ignored -> Optional.of(result))
+                            ? processCommits(List.of(prepared.accepted(result)))
+                                    .thenApply(ignored -> processed(prepared, result))
                             : CompletableFuture.completedFuture(Optional.of(rejected(result))));
             if (deadlineCompletion != null) {
                 var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
@@ -2455,6 +2456,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 return activated.thenApply(java.util.function.Function.identity());
             }
             return completion;
+        }
+
+        /** Completes the caller of a commit whose result has been processed with the rest of its result group. */
+        private static Optional<CommitModelsResult> processed(Outcome prepared, CommitModelsResult result) {
+            if (result.isAccepted()) {
+                prepared.requireCreatedHistories(result);
+            }
+            return Optional.of(result);
         }
 
         /** A rejected commit proves that a Model is newer than this instance read it, before its tracker says so. */
@@ -3492,19 +3501,6 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             : requestStep.getEvent().getTimestamp();
                     for (int target = 0; target < requestStep.getTargets().size(); target++) {
                         Change change = changes.get(requestStep.getTargets().get(target));
-                        if (change != null && change.storeEvent() && !change.existedBefore()
-                            && change.configuration().eventSourced()
-                            && !resultStep.getTargets().get(target).isHistoryComplete()) {
-                            // A Model created from stored events has a complete history. An incomplete one means
-                            // storage held state for this identifier that no event of this type produced.
-                            throw new EventSourcingException(
-                                    ("Model '%s' of event-sourced type %s was created over state that storage already "
-                                     + "held without stored events; that state has been replaced. This happens when "
-                                     + "a type becomes event-sourced over existing document-only data. Migrate the "
-                                     + "existing Models before creating them under the event-sourced type.")
-                                            .formatted(requestStep.getTargets().get(target).getModelId(),
-                                                       change.modelType().getName()));
-                        }
                         if (change != null && change.updateState()) {
                             revisions.add(new CommittedRevision(
                                     change, requestStep, resultStep,
@@ -3515,6 +3511,37 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 return new Outcome(
                         commit, changes, accepted, List.copyOf(revisions), existingEvent, eventCreationTime,
                         eventCause);
+            }
+
+            /**
+             * Fails the caller of this commit when storage accepted a creation of an event-sourced Model over state
+             * that no stored event produced. A Model created from stored events has a complete history; an incomplete
+             * one means storage held state for this identifier that the commit has now replaced.
+             * <p>
+             * The commit was accepted and is processed like any other before this check. Only its own caller fails,
+             * not the other commits or requests whose results arrived together with this one.
+             */
+            void requireCreatedHistories(CommitModelsResult accepted) {
+                int substeps = Math.min(commit.getSubsteps().size(), accepted.getUpdates().size());
+                for (int substep = 0; substep < substeps; substep++) {
+                    ModelCommitStep requestStep = commit.getSubsteps().get(substep);
+                    List<ModelCommitTargetResult> resultTargets = accepted.getUpdates().get(substep).getTargets();
+                    int targets = Math.min(requestStep.getTargets().size(), resultTargets.size());
+                    for (int target = 0; target < targets; target++) {
+                        Change change = changes.get(requestStep.getTargets().get(target));
+                        if (change != null && change.storeEvent() && !change.existedBefore()
+                            && change.configuration().eventSourced()
+                            && !resultTargets.get(target).isHistoryComplete()) {
+                            throw new EventSourcingException(
+                                    ("Model '%s' of event-sourced type %s was created over state that storage already "
+                                     + "held without stored events; that state has been replaced. This happens when "
+                                     + "a type becomes event-sourced over existing document-only data. Migrate the "
+                                     + "existing Models before creating them under the event-sourced type.")
+                                            .formatted(requestStep.getTargets().get(target).getModelId(),
+                                                       change.modelType().getName()));
+                        }
+                    }
+                }
             }
 
             List<CommittedRevision> revisions() {
