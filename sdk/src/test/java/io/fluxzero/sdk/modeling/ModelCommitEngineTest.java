@@ -713,6 +713,44 @@ class ModelCommitEngineTest {
     }
 
     @Test
+    void retainedInterceptorInputIsPublishedBeforeItsReplacementAndSurvivesARebase() {
+        InventoryId id = new InventoryId("one");
+        ModelReducer.SubstepResolver resolver = (substep, requestedStateIndex, stagedValues) ->
+                resolveSubstep(substep, 91, Map.of(id.toString(), entity(id, new Inventory(id, 5))));
+
+        CommitAttempt result = evaluate(message(new RequestAdjustment(id, 2)), resolver);
+
+        assertEquals(2, result.steps().size());
+        CommitAttempt.Step retained = result.steps().getFirst();
+        assertEquals(new RequestAdjustment(id, 2), retained.message().getPayload());
+        assertEquals(1, retained.changes().size());
+        Change publication = retained.changes().getFirst();
+        assertEquals(id.toString(), publication.modelId());
+        assertTrue(publication.active() && publication.publishEvent());
+        assertTrue(!publication.storeEvent() && !publication.updateState());
+        assertEquals(new Inventory(id, 5), publication.before());
+        assertEquals(new Inventory(id, 5), publication.after());
+        assertEquals(AdjustInventory.class, result.steps().getLast().message().getPayloadClass());
+        Change stored = result.steps().getLast().changes().getFirst();
+        assertTrue(stored.storeEvent() && stored.publishEvent() && stored.updateState());
+        assertEquals(stored.beforeSequenceNumber(), publication.beforeSequenceNumber());
+        assertEquals(new Inventory(id, 7), finalValues(result).get(id.toString()));
+
+        CommitAttempt rebased = reapplySteps(result.steps(), (substep, requestedStateIndex, stagedValues) ->
+                resolveSubstep(substep, 92, Map.of(id.toString(), entity(id, new Inventory(id, 9)))));
+
+        assertEquals(2, rebased.steps().size());
+        assertEquals(new Inventory(id, 11), finalValues(rebased).get(id.toString()));
+        CommitAttempt.Step rebasedRetained = rebased.steps().getFirst();
+        assertEquals(new RequestAdjustment(id, 2), rebasedRetained.message().getPayload());
+        Change rebasedPublication = rebasedRetained.changes().getFirst();
+        assertTrue(rebasedPublication.active() && rebasedPublication.publishEvent());
+        assertTrue(!rebasedPublication.storeEvent() && !rebasedPublication.updateState());
+        assertEquals(new Inventory(id, 9), rebasedPublication.after());
+        assertEquals(AdjustInventory.class, rebased.steps().getLast().message().getPayloadClass());
+    }
+
+    @Test
     void interceptorMaySuppressACommitWithoutCreatingASubstep() {
         CommitAttempt result = evaluate(
                 message(new SuppressInventoryUpdate()),
@@ -1548,6 +1586,13 @@ class ModelCommitEngineTest {
         Inventory adjust(Inventory inventory) {
             return new Inventory(
                     inventory.inventoryId(), inventory.available() + delta);
+        }
+    }
+
+    private record RequestAdjustment(InventoryId inventoryId, int delta) {
+        @InterceptApply(input = io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput.PUBLISH)
+        AdjustInventory toUpdate() {
+            return new AdjustInventory(inventoryId, delta);
         }
     }
 

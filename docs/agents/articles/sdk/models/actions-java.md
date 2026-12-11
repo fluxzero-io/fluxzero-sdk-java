@@ -155,6 +155,30 @@ With current-input checks disabled, interception selects the payloads to which a
 | Replace the payload | Only the replacement's matching assertions and apply methods run |
 | Split the payload | Each part's immediate assertions and apply run in order; later parts see earlier changes |
 
+## Map a command to its stored event
+
+`@InterceptApply(input = InterceptedInput.PUBLISH)` on a command returns the event to store and also publishes the
+command, without storing it. The command needs no `@Apply`; the interceptor may inject Models, `Graph`, `Message`
+and `User` to look up or compute what the event needs.
+
+```java
+record RegisterCard(WalletId walletId, String cardNumber) {
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    CardRegistered toEvent(Wallet wallet) {
+        return new CardRegistered(walletId, lastFour(cardNumber), wallet.cards().size() + 1);
+    }
+}
+```
+
+- The replacements are asserted, applied, stored and published; the command is published once, before them, in the
+  same commit. Several replacements are allowed, including staged `Graph` changes, and they may create or delete
+  the Model.
+- Nothing extra is published when the interceptor returns `null` or when the replacements change no Model.
+- Such an interceptor returns only the replacements. Returning the command itself or another update of its type
+  (alone or in a list), and use on a legacy `@Aggregate` fail with `IllegalStateException`.
+- Without `input` (default `DISCARD`) the replaced command is neither stored nor published. Do not combine a list
+  return with a publish-only `@Apply` to get this effect.
+
 ## Validate the current interceptor input
 
 Use `@InterceptApply(assertCurrent = AssertCurrent.ENABLED)` to retain legality checks for the input of that

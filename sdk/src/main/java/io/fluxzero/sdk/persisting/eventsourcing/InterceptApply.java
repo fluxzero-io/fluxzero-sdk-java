@@ -53,6 +53,18 @@ import java.util.Collection;
  *     <li>A different object to replace the update</li>
  * </ul>
  *
+ * <h2>Mapping a command to its stored event</h2>
+ * An interceptor on a command can look up or compute what the command does not carry and return the event to store.
+ * Set {@link #input()} to {@link InterceptedInput#PUBLISH} to publish the command as well, without storing it:
+ * <pre>{@code
+ * record RegisterCard(WalletId walletId, String cardNumber) {
+ *     @InterceptApply(input = InterceptedInput.PUBLISH)
+ *     CardRegistered toEvent(Wallet wallet) {
+ *         return new CardRegistered(walletId, lastFour(cardNumber));
+ *     }
+ * }
+ * }</pre>
+ *
  * <h2>Interaction with legality assertions</h2>
  * With current-input checks disabled, interception fully determines the effective update sequence before {@link AssertLegal @AssertLegal} and
  * {@link Apply @Apply} are considered:
@@ -162,5 +174,13 @@ public @interface InterceptApply {
      * DEFAULT uses {@code fluxzero.interceptApply.assertCurrent}, enabled from defaults version {@code 2026.10.04}.
      */
     AssertCurrent assertCurrent() default AssertCurrent.DEFAULT;
+
+    /**
+     * Whether the input is also published once this method has replaced it. By default the replaced input is
+     * discarded. With {@link InterceptedInput#PUBLISH} the replacements are stored and published as usual and the
+     * input is published as an event of its own in the same commit, without an {@link Apply @Apply} method of its
+     * own. Such a method returns only the replacements, never its input. See {@link InterceptedInput} for the rules.
+     */
+    InterceptedInput input() default InterceptedInput.DEFAULT;
 
 }
