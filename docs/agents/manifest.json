@@ -8765,6 +8765,18 @@
         {
           "path": "/docs/sdk/manuals/protected-data",
           "description": "Keep sensitive values out of the message log"
+        },
+        {
+          "path": "/docs/sdk/manuals/intercept-apply",
+          "description": "Change a command before it is applied"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/manuals/websocket",
+          "description": "Keep a browser up to date over a WebSocket"
         }
       ]
     },
@@ -9895,6 +9907,116 @@
         {
           "path": "/docs/sdk/models/migration",
           "description": "Model migration"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/intercept-apply",
+      "title": "Change a command before it is applied",
+      "summary": "Manual for @InterceptApply: leave out a command that changes nothing, replace it, or split it into several events; what the method returns, the rules that are checked, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/intercept-apply.md",
+      "symbols": [
+        "InterceptApply",
+        "io.fluxzero.sdk.persisting.eventsourcing.InterceptApply"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Protected data"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "@InterceptApply in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/test-json",
+      "title": "Test data in JSON files",
+      "summary": "Manual for JSON files in tests: a file for what a test gives and expects, @class, @extends for a variant, several commands in one file, a request body, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/test-json.md",
+      "symbols": [
+        "@extends",
+        "@class",
+        "givenCommands",
+        "whenCommand",
+        "expectEvents",
+        "expectResult"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Versioning"
+        },
+        {
+          "path": "/docs/sdk/testing/json-fixtures",
+          "description": "JSON fixtures in depth"
+        },
+        {
+          "path": "/docs/sdk/serialization/registered-type-names",
+          "description": "Registered type names"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/websocket",
+      "title": "Keep a browser up to date over a WebSocket",
+      "summary": "Manual for @SocketEndpoint: one instance per open connection, sending the state on open, passing events on, @Association for the connections an event concerns, testing with WS_OPEN and WS_MESSAGE requests, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/websocket.md",
+      "symbols": [
+        "SocketEndpoint",
+        "io.fluxzero.sdk.web.SocketEndpoint",
+        "SocketSession",
+        "HandleSocketOpen",
+        "HandleSocketMessage",
+        "HandleSocketClose",
+        "WS_OPEN",
+        "WS_MESSAGE"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/testing/websocket",
+          "description": "WebSocket testing"
+        },
+        {
+          "path": "/docs/sdk/handlers/specialized",
+          "description": "Specialized handlers"
         }
       ]
     },

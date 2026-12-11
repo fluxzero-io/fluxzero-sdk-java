@@ -120,7 +120,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Values from the path or query string | `@PathParam`, `@QueryParam` on method parameters | `/docs/sdk/web/routing-and-binding` |
 | A response with a specific status, headers or content type | Return a `WebResponse` | `/docs/sdk/web` |
 | An endpoint that works without a signed-in user | `@NoUserRequired` | `/docs/sdk/validation` |
-| An open connection to the browser | `@SocketEndpoint` | `/docs/sdk/web` |
+| An open connection to the browser | `@SocketEndpoint` | `/docs/sdk/manuals/websocket` |
 
 ## User based behavior
 
@@ -149,7 +149,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | A query in a test | Its constructor | `/docs/sdk/essentials/example-app` |
 | An expected error | The constant from the domain's errors interface: `expectExceptionalResult(OrderErrors.notPaid)` | `/docs/sdk/essentials/example-app` |
 | A business rule | One test that expects the error of that rule, and one in which the command passes. Every rule has them | `/docs/sdk/manuals/assert-legal` |
-| A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/testing/json-fixtures` |
+| A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/manuals/test-json` |
 | Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/manuals/test-fixture` |
 | Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/testing/http-authentication` |
 | Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/testing/http-stubs` |
@@ -185,7 +185,7 @@ does ask for one.
 | A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/manuals/parent` |
 | A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
 | A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
-| Ignore, replace or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/entities/intercept-apply` |
+| Ignore, replace or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
 | Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |
 | **Sending and handling messages** | | |
@@ -259,7 +259,7 @@ does ask for one.
 | Handle messages | `/docs/sdk/handlers` |
 | Call an external API | `/docs/sdk/web/outbound-requests` |
 | Receive webhooks | `/docs/sdk/web` |
-| Send updates over WebSocket | `/docs/sdk/testing/websocket` |
+| Send updates over WebSocket | `/docs/sdk/manuals/websocket` |
 | Use a message log of your own | `/docs/sdk/messages/custom-topics` |
 | Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/tracking` |
 | Correct errors afterwards | `/docs/sdk/handlers/error-corrections` |
