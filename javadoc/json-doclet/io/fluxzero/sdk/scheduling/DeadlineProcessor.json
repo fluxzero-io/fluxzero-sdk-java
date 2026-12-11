@@ -1,0 +1,149 @@
+{
+  "name" : "DeadlineProcessor",
+  "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor",
+  "packageName" : "io.fluxzero.sdk.scheduling",
+  "kind" : "class",
+  "modifiers" : [ "public" ],
+  "annotations" : [ {
+    "annotationType" : "javax.annotation.processing.SupportedAnnotationTypes",
+    "values" : {
+      "value" : "\"io.fluxzero.sdk.scheduling.Deadline\""
+    }
+  } ],
+  "documentation" : " Annotation processor that rejects a type declaring more than one {@link Deadline} method with the same category.\n <p>\n The category of a deadline identifies its stored state and its schedule, so every deadline of a Model needs its\n own.\n Without this check the mistake only surfaces when the application first uses the Model. Deadlines inherited from\n superclasses and interfaces are included when the type declares a deadline of its own; a type that only inherits\n deadlines is still checked at runtime.\n\n <h2>Example</h2>\n <pre>{@code\n @Deadline(\"reminder\") SendReminder reminder() { ... }\n @Deadline(\"expiry\") ExpireOrder expiry() { ... }\n }</pre>\n",
+  "typeParameters" : [ ],
+  "superClass" : "javax.annotation.processing.AbstractProcessor",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "DeadlineProcessor",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor#DeadlineProcessor",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "collect",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor#collect",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "owner",
+      "type" : "javax.lang.model.element.TypeElement",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "javax.lang.model.element.TypeElement",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "seen",
+      "type" : "java.util.List<javax.lang.model.element.ExecutableElement>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visited",
+      "type" : "java.util.Set<javax.lang.model.element.TypeElement>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methodsByCategory",
+      "type" : "java.util.Map<java.lang.String,java.util.List<javax.lang.model.element.ExecutableElement>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Collects the deadline methods of a type and its supertypes. A method that is overridden counts once, as the\n overriding method, with the category of the most specific declaration that carries the annotation.\n"
+  }, {
+    "name" : "duplicateName",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor#duplicateName",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methods",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the message for a type that declares several deadlines under one category.\n\n @param type    name of the declaring type\n @param name    the category that is used more than once\n @param methods the conflicting methods, comma separated\n"
+  }, {
+    "name" : "getSupportedSourceVersion",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor#getSupportedSourceVersion",
+    "returnType" : "javax.lang.model.SourceVersion",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "process",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor#process",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "annotations",
+      "type" : "java.util.Set<? extends javax.lang.model.element.TypeElement>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "roundEnv",
+      "type" : "javax.annotation.processing.RoundEnvironment",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "validate",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor#validate",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "owner",
+      "type" : "javax.lang.model.element.TypeElement",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

@@ -105,7 +105,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Stable category within the Model. Declare distinct names when a Model has multiple deadlines.\n"
+    "documentation" : " Stable category within the Model. Declare distinct names when a Model has multiple deadlines: two deadlines\n of one Model with the same category, including two that leave it out, are rejected at compile time by\n {@link DeadlineProcessor} and otherwise when the Model is first used. The category identifies the stored deadline\n and its derived schedule ID, so renaming it changes that identity.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

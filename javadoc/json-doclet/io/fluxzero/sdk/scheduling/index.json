@@ -60,6 +60,11 @@
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineMetadata",
     "kind" : "class"
   }, {
+    "file" : "DeadlineProcessor.json",
+    "name" : "DeadlineProcessor",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DeadlineProcessor",
+    "kind" : "class"
+  }, {
     "file" : "DefaultMessageScheduler.json",
     "name" : "DefaultMessageScheduler",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler",
