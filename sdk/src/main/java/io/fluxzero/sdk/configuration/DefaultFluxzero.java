@@ -46,6 +46,7 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.modeling.AutomaticModelHandling;
 import io.fluxzero.sdk.modeling.DefaultEntityHelper;
+import io.fluxzero.sdk.modeling.ModelApplyPublicationGuard;
 import io.fluxzero.sdk.modeling.DefaultHandlerRepository;
 import io.fluxzero.sdk.modeling.EntityParameterResolver;
 import io.fluxzero.sdk.modeling.GraphProjectionCompletion;
@@ -1106,6 +1107,11 @@ public class DefaultFluxzero implements Fluxzero {
                         messageType -> dispatchChains.computeIfPresent(messageType,
                                                                              (t, i) -> adhocInterceptor.andThen(i)));
             }
+
+            //reject messages published from a Model's @Apply method before any other interceptor sees them
+            Stream.of(COMMAND, EVENT, QUERY, CUSTOM, METRICS, WEBREQUEST, SCHEDULE).forEach(
+                    messageType -> dispatchChains.computeIfPresent(
+                            messageType, (t, i) -> ModelApplyPublicationGuard.INSTANCE.andThen(i)));
 
             DispatchInterceptor deferredCommandDispatchInterceptor = dispatchChains.get(COMMAND);
             int resolvedMaxPublicationDepth = maxPublicationDepth();
