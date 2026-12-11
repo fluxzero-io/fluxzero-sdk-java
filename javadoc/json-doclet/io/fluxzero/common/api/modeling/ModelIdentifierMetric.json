@@ -1,0 +1,29 @@
+{
+  "name" : "ModelIdentifierMetric",
+  "qualifiedName" : "io.fluxzero.common.api.modeling.ModelIdentifierMetric",
+  "packageName" : "io.fluxzero.common.api.modeling",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public" ],
+  "annotations" : [ ],
+  "documentation" : " A metric that names Models by their identifier.\n <p>\n An application that must not keep Model identifiers in its metrics log, for example because a Model can be erased,\n publishes the result of {@link #withoutModelIdentifiers()} instead. Counts and Model types are kept.\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelIdentifierMetric#withoutModelIdentifiers",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns this metric without its Model identifiers. Every other measurement, including the number of Models\n and their types, is unchanged.\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

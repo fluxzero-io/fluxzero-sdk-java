@@ -777,6 +777,43 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "processed",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#processed",
+    "returnType" : "java.util.Optional<io.fluxzero.common.api.modeling.CommitModelsResult>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "prepared",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "result",
+      "type" : "io.fluxzero.common.api.modeling.CommitModelsResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Completes the caller of a commit whose result has been processed with the rest of its result group. "
+  }, {
+    "name" : "rejected",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#rejected",
+    "returnType" : "io.fluxzero.common.api.modeling.CommitModelsResult",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "result",
+      "type" : "io.fluxzero.common.api.modeling.CommitModelsResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "A rejected commit proves that a Model is newer than this instance read it, before its tracker says so. "
+  }, {
     "name" : "relationshipUpdate",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#relationshipUpdate",
     "returnType" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.RelationshipUpdate",

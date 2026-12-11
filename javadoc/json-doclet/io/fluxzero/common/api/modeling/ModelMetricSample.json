@@ -1,0 +1,114 @@
+{
+  "name" : "ModelMetricSample",
+  "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample",
+  "packageName" : "io.fluxzero.common.api.modeling",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Collects the distinct Model identifiers or Model types of one request or result for its operational metric.\n <p>\n A metric reports how many distinct values the operation involved and names at most {@link #MAX_VALUES} of them, in\n the order in which the operation listed them. The count is exact; the sample keeps a metric small when one\n operation touches many Models.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "MAX_VALUES",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample.MAX_VALUES",
+    "type" : "int",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Maximum number of identifiers or types a single metric field names. ",
+    "constantValue" : 16
+  }, {
+    "name" : "values",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample.values",
+    "type" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "ModelMetricSample",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample#ModelMetricSample",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "add",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample#add",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Adds a value; null and repeated values are ignored. "
+  }, {
+    "name" : "count",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample#count",
+    "returnType" : "int",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the exact number of distinct values added. "
+  }, {
+    "name" : "of",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample#of",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns a sample of the single value, or an empty sample when it is absent. "
+  }, {
+    "name" : "of",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample#of",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "values",
+      "type" : "java.util.Collection<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the first {@link #MAX_VALUES} distinct non-null values in iteration order. "
+  }, {
+    "name" : "values",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample#values",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the first {@link #MAX_VALUES} distinct values in the order in which they were added. "
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

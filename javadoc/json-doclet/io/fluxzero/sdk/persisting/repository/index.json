@@ -85,6 +85,21 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CommittedRevision",
     "kind" : "record"
   }, {
+    "file" : "DefaultModelRepository.CurrentGraphs.json",
+    "name" : "DefaultModelRepository.CurrentGraphs",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CurrentGraphs",
+    "kind" : "class"
+  }, {
+    "file" : "DefaultModelRepository.CurrentGraphs.Key.json",
+    "name" : "DefaultModelRepository.CurrentGraphs.Key",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CurrentGraphs$Key",
+    "kind" : "record"
+  }, {
+    "file" : "DefaultModelRepository.CurrentGraphs.Resolved.json",
+    "name" : "DefaultModelRepository.CurrentGraphs.Resolved",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CurrentGraphs$Resolved",
+    "kind" : "record"
+  }, {
     "file" : "DefaultModelRepository.CurrentModelSink.json",
     "name" : "DefaultModelRepository.CurrentModelSink",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CurrentModelSink",

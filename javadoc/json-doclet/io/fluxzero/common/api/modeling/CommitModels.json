@@ -77,6 +77,38 @@
     "documentation" : " Exact, deduplicated model ID strings read while evaluating the commit.\n",
     "constantValue" : null
   }, {
+    "name" : "readModelStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels.readModelStateIndices",
+    "type" : "java.util.List<java.lang.Long>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.experimental.NonFinal",
+      "values" : {}
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_EMPTY"
+      }
+    } ],
+    "documentation" : " State index at which each entry of {@link #readModelIds} was observed to be current, parallel to that list.\n Empty when every read was observed at {@link #readStateIndex}. A store that understands these values checks\n each read Model against its own index; {@link #readStateIndex} is then never newer than any of them, so a\n store that ignores this field rejects at least what a store that honors it rejects.\n",
+    "constantValue" : null
+  }, {
+    "name" : "readRelationshipStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels.readRelationshipStateIndices",
+    "type" : "java.util.List<java.lang.Long>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.experimental.NonFinal",
+      "values" : {}
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_EMPTY"
+      }
+    } ],
+    "documentation" : " State index at which each entry of {@link #getReadRelationships()} was observed, parallel to that list. Empty\n when every relationship read was observed at {@link #readStateIndex}.\n",
+    "constantValue" : null
+  }, {
     "name" : "readStateIndex",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels.readStateIndex",
     "type" : "long",
@@ -271,6 +303,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "copyReadStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#copyReadStateIndices",
+    "returnType" : "void",
+    "modifiers" : [ "final", "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.api.modeling.CommitModels",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Carries the per-read state indices of a commit over to a request derived from it. "
+  }, {
     "name" : "getAliasObservations",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#getAliasObservations",
     "returnType" : "java.util.List<io.fluxzero.common.api.modeling.ModelAliasObservation>",
@@ -316,6 +364,23 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Scheduler effects included atomically with this commit. Empty on ordinary commits. "
+  }, {
+    "name" : "getNewestReadStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#getNewestReadStateIndex",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.beans.Transient",
+      "values" : {}
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonIgnore",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The newest state index any read of this commit was observed at. "
   }, {
     "name" : "getReadAliasIds",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#getReadAliasIds",
@@ -365,6 +430,17 @@
     "varArgs" : false,
     "documentation" : "Whether a proposed replacement's original deadline has elapsed at commit acceptance. "
   }, {
+    "name" : "hasReadStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#hasReadStateIndices",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether any read of this commit carries its own state index. "
+  }, {
     "name" : "markPossibleDuplicate",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#markPossibleDuplicate",
     "returnType" : "void",
@@ -379,6 +455,54 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "readModelStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#readModelStateIndex",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "position",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "State index at which the read Model at this position of {@link #readModelIds} was observed. "
+  }, {
+    "name" : "readModelStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#readModelStateIndex",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " State index at which this Model was observed: its own index when it is a read Model with one, otherwise\n {@link #readStateIndex}.\n"
+  }, {
+    "name" : "readRelationshipStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#readRelationshipStateIndex",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "position",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "State index at which the relationship read at this position of {@link #getReadRelationships()} was observed. "
+  }, {
     "name" : "routingKey",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#routingKey",
     "returnType" : "java.lang.String",
@@ -392,6 +516,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Routes retries of the same commit consistently without choosing one target model as its owner.\n"
+  }, {
+    "name" : "setReadModelStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#setReadModelStateIndices",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "stateIndices",
+      "type" : "java.util.List<java.lang.Long>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Sets the state index at which each read Model was observed; see {@link #readModelStateIndices}. "
+  }, {
+    "name" : "setReadRelationshipStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#setReadRelationshipStateIndices",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "stateIndices",
+      "type" : "java.util.List<java.lang.Long>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Sets the state index of each relationship read; see {@link #readRelationshipStateIndices}. "
   }, {
     "name" : "singleTarget",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#singleTarget",
@@ -416,7 +572,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Whether materialization must preserve the legacy staging contract for this wire request. "
+    "documentation" : null
   }, {
     "name" : "toMetric",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#toMetric",

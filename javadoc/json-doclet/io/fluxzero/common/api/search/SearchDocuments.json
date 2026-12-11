@@ -21,7 +21,7 @@
   "documentation" : " Request used to perform a search over documents indexed in the Fluxzero search store.\n <p>\n This class is sent to the Fluxzero Runtime and supports a rich query mechanism, pagination, sorting, and selective field\n filtering.\n\n <p><strong>Query:</strong> The {@link #query} field specifies the main search criteria (document type, text query,\n constraints, etc.).\n\n <p><strong>Sorting:</strong> Use {@link #sorting} to specify the fields used for ordering results. Each entry should\n refer to a field name, optionally prefixed with {@code -} to indicate descending order (e.g., {@code -timestamp}).\n A sort entry may also end with {@code :nullsFirst} or {@code :nullsLast} to override the default null ordering\n (e.g., {@code name:nullsFirst}, {@code -age:nullsLast}).\n\n <p><strong>Pagination:</strong> Use {@link #skip} to offset the result window. The {@link #maxSize} limits the\n number of results returned. If {@link #lastHit} is provided, the search will continue from the given last result\n (useful for deep pagination).\n\n <p><strong>Path filtering:</strong> The {@link #pathFilters} field lets you restrict which fields are included in\n each search hit, using glob-like syntax (e.g., {@code details/name}, {@code -private/**} to exclude sensitive paths).\n Filtering is applied using {@link #computePathFilter()}.\n <p><strong>ID filtering:</strong> A non-empty {@link #documentIds} list restricts results to those exact document\n IDs. A null or empty list leaves IDs unrestricted for wire compatibility. Graph-search handlers return an empty\n result directly when relationship traversal produces no candidates.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.api.Request",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "collectionValueSorting",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments.collectionValueSorting",
@@ -357,10 +357,30 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Retains the request type and diagnostics, with only the previous hit's ID in {@code lastHit}.\n The original request and its full pagination document remain unchanged.\n"
+  }, {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments#withoutModelIdentifiers",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " A search of Model snapshots names its Model in a facet constraint. Without Model identifiers it is reported as\n the measurements of that search; any other search is unchanged.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$Metric",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "SearchDocumentsBuilder",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$SearchDocumentsBuilder",
     "kind" : "class",

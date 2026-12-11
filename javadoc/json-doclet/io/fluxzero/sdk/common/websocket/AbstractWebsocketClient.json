@@ -87,6 +87,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.MODEL_IDENTIFIER_METRICS_ENABLED_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Whether metrics of Model requests name the Models by identifier. Defaults to {@code true}; set it to\n {@code false} (environment variable {@code FLUXZERO_METRICS_MODEL_IDENTIFIERS_ENABLED}) for an application whose\n metrics log must not keep the identifier of a Model, for example after that Model is erased. Counts and Model\n types remain. The property applies to metrics that implement {@link ModelIdentifierMetric}, including the Model\n requests that are published whole as their own metric.\n",
+    "constantValue" : "fluxzero.metrics.modelIdentifiers.enabled"
+  }, {
     "name" : "NEGOTIATED_SESSION_ID_USER_PROPERTY",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.NEGOTIATED_SESSION_ID_USER_PROPERTY",
     "type" : "java.lang.String",
@@ -272,6 +280,14 @@
     "name" : "inFlightWebSocketBytes",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.inFlightWebSocketBytes",
     "type" : "java.util.concurrent.Semaphore",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "modelIdentifierMetricsEnabled",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.modelIdentifierMetricsEnabled",
+    "type" : "boolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -937,7 +953,7 @@
     "name" : "createPingScheduler",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#createPingScheduler",
     "returnType" : "io.fluxzero.common.TaskScheduler",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -1841,6 +1857,22 @@
     "varArgs" : false,
     "documentation" : "Returns the maximum transport chunk for the supplied requests. "
   }, {
+    "name" : "metricOf",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#metricOf",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.common.api.JsonType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "metricsEnabled",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#metricsEnabled",
     "returnType" : "boolean",
@@ -1859,6 +1891,22 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "modelIdentifierMetricsEnabled",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#modelIdentifierMetricsEnabled",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "propertySource",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

@@ -19,7 +19,7 @@
   "documentation" : " Waits until one materialized graph projection has completed every root update originating at or before a committed\n model state.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.api.Request",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "collection",
     "qualifiedName" : "io.fluxzero.common.api.modeling.AwaitModelGraphProjection.collection",
@@ -152,8 +152,28 @@
     "varArgs" : false,
     "documentation" : " Creates a projection barrier for the supplied affected models when the commit consists of one state transition.\n"
   } ],
-  "methods" : [ ],
+  "methods" : [ {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.AwaitModelGraphProjection#withoutModelIdentifiers",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "This request is its own metric; without Model identifiers only their number remains. "
+  } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "Metric",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.AwaitModelGraphProjection$Metric",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  } ]
 }

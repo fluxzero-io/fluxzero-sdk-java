@@ -10,6 +10,11 @@
     "qualifiedName" : "io.fluxzero.common.api.search.AdoptModelMigration",
     "kind" : "class"
   }, {
+    "file" : "AdoptModelMigration.Metric.json",
+    "name" : "AdoptModelMigration.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.AdoptModelMigration$Metric",
+    "kind" : "record"
+  }, {
     "file" : "AdoptModelMigrationWithSource.json",
     "name" : "AdoptModelMigrationWithSource",
     "qualifiedName" : "io.fluxzero.common.api.search.AdoptModelMigrationWithSource",
@@ -105,6 +110,11 @@
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocument",
     "kind" : "class"
   }, {
+    "file" : "GetDocument.Metric.json",
+    "name" : "GetDocument.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument$Metric",
+    "kind" : "record"
+  }, {
     "file" : "GetDocumentResult.json",
     "name" : "GetDocumentResult",
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocumentResult",
@@ -164,6 +174,11 @@
     "name" : "GetModelMigration",
     "qualifiedName" : "io.fluxzero.common.api.search.GetModelMigration",
     "kind" : "class"
+  }, {
+    "file" : "GetModelMigration.Metric.json",
+    "name" : "GetModelMigration.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetModelMigration$Metric",
+    "kind" : "record"
   }, {
     "file" : "GetModelMigrationResult.json",
     "name" : "GetModelMigrationResult",
@@ -270,10 +285,20 @@
     "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelGraphDocument",
     "kind" : "class"
   }, {
+    "file" : "RewriteModelGraphDocument.Metric.json",
+    "name" : "RewriteModelGraphDocument.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelGraphDocument$Metric",
+    "kind" : "record"
+  }, {
     "file" : "RewriteModelSourceDocument.json",
     "name" : "RewriteModelSourceDocument",
     "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelSourceDocument",
     "kind" : "class"
+  }, {
+    "file" : "RewriteModelSourceDocument.Metric.json",
+    "name" : "RewriteModelSourceDocument.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelSourceDocument$Metric",
+    "kind" : "record"
   }, {
     "file" : "SearchCollection.json",
     "name" : "SearchCollection",
@@ -289,6 +314,11 @@
     "name" : "SearchDocuments",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments",
     "kind" : "class"
+  }, {
+    "file" : "SearchDocuments.Metric.json",
+    "name" : "SearchDocuments.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.SearchDocuments$Metric",
+    "kind" : "record"
   }, {
     "file" : "SearchDocuments.SearchDocumentsBuilder.json",
     "name" : "SearchDocuments.SearchDocumentsBuilder",

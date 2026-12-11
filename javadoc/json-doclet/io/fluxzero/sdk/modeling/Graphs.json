@@ -1231,6 +1231,52 @@
     "varArgs" : false,
     "documentation" : "Returns an immutable graph view with remapped direct relationship paths. "
   }, {
+    "name" : "resolveCurrent",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#resolveCurrent",
+    "returnType" : "io.fluxzero.sdk.modeling.Graph<T>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelType",
+      "type" : "java.lang.Class<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "repository",
+      "type" : "io.fluxzero.sdk.persisting.repository.ModelRepository",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolver",
+      "type" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "applyAffixes",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolution",
+      "type" : "io.fluxzero.sdk.persisting.repository.ModelIdResolution",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "snapshot",
+      "type" : "io.fluxzero.sdk.modeling.ModelBatchScope.Snapshot",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "resolvedRoot",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#resolvedRoot",
     "returnType" : "io.fluxzero.sdk.modeling.Graph<T>",

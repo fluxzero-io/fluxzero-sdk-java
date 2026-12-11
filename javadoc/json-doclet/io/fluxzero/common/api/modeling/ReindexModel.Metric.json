@@ -11,7 +11,7 @@
   "documentation" : "Payload-free reindex measurements. ",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "bounded",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ReindexModel$Metric.bounded",
@@ -28,6 +28,27 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "modelId",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ReindexModel$Metric.modelId",
+    "type" : "java.lang.String",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.With",
+      "values" : {
+        "value" : "PRIVATE"
+      }
+    } ],
+    "documentation" : "Identifier of the reindexed Model. ",
+    "constantValue" : null
+  }, {
+    "name" : "modelType",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ReindexModel$Metric.modelType",
+    "type" : "java.lang.String",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Type of the reindexed Model. ",
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "Metric",
@@ -40,7 +61,21 @@
     "varArgs" : false,
     "documentation" : null
   } ],
-  "methods" : [ ],
+  "methods" : [ {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ReindexModel$Metric#withoutModelIdentifiers",
+    "returnType" : "io.fluxzero.common.api.modeling.ReindexModel.Metric",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ ]

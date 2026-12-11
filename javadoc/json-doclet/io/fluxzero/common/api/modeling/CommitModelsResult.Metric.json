@@ -11,7 +11,7 @@
   "documentation" : " Payload-free commit-result metrics.\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "conflictCount",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModelsResult$Metric.conflictCount",
@@ -19,6 +19,19 @@
     "modifiers" : [ ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "conflictModelIds",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModelsResult$Metric.conflictModelIds",
+    "type" : "java.util.List<java.lang.String>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.With",
+      "values" : {
+        "value" : "PRIVATE"
+      }
+    } ],
+    "documentation" : "Identifiers of the Models whose read state was stale, at most {@link ModelMetricSample#MAX_VALUES}. ",
     "constantValue" : null
   }, {
     "name" : "duplicate",
@@ -80,7 +93,21 @@
     "varArgs" : false,
     "documentation" : null
   } ],
-  "methods" : [ ],
+  "methods" : [ {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModelsResult$Metric#withoutModelIdentifiers",
+    "returnType" : "io.fluxzero.common.api.modeling.CommitModelsResult.Metric",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ ]

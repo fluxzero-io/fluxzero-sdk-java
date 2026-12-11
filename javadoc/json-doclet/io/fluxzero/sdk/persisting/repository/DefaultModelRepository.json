@@ -42,6 +42,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "MAX_SHARED_CURRENT_GRAPHS",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.MAX_SHARED_CURRENT_GRAPHS",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 64
+  }, {
     "name" : "MIGRATION_EXECUTOR",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.MIGRATION_EXECUTOR",
     "type" : "java.util.concurrent.Executor",
@@ -49,6 +57,22 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "REFUTED_ABSENCE_MAX_SIZE",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.REFUTED_ABSENCE_MAX_SIZE",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 4096
+  }, {
+    "name" : "RETAINED_RELATIONSHIP_MAX_STEP_TARGETS",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.RETAINED_RELATIONSHIP_MAX_STEP_TARGETS",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 8
   }, {
     "name" : "automaticModelRouting",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.automaticModelRouting",
@@ -112,6 +136,22 @@
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "latestLocalCommit",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.latestLocalCommit",
+    "type" : "java.util.concurrent.atomic.AtomicLong",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : "Highest state index assigned to a commit of this instance. ",
+    "constantValue" : null
+  }, {
+    "name" : "localChanges",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.localChanges",
+    "type" : "java.util.concurrent.atomic.AtomicLong",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : " Counts the mutations, commits, rejected commits and deletions of this instance; a Graph shared within a message\n predates none of them.\n",
     "constantValue" : null
   }, {
     "name" : "migratedThrough",
@@ -200,6 +240,14 @@
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "refutedAbsence",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.refutedAbsence",
+    "type" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : "Models that a commit showed to exist after they were assumed absent; these are read like any other. ",
     "constantValue" : null
   }, {
     "name" : "reindexProjectionCompletion",
@@ -651,6 +699,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "assumeAbsentContext",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#assumeAbsentContext",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.ResolvedModel",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Internal preparation of a Model that is assumed not to exist, or {@code null} when this instance holds a value\n for it, the surrounding message batch has a pending value for it, or no observed state is available.\n"
+  }, {
     "name" : "awaitGraphProjections",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#awaitGraphProjections",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
@@ -1020,6 +1084,40 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "currentGraphInMessage",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#currentGraphInMessage",
+    "returnType" : "io.fluxzero.sdk.modeling.Graph<T>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelType",
+      "type" : "java.lang.Class<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "applyAffixes",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "loader",
+      "type" : "java.util.function.Supplier<io.fluxzero.sdk.modeling.Graph<T>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Shares one deliberately current Graph per Model within a message. The Graph resolved first is handed out again\n until this instance starts a mutation, commits or deletes a Model, has a commit rejected, or until its tracker\n has observed a newer Model update. Without a message or a healthy tracker there is nothing to notice such a\n change with, and every call loads.\n"
+  }, {
     "name" : "deleteModel",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#deleteModel",
     "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.modeling.ModelDeletionResult>",
@@ -1183,6 +1281,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "endCurrentGraphSharing",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#endCurrentGraphSharing",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Internal: makes the next deliberately current Graph load resolve again instead of returning a Graph shared\n earlier in the same message.\n"
   }, {
     "name" : "exactModelId",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#exactModelId",
@@ -3358,6 +3467,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "rememberConflicts",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#rememberConflicts",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelIds",
+      "type" : "java.util.Collection<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Records that storage rejected a commit because of these Models, so that none of them is assumed absent again.\n The next command reads the Model, which also makes it resident where its type is cached.\n"
+  }, {
     "name" : "requestGraphProjectionRegistration",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#requestGraphProjectionRegistration",
     "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.modeling.ModelGraphProjectionStatus>",
@@ -3862,6 +3987,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "retainsRelationships",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#retainsRelationships",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "revisions",
+      "type" : "java.util.List<io.fluxzero.sdk.persisting.repository.DefaultModelRepository.CommittedRevision>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether one committed step left the Model in existence with the parent relationships it already had. "
+  }, {
     "name" : "sameCurrentValue",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#sameCurrentValue",
     "returnType" : "boolean",
@@ -4033,6 +4179,12 @@
     "name" : "CommittedRevision",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CommittedRevision",
     "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "CurrentGraphs",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$CurrentGraphs",
+    "kind" : "class",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {

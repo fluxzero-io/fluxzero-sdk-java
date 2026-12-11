@@ -25,8 +25,11 @@
     "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraphResult.events",
     "type" : "io.fluxzero.common.api.modeling.GetModelEventsResult",
     "modifiers" : [ ],
-    "annotations" : [ ],
-    "documentation" : null,
+    "annotations" : [ {
+      "annotationType" : "lombok.With",
+      "values" : {}
+    } ],
+    "documentation" : "Replacing the page, for example with its expanded form, keeps the edges and the period they cover. ",
     "constantValue" : null
   }, {
     "name" : "requestId",
@@ -35,6 +38,19 @@
     "modifiers" : [ ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "sinceStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraphResult.sinceStateIndex",
+    "type" : "java.lang.Long",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_NULL"
+      }
+    } ],
+    "documentation" : " The {@link GetModelGraph#sinceStateIndex requested start} of the relationship period that {@link #edges}\n cover through the state boundary, or {@code null} when they are the relationships at the boundary only.\n",
     "constantValue" : null
   }, {
     "name" : "timestamp",
@@ -49,10 +65,35 @@
     "name" : "GetModelGraphResult",
     "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraphResult#GetModelGraphResult",
     "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "requestId",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "edges",
+      "type" : "java.util.List<io.fluxzero.common.api.modeling.ModelGraphEdge>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "events",
+      "type" : "io.fluxzero.common.api.modeling.GetModelEventsResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates the result of a traversal at one state boundary. "
+  }, {
+    "name" : "GetModelGraphResult",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraphResult#GetModelGraphResult",
+    "modifiers" : [ "public" ],
     "annotations" : [ {
       "annotationType" : "java.beans.ConstructorProperties",
       "values" : {
-        "value" : "\"requestId\",\"edges\",\"events\""
+        "value" : "\"requestId\",\"edges\",\"events\",\"sinceStateIndex\""
       }
     } ],
     "typeParameters" : [ ],
@@ -69,6 +110,11 @@
     }, {
       "name" : "events",
       "type" : "io.fluxzero.common.api.modeling.GetModelEventsResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "sinceStateIndex",
+      "type" : "java.lang.Long",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

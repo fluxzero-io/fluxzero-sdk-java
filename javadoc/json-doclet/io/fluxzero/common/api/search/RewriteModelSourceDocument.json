@@ -16,7 +16,7 @@
   "documentation" : " Persists a schema-only rewrite of an internal Model source without advancing the Model's head or history.\n Both the complete head and the verified previous document proof must still match. A stale request is a no-op;\n ordinary document writes never acquire trusted Model-state provenance through this operation.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.api.Command",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "document",
     "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelSourceDocument.document",
@@ -98,8 +98,28 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Validates the source-only, non-deleting envelope before any persistence action. "
+  }, {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelSourceDocument#withoutModelIdentifiers",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "This command is its own metric; without the Model identifier only its collection and guarantee remain. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.RewriteModelSourceDocument$Metric",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  } ]
 }

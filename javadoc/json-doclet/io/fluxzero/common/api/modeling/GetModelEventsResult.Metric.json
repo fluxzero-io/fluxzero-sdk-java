@@ -8,7 +8,7 @@
     "annotationType" : "lombok.Value",
     "values" : {}
   } ],
-  "documentation" : null,
+  "documentation" : "Payload-free measurements of one Model event read result. ",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
@@ -27,6 +27,22 @@
     "modifiers" : [ ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "modelTypeCount",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelEventsResult$Metric.modelTypeCount",
+    "type" : "int",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Number of distinct Model types among the returned heads. ",
+    "constantValue" : null
+  }, {
+    "name" : "modelTypes",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelEventsResult$Metric.modelTypes",
+    "type" : "java.util.List<java.lang.String>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Distinct Model types among the returned heads, at most {@link ModelMetricSample#MAX_VALUES}. ",
     "constantValue" : null
   }, {
     "name" : "payloadCount",
@@ -50,7 +66,7 @@
     "type" : "int",
     "modifiers" : [ ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : "Number of returned Model streams. ",
     "constantValue" : null
   }, {
     "name" : "timestamp",

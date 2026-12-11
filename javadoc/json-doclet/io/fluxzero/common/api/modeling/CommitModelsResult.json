@@ -393,7 +393,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns a target-ID-free metric representation.\n"
+    "documentation" : " Returns a payload-free metric representation.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

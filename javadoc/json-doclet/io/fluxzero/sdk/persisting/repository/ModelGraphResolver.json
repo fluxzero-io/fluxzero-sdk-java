@@ -38,6 +38,37 @@
     "varArgs" : false,
     "documentation" : " Checks whether a pending undecorated alias may supply a missing prefixed root at this boundary.\n An unrelated durable primary identity must retain precedence over the pending alias. Custom resolvers\n keep their existing overlay behavior by default; metadata-aware implementations can reject such collisions.\n Called only when a pending alias candidate exists, not on ordinary reads.\n"
   }, {
+    "name" : "currentGraphInMessage",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver#currentGraphInMessage",
+    "returnType" : "io.fluxzero.sdk.modeling.Graph<T>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "id",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "applyAffixes",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "loader",
+      "type" : "java.util.function.Supplier<io.fluxzero.sdk.modeling.Graph<T>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the deliberately current Graph of one Model for the message being handled. A resolver may hand out the\n Graph it resolved earlier during the same message instead of invoking {@code loader} again, as long as it knows\n of no newer Model change. The default always loads.\n"
+  }, {
     "name" : "documentFallbackEnabled",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver#documentFallbackEnabled",
     "returnType" : "boolean",

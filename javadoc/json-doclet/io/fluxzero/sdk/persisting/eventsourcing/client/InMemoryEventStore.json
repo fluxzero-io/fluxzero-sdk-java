@@ -1379,6 +1379,32 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "relationshipsByChildrenDuring",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore#relationshipsByChildrenDuring",
+    "returnType" : "java.util.List<io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.MutableModelRelationship>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "childIds",
+      "type" : "java.util.Collection<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "firstStateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "lastStateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Every relationship that was valid at any point from immediately before the first state through the last. "
+  }, {
     "name" : "relationshipsByParents",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore#relationshipsByParents",
     "returnType" : "java.util.List<io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.MutableModelRelationship>",

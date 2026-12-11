@@ -197,6 +197,22 @@
     "varArgs" : false,
     "documentation" : " Returns whether any retained change represents a cascaded deletion.\n"
   }, {
+    "name" : "requireCreatedHistories",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$Outcome#requireCreatedHistories",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "accepted",
+      "type" : "io.fluxzero.common.api.modeling.CommitModelsResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Fails the caller of this commit when storage accepted a creation of an event-sourced Model over state\n that no stored event produced. A Model created from stored events has a complete history; an incomplete\n one means storage held state for this identifier that the commit has now replaced.\n <p>\n The commit was accepted and is processed like any other before this check. Only its own caller fails,\n not the other commits or requests whose results arrived together with this one.\n"
+  }, {
     "name" : "result",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$Outcome#result",
     "returnType" : "io.fluxzero.common.api.modeling.CommitModelsResult",

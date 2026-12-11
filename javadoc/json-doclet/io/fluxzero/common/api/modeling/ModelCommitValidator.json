@@ -293,6 +293,37 @@
     "varArgs" : false,
     "documentation" : " Validates an exact persisted model identity.\n"
   }, {
+    "name" : "validateReadStateIndices",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitValidator#validateReadStateIndices",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "stateIndices",
+      "type" : "java.util.List<java.lang.Long>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "reads",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "readStateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "kind",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "A store that only knows the commit's read boundary must reject at least what the per-read indices reject. "
+  }, {
     "name" : "validateSimpleCommit",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitValidator#validateSimpleCommit",
     "returnType" : "boolean",

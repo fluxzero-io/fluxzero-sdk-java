@@ -105,6 +105,22 @@
     "annotations" : [ ],
     "documentation" : " Exact root model IDs.\n",
     "constantValue" : null
+  }, {
+    "name" : "sinceStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraph.sinceStateIndex",
+    "type" : "java.lang.Long",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_NULL"
+      }
+    }, {
+      "annotationType" : "lombok.With",
+      "values" : {}
+    } ],
+    "documentation" : " Optional start of a relationship period for an ancestor traversal. When set, the traversal follows, and the\n result contains, every relationship that was valid at any state from this index through the boundary, each\n with its own validity interval, so the ancestors at every state in that period can be derived from one\n response. A store that supports this repeats the value in {@link GetModelGraphResult#sinceStateIndex};\n a store that does not ignores it and returns the relationships at the boundary only.\n",
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "GetModelGraph",
@@ -263,7 +279,7 @@
     "annotations" : [ {
       "annotationType" : "java.beans.ConstructorProperties",
       "values" : {
-        "value" : "\"modelIds\",\"boundary\",\"maxDepth\",\"maxModels\",\"maxEventsPerModel\",\"maxBytes\",\"direction\",\"composableOnly\",\"includeDocumentVersions\",\"documentVersionTypes\""
+        "value" : "\"modelIds\",\"boundary\",\"maxDepth\",\"maxModels\",\"maxEventsPerModel\",\"maxBytes\",\"direction\",\"composableOnly\",\"includeDocumentVersions\",\"documentVersionTypes\",\"sinceStateIndex\""
       }
     } ],
     "typeParameters" : [ ],
@@ -315,6 +331,11 @@
     }, {
       "name" : "documentVersionTypes",
       "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "sinceStateIndex",
+      "type" : "java.lang.Long",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

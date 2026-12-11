@@ -8,10 +8,10 @@
     "annotationType" : "lombok.Value",
     "values" : {}
   } ],
-  "documentation" : null,
+  "documentation" : "Payload-free measurements of one Model Graph read. ",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "boundary",
     "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraph$Metric.boundary",
@@ -69,12 +69,33 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "modelIds",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraph$Metric.modelIds",
+    "type" : "java.util.List<java.lang.String>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.With",
+      "values" : {
+        "value" : "PRIVATE"
+      }
+    } ],
+    "documentation" : "Requested root Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. ",
+    "constantValue" : null
+  }, {
     "name" : "rootCount",
     "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraph$Metric.rootCount",
     "type" : "int",
     "modifiers" : [ ],
     "annotations" : [ ],
-    "documentation" : null,
+    "documentation" : "Number of requested root Models. ",
+    "constantValue" : null
+  }, {
+    "name" : "sinceStateIndex",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraph$Metric.sinceStateIndex",
+    "type" : "java.lang.Long",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : "Start of the requested relationship period, or null for a read at one boundary. ",
     "constantValue" : null
   } ],
   "constructors" : [ {
@@ -88,7 +109,21 @@
     "varArgs" : false,
     "documentation" : null
   } ],
-  "methods" : [ ],
+  "methods" : [ {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.GetModelGraph$Metric#withoutModelIdentifiers",
+    "returnType" : "io.fluxzero.common.api.modeling.GetModelGraph.Metric",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ ]

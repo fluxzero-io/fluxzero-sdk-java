@@ -106,6 +106,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "createsWithoutState",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.createsWithoutState",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "directApply",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.directApply",
     "type" : "io.fluxzero.sdk.modeling.MutationPlan.DirectSingleTargetApply",
@@ -1260,6 +1268,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "createsWithoutState",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#createsWithoutState",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether evaluation of this payload cannot depend on a previous value of the Model it creates. "
   }, {
     "name" : "direct",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#direct",

@@ -77,7 +77,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Detects stale read-state and expected-sequence conflicts in stable request order.\n\n <p>No collection is allocated when the commit has no conflicts, and each model occurs at most once.</p>\n"
+    "documentation" : " Detects stale read-state and expected-sequence conflicts in stable request order. A read Model that carries its\n own state index is compared with that index instead of the commit's read boundary.\n\n <p>No collection is allocated when the commit has no conflicts, and each model occurs at most once.</p>\n"
   }, {
     "name" : "detect",
     "qualifiedName" : "io.fluxzero.common.modeling.ModelCommitConflicts#detect",

@@ -71,6 +71,22 @@
     "documentation" : "Copies an enveloped request for metrics without changing its type or correlation ID. "
   } ],
   "methods" : [ {
+    "name" : "relatedModelIds",
+    "qualifiedName" : "io.fluxzero.common.api.search.SearchModelDocuments#relatedModelIds",
+    "returnType" : "io.fluxzero.common.api.modeling.ModelMetricSample",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "relations",
+      "type" : "java.util.List<io.fluxzero.common.api.search.ModelRelationConstraint>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Collects the distinct starting-point Models of the relationship constraints. "
+  }, {
     "name" : "toMetric",
     "qualifiedName" : "io.fluxzero.common.api.search.SearchModelDocuments#toMetric",
     "returnType" : "io.fluxzero.common.api.search.SearchModelDocuments.Metric",

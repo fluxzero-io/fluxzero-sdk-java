@@ -229,6 +229,47 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
+      "name" : "relationshipsSince",
+      "type" : "java.util.function.BiFunction<java.util.Collection<java.lang.String>,java.lang.Long,java.util.List<R>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "events",
+      "type" : "java.util.function.Function<io.fluxzero.common.api.modeling.GetModelEvents,io.fluxzero.common.api.modeling.GetModelEventsResult>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Resolves a graph for a store that can also select the relationships of a period.\n <p>\n When the request has a {@link GetModelGraph#sinceStateIndex period start}, the traversal uses\n {@code relationshipsSince}, which receives a frontier and that start and returns every relationship of the\n frontier that was valid at any state from the start through {@code boundary}. The result then repeats the\n start. Without {@code relationshipsSince} the period is ignored, as a store without this capability does.\n"
+  }, {
+    "name" : "graph",
+    "qualifiedName" : "io.fluxzero.common.modeling.ModelRelationshipQueries#graph",
+    "returnType" : "io.fluxzero.common.api.modeling.GetModelGraphResult",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "R" ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.modeling.GetModelGraph",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "boundary",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "exactBoundary",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "relationships",
+      "type" : "java.util.function.Function<java.util.Collection<java.lang.String>,java.util.List<R>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "events",
       "type" : "java.util.function.Function<io.fluxzero.common.api.modeling.GetModelEvents,io.fluxzero.common.api.modeling.GetModelEventsResult>",
       "varArgs" : false,

@@ -16,7 +16,7 @@
   "documentation" : " Request to fetch a single document from the search store by ID and collection.\n <p>\n This is typically used to retrieve the latest indexed version of a document for inspection or\n further processing. If no document is found, an empty result is returned.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.api.Request",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "collection",
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocument.collection",
@@ -184,8 +184,28 @@
     "varArgs" : false,
     "documentation" : null
   } ],
-  "methods" : [ ],
+  "methods" : [ {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument#withoutModelIdentifiers",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " This request is its own metric. The document identifier is the Model identifier when a Model is read from its\n document, and the request cannot tell such a read apart from another, so without Model identifiers the document\n identifier is left out of every document read; the collection and read options remain.\n"
+  } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "Metric",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument$Metric",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  } ]
 }

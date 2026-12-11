@@ -75,7 +75,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Returns operational measurements without Model identifiers, proofs or payloads. "
+    "documentation" : "Returns operational measurements without proofs or payloads. "
   }, {
     "name" : "validate",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ReindexModel#validate",

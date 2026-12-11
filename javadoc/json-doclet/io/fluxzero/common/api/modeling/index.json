@@ -10,6 +10,11 @@
     "qualifiedName" : "io.fluxzero.common.api.modeling.AwaitModelGraphProjection",
     "kind" : "class"
   }, {
+    "file" : "AwaitModelGraphProjection.Metric.json",
+    "name" : "AwaitModelGraphProjection.Metric",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.AwaitModelGraphProjection$Metric",
+    "kind" : "record"
+  }, {
     "file" : "AwaitModelGraphReindex.json",
     "name" : "AwaitModelGraphReindex",
     "qualifiedName" : "io.fluxzero.common.api.modeling.AwaitModelGraphReindex",
@@ -368,6 +373,16 @@
     "file" : "ModelHeadState.json",
     "name" : "ModelHeadState",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelHeadState",
+    "kind" : "class"
+  }, {
+    "file" : "ModelIdentifierMetric.json",
+    "name" : "ModelIdentifierMetric",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelIdentifierMetric",
+    "kind" : "interface"
+  }, {
+    "file" : "ModelMetricSample.json",
+    "name" : "ModelMetricSample",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelMetricSample",
     "kind" : "class"
   }, {
     "file" : "ModelReadBoundary.json",

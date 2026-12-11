@@ -16,7 +16,7 @@
   "documentation" : "Fail-closed wire envelope for reads requiring annotation-independent value semantics. ",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.api.Request",
-  "interfaces" : [ ],
+  "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
     "name" : "search",
     "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest.search",
@@ -61,6 +61,20 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Reduces nested cursors while preserving the envelope and nested request types and identifiers. "
+  }, {
+    "name" : "withoutModelIdentifiers",
+    "qualifiedName" : "io.fluxzero.common.api.search.CollectionSearchRequest#withoutModelIdentifiers",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " A Model search names its starting-point Models in the enveloped request, and a search of Model snapshots names\n its Model. Without Model identifiers such a search is reported as its measurements; any other search is\n unchanged.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
