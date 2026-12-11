@@ -172,6 +172,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private boolean automaticModelRouting;
     private GraphProjectionCompletion reindexProjectionCompletion = GraphProjectionCompletion.ASYNC;
     private boolean documentFallback = true;
+    private volatile io.fluxzero.sdk.tracking.handling.HandlerRegistry localEventHandlers =
+            io.fluxzero.sdk.tracking.handling.HandlerRegistry.noOp();
 
     /** Configures the application default before this repository is used. Namespace views inherit it. */
     public void configureGraphStrict(boolean strict) { documentFallback = !strict; }
@@ -186,6 +188,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     /** Models that a commit showed to exist after they were assumed absent; these are read like any other. */
     private final Set<String> refutedAbsence = ConcurrentHashMap.newKeySet();
     private static final int REFUTED_ABSENCE_MAX_SIZE = 4096;
+
+    /**
+     * Configures the local handlers that receive the events a Model commit publishes, as local handlers receive the
+     * events an aggregate publishes. Namespace views inherit it.
+     */
+    public void configureLocalEventHandlers(io.fluxzero.sdk.tracking.handling.HandlerRegistry localEventHandlers) {
+        this.localEventHandlers = Objects.requireNonNull(localEventHandlers);
+    }
 
     @Override
     public boolean documentFallbackEnabled() { return documentFallback; }
@@ -324,6 +334,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
         result.configureReplayRestoration(replayRestoration);
+        result.configureLocalEventHandlers(localEventHandlers);
         return result;
     }
 
@@ -2443,6 +2454,22 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             ? processCommits(List.of(prepared.accepted(result)))
                                     .thenApply(ignored -> processed(prepared, result))
                             : CompletableFuture.completedFuture(Optional.of(rejected(result))));
+            var localEventHandlers = DefaultModelRepository.this.localEventHandlers;
+            if (localEventHandlers != null && localEventHandlers.hasLocalHandlers()
+                && prepared.commit().getSubsteps().stream().anyMatch(ModelCommitStep::isPublishEvent)) {
+                var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
+                java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> deliver =
+                        context.wrap((result, failure) -> {
+                            if (failure == null && result.isPresent() && result.get().isAccepted()) {
+                                handlePublishedEventsLocally(localEventHandlers, prepared.commit());
+                            }
+                        });
+                // A local commit delivers in the committing thread; a remote reply must not run handlers on its worker.
+                completion = (completion.isDone() ? completion.whenComplete(deliver)
+                        : completion.whenCompleteAsync(deliver, task -> Thread.ofVirtual()
+                                .name("Fluxzero-model-event-local-handling").start(task)))
+                        .thenApply(java.util.function.Function.identity());
+            }
             if (deadlineCompletion != null) {
                 var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
                 java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> activate = context.wrap((result, failure) ->
@@ -2470,6 +2497,29 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         private CommitModelsResult rejected(CommitModelsResult result) {
             endCurrentGraphSharing();
             return result;
+        }
+
+        /**
+         * Gives the events an accepted commit published to local event handlers, as the event store does for the
+         * events of an aggregate. A failing handler is logged and does not affect the commit.
+         */
+        private void handlePublishedEventsLocally(
+                io.fluxzero.sdk.tracking.handling.HandlerRegistry localEventHandlers, CommitModels commit) {
+            for (ModelCommitStep step : commit.getSubsteps()) {
+                if (!step.isPublishEvent() || step.getEvent() == null) {
+                    continue;
+                }
+                try {
+                    DeserializingMessage event = ClientUtils.setConsumerNamespace(
+                            serializer.deserializeMessages(java.util.stream.Stream.of(step.getEvent()), EVENT).findFirst().orElseThrow(),
+                            publicationNamespace);
+                    localEventHandlers.handle(event).ifPresent(handled -> handled.getNow(null));
+                } catch (Throwable e) {
+                    org.slf4j.LoggerFactory.getLogger(DefaultModelRepository.class).error(
+                            "Failed to locally handle Model event {}. Continuing..",
+                            step.getEvent().getData().getType(), io.fluxzero.common.ObjectUtils.unwrapException(e));
+                }
+            }
         }
 
         private CompletableFuture<Void> processCommitResults(
