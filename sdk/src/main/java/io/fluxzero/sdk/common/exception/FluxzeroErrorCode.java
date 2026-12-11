@@ -73,7 +73,12 @@ public enum FluxzeroErrorCode {
     /**
      * Tracking failed while storing position or managing tracker state.
      */
-    TRACKING_RUNTIME_FAILED("FZ-SDK-0010");
+    TRACKING_RUNTIME_FAILED("FZ-SDK-0010"),
+
+    /**
+     * A Model's {@code @Apply} method published a message.
+     */
+    MODEL_APPLY_PUBLISHED("FZ-SDK-0011");
 
     /**
      * Default documentation root for SDK error pages.

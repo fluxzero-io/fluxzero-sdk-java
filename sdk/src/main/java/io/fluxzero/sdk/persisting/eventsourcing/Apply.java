@@ -77,7 +77,7 @@ import java.lang.annotation.Target;
  * {@code @Apply} methods are also used during event sourcing to reconstruct an entity's state from past updates.
  * Keep them free of side effects. For a {@link io.fluxzero.sdk.modeling.Model Model} this is enforced for
  * publications: publishing any message while a model's {@code @Apply} method runs, live or during reconstruction,
- * throws an {@link IllegalStateException}. Handle the applied event in an event handler instead, or use a
+ * throws an {@link IllegalStateException} with error code {@code FZ-SDK-0011}. Handle the applied event in an event handler instead, or use a
  * {@link io.fluxzero.sdk.scheduling.Deadline @Deadline} for delayed work. Legacy aggregates are not affected.
  * <p>
  * Method parameters are injected automatically. Supported parameters include:

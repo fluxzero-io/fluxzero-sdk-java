@@ -229,6 +229,28 @@ public final class FluxzeroErrors {
     }
 
     /**
+     * Creates the report used when a Model's {@code @Apply} method publishes a message.
+     */
+    public static FluxzeroErrorReport modelApplyPublished(String applyMethod, MessageType messageType,
+                                                          Class<?> payloadType) {
+        return FluxzeroErrorReport.builder(
+                        FluxzeroErrorCode.MODEL_APPLY_PUBLISHED,
+                        "A Model's @Apply method published a message")
+                .whatHappened("@Apply method `" + display(applyMethod) + "` published a `" + display(messageType)
+                              + "` message while it computed a Model's state. The update was not applied.")
+                .whyThisHappened("A Model's @Apply method also runs when a Model that is not cached is rebuilt from "
+                                 + "its events, so the message would be published again on every rebuild. "
+                                 + "It is not part of the Model commit either.")
+                .howToFix("Publish the message from a @HandleEvent handler of the applied event.",
+                          "Use a @Deadline for delayed work.",
+                          "Keep reads and logging in @Apply if needed; only publications are rejected.")
+                .context("Apply method", applyMethod)
+                .context("Message type", messageType)
+                .context("Payload type", payloadType == null ? null : payloadType.getName())
+                .build();
+    }
+
+    /**
      * Creates the report used when a periodic schedule is not valid.
      */
     public static FluxzeroErrorReport periodicScheduleInvalid(Class<?> payloadType) {

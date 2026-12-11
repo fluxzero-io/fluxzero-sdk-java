@@ -116,7 +116,7 @@ class ModelApplyPublicationTest {
     private static boolean rejection(Throwable error, String applyMethod) {
         for (Throwable e = error; e != null; e = e.getCause()) {
             if (e instanceof IllegalStateException && e.getMessage() != null
-                && e.getMessage().contains("@Apply method " + applyMethod) && e.getMessage().contains("@Deadline")) {
+                && e.getMessage().contains("FZ-SDK-0011") && e.getMessage().contains(applyMethod)) {
                 return true;
             }
         }

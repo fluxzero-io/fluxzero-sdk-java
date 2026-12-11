@@ -18,7 +18,7 @@ Core rules for agents:
   execution bookkeeping distinct; do not make details a catch-all. A plain value needs neither `@Model` nor `@Member`.
   Creation can accept validated details, while `RenameProject(id, name)` updates only `details.name` and preserves
   other fields. The Java/Kotlin Model-state articles give selection criteria and a complete validated example.
-- Keep `@Apply` methods pure. They create, update, or delete state and are replayed during event sourcing, so they must not load data, search, call services, generate IDs, call `User.getCurrent()`, or use wall-clock time. Inject persisted message context such as `Sender` or timestamp explicitly. A Model's `@Apply` that publishes any message fails with an `IllegalStateException`; react in an event handler or a `@Deadline` instead.
+- Keep `@Apply` methods pure. They create, update, or delete state and are replayed during event sourcing, so they must not load data, search, call services, generate IDs, call `User.getCurrent()`, or use wall-clock time. Inject persisted message context such as `Sender` or timestamp explicitly. A Model's `@Apply` that publishes any message fails with an `IllegalStateException` (`FZ-SDK-0011`); react in an event handler or a `@Deadline` instead.
 - Put business invariants and state-dependent authorization in `@AssertLegal`, not in controllers or UI code.
 - Prefer typed payloads. Commands are imperative, queries implement `Request<T>`, and present-tense command payloads usually become the event stream.
 - Do not put the sending user's ID in command or query payloads. Inject user context through `Sender`.

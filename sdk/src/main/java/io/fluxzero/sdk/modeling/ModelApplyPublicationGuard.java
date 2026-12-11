@@ -17,6 +17,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import lombok.SneakyThrows;
 
@@ -67,18 +68,14 @@ public final class ModelApplyPublicationGuard {
      *
      * @param messageType  the type of the message being published
      * @param payloadClass the payload class of the message, or {@code null} when unknown
-     * @throws IllegalStateException when called from a Model's {@code @Apply} method
+     * @throws IllegalStateException with error code {@code FZ-SDK-0011} when called from a Model's {@code @Apply}
+     *                               method
      */
     public static void checkPublication(MessageType messageType, Class<?> payloadClass) {
         Executable applyMethod = currentApply.get();
         if (applyMethod != null) {
-            throw new IllegalStateException(
-                    ("@Apply method %s of a Model must not publish messages, but published %s %s. An @Apply method "
-                     + "computes the Model's next state and also runs when the Model is rebuilt from its events, so "
-                     + "the message would be published again. Handle the applied event in an event handler instead, "
-                     + "or use a @Deadline for delayed work.").formatted(
-                            describe(applyMethod), messageType,
-                            payloadClass == null ? "message" : payloadClass.getName()));
+            throw new IllegalStateException(FluxzeroErrors.modelApplyPublished(
+                    describe(applyMethod), messageType, payloadClass).format());
         }
     }
 
