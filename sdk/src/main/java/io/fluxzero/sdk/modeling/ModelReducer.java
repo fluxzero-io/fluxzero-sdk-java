@@ -398,7 +398,8 @@ public final class ModelReducer {
             Object result;
             try {
                 result = message.apply(ignored -> CommitAttempt.withGraphReads(beginState,
-                        () -> directApply.invoker().invoke(receiver, (Object) message.getPayload())));
+                        () -> ModelApplyPublicationGuard.run(handler.executable(),
+                                () -> directApply.invoker().invoke(receiver, (Object) message.getPayload()))));
             } finally {
                 beginState.collectReads(previousReads);
             }
@@ -563,7 +564,8 @@ public final class ModelReducer {
                     if (invoker == null) {
                         continue;
                     }
-                    value = CommitAttempt.withGraphReads(context, invoker::invoke);
+                    value = CommitAttempt.withGraphReads(context, () -> ModelApplyPublicationGuard.run(
+                            invoker.getMethod(), invoker::invoke));
                 } finally {
                     context.collectReads(previous);
                     beginState.attachTo(message);
@@ -735,7 +737,7 @@ public final class ModelReducer {
                 if (mismatch != null) { mismatches.add(mismatch); }
                 continue;
             }
-            Object result = invoker.invoke();
+            Object result = ModelApplyPublicationGuard.run(invoker.getMethod(), invoker::invoke);
             IncompatibleApply mismatch = factoryConflict(compiledHandler, context, result);
             if (mismatch != null) {
                 mismatches.add(mismatch);

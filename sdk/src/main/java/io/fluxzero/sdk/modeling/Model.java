@@ -54,6 +54,13 @@ import java.lang.annotation.Target;
  * model while retaining the applied event according to the configured publication settings. Returning {@code void} is
  * invalid for model applies because it does not identify a stored result. Legacy mutable aggregate applies remain
  * supported.
+ * <p>
+ * A model's {@code @Apply} methods, including those of its {@link Member @Member} entities, must not publish messages.
+ * They run again whenever a model that is not cached is rebuilt from its events, and they are not part of the commit,
+ * so a gateway refuses any command, event, query, metric, web request, custom message or schedule dispatched while
+ * one runs, with an {@link IllegalStateException} that fails the update. Handle the applied event in an event handler
+ * instead, or use a {@link io.fluxzero.sdk.scheduling.Deadline @Deadline} for delayed work. Legacy aggregate applies
+ * are not affected.
  *
  * <h2>Persistence</h2>
  * {@link #persistence()} makes the durable representations and authoritative load path explicit. Event-sourced models
