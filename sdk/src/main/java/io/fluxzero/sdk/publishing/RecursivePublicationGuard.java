@@ -24,7 +24,7 @@ import static java.lang.String.format;
 /**
  * Prevents runaway recursive publication loops by carrying a publication depth in message metadata.
  */
-public class RecursivePublicationGuard implements DispatchInterceptor {
+public class RecursivePublicationGuard implements DispatchInterceptor, ModelEventDispatchInterceptor {
     public static final String PUBLICATION_DEPTH_METADATA_KEY = "$publicationDepth";
     public static final int DEFAULT_MAX_DEPTH = 100;
 

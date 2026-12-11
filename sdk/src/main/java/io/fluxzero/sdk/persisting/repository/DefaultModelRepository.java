@@ -87,6 +87,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
@@ -3025,7 +3026,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     update.getPayload(), CorrelatingInterceptor.modelEventMetadata(update.getMetadata(), cause),
                     eventId, eventTime);
             return DeserializingMessage.withCurrent(
-                    cause, () -> dispatchInterceptor.interceptModelEvent(event, message, publicationNamespace));
+                    cause, () -> ModelEventDispatchInterceptor.intercept(
+                            dispatchInterceptor, event, message, publicationNamespace));
         }
 
         private String routingTarget(List<Change> changes, List<Change> graphChanges) {
