@@ -17,8 +17,10 @@
 package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.api.Request;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Value;
+import lombok.With;
 
 /**
  * Creates a bounded, non-mutating hard-deletion plan.
@@ -67,15 +69,24 @@ public class PlanModelDeletion extends Request {
     @Override
     public Metric toMetric() {
         return new Metric(
-                cascade, maxDepth, maxModels,
+                modelId, cascade, maxDepth, maxModels,
                 maxSampleSize);
     }
 
+    /** Payload-free measurements of one Model deletion dry run. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
+        /** Identifier of the root Model. */
+        @With(AccessLevel.PRIVATE)
+        String modelId;
         ModelDeletionCascade cascade;
         int maxDepth;
         int maxModels;
         int maxSampleSize;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelId(null);
+        }
     }
 }

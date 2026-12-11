@@ -15,6 +15,7 @@
 package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import java.beans.ConstructorProperties;
@@ -22,7 +23,7 @@ import java.beans.ConstructorProperties;
 /** Fail-closed wire envelope for reads requiring annotation-independent value semantics. */
 @Getter
 @EqualsAndHashCode(callSuper = true)
-public final class CollectionSearchRequest extends Request {
+public final class CollectionSearchRequest extends Request implements ModelIdentifierMetric {
     private final Request search;
     @ConstructorProperties("search")
     public CollectionSearchRequest(Request search) {
@@ -44,5 +45,15 @@ public final class CollectionSearchRequest extends Request {
             default -> search;
         };
         return metric == search ? this : new CollectionSearchRequest(metric);
+    }
+
+    /**
+     * A Model search names its starting-point Models in the enveloped request. Without Model identifiers it is
+     * reported as the measurements of that search; any other search is unchanged.
+     */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return search instanceof SearchModelDocuments || search instanceof SearchModelGraphDocuments
+                ? ((ModelIdentifierMetric) search.toMetric()).withoutModelIdentifiers() : this;
     }
 }

@@ -50,6 +50,10 @@ public final class ModelCommitValidator {
             throw new IllegalArgumentException("Model commit guarantee is required");
         }
         requireNonEmpty(commit.getSubsteps(), "Model commit must contain at least one substep");
+        validateReadStateIndices(commit.getReadModelStateIndices(), commit.getReadModelIds().size(),
+                                 commit.getReadStateIndex(), "read Model");
+        validateReadStateIndices(commit.getReadRelationshipStateIndices(), commit.getReadRelationships().size(),
+                                 commit.getReadStateIndex(), "relationship read");
         if (!commit.getReadAliasIds().isEmpty()) {
             Set<String> aliases = uniqueIds(commit.getReadAliasIds(), "read alias");
             if (!(commit instanceof CommitModelsWithAliasReads || commit instanceof CommitModelsWithDeadlines
@@ -393,6 +397,15 @@ public final class ModelCommitValidator {
         if (ancestors && request.isComposableOnly()) {
             throw new IllegalArgumentException("Composable-only traversal is only supported for descendant graphs");
         }
+        if (request.getSinceStateIndex() != null) {
+            if (!ancestors || request.getBoundary().before()) {
+                throw new IllegalArgumentException(
+                        "A relationship period is only supported for ancestor graphs at an inclusive boundary");
+            }
+            if (request.getSinceStateIndex() < 0L) {
+                throw new IllegalArgumentException("Model graph sinceStateIndex must be non-negative");
+            }
+        }
         validateGraphBounds(
                 ancestors ? "ancestor" : "graph",
                 request.getMaxDepth(), request.getMaxModels(),
@@ -612,6 +625,24 @@ public final class ModelCommitValidator {
             }
             if (path != null && path.isBlank()) {
                 throw new IllegalArgumentException("Model relationship path must not be blank");
+            }
+        }
+    }
+
+    /** A store that only knows the commit's read boundary must reject at least what the per-read indices reject. */
+    private static void validateReadStateIndices(java.util.List<Long> stateIndices, int reads, long readStateIndex,
+                                                 String kind) {
+        if (stateIndices.isEmpty()) {
+            return;
+        }
+        if (stateIndices.size() != reads) {
+            throw new IllegalArgumentException(
+                    "Model commit carries %d %s state indices for %d reads".formatted(stateIndices.size(), kind, reads));
+        }
+        for (Long stateIndex : stateIndices) {
+            if (stateIndex == null || stateIndex < readStateIndex) {
+                throw new IllegalArgumentException(
+                        "A %s state index must not be older than readStateIndex %d".formatted(kind, readStateIndex));
             }
         }
     }

@@ -1270,6 +1270,14 @@ public interface Fluxzero extends AutoCloseable {
      * lookup; an already returned Graph never advances. Descendants remain lazy. This is not the document-only
      * {@link #loadCurrentModelState(String, Class)} read contract.
      * <p>
+     * While one message is handled, a repeated call for the same Model returns the Graph that was resolved first
+     * instead of pinning another boundary. That sharing ends as soon as this application instance starts a Model
+     * mutation, commits or deletes a Model, or its Model update tracking reports a newer change; the next call then
+     * resolves again. A change made elsewhere, such as by a nested command that another instance handled, can
+     * therefore be missing from a repeated call for a brief moment. Use {@link Graph#current()} on the earlier Graph
+     * when the view must be resolved again regardless. Calls outside a message, and calls that see pending changes
+     * of the surrounding message batch, always resolve.
+     * <p>
      * Use this when deliberately inspecting current intent, such as after a synchronous nested command or when
      * reconciling schedules triggered by an older event. Ordinary {@link #loadGraph(Object, Class)} reads remain
      * coherent with the message being handled and are preferred for event-bound comparisons and invariants.

@@ -93,6 +93,12 @@ Use `fluxzero.defaults.version` to introduce a better default without silently c
 SDK. Treat the absence of this property as compatibility mode: existing behavior remains active until an application
 opts into a defaults version at or after the change's threshold.
 
+This applies to a default whose change can give an application a different outcome: other returned values or failures,
+side effects, ordering, or stored and exchanged data. A change that reaches the same outcome by another route, such as
+fewer or different requests with a fallback to the existing path when its assumption fails, is not a changed default.
+Choose one behavior for it and do not add a defaults threshold or a feature property. Its cost and resource use remain
+covered by Regression Safety.
+
 - Give each changed default a new ISO date threshold represented by a `LocalDate`. Thresholds are immutable and
   monotonic: never reuse an existing date for different behavior or change what an existing threshold means.
 - Gate runtime behavior with `ApplicationProperties.defaultsVersionAtLeast(LocalDate)` only when the active Fluxzero
@@ -303,6 +309,10 @@ cadence: use the existing development preview and hot reload to inspect changes,
 - Preserve all assertions, workloads, concurrency guarantees, and failure boundaries. Never hide a failure with retries,
   longer timeouts, sleeps, skipped tests, reduced coverage, or weaker assertions. A bounded timeout may stop a hung test;
   elapsed time must not be the evidence that the required event occurred.
+- Bind every local server or listener that a test or benchmark starts to an explicit loopback address with an
+  ephemeral port, for example `new InetSocketAddress("127.0.0.1", 0)`, read the bound port back, and connect the client
+  to that same literal address. Never bind the wildcard address and connect to `localhost`: on macOS a wildcard
+  listener can share its ephemeral port with another process, and the client then reaches that process.
 - Keep unrelated repairs in separate commits and qualify the affected paths. Existing release authorization remains
   scoped to its requested changes; discovering a flaky test does not authorize publishing an unrelated repair.
 

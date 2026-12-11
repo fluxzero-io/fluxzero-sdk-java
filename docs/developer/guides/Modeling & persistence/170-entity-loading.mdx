@@ -407,6 +407,8 @@ val current: Graph<Item> = Fluxzero.loadCurrentGraph(itemId)
 </Tabs>
 
 This explicit escape prevents a handler from accidentally mixing the event-visible past with unrelated latest state.
+Within one message, a repeated `loadCurrentGraph` of the same Model returns the Graph resolved first until this
+application instance changes a Model or learns of a newer change; `graph.current()` always resolves again.
 
 Commands, queries, schedules, results, errors, metrics, documents, custom messages and web handlers use the same
 parameter rules. They share one current handler load context: event-sourced targets use its pinned repository boundary,

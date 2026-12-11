@@ -17,7 +17,9 @@
 package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.api.AbstractRequestResult;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.util.List;
 
@@ -56,26 +58,41 @@ public class TrackModelUpdatesResult extends AbstractRequestResult {
     public Metric toMetric() {
         int targetCount = 0;
         int publishedCount = 0;
+        ModelMetricSample modelIds = new ModelMetricSample();
         for (ModelUpdate update : updates) {
             targetCount += update.getTargets().size();
+            for (ModelCommitTargetResult target : update.getTargets()) {
+                modelIds.add(target.getModelId());
+            }
             if (update.getEventIndex() != null) {
                 publishedCount++;
             }
         }
         return new Metric(
-                updates.size(), targetCount, publishedCount,
+                updates.size(), targetCount, modelIds.count(), modelIds.values(), publishedCount,
                 lastStateIndex, currentStateIndex,
                 materializedStateIndex, timestamp);
     }
 
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         int updateCount;
+        /** Number of targets over all updates; a Model changed by several updates is counted once per update. */
         int targetCount;
+        /** Number of distinct Models the updates changed. */
+        int modelCount;
+        /** Changed Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> modelIds;
         int publishedCount;
         long lastStateIndex;
         long currentStateIndex;
         long materializedStateIndex;
         long timestamp;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelIds(null);
+        }
     }
 }

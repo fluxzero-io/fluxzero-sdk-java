@@ -38,7 +38,8 @@ import java.util.function.ToLongFunction;
 public final class ModelCommitConflicts {
 
     /**
-     * Detects stale read-state and expected-sequence conflicts in stable request order.
+     * Detects stale read-state and expected-sequence conflicts in stable request order. A read Model that carries its
+     * own state index is compared with that index instead of the commit's read boundary.
      *
      * <p>No collection is allocated when the commit has no conflicts, and each model occurs at most once.</p>
      */
@@ -69,7 +70,7 @@ public final class ModelCommitConflicts {
             String modelId = commit.getReadModelIds().get(modelIndex);
             H head = heads.get(modelId);
             long currentStateIndex = head == null ? -1L : stateIndex.applyAsLong(head);
-            if (currentStateIndex > commit.getReadStateIndex()
+            if (currentStateIndex > commit.readModelStateIndex(modelIndex)
                 && !contains(conflicts, modelId)) {
                 if (conflicts == null) {
                     conflicts = new ArrayList<>();
@@ -103,7 +104,7 @@ public final class ModelCommitConflicts {
         for (String modelId : relationshipSensitiveModelIds) {
             long currentRelationStateIndex =
                     relationStateIndices.getOrDefault(modelId, -1L);
-            if (currentRelationStateIndex <= commit.getReadStateIndex()
+            if (currentRelationStateIndex <= commit.readModelStateIndex(modelId)
                 || contains(conflicts, modelId)) {
                 continue;
             }
@@ -158,9 +159,10 @@ public final class ModelCommitConflicts {
     public static List<ModelCommitConflict> detectErasedReads(
             CommitModels commit, List<ModelCommitConflict> existing, ToLongFunction<String> erasedPositions) {
         Map<String, ModelCommitConflict> conflicts = null;
-        for (String modelId : commit.getReadModelIds()) {
+        for (int modelIndex = 0; modelIndex < commit.getReadModelIds().size(); modelIndex++) {
+            String modelId = commit.getReadModelIds().get(modelIndex);
             long position = erasedPositions.applyAsLong(modelId);
-            if (position > commit.getReadStateIndex()) {
+            if (position > commit.readModelStateIndex(modelIndex)) {
                 if (conflicts == null) {
                     conflicts = new LinkedHashMap<>();
                     for (ModelCommitConflict conflict : existing) {
@@ -182,7 +184,7 @@ public final class ModelCommitConflicts {
         List<ModelCommitConflict> conflicts = null;
         for (String alias : commit.getReadAliasIds()) {
             long position = positions.applyAsLong(alias);
-            if (position > commit.getReadStateIndex() && !contains(existing, alias)) {
+            if (position > commit.readModelStateIndex(alias) && !contains(existing, alias)) {
                 if (conflicts == null) { conflicts = new ArrayList<>(existing); }
                 conflicts.add(new ModelCommitConflict(alias, position, -1L));
             }
@@ -212,9 +214,10 @@ public final class ModelCommitConflicts {
             CommitModels commit, List<ModelCommitConflict> existing,
             ToLongFunction<ModelRelationshipRead> positions) {
         Map<String, ModelCommitConflict> conflicts = null;
-        for (ModelRelationshipRead read : commit.getReadRelationships()) {
+        for (int readIndex = 0; readIndex < commit.getReadRelationships().size(); readIndex++) {
+            ModelRelationshipRead read = commit.getReadRelationships().get(readIndex);
             long position = positions.applyAsLong(read);
-            if (position > commit.getReadStateIndex()) {
+            if (position > commit.readRelationshipStateIndex(readIndex)) {
                 if (conflicts == null) {
                     conflicts = new LinkedHashMap<>();
                     for (ModelCommitConflict conflict : existing) {

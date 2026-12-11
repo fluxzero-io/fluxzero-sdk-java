@@ -18,9 +18,11 @@ package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
+import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.With;
 
 /**
  * Executes or resumes one explicit independent-model hard deletion.
@@ -77,15 +79,24 @@ public class DeleteModel extends Command {
     @Override
     public Metric toMetric() {
         return new Metric(
-                cascade, maxDepth, maxModels,
+                modelId, cascade, maxDepth, maxModels,
                 guarantee);
     }
 
+    /** Payload-free measurements of one Model deletion request. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
+        /** Identifier of the Model to erase. */
+        @With(AccessLevel.PRIVATE)
+        String modelId;
         ModelDeletionCascade cascade;
         int maxDepth;
         int maxModels;
         Guarantee guarantee;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelId(null);
+        }
     }
 }

@@ -175,6 +175,17 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     /** Configures the application default before this repository is used. Namespace views inherit it. */
     public void configureGraphStrict(boolean strict) { documentFallback = !strict; }
+    /** Highest state index assigned to a commit of this instance. */
+    private final AtomicLong latestLocalCommit = new AtomicLong(-1L);
+    /**
+     * Counts the mutations, commits, rejected commits and deletions of this instance; a Graph shared within a message
+     * predates none of them.
+     */
+    private final AtomicLong localChanges = new AtomicLong();
+    private static final int MAX_SHARED_CURRENT_GRAPHS = 64;
+    /** Models that a commit showed to exist after they were assumed absent; these are read like any other. */
+    private final Set<String> refutedAbsence = ConcurrentHashMap.newKeySet();
+    private static final int REFUTED_ABSENCE_MAX_SIZE = 4096;
 
     @Override
     public boolean documentFallbackEnabled() { return documentFallback; }
@@ -538,6 +549,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return client.getEventStoreClient()
                 .deleteModel(request)
                 .thenApply(result -> {
+                    localChanges.incrementAndGet();
                     if (result.getCascade()
                         == ModelDeletionCascade.DESCENDANTS) {
                         if (modelCacheTracker != null) {
@@ -1023,6 +1035,64 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                             messageBatchNamespace(), Map.of(), historical, resolvedRoot);
     }
 
+    /**
+     * Shares one deliberately current Graph per Model within a message. The Graph resolved first is handed out again
+     * until this instance starts a mutation, commits or deletes a Model, has a commit rejected, or until its tracker
+     * has observed a newer Model update. Without a message or a healthy tracker there is nothing to notice such a
+     * change with, and every call loads.
+     */
+    @Override
+    public <T> Graph<T> currentGraphInMessage(Object modelId, Class<T> modelType, boolean applyAffixes,
+                                              Supplier<Graph<T>> loader) {
+        DeserializingMessage message = DeserializingMessage.getCurrent();
+        Long observed = message == null || modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
+        if (observed == null) {
+            return loader.get();
+        }
+        // Read both markers before loading: a change during the load must not be mistaken for one the Graph includes.
+        long changes = localChanges.get();
+        CurrentGraphs shared = message.computeContextIfAbsent(CurrentGraphs.class, ignored -> new CurrentGraphs());
+        var key = new CurrentGraphs.Key(this, modelId, modelType, applyAffixes);
+        CurrentGraphs.Resolved known = shared.graphs.get(key);
+        if (known != null && known.observed() == observed && known.localChanges() == changes) {
+            @SuppressWarnings("unchecked") Graph<T> graph = (Graph<T>) known.graph();
+            return graph;
+        }
+        Graph<T> graph = loader.get();
+        if (known != null || shared.graphs.size() < MAX_SHARED_CURRENT_GRAPHS) {
+            shared.graphs.put(key, new CurrentGraphs.Resolved(graph, observed, changes));
+        }
+        return graph;
+    }
+
+    /**
+     * Internal: makes the next deliberately current Graph load resolve again instead of returning a Graph shared
+     * earlier in the same message.
+     */
+    public void endCurrentGraphSharing() {
+        localChanges.incrementAndGet();
+    }
+
+    /** The current Graphs resolved while one message is handled; kept in that message's context. */
+    private static final class CurrentGraphs {
+        private final Map<Key, Resolved> graphs = new ConcurrentHashMap<>();
+
+        private record Key(Object repository, Object modelId, Class<?> modelType, boolean applyAffixes) {
+            @Override
+            public boolean equals(Object other) {
+                return other instanceof Key key && repository == key.repository && modelId.equals(key.modelId)
+                       && modelType == key.modelType && applyAffixes == key.applyAffixes;
+            }
+
+            @Override
+            public int hashCode() {
+                return Objects.hash(System.identityHashCode(repository), modelId, modelType, applyAffixes);
+            }
+        }
+
+        private record Resolved(Graph<?> graph, long observed, long localChanges) {}
+    }
+
     @Override
     public ModelGraphResolver.Value loadCurrentGraphValue(Object modelId, Class<?> modelType) {
         return graphValue(modelId, false, modelType, ModelReadBoundary.current().forRequest());
@@ -1277,7 +1347,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         PinnedBoundary handlerBoundary = boundary.historical() ? null : handlerBoundary();
         ModelGraphResolver.Relations result = replayCursor.graphRelations(
                 modelIds, direction, handlerBoundary == null ? boundary : boundary(handlerBoundary), staged,
-                historical || handlerBoundary != null && boundary(handlerBoundary).historical());
+                historical || handlerBoundary != null && boundary(handlerBoundary).historical(), modelCacheTracker);
         pin(handlerBoundary, result.boundary().stateIndex());
         return result;
     }
@@ -1681,6 +1751,35 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return replayCursor.deferredDocumentContext(resolution);
     }
 
+    /**
+     * Internal preparation of a Model that is assumed not to exist, or {@code null} when this instance holds a value
+     * for it, the surrounding message batch has a pending value for it, or no observed state is available.
+     */
+    public CommitAttempt assumeAbsentContext(MutationPlan.ResolvedModel target) {
+        Long observed = modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
+        if (observed == null || refutedAbsence.contains(target.modelId())
+            || modelCache.get(target.modelId()) != null
+            // Only a pending value of this Model matters; asking for it orders this commit after its producer.
+            || ModelBatchScope.currentValue(messageBatchNamespace(), target.modelId(), modelDefinitionCompiler)
+               != null) {
+            return null;
+        }
+        // This instance's own commits may be ahead of what its tracker has examined.
+        return replayCursor.assumedAbsentContext(target, Math.max(observed, latestLocalCommit.get()));
+    }
+
+    /**
+     * Records that storage rejected a commit because of these Models, so that none of them is assumed absent again.
+     * The next command reads the Model, which also makes it resident where its type is cached.
+     */
+    public void rememberConflicts(Collection<String> modelIds) {
+        if (refutedAbsence.size() + modelIds.size() > REFUTED_ABSENCE_MAX_SIZE) {
+            // Forgetting only costs one rejected commit for a Model that is created again while it exists.
+            refutedAbsence.clear();
+        }
+        refutedAbsence.addAll(modelIds);
+    }
+
     private String messageBatchNamespace() {
         DeserializingMessage message =
                 DeserializingMessage.getCurrent();
@@ -1805,10 +1904,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
      */
     public void updateAfterCommit(
             List<Commit.Outcome> outcomes) {
+        localChanges.incrementAndGet();
         LinkedHashMap<String, List<CommittedRevision>> byModel = new LinkedHashMap<>();
         outcomes.stream().flatMap(outcome -> outcome.revisions().stream())
-                .forEach(revision -> byModel.computeIfAbsent(
-                        revision.change().modelId(), ignored -> new ArrayList<>()).add(revision));
+                .forEach(revision -> {
+                    latestLocalCommit.accumulateAndGet(revision.result().getStateIndex(), Math::max);
+                    byModel.computeIfAbsent(
+                            revision.change().modelId(), ignored -> new ArrayList<>()).add(revision);
+                });
         if (byModel.isEmpty()) {
             return;
         }
@@ -1872,8 +1975,30 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         } else if (transition.configuration().cached()) {
             modelCacheTracker.committed(
                     modelId, transition.modelType(),
-                    revision.result().getStateIndex());
+                    revision.result().getStateIndex(),
+                    retainsRelationships(modelId, committed.getValue()));
         }
+    }
+
+    private static final int RETAINED_RELATIONSHIP_MAX_STEP_TARGETS = 8;
+
+    /** Whether one committed step left the Model in existence with the parent relationships it already had. */
+    private static boolean retainsRelationships(String modelId, List<CommittedRevision> revisions) {
+        // Presence only: materializing the previous value would replay Models that a cascade never needs to read.
+        if (revisions.size() != 1 || !revisions.getFirst().change().existedBefore()) {
+            return false;
+        }
+        List<ModelCommitTarget> targets = revisions.getFirst().request().getTargets();
+        if (targets.size() > RETAINED_RELATIONSHIP_MAX_STEP_TARGETS) {
+            // Keeps this per-Model lookup linear for wide steps; their relationships are simply read again.
+            return false;
+        }
+        for (ModelCommitTarget target : targets) {
+            if (modelId.equals(target.getModelId())) {
+                return !target.isDelete() && !target.isUpdateRelationships();
+            }
+        }
+        return false;
     }
 
     private void updateAfterCommit(
@@ -2316,7 +2441,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     ? committed.thenApply(Optional::of)
                     : committed.thenCompose(result -> result.isAccepted()
                             ? processCommits(List.of(prepared.accepted(result))).thenApply(ignored -> Optional.of(result))
-                            : CompletableFuture.completedFuture(Optional.of(result)));
+                            : CompletableFuture.completedFuture(Optional.of(rejected(result))));
             if (deadlineCompletion != null) {
                 var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
                 java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> activate = context.wrap((result, failure) ->
@@ -2330,6 +2455,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 return activated.thenApply(java.util.function.Function.identity());
             }
             return completion;
+        }
+
+        /** A rejected commit proves that a Model is newer than this instance read it, before its tracker says so. */
+        private CommitModelsResult rejected(CommitModelsResult result) {
+            endCurrentGraphSharing();
+            return result;
         }
 
         private CompletableFuture<Void> processCommitResults(
@@ -2352,6 +2483,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 CommitModelsResult result = results.get(index);
                 if (result.isAccepted()) {
                     committed.add(prepared.accepted(result));
+                } else {
+                    rejected(result);
                 }
             }
             return committed.isEmpty()
@@ -3359,6 +3492,19 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             : requestStep.getEvent().getTimestamp();
                     for (int target = 0; target < requestStep.getTargets().size(); target++) {
                         Change change = changes.get(requestStep.getTargets().get(target));
+                        if (change != null && change.storeEvent() && !change.existedBefore()
+                            && change.configuration().eventSourced()
+                            && !resultStep.getTargets().get(target).isHistoryComplete()) {
+                            // A Model created from stored events has a complete history. An incomplete one means
+                            // storage held state for this identifier that no event of this type produced.
+                            throw new EventSourcingException(
+                                    ("Model '%s' of event-sourced type %s was created over state that storage already "
+                                     + "held without stored events; that state has been replaced. This happens when "
+                                     + "a type becomes event-sourced over existing document-only data. Migrate the "
+                                     + "existing Models before creating them under the event-sourced type.")
+                                            .formatted(requestStep.getTargets().get(target).getModelId(),
+                                                       change.modelType().getName()));
+                        }
                         if (change != null && change.updateState()) {
                             revisions.add(new CommittedRevision(
                                     change, requestStep, resultStep,

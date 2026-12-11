@@ -117,6 +117,22 @@ public final class Graphs {
         if (mutation != null) { return mutation; }
         if (repository instanceof ModelGraphResolver resolver) {
             ModelBatchScope.Snapshot snapshot = resolver.graphStagedValues(ModelReadBoundary.current());
+            // Pending values of the message batch are overlaid per call, so only an unstaged Graph can be shared.
+            return snapshot.values().isEmpty()
+                    ? resolver.currentGraphInMessage(modelId, modelType, applyAffixes, () -> resolveCurrent(
+                            modelId, modelType, repository, resolver, applyAffixes, resolution, snapshot))
+                    : resolveCurrent(modelId, modelType, repository, resolver, applyAffixes, resolution, snapshot);
+        }
+        Entity<T> entity = applyAffixes ? repository.loadCurrent(modelId, modelType)
+                : repository.loadCurrent(modelId.toString(), modelType);
+        long stateIndex = entity instanceof ModelRoot<?> root ? root.stateIndex() : -1L;
+        return lazy(entity, stateIndex, repository);
+    }
+
+    private static <T> Graph<T> resolveCurrent(Object modelId, Class<T> modelType, ModelRepository repository,
+                                               ModelGraphResolver resolver, boolean applyAffixes,
+                                               ModelIdResolution resolution, ModelBatchScope.Snapshot snapshot) {
+        {
             ModelGraphResolver.Identity identity = applyAffixes
                     ? resolver.resolveCurrentGraphIdentity(modelId, false, modelType, snapshot)
                     : resolver.resolveCurrentGraphIdentity(modelId, resolution, modelType, snapshot);
@@ -138,10 +154,6 @@ public final class Graphs {
                     Map.of(entity.id().toString(), entity), false, true, loaded.boundary(), Map.of())
                     .valueHistory(loaded.historical()).batchSnapshot(snapshot).root();
         }
-        Entity<T> entity = applyAffixes ? repository.loadCurrent(modelId, modelType)
-                : repository.loadCurrent(modelId.toString(), modelType);
-        long stateIndex = entity instanceof ModelRoot<?> root ? root.stateIndex() : -1L;
-        return lazy(entity, stateIndex, repository);
     }
 
     /** Discovers an untyped root from its head while leaving its authoritative value lazy. */

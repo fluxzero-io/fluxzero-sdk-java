@@ -18,7 +18,9 @@ package io.fluxzero.common.api.modeling;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.api.Request;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 import lombok.experimental.NonFinal;
 
 import java.beans.ConstructorProperties;
@@ -98,7 +100,11 @@ public class GetModelEvents extends Request {
     public Metric toMetric() {
         int headOnlyCount = 0;
         long maximumEventCount = 0L;
+        ModelMetricSample modelIds = new ModelMetricSample();
         for (ModelEventStreamRequest request : requests) {
+            if (modelIds.count() < ModelMetricSample.MAX_VALUES) {
+                modelIds.add(request.getModelId());
+            }
             if (request.getMaxSize() == 0) {
                 headOnlyCount++;
             } else {
@@ -106,16 +112,26 @@ public class GetModelEvents extends Request {
             }
         }
         return new Metric(
-                requests.size(), headOnlyCount, maximumEventCount,
+                requests.size(), modelIds.values(), headOnlyCount, maximumEventCount,
                 boundary, maxBytes);
     }
 
+    /** Payload-free measurements of one Model event read. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
+        /** Number of requested Model streams. */
         int streamCount;
+        /** Requested Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> modelIds;
         int headOnlyCount;
         long maximumEventCount;
         ModelReadBoundary boundary;
         long maxBytes;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withModelIds(null);
+        }
     }
 }

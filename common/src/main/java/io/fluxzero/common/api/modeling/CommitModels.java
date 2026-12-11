@@ -20,8 +20,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
 import io.fluxzero.common.api.RetryAwareRequest;
+import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.With;
 import lombok.experimental.NonFinal;
 
 import java.beans.ConstructorProperties;
@@ -72,6 +74,24 @@ public class CommitModels extends Command implements RetryAwareRequest {
      * Completion guarantee requested by the SDK.
      */
     Guarantee guarantee;
+
+    /**
+     * State index at which each entry of {@link #readModelIds} was observed to be current, parallel to that list.
+     * Empty when every read was observed at {@link #readStateIndex}. A store that understands these values checks
+     * each read Model against its own index; {@link #readStateIndex} is then never newer than any of them, so a
+     * store that ignores this field rejects at least what a store that honors it rejects.
+     */
+    @NonFinal
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    List<Long> readModelStateIndices = List.of();
+
+    /**
+     * State index at which each entry of {@link #getReadRelationships()} was observed, parallel to that list. Empty
+     * when every relationship read was observed at {@link #readStateIndex}.
+     */
+    @NonFinal
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    List<Long> readRelationshipStateIndices = List.of();
 
     /**
      * Whether this commit id may already have been stored. {@code false} is a proof supplied by the SDK for the first
@@ -143,6 +163,65 @@ public class CommitModels extends Command implements RetryAwareRequest {
     }
 
     /** Whether materialization must preserve the legacy staging contract for this wire request. */
+    /** Sets the state index at which each read Model was observed; see {@link #readModelStateIndices}. */
+    public void setReadModelStateIndices(List<Long> stateIndices) {
+        readModelStateIndices = stateIndices == null ? List.of() : List.copyOf(stateIndices);
+    }
+
+    /** Sets the state index of each relationship read; see {@link #readRelationshipStateIndices}. */
+    public void setReadRelationshipStateIndices(List<Long> stateIndices) {
+        readRelationshipStateIndices = stateIndices == null ? List.of() : List.copyOf(stateIndices);
+    }
+
+    /** Carries the per-read state indices of a commit over to a request derived from it. */
+    protected final void copyReadStateIndices(CommitModels source) {
+        readModelStateIndices = source.readModelStateIndices;
+        if (getReadRelationships().equals(source.getReadRelationships())) {
+            readRelationshipStateIndices = source.readRelationshipStateIndices;
+        }
+    }
+
+    /** State index at which the read Model at this position of {@link #readModelIds} was observed. */
+    public long readModelStateIndex(int position) {
+        return readModelStateIndices.isEmpty() ? readStateIndex : readModelStateIndices.get(position);
+    }
+
+    /**
+     * State index at which this Model was observed: its own index when it is a read Model with one, otherwise
+     * {@link #readStateIndex}.
+     */
+    public long readModelStateIndex(String modelId) {
+        if (readModelStateIndices.isEmpty()) {
+            return readStateIndex;
+        }
+        int position = readModelIds.indexOf(modelId);
+        return position < 0 ? readStateIndex : readModelStateIndices.get(position);
+    }
+
+    /** State index at which the relationship read at this position of {@link #getReadRelationships()} was observed. */
+    public long readRelationshipStateIndex(int position) {
+        return readRelationshipStateIndices.isEmpty() ? readStateIndex : readRelationshipStateIndices.get(position);
+    }
+
+    /** The newest state index any read of this commit was observed at. */
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public long getNewestReadStateIndex() {
+        long result = readStateIndex;
+        for (long stateIndex : readModelStateIndices) {
+            result = Math.max(result, stateIndex);
+        }
+        for (long stateIndex : readRelationshipStateIndices) {
+            result = Math.max(result, stateIndex);
+        }
+        return result;
+    }
+
+    /** Whether any read of this commit carries its own state index. */
+    public boolean hasReadStateIndices() {
+        return !readModelStateIndices.isEmpty() || !readRelationshipStateIndices.isEmpty();
+    }
+
     public boolean stagesMigrationDocuments() {
         return migration;
     }
@@ -244,6 +323,8 @@ public class CommitModels extends Command implements RetryAwareRequest {
         long eventBytes = 0L;
         long directDocumentBytes = 0L;
         long snapshotBytes = 0L;
+        ModelMetricSample targetModelIds = new ModelMetricSample();
+        ModelMetricSample targetModelTypes = new ModelMetricSample();
         for (ModelCommitStep substep : substeps) {
             targetCount += substep.getTargets().size();
             storedTargetCount += substep.getStoredTargetCount();
@@ -253,6 +334,8 @@ public class CommitModels extends Command implements RetryAwareRequest {
                     eventBytes, substep.getBytes());
             for (ModelCommitTarget target :
                     substep.getTargets()) {
+                targetModelIds.add(target.getModelId());
+                targetModelTypes.add(target.getModelType());
                 if (target.getDocument() != null) {
                     directDocumentCount++;
                     directDocumentBytes = addSaturated(
@@ -274,7 +357,8 @@ public class CommitModels extends Command implements RetryAwareRequest {
             }
         }
         return new Metric(
-                readModelIds.size(), substeps.size(), targetCount, storedTargetCount,
+                readModelIds.size(), ModelMetricSample.of(readModelIds), substeps.size(), targetCount,
+                targetModelIds.count(), targetModelIds.values(), targetModelTypes.values(), storedTargetCount,
                 relationCount, directDocumentCount,
                 snapshotCount, publishedEventCount,
                 eventBytes, directDocumentBytes,
@@ -292,10 +376,22 @@ public class CommitModels extends Command implements RetryAwareRequest {
      * Payload-free model commit metrics.
      */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
+        /** Number of Models whose state the commit read. */
         int readModelCount;
+        /** Read Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> readModelIds;
         int substepCount;
+        /** Number of targets over all substeps; a Model changed by several substeps is counted once per substep. */
         int targetCount;
+        /** Number of distinct Models the commit changes. */
+        int targetModelCount;
+        /** Changed Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> targetModelIds;
+        /** Distinct types of the changed Models, at most {@link ModelMetricSample#MAX_VALUES}. */
+        List<String> targetModelTypes;
         int storedTargetCount;
         int relationCount;
         int directDocumentCount;
@@ -306,5 +402,9 @@ public class CommitModels extends Command implements RetryAwareRequest {
         long snapshotBytes;
         ModelConflictPolicy conflictPolicy;
 
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withReadModelIds(null).withTargetModelIds(null);
+        }
     }
 }

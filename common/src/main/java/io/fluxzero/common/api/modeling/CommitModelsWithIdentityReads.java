@@ -51,6 +51,7 @@ public final class CommitModelsWithIdentityReads extends CommitModels {
                 commit.getReadRelationships(),
                 commit.getReadAliasIds(),
                 commit.getDeadlineUpdates(), observations);
+        copyReadStateIndices(commit);
     }
 
     @ConstructorProperties({

@@ -89,6 +89,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.MessageType.EVENT;
@@ -106,6 +107,8 @@ final class ModelReplayCursor {
 
     private static final int COMMIT_ANCESTOR_MAX_DEPTH = 64;
     private static final int COMMIT_ANCESTOR_MAX_MODELS = 10_000;
+    // A wider ancestry is read again on every use instead of being retained with its cache entry.
+    private static final int RETAINED_ANCESTRY_MAX_EDGES = 32;
     static final int MAX_CURRENT_GRAPH_RECONSTRUCTION_ATTEMPTS = 8;
     private static final int MAX_DOCUMENT_REBASE_ATTEMPTS = 8;
     private static final long DOCUMENT_MATERIALIZATION_TIMEOUT_NANOS =
@@ -115,6 +118,8 @@ final class ModelReplayCursor {
             new Settings(32_768, 131_072, 128, 64L * 1_024L * 1_024L);
 
     private final EventStoreClient eventStoreClient;
+    /** Set once the store answered a relationship-period request with the relationships at its boundary only. */
+    private volatile boolean relationshipPeriodsUnsupported;
     private final boolean primaryOnly;
     // Candidate identities only: every hit still validates the original spelling against storage.
     private final Map<String, AliasCandidate> aliasCandidates = Collections.synchronizedMap(
@@ -925,6 +930,23 @@ final class ModelReplayCursor {
                 });
     }
 
+    /**
+     * Prepares a Model that is assumed not to exist, without reading it. The commit asserts its absence; any further
+     * read of the same evaluation first verifies it against storage. {@code boundary} is a state this instance has
+     * already observed: the stored event records it as the state its own reads are replayed at.
+     */
+    CommitAttempt assumedAbsentContext(MutationPlan.ResolvedModel target, long boundary) {
+        return CommitAttempt.createSingle(boundary, target.modelId(), target.modelType(), target.access(),
+                        target.sourceProperties(), session().empty(target))
+                .withDeferredBoundary(() -> {
+                    LoadResult current = loadHeads(List.of(target.modelId()), ModelReadBoundary.current());
+                    if (current.heads().get(target.modelId()) != null) {
+                        throw new CommitAttempt.ReadBoundaryConflict(target.modelId(), current.stateIndex());
+                    }
+                    return current.stateIndex();
+                });
+    }
+
     /** Establishes a namespace boundary and validates current values before mutation evaluation begins. */
     CommitAttempt contextAtStorage(MutationPlan.Resolution resolution, Map<String, Object> stagedValues,
                                     Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker) {
@@ -1013,9 +1035,23 @@ final class ModelReplayCursor {
 
         Long ancestorStateIndex = null;
         ModelAncestorResolver.AncestorReads ancestorReads = null;
+        Ancestry observedAncestry = null;
+        String ancestryOwner = null;
         if (resolution.hasAncestorDependencies()) {
+            boolean reusable = cacheTracker != null && !historicalBoundary && !migration && !forceStorageBoundary
+                    && probe == null && stagedValues.isEmpty() && resolution.models().size() == 1
+                    // An alias lookup owns no cache entry of its own and must establish its owner at storage.
+                    && !EntityMetadata.validate(resolution.models().getFirst().modelType()).hasAliases();
+            if (reusable) {
+                CommitAttempt reused = reuseAncestry(resolution, pendingAncestor, cacheTracker);
+                if (reused != null) {
+                    return reused;
+                }
+                ancestryOwner = resolution.models().getFirst().modelId();
+            }
             AncestorResult ancestors = resolveAncestors(
                     resolution, boundary, stagedValues, pendingAncestor);
+            observedAncestry = ancestors.ancestry();
             resolution = ancestors.resolution();
             ancestorStateIndex = ancestors.stateIndex();
             ancestorReads = ancestors.reads();
@@ -1111,6 +1147,7 @@ final class ModelReplayCursor {
                     : null;
             if (current == null) {
                 MutationPlan.ResolvedModel only = replayTargets.size() == 1 ? replayTargets.getFirst() : null;
+                ModelReadBoundary pinned = boundary;
                 boolean aliasRead = modelAliasRead && !primaryOnly && !historicalBoundary && !migration
                         && !forceStorageBoundary && stagedValues.isEmpty() && pendingAncestor == null
                         && !resolution.hasAncestorDependencies() && documentTargets.isEmpty()
@@ -1122,6 +1159,11 @@ final class ModelReplayCursor {
                         ? session().reconstructResolved(replayTargets, ReplayWindow.complete(boundary), cacheAtReadBoundary,
                                 probe, resolvedTypes.heads(), resolvedTypeReads)
                         : aliasRead ? reconstructAliasRead(only, boundary, probe)
+                        : observedAncestry != null && !historicalBoundary && !migration && probe == null
+                        // The relationship read already returned these heads at its boundary. A resident
+                        // revision that matches its head needs no events; only the others are read.
+                        ? reuseRetained(replayTargets, observedAncestry.heads(), ancestorStateIndex, true,
+                                missing -> session().reconstruct(missing, ReplayWindow.complete(pinned), false, null))
                         : session().reconstruct(replayTargets, ReplayWindow.complete(boundary), !boundary.historical(), probe);
                 stateIndex = batch.stateIndex();
                 loaded.putAll(batch.entities());
@@ -1310,6 +1352,9 @@ final class ModelReplayCursor {
                             cachePublications.get(target.modelId()));
                 }
             }
+        }
+        if (ancestryOwner != null && observedAncestry != null) {
+            cacheTracker.rememberAncestry(ancestryOwner, observedAncestry);
         }
         return CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
                 .withAliasResolutions(aliasReads == null ? Map.of() : aliasReads);
@@ -1880,9 +1925,96 @@ final class ModelReplayCursor {
         return graphRelations(modelIds, direction, boundary, staged, historical, false);
     }
 
+    /** Reads direct relationships, serving the ancestors of one tracked Model from retained relationships. */
+    ModelGraphResolver.Relations graphRelations(
+            List<String> modelIds, ModelRelationshipRead.Direction direction,
+            ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical,
+            ModelCacheTracker cacheTracker) {
+        boolean retainable = cacheTracker != null && !historical && modelIds.size() == 1
+                             && direction == ModelRelationshipRead.Direction.PARENTS
+                             && !boundary.before() && boundary.commitId() == null && boundary.eventIndex() == null
+                             && CommitAttempt.currentReplayContext(repository) == null;
+        if (retainable && boundary.stateIndex() != null) {
+            ModelGraphResolver.Relations retained = retainedParents(modelIds.getFirst(), boundary, staged, cacheTracker);
+            if (retained != null) {
+                return retained;
+            }
+        }
+        return graphRelations(modelIds, direction, boundary, staged, historical, false, cacheTracker, retainable);
+    }
+
     ModelGraphResolver.Relations graphRelations(
             List<String> modelIds, ModelRelationshipRead.Direction direction,
             ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical, boolean recursive) {
+        return graphRelations(modelIds, direction, boundary, staged, historical, recursive, null, false);
+    }
+
+    /**
+     * Builds the ancestor relationships of one Model at an already pinned boundary from the relationships retained
+     * for it, or returns {@code null} when storage must be asked. Every stored Model of the ancestry must have a
+     * cached value proven at that boundary and must have kept its identity and relationships since the retained
+     * observation; the tracker must have examined every update through the boundary.
+     */
+    private ModelGraphResolver.Relations retainedParents(
+            String rootId, ModelReadBoundary boundary, Map<String, Entity<?>> staged, ModelCacheTracker cacheTracker) {
+        if (!(cacheTracker.ancestry(rootId) instanceof Ancestry ancestry)
+            || ancestry.stateIndex() > boundary.stateIndex()) {
+            return null;
+        }
+        Set<String> roots = Set.of(rootId);
+        List<ModelGraphEdge> edges = new ArrayList<>();
+        for (ModelGraphEdge edge : ancestry.edges()) {
+            if (!staged.containsKey(edge.getChildId())) {
+                edges.add(edge);
+            }
+        }
+        staged.forEach((id, entity) -> {
+            if (entity.get() != null) {
+                EntityMetadata.validate(entity.type()).parentRelationships(id, entity.get()).stream()
+                        .map(relationship -> relationship.asGraphEdge(id)).forEach(edges::add);
+            }
+        });
+        LinkedHashSet<String> selected = new LinkedHashSet<>(roots);
+        Graphs.ancestors(roots, edges, -1, -1).forEach(ancestor -> selected.add(ancestor.id()));
+        edges.removeIf(edge -> !selected.contains(edge.getChildId()));
+        edges.forEach(edge -> {
+            selected.add(edge.getParentId());
+            selected.add(edge.getChildId());
+        });
+        Map<String, ModelGraphResolver.ModelNode> nodes = new LinkedHashMap<>();
+        for (String id : selected) {
+            Entity<?> overlay = staged.get(id);
+            if (overlay != null) {
+                nodes.put(id, new ModelGraphResolver.ModelNode(
+                        id, modelTypeResolver.modelName(overlay.type()), overlay.type(), () -> overlay));
+                continue;
+            }
+            ModelHeadState head = ancestry.heads().get(id);
+            if (head == null || !id.equals(head.getModelId()) || head.isDeleted()) {
+                return null;
+            }
+            Class<?> type = modelTypeResolver.knownModelType(head.getModelType(), id).orElse(null);
+            if (type == null) {
+                return null;
+            }
+            EntityMetadata.validate(type);
+            ModelCacheTracker.CurrentModel current = coveredVersion(id, type, boundary, cacheTracker);
+            // A value proven beyond the cursor by a local commit says nothing about unexamined relationship changes.
+            if (current == null || boundary.stateIndex() > current.observedCursor()
+                || !cacheTracker.relationshipsRetainedSince(id, ancestry.stateIndex())) {
+                return null;
+            }
+            Entity<?> entity = current.entity();
+            nodes.put(id, new ModelGraphResolver.ModelNode(id, head.getModelType(), type, () -> entity));
+        }
+        edges.removeIf(edge -> staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).get() == null);
+        return new ModelGraphResolver.Relations(boundary, nodes, edges, selected, false);
+    }
+
+    private ModelGraphResolver.Relations graphRelations(
+            List<String> modelIds, ModelRelationshipRead.Direction direction,
+            ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical, boolean recursive,
+            ModelCacheTracker cacheTracker, boolean retainAncestry) {
         GetModelGraphResult response = getModelGraph(new GetModelGraph(
                 modelIds, boundary, direction == ModelRelationshipRead.Direction.CHILDREN && !recursive ? 1 : -1, -1, 0, 0L,
                 direction == ModelRelationshipRead.Direction.CHILDREN
@@ -1891,6 +2023,18 @@ final class ModelReplayCursor {
         long stateIndex = response.getEvents().getStateIndex();
         if (boundary.stateIndex() != null && boundary.stateIndex() != stateIndex) {
             throw new GraphBoundaryMovedException("Graph metadata changed its pinned state boundary");
+        }
+        if (retainAncestry && response.getEdges().size() <= RETAINED_ANCESTRY_MAX_EDGES
+            && !(cacheTracker.ancestry(modelIds.getFirst()) instanceof Ancestry known
+                 && known.stateIndex() >= stateIndex)) {
+            Map<String, ModelHeadState> observed = new LinkedHashMap<>();
+            response.getEvents().getStreams().forEach(stream -> {
+                if (stream.getHead() != null) {
+                    observed.put(stream.getModelId(), stream.getHead());
+                }
+            });
+            cacheTracker.rememberAncestry(modelIds.getFirst(), new Ancestry(
+                    stateIndex, List.copyOf(response.getEdges()), Map.copyOf(observed)));
         }
         ModelReadBoundary pinned = boundary.resolved(stateIndex);
         Set<String> roots = new LinkedHashSet<>(modelIds);
@@ -1944,6 +2088,7 @@ final class ModelReplayCursor {
             });
         }
         Map<String, ModelGraphResolver.ModelNode> nodes = new LinkedHashMap<>();
+        GraphValues values = new GraphValues(stateIndex, historical, cacheTracker);
         for (String id : selected) {
             Entity<?> overlay = staged.get(id);
             ModelHeadState head = heads.get(id);
@@ -1958,6 +2103,10 @@ final class ModelReplayCursor {
                 // A recursive metadata closure may contain contracts outside the eventual cascade.
                 if (type != null && !recursive) {
                     EntityMetadata.validate(type);
+                    if (direction == ModelRelationshipRead.Direction.CHILDREN && !roots.contains(id)
+                        && !boundary.before()) {
+                        values.siblings.put(id, new GraphValues.Sibling(type, head));
+                    }
                 }
                 nodes.put(id, new ModelGraphResolver.ModelNode(id, name, type,
                         new ModelGraphResolver.HeadValue() {
@@ -1994,8 +2143,16 @@ final class ModelReplayCursor {
                                         if (retained != null) { return retained; }
                                     }
                                 }
-                                Entity<?> entity = reconstructProjection(List.of(target), Map.of(id, head), stateIndex,
-                                                                         historical).get(id);
+                                boolean tracked = cacheTracker != null && !historical && !boundary.before()
+                                        && EntityMetadata.validate(valueType).rootConfiguration().orElseThrow()
+                                                .eventSourced();
+                                if (tracked) {
+                                    ModelCacheTracker.CurrentModel cached = cacheTracker.peekCurrentVersion(id, valueType);
+                                    if (cached != null && matchesRevision(cached.entity(), valueType, head)) {
+                                        return cached.entity();
+                                    }
+                                }
+                                Entity<?> entity = values.get(target, head, tracked);
                                 return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
                             }
                         }));
@@ -2015,6 +2172,109 @@ final class ModelReplayCursor {
             complete.retainAll(selected);
         }
         return new ModelGraphResolver.Relations(pinned, nodes, edges, complete, historical);
+    }
+
+    /**
+     * Reconstructs the values of the Models in one Graph relationship read. The first value is read alone. Each
+     * later read also takes as many sibling children as values were read before, so a caller that asks for every
+     * child causes a number of reads that grows with the logarithm of their count, and a caller that asks for a few
+     * never causes more than twice as many values to be read.
+     */
+    private final class GraphValues {
+        private record Sibling(Class<?> type, ModelHeadState head) {
+        }
+
+        private static final int MAX_BATCH = 256;
+
+        private final long stateIndex;
+        private final boolean historical;
+        private final ModelCacheTracker cacheTracker;
+        /** Children whose value has not been read, in relationship order. */
+        private final Map<String, Sibling> siblings = new LinkedHashMap<>();
+        private final Map<String, Entity<?>> ahead = new HashMap<>();
+        private int read;
+
+        private GraphValues(long stateIndex, boolean historical, ModelCacheTracker cacheTracker) {
+            this.stateIndex = stateIndex;
+            this.historical = historical;
+            this.cacheTracker = cacheTracker;
+        }
+
+        private Entity<?> get(MutationPlan.ResolvedModel target, ModelHeadState head, boolean tracked) {
+            String id = target.modelId();
+            List<MutationPlan.ResolvedModel> targets = new ArrayList<>();
+            Map<String, ModelHeadState> heads = new LinkedHashMap<>();
+            targets.add(target);
+            heads.put(id, head);
+            synchronized (this) {
+                Entity<?> known = ahead.get(id);
+                if (known != null) {
+                    return known;
+                }
+                boolean sibling = siblings.remove(id) != null;
+                if (sibling && requiresReplay(target, historical, head)) {
+                    var candidates = siblings.entrySet().iterator();
+                    for (int extra = Math.min(read, MAX_BATCH - 1); extra > 0 && candidates.hasNext(); ) {
+                        Map.Entry<String, Sibling> candidate = candidates.next();
+                        Class<?> type = candidate.getValue().type();
+                        ModelHeadState candidateHead = candidate.getValue().head();
+                        var metadata = EntityMetadata.validate(type);
+                        var candidateTarget = new MutationPlan.ResolvedModel(
+                                candidate.getKey(), type, MutationPlan.Access.READ_ONLY,
+                                List.of(metadata.entityId().orElseThrow().name()));
+                        boolean candidateTracked = cacheTracker != null && !historical
+                                                   && metadata.rootConfiguration().orElseThrow().eventSourced();
+                        // Only siblings that this read would treat exactly as the requested Model join it.
+                        if (candidateTracked != tracked || !requiresReplay(candidateTarget, historical, candidateHead)) {
+                            continue;
+                        }
+                        candidates.remove();
+                        if (tracked && cacheTracker.peekCurrentVersion(candidate.getKey(), type)
+                                instanceof ModelCacheTracker.CurrentModel cached
+                            && matchesRevision(cached.entity(), type, candidateHead)) {
+                            // Its own read finds the cached value.
+                            continue;
+                        }
+                        targets.add(candidateTarget);
+                        heads.put(candidate.getKey(), candidateHead);
+                        extra--;
+                    }
+                }
+                read += targets.size();
+            }
+            Map<String, ModelCache.Stamp> publications = tracked ? new LinkedHashMap<>() : null;
+            Map<String, Entity<?>> entities;
+            try {
+                entities = reconstructProjection(targets, heads, stateIndex, historical, publications);
+            } catch (RuntimeException failure) {
+                if (targets.size() == 1) {
+                    throw failure;
+                }
+                // A sibling that cannot be read must only fail the caller that asks for that sibling.
+                targets.subList(1, targets.size()).clear();
+                if (publications != null) {
+                    publications.clear();
+                }
+                entities = reconstructProjection(targets, Map.of(id, head), stateIndex, historical, publications);
+            }
+            for (MutationPlan.ResolvedModel loaded : targets) {
+                Entity<?> entity = entities.get(loaded.modelId());
+                ModelHeadState loadedHead = heads.get(loaded.modelId());
+                if (tracked && publications.get(loaded.modelId()) != null && entity instanceof ModelRoot<?> root
+                    && loaded.modelId().equals(entity.id().toString())
+                    && root.sequenceNumber() == loadedHead.getSequenceNumber()
+                    && root.stateIndex() == loadedHead.getStateIndex()) {
+                    // Only this exact pinned reconstruction's publication proves the cache reusable.
+                    cacheTracker.loaded(loaded.modelId(), loaded.modelType(), stateIndex, publications.get(loaded.modelId()));
+                }
+                if (loaded != target && entity != null) {
+                    synchronized (this) {
+                        ahead.put(loaded.modelId(), entity);
+                    }
+                }
+            }
+            return entities.get(id);
+        }
     }
 
     /** Resolves and reconstructs one Graph projection through this cursor and its pinned replay session. */
@@ -2490,15 +2750,45 @@ final class ModelReplayCursor {
             edges.removeIf(edge -> effectiveStagedValues.containsKey(edge.getChildId()));
             edges.addAll(stagedEdges);
         }
+        Map<String, ModelHeadState> heads = new LinkedHashMap<>();
+        graph.getEvents().getStreams().forEach(stream -> {
+            if (stream.getHead() != null) {
+                heads.put(stream.getModelId(), stream.getHead());
+            }
+        });
+        AncestorResult result = selectAncestors(
+                resolution, roots, edges, heads, stagedTypes, effectiveStagedValues,
+                graph.getEvents().getStateIndex(), requireAncestors, closestAncestorsOnly, allowMultipleAncestors, maxDepth, maxModels);
+        return effectiveStagedValues.isEmpty() && edges.size() <= RETAINED_ANCESTRY_MAX_EDGES
+                ? new AncestorResult(result.stateIndex(), result.resolution(), result.reads(), new Ancestry(
+                        result.stateIndex(), List.copyOf(edges), Map.copyOf(heads)))
+                : result;
+    }
+
+    /**
+     * Selects the declared ancestor dependencies from relationships observed at one state boundary.
+     * {@code stagedValues} is {@code null} for relationships that were retained rather than read at that boundary:
+     * a missing ancestor is then always reported, so the caller reads storage before anything is concluded from it.
+     */
+    private AncestorResult selectAncestors(
+            MutationPlan.Resolution resolution,
+            Set<String> roots,
+            List<ModelGraphEdge> edges,
+            Map<String, ModelHeadState> heads,
+            Map<String, Class<?>> stagedTypes,
+            Map<String, Object> stagedValues,
+            long stateIndex,
+            boolean requireAncestors,
+            boolean closestAncestorsOnly,
+            boolean allowMultipleAncestors,
+            int maxDepth,
+            int maxModels) {
         List<Graphs.AncestorPlacement> reachable =
                 Graphs.ancestors(roots, edges, maxDepth, maxModels);
         Map<String, Graphs.AncestorPlacement> reachableById = reachable.stream().collect(
                 java.util.stream.Collectors.toMap(
                         Graphs.AncestorPlacement::id, Function.identity(),
                         (left, right) -> left, LinkedHashMap::new));
-        Map<String, ModelHeadState> heads = new LinkedHashMap<>();
-        graph.getEvents().getStreams().forEach(
-                stream -> heads.put(stream.getModelId(), stream.getHead()));
         Map<String, Class<?>> knownTypes = new LinkedHashMap<>();
         resolution.models().forEach(target -> knownTypes.put(target.modelId(), target.modelType()));
         knownTypes.putAll(stagedTypes);
@@ -2537,8 +2827,8 @@ final class ModelReplayCursor {
                 if (!requireAncestors || !dependency.required()) {
                     continue;
                 }
-                Map<String, Object> staged = effectiveStagedValues;
-                if (dependency.assertion() && dependency.association() == null
+                Map<String, Object> staged = stagedValues;
+                if (staged != null && dependency.assertion() && dependency.association() == null
                     && roots.stream().noneMatch(root -> staged.containsKey(root)
                         ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted())) {
                     // No Model exists to hang the ancestor from. The assertion is left without this dependency and
@@ -2577,11 +2867,89 @@ final class ModelReplayCursor {
             }
         }
         return new AncestorResult(
-                graph.getEvents().getStateIndex(),
+                stateIndex,
                 resolution.withResolvedModels(List.copyOf(selected.values())),
-                new ModelAncestorResolver.AncestorReads(graph.getEvents().getStateIndex(),
+                new ModelAncestorResolver.AncestorReads(stateIndex,
                         java.util.stream.Stream.concat(roots.stream(), reachable.stream().map(Graphs.AncestorPlacement::id))
-                                .collect(java.util.stream.Collectors.toSet()), knownTypes));
+                                .collect(java.util.stream.Collectors.toSet()), knownTypes), null);
+    }
+
+    /**
+     * Reuses the ancestor relationships last observed for one Model when the tracker proves that neither it nor any
+     * Model in that ancestry was created, deleted or re-parented since. Returns {@code null} when the stored
+     * relationships must be read again.
+     */
+    private CommitAttempt reuseAncestry(
+            MutationPlan.Resolution resolution,
+            Function<String, Entity<?>> pendingAncestor,
+            ModelCacheTracker cacheTracker) {
+        String rootId = resolution.models().getFirst().modelId();
+        if (!(cacheTracker.ancestry(rootId) instanceof Ancestry ancestry)) {
+            return null;
+        }
+        AncestorResult selection;
+        try {
+            selection = selectAncestors(
+                    resolution, Set.of(rootId), ancestry.edges(), ancestry.heads(), Map.of(), null,
+                    ancestry.stateIndex(),
+                    true, false, false, COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS);
+        } catch (IllegalStateException unresolved) {
+            // Report a missing or ambiguous ancestor only from relationships read at the current boundary.
+            return null;
+        }
+        List<MutationPlan.ResolvedModel> targets = selection.resolution().models();
+        if (requiresStoredReadTypes(targets)) {
+            return null;
+        }
+        Map<String, Class<?>> types = new LinkedHashMap<>(selection.reads().modelTypes());
+        targets.forEach(target -> types.put(target.modelId(), target.modelType()));
+        Set<String> ancestryIds = selection.reads().parentCollections();
+        Set<String> selected = new java.util.HashSet<>();
+        targets.forEach(target -> selected.add(target.modelId()));
+        Map<String, Entity<?>> current = new LinkedHashMap<>();
+        long validThrough = Long.MAX_VALUE;
+        long observedCursor = Long.MAX_VALUE;
+        long latestModelStateIndex = -1L;
+        for (String modelId : ancestryIds) {
+            Class<?> modelType = types.get(modelId);
+            if (modelType == null || pendingAncestor != null && pendingAncestor.apply(modelId) != null) {
+                return null;
+            }
+            // A stale selected value awaits its pending refresh like any direct target. A Model that only links
+            // the ancestry must not have its value refreshed on behalf of this read.
+            ModelCacheTracker.CurrentModel model = selected.contains(modelId)
+                    ? cacheTracker.currentVersion(modelId, modelType)
+                    : cacheTracker.peekCurrentVersion(modelId, modelType);
+            if (model == null || model.entity().isEmpty() || model.modelStateIndex() < 0L) {
+                return null;
+            }
+            current.put(modelId, model.entity());
+            validThrough = Math.min(validThrough, model.validThrough());
+            observedCursor = Math.min(observedCursor, model.observedCursor());
+            latestModelStateIndex = Math.max(latestModelStateIndex, model.modelStateIndex());
+        }
+        // The tracker has classified every update through its cursor; a value proven beyond it has not been.
+        // Relationships observed after the boundary of the values could pair a later ancestry with earlier values.
+        if (latestModelStateIndex > validThrough || validThrough > observedCursor
+            || ancestry.stateIndex() > validThrough) {
+            return null;
+        }
+        for (String modelId : ancestryIds) {
+            if (!cacheTracker.relationshipsRetainedSince(modelId, ancestry.stateIndex())) {
+                return null;
+            }
+        }
+        Map<String, Entity<?>> loaded = new LinkedHashMap<>();
+        for (MutationPlan.ResolvedModel target : targets) {
+            Entity<?> entity = current.get(target.modelId());
+            if (entity == null) {
+                return null;
+            }
+            loaded.put(target.modelId(), entity);
+        }
+        return CommitAttempt.create(validThrough, selection.resolution(), loaded).withAncestorReads(
+                new ModelAncestorResolver.AncestorReads(
+                        validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
     }
 
     private boolean addPendingAncestorValues(
@@ -2679,6 +3047,22 @@ final class ModelReplayCursor {
                 };
         private final ConcurrentMap<ModelKey, NavigableMap<Long, Entity<?>>> checkpoints =
                 new ConcurrentHashMap<>();
+        /**
+         * Views of a replay dependency by the read boundary of the events that needed it. The first use is an
+         * ordinary read; from its second use the dependency is read once, onwards from the latest known view, for
+         * all remaining boundaries.
+         */
+        private final Map<ModelKey, NavigableMap<Long, Entity<?>>> replayedDependencies =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<ModelKey, NavigableMap<Long, Entity<?>>> eldest) {
+                        return size() > 256;
+                    }
+                };
+        /** Replay dependencies whose read through later boundaries failed; each boundary is read on its own. */
+        private final Set<ModelKey> unbatchedDependencies = new java.util.HashSet<>();
+        /** Ancestor relationships of replayed targets over a period of read boundaries, by traversal roots. */
+        private final Map<Set<String>, AncestryPeriod> ancestryPeriods = new HashMap<>();
         private final ConcurrentMap<PayloadKey, List<DeserializingMessage>>
                 deserializedEvents = new ConcurrentHashMap<>();
         private final Map<ReplayAncestorKey, MutationPlan.Resolution>
@@ -2841,6 +3225,15 @@ final class ModelReplayCursor {
                                                  Map<String, ModelHeadState> expectedHeads,
                                                  Map<String, ModelCache.ReadToken> suppliedReadTokens,
                                                  Map<ModelKey, Entity<?>> preparedBases) {
+            return reconstruct(targets, window, cacheAtBoundary, probe, aliasCandidate, expectedHeads,
+                               suppliedReadTokens, preparedBases, null);
+        }
+
+        private ReconstructionBatch reconstruct(List<MutationPlan.ResolvedModel> targets, ReplayWindow window,
+                                                 boolean cacheAtBoundary, HeadProbe probe, String aliasCandidate,
+                                                 Map<String, ModelHeadState> expectedHeads,
+                                                 Map<String, ModelCache.ReadToken> suppliedReadTokens,
+                                                 Map<ModelKey, Entity<?>> preparedBases, ViewRecorder recorder) {
             if (targets.isEmpty()) {
                 long stateBoundary = ModelReplayCursor.this.load(
                         Map.of(), window.boundary(),
@@ -2888,9 +3281,9 @@ final class ModelReplayCursor {
                     resolveSnapshotOwners |= metadata.rootConfiguration().orElseThrow().snapshotPeriod() > 0
                             && metadata.hasAliases();
                 }
-                states.put(
-                        target.modelId(),
-                        new MutableReconstruction(target, base));
+                MutableReconstruction state = new MutableReconstruction(target, base);
+                state.recorder = recorder;
+                states.put(target.modelId(), state);
                 cursors.put(
                         target.modelId(),
                         base == null ? -1L : base.sequenceNumber());
@@ -3193,6 +3586,9 @@ final class ModelReplayCursor {
                     return;
                 }
                 rejectWriteToOtherModelType(state.target, stream.getHead());
+                state.page = stream;
+                state.window = window;
+                state.readBoundaries = null;
                 ImmutableRoot.replay(
                         state, window.memberships(stream),
                         (current, membership) -> {
@@ -3313,6 +3709,74 @@ final class ModelReplayCursor {
                 String commitId,
                 int substep,
                 long commitStateIndex) {
+            return viewsAt(targets, readStateIndex, commitId, substep, commitStateIndex, null);
+        }
+
+        /**
+         * Reads one dependency of {@code owner}'s replay for every remaining read boundary of the page being
+         * replayed, once that dependency is needed a second time. A dependency that is needed once, such as the
+         * parent of a creation, is read only up to that one boundary. Returns {@code null} to use the ordinary read,
+         * whose result {@link #viewsAt} then remembers as the view to continue from.
+         */
+        private Entity<?> dependencyView(
+                MutationPlan.ResolvedModel target, long readStateIndex, MutableReconstruction owner) {
+            EntityMetadata metadata = EntityMetadata.of(target.modelType());
+            if (!metadata.rootConfiguration().orElseThrow().eventSourced() || metadata.hasAliases()
+                || requiresStoredReadTypes(List.of(target))) {
+                return null;
+            }
+            ModelKey key = new ModelKey(target.modelId(), target.modelType());
+            if (unbatchedDependencies.contains(key)) {
+                return null;
+            }
+            NavigableMap<Long, Entity<?>> known = replayedDependencies.get(key);
+            if (known == null) {
+                replayedDependencies.put(key, new TreeMap<>());
+                return null;
+            }
+            Entity<?> view = known.get(readStateIndex);
+            if (view != null) {
+                return view;
+            }
+            long[] boundaries = owner.readBoundaries();
+            int first = Arrays.binarySearch(boundaries, readStateIndex);
+            if (known.isEmpty() || first < 0 || first == boundaries.length - 1) {
+                return null;
+            }
+            long last = boundaries[boundaries.length - 1];
+            ViewRecorder recorder = new ViewRecorder(Arrays.copyOfRange(boundaries, first, boundaries.length));
+            // Continue from the latest known view at or before this boundary; read the events through the last one.
+            Map.Entry<Long, Entity<?>> earlier = known.floorEntry(readStateIndex);
+            ReconstructionBatch loaded;
+            try {
+                loaded = reconstruct(
+                        List.of(target), new ReplayWindow(ModelReadBoundary.at(last), readStateIndex, null, -1),
+                        false, null, null, null, null, earlier == null ? null : Map.of(key, earlier.getValue()),
+                        recorder);
+            } catch (RuntimeException unavailable) {
+                // The later boundaries may lie beyond any event that needs this dependency, where its history need
+                // not be readable. The ordinary read reports a failure that affects this boundary.
+                unbatchedDependencies.add(key);
+                return null;
+            }
+            if (loaded.stateIndex() != last) {
+                unbatchedDependencies.add(key);
+                return null;
+            }
+            known.putAll(recorder.finish(loaded.entities().get(target.modelId())));
+            while (known.size() > 1_024) {
+                known.pollFirstEntry();
+            }
+            return known.get(readStateIndex);
+        }
+
+        private Map<String, Entity<?>> viewsAt(
+                List<MutationPlan.ResolvedModel> targets,
+                long readStateIndex,
+                String commitId,
+                int substep,
+                long commitStateIndex,
+                MutableReconstruction owner) {
             LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
             List<MutationPlan.ResolvedModel> missing =
                     new ArrayList<>();
@@ -3321,6 +3785,12 @@ final class ModelReplayCursor {
                         target.modelId(), target.modelType(), readStateIndex,
                         commitId, substep, commitStateIndex);
                 Entity<?> cached = reconstructed.get(key);
+                if (cached == null && owner != null && substep == 0) {
+                    cached = dependencyView(target, readStateIndex, owner);
+                    if (cached != null) {
+                        reconstructed.put(key, cached);
+                    }
+                }
                 if (cached == null) {
                     missing.add(target);
                 } else {
@@ -3356,6 +3826,11 @@ final class ModelReplayCursor {
                         target.modelId(), target.modelType(), readStateIndex,
                         commitId, substep, commitStateIndex), entity);
                 result.put(target.modelId(), entity);
+                NavigableMap<Long, Entity<?>> known = owner == null || substep != 0 ? null
+                        : replayedDependencies.get(new ModelKey(target.modelId(), target.modelType()));
+                if (known != null) {
+                    known.put(readStateIndex, entity);
+                }
             }
             return ordered(targets, result);
         }
@@ -3371,6 +3846,26 @@ final class ModelReplayCursor {
             private final Entity<?> base;
             private Entity<?> current;
             private ModelEventMembership previous;
+            private ModelEventStream page;
+            private ReplayWindow window;
+            private long[] readBoundaries;
+            private ViewRecorder recorder;
+
+            /** The distinct read boundaries, ascending, of the first-substep events replayed from the current page. */
+            private long[] readBoundaries() {
+                if (readBoundaries == null) {
+                    var boundaries = LongStream.builder();
+                    if (page != null) {
+                        window.memberships(page).forEachRemaining(membership -> {
+                            if (membership.getSubstep() == 0 && membership.getReadStateIndex() >= 0L) {
+                                boundaries.add(membership.getReadStateIndex());
+                            }
+                        });
+                    }
+                    readBoundaries = boundaries.build().sorted().distinct().toArray();
+                }
+                return readBoundaries;
+            }
 
             private MutableReconstruction(
                     MutationPlan.ResolvedModel target, Entity<?> base) {
@@ -3407,18 +3902,18 @@ final class ModelReplayCursor {
                     StoredEvent storedEvent,
                     List<PreparedReplay> prepared) {
                 ModelEventMembership membership = storedEvent.membership();
+                if (recorder != null) {
+                    recorder.before(membership.getStateIndex(), current);
+                }
                 Entity<?> begin = followsCurrent(membership, previous)
                         ? current
                         : viewAt(
                                 target, membership.getReadStateIndex(),
                                 membership.getCommitId(), membership.getSubstep(),
                                 membership.getStateIndex());
-                current = prepared == null
-                        ? Session.this.apply(
-                                target, begin, storedEvent)
-                        : Session.this.apply(
-                                target, begin, storedEvent,
-                                prepared);
+                current = Session.this.apply(
+                        target, begin, storedEvent,
+                        prepared == null ? prepareReplay(target, membership, storedEvent) : prepared, this);
                 previous = membership;
                 rememberCheckpoint(target, current);
             }
@@ -3477,18 +3972,9 @@ final class ModelReplayCursor {
         private Entity<?> apply(
                 MutationPlan.ResolvedModel target,
                 Entity<?> begin,
-                StoredEvent storedEvent) {
-            ModelEventMembership membership = storedEvent.membership();
-            return apply(
-                    target, begin, storedEvent,
-                    prepareReplay(target, membership, storedEvent));
-        }
-
-        private Entity<?> apply(
-                MutationPlan.ResolvedModel target,
-                Entity<?> begin,
                 StoredEvent storedEvent,
-                List<PreparedReplay> prepared) {
+                List<PreparedReplay> prepared,
+                MutableReconstruction owner) {
             ModelEventMembership membership =
                     storedEvent.membership();
             Entity<?> result = begin;
@@ -3555,6 +4041,11 @@ final class ModelReplayCursor {
                     resolution =
                             replayAncestorResolutions.computeIfAbsent(
                                     key, ignored -> {
+                                        MutationPlan.Resolution known = !firstSubstep || owner == null ? null
+                                                : ancestorsDuringReplay(directResolution, relationshipBoundary, owner);
+                                        if (known != null) {
+                                            return known;
+                                        }
                                         AncestorResult ancestors =
                                                 resolveAncestors(
                                                         directResolution,
@@ -3610,7 +4101,7 @@ final class ModelReplayCursor {
                                 membership.getReadStateIndex(),
                                 membership.getCommitId(),
                                 membership.getSubstep(),
-                                membership.getStateIndex());
+                                membership.getStateIndex(), owner);
                 Map<String, Entity<?>> loaded;
                 if (dependencies.isEmpty()
                     && resolution.models().size() == 1
@@ -3637,6 +4128,76 @@ final class ModelReplayCursor {
                                 event, context, definition));
             }
             return withMembership(result, storedEvent, begin);
+        }
+
+        /**
+         * Selects the ancestors that a replayed event observed at its read boundary from one read of the
+         * relationships over all remaining read boundaries of the page being replayed. Returns {@code null} to read
+         * the relationships at this boundary alone: when the store does not return periods, when this is the last
+         * boundary, or when the selection fails and the ordinary read must report why.
+         */
+        private MutationPlan.Resolution ancestorsDuringReplay(
+                MutationPlan.Resolution resolution, long readStateIndex, MutableReconstruction owner) {
+            LinkedHashSet<String> roots = new LinkedHashSet<>();
+            resolution.models().forEach(target -> roots.add(target.modelId()));
+            AncestryPeriod period = ancestryPeriods.get(roots);
+            if (period == AncestryPeriod.UNAVAILABLE) {
+                return null;
+            }
+            if (period == null || readStateIndex < period.first() || readStateIndex > period.last()) {
+                if (relationshipPeriodsUnsupported) {
+                    return null;
+                }
+                long[] boundaries = owner.readBoundaries();
+                int first = Arrays.binarySearch(boundaries, readStateIndex);
+                if (first < 0 || first == boundaries.length - 1) {
+                    return null;
+                }
+                long last = boundaries[boundaries.length - 1];
+                GetModelGraphResult graph;
+                try {
+                    graph = getModelGraph(GetModelGraph.ancestors(
+                                    List.copyOf(roots), ModelReadBoundary.at(last),
+                                    COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS, 0, 0L)
+                                                  .withSinceStateIndex(readStateIndex));
+                } catch (RuntimeException unavailable) {
+                    // The relationships of the whole period may exceed limits that those of one boundary respect.
+                    ancestryPeriods.put(roots, AncestryPeriod.UNAVAILABLE);
+                    return null;
+                }
+                if (graph.getEvents().getStateIndex() != last) {
+                    ancestryPeriods.put(roots, AncestryPeriod.UNAVAILABLE);
+                    return null;
+                }
+                Map<String, ModelHeadState> heads = new LinkedHashMap<>();
+                graph.getEvents().getStreams().forEach(stream -> {
+                    if (stream.getHead() != null) {
+                        heads.put(stream.getModelId(), stream.getHead());
+                    }
+                });
+                boolean covered = Objects.equals(graph.getSinceStateIndex(), readStateIndex);
+                // A store without periods answered with the relationships at the last boundary: keep those.
+                period = new AncestryPeriod(covered ? readStateIndex : last, last, graph.getEdges(), heads);
+                ancestryPeriods.put(roots, period);
+                if (!covered) {
+                    relationshipPeriodsUnsupported = true;
+                    return null;
+                }
+            }
+            List<ModelGraphEdge> edges = new ArrayList<>();
+            for (ModelGraphEdge edge : period.edges()) {
+                if (edge.getValidFrom() <= readStateIndex
+                    && (edge.getValidUntil() == null || readStateIndex < edge.getValidUntil())) {
+                    edges.add(edge);
+                }
+            }
+            try {
+                return selectAncestors(
+                        resolution, roots, edges, period.heads(), Map.of(), null, readStateIndex, true, false, false,
+                        COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS).resolution();
+            } catch (RuntimeException unresolved) {
+                return null;
+            }
         }
 
         private List<PreparedReplay> prepareReplay(
@@ -3857,6 +4418,31 @@ final class ModelReplayCursor {
             SerializedMessage event) {
     }
 
+    /** Captures the view of one Model at each of a set of ascending boundaries while its events are replayed. */
+    private static final class ViewRecorder {
+        private final long[] boundaries;
+        private final Map<Long, Entity<?>> views = new HashMap<>();
+        private int next;
+
+        private ViewRecorder(long[] boundaries) {
+            this.boundaries = boundaries;
+        }
+
+        /** Called before an event is applied: {@code current} is the view at every boundary before that event. */
+        private void before(long eventStateIndex, Entity<?> current) {
+            while (next < boundaries.length && boundaries[next] < eventStateIndex) {
+                views.put(boundaries[next++], current);
+            }
+        }
+
+        private Map<Long, Entity<?>> finish(Entity<?> last) {
+            while (next < boundaries.length) {
+                views.put(boundaries[next++], last);
+            }
+            return views;
+        }
+    }
+
     private record ViewKey(
             String modelId,
             Class<?> modelType,
@@ -4030,7 +4616,21 @@ final class ModelReplayCursor {
     record AncestorResult(
             long stateIndex,
             MutationPlan.Resolution resolution,
-            ModelAncestorResolver.AncestorReads reads) {
+            ModelAncestorResolver.AncestorReads reads,
+            Ancestry ancestry) {
+    }
+
+    /**
+     * Every ancestor relationship that was valid at any state from {@code first} through {@code last}, with the
+     * Model heads at {@code last}.
+     */
+    private record AncestryPeriod(
+            long first, long last, List<ModelGraphEdge> edges, Map<String, ModelHeadState> heads) {
+        private static final AncestryPeriod UNAVAILABLE = new AncestryPeriod(0L, -1L, List.of(), Map.of());
+    }
+
+    /** Ancestor relationships and heads of one Model as stored at {@code stateIndex}. */
+    record Ancestry(long stateIndex, List<ModelGraphEdge> edges, Map<String, ModelHeadState> heads) {
     }
 
     private record CurrentProjection(

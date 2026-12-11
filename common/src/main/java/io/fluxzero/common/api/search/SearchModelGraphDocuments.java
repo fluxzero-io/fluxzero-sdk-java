@@ -15,8 +15,12 @@
 package io.fluxzero.common.api.search;
 
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
+import io.fluxzero.common.api.modeling.ModelMetricSample;
 import io.fluxzero.common.api.modeling.ModelGraphPathOverride;
+import lombok.AccessLevel;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 import java.util.List;
@@ -102,8 +106,9 @@ public class SearchModelGraphDocuments extends Request {
 
     @Override
     public Metric toMetric() {
+        ModelMetricSample relatedModelIds = SearchModelDocuments.relatedModelIds(relations);
         return new Metric(
-                relations.size(),
+                relations.size(), relatedModelIds.count(), relatedModelIds.values(),
                 relations.stream()
                         .mapToInt(ModelRelationConstraint::getMaxDepth)
                         .max().orElse(0),
@@ -116,9 +121,15 @@ public class SearchModelGraphDocuments extends Request {
                 search.getMaxSize());
     }
 
+    /** Payload-free measurements of one Model search. */
     @Value
-    public static class Metric {
+    public static class Metric implements ModelIdentifierMetric {
         int relationCount;
+        /** Number of distinct Models the relationship constraints name as starting points. */
+        int relatedModelCount;
+        /** Starting-point Model identifiers, at most {@link ModelMetricSample#MAX_VALUES}. */
+        @With(AccessLevel.PRIVATE)
+        List<String> relatedModelIds;
         int relationMaxDepth;
         int compositionMaxDepth;
         int maxModels;
@@ -127,5 +138,10 @@ public class SearchModelGraphDocuments extends Request {
         long maxBytes;
         int pathOverrideCount;
         Integer maxSize;
+
+        @Override
+        public Metric withoutModelIdentifiers() {
+            return withRelatedModelIds(null);
+        }
     }
 }
