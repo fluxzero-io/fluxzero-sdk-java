@@ -67,6 +67,13 @@ import java.util.stream.Stream;
 public class AdhocDispatchInterceptor implements DispatchInterceptor {
 
     @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        Map<MessageType, DispatchInterceptor> current = delegates.get();
+        DispatchInterceptor delegate = current == null ? null : current.get(MessageType.EVENT);
+        return delegate == null ? event : delegate.interceptModelEvent(event, update, namespace);
+    }
+
+    @Override
     public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,
                                                      MessageType messageType, String topic, String namespace) {
         Map<MessageType, DispatchInterceptor> current = delegates.get();

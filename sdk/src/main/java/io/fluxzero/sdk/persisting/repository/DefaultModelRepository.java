@@ -87,6 +87,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
@@ -2540,7 +2541,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             return doPrepare(commitId, evaluation, conflictPolicy, migration, existingEvent,
                              evaluation.steps().isEmpty() ? EventCreationTime.now().value()
                                      : evaluation.steps().getFirst().message().getContext(EventCreationTime.class)
-                                             .orElseGet(EventCreationTime::now).value());
+                                             .orElseGet(EventCreationTime::now).value(),
+                             EventCause.current());
         }
 
         private Outcome doPrepare(
@@ -2549,7 +2551,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 ModelConflictPolicy conflictPolicy,
                 boolean migration,
                 boolean existingEvent,
-                Instant eventCreationTime) {
+                Instant eventCreationTime,
+                EventCause eventCause) {
             Objects.requireNonNull(commitId, "commitId");
             if (commitId.isBlank()) {
                 throw new IllegalArgumentException("Model commit ID must not be blank");
@@ -2620,7 +2623,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     && !ordinaryEventIds.contains(message.getMessageId())) {
                     SerializedMessage publication = serialize(
                             message, commitId, protocolSteps.size(), false,
-                            routingTarget(graphPublished, List.of()), eventTime);
+                            routingTarget(graphPublished, List.of()), eventTime, eventCause);
                     publication.setSource(source);
                     publication = BinaryWire.prepareEnvelope(publication);
                     Change anchor = graphPublished.getFirst();
@@ -2649,7 +2652,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         : serialize(
                                 message, commitId, protocolSteps.size(),
                                 transitions.stream().anyMatch(Change::cascadedDeletion),
-                                routingTarget(transitions, graphPublished), eventTime);
+                                routingTarget(transitions, graphPublished), eventTime, eventCause);
                 if (event != null) {
                     event.setSource(source);
                     event = BinaryWire.prepareEnvelope(event);
@@ -2710,7 +2713,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             boolean possibleDuplicate = possibleDuplicate(evaluation, preparedChanges.values());
             if (protocolSteps.isEmpty()) {
-                return new Outcome(null, preparedChanges, existingEvent, eventCreationTime);
+                return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause);
             }
             CommitModels commit = new CommitModels(
                     commitId, evaluation.readStateIndex(), evaluation.readModelIds(conflictPolicy),
@@ -2737,7 +2740,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
-            return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime);
+            return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
         }
 
         /**
@@ -2760,7 +2763,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         public Outcome prepareRetry(String commitId, Outcome original, CommitAttempt evaluation,
                                     ModelConflictPolicy policy) {
             return doPrepare(commitId, evaluation, policy, original.commit().isMigration(),
-                             original.existingEvent, original.eventCreationTime);
+                             original.existingEvent, original.eventCreationTime, original.eventCause);
         }
 
         private Outcome prepareUpdated(String commitId, Outcome original, CommitAttempt evaluation,
@@ -2771,7 +2774,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             Outcome rebased = doPrepare(
                     commitId, evaluation, policy,
-                    original.commit().isMigration(), original.existingEvent, original.eventCreationTime);
+                    original.commit().isMigration(), original.existingEvent, original.eventCreationTime,
+                    original.eventCause);
             requireSameShape(original, rebased);
             CommitModels candidate = rebased.commit();
             CommitModels commit = new CommitModels(
@@ -2800,7 +2804,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (candidate instanceof io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
-            return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime);
+            return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
+                               original.eventCause);
         }
 
         private static void requireSameShape(
@@ -2912,7 +2917,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 int substep,
                 boolean internalLifecycleEvent,
                 String routingTarget,
-                Instant eventTime) {
+                Instant eventTime,
+                EventCause eventCause) {
             SerializedMessage source = message.getSerializedObject(serializer);
             io.fluxzero.sdk.common.Message logicalMessage =
                     message.toMessage();
@@ -2929,12 +2935,20 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             // random ID here would not. Keep the logical update untouched for evaluation and interceptors.
             String eventId = !internalLifecycleEvent && message.getMessageType() != EVENT
                     ? commitId + "$model-event-" + substep : logicalMessage.getMessageId();
+            Long existingEventIndex = existingEventIndex(message);
+            /*
+             * An update that becomes an event passes dispatch interception like any other new event, with the
+             * message that caused the commit as its trigger. An existing or internal event keeps its own metadata.
+             */
+            io.fluxzero.sdk.common.Message event = internalLifecycleEvent || existingEventIndex != null
+                                                   || message.getMessageType() == EVENT
+                    ? logicalMessage : intercept(logicalMessage, message, eventId, eventTime, eventCause);
             SerializedMessage candidate = new SerializedMessage(
-                    source.getData(),
-                    logicalMessage.getMetadata(),
+                    event.getPayload() == logicalMessage.getPayload()
+                            ? source.getData() : serializer.serialize(event.getPayload()),
+                    event.getMetadata(),
                     eventId,
                     eventTime.toEpochMilli());
-            Long existingEventIndex = existingEventIndex(message);
             if (existingEventIndex != null) {
                 candidate.setIndex(existingEventIndex);
                 return candidate;
@@ -2960,6 +2974,23 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     ModelEventMetadata.COMMIT_ID, commitId,
                     ModelEventMetadata.SUBSTEP, substep));
             return serialized;
+        }
+
+        private io.fluxzero.sdk.common.Message intercept(
+                io.fluxzero.sdk.common.Message update, DeserializingMessage message, String eventId,
+                Instant eventTime, EventCause eventCause) {
+            DeserializingMessage cause = eventCause == null ? null : eventCause.message();
+            io.fluxzero.sdk.common.Message event = new io.fluxzero.sdk.common.Message(
+                    update.getPayload(), CorrelatingInterceptor.modelEventMetadata(update.getMetadata(), cause),
+                    eventId, eventTime);
+            io.fluxzero.sdk.common.Message intercepted = DeserializingMessage.withCurrent(
+                    cause, () -> dispatchInterceptor.interceptModelEvent(event, message, publicationNamespace));
+            if (intercepted == null) {
+                throw new IllegalStateException(
+                        "Model event was suppressed after @Apply evaluation; "
+                        + "logical event suppression must happen before model applies");
+            }
+            return intercepted;
         }
 
         private String routingTarget(List<Change> changes, List<Change> graphChanges) {
@@ -3012,7 +3043,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             logical.getMessageId() + "$direct-model-update",
                             eventTime),
                     EVENT, null, serializer);
-            return serialize(direct, commitId, substep, true, null, eventTime);
+            return serialize(direct, commitId, substep, true, null, eventTime, null);
         }
 
         private static boolean possibleDuplicate(
@@ -3128,6 +3159,31 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     .orElse(null);
         }
 
+        /**
+         * The message whose handling caused a Model commit, recorded on an update that entered the Model pipeline
+         * from application code. A handled message that is applied itself is its own cause and carries no record.
+         *
+         * @param message the handled message, or {@code null} when the update was applied outside message handling
+         */
+        public record EventCause(DeserializingMessage message) {
+            /** Marks an update entering the Model pipeline with the message that is being handled right now. */
+            public static DeserializingMessage mark(DeserializingMessage update) {
+                DeserializingMessage current = DeserializingMessage.getCurrent();
+                return update.putContext(EventCause.class, current == null ? new EventCause(null)
+                        : current.getContext(EventCause.class).orElseGet(() -> new EventCause(current)));
+            }
+
+            /**
+             * Returns the cause of the commit that is first prepared on this thread. Later preparations of the same
+             * commit, such as a conflict retry, reuse this result.
+             */
+            static EventCause current() {
+                DeserializingMessage current = DeserializingMessage.getCurrent();
+                return current == null ? new EventCause(null)
+                        : current.getContext(EventCause.class).orElseGet(() -> new EventCause(current));
+            }
+        }
+
         /** Internal lifecycle time shared by live evaluation and its independently created event envelopes. */
         public record EventCreationTime(Instant value) {
             /** Captures the application clock at millisecond precision. */
@@ -3184,13 +3240,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             private final List<CommittedRevision> revisions;
             private final boolean existingEvent;
             private final Instant eventCreationTime;
+            private final EventCause eventCause;
 
             private Outcome(
                     CommitModels commit,
                     Map<ModelCommitTarget, Change> changes,
                     boolean existingEvent,
-                    Instant eventCreationTime) {
-                this(commit, changes, null, List.of(), existingEvent, eventCreationTime);
+                    Instant eventCreationTime,
+                    EventCause eventCause) {
+                this(commit, changes, null, List.of(), existingEvent, eventCreationTime, eventCause);
             }
 
             private Outcome(
@@ -3199,13 +3257,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     CommitModelsResult result,
                     List<CommittedRevision> revisions,
                     boolean existingEvent,
-                    Instant eventCreationTime) {
+                    Instant eventCreationTime,
+                    EventCause eventCause) {
                 this.commit = commit;
                 this.changes = new IdentityHashMap<>(Objects.requireNonNull(changes));
                 this.result = result;
                 this.revisions = revisions;
                 this.existingEvent = existingEvent;
                 this.eventCreationTime = eventCreationTime;
+                this.eventCause = eventCause;
             }
 
             /**
@@ -3266,7 +3326,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     }
                 }
                 return new Outcome(
-                        commit, changes, accepted, List.copyOf(revisions), existingEvent, eventCreationTime);
+                        commit, changes, accepted, List.copyOf(revisions), existingEvent, eventCreationTime,
+                        eventCause);
             }
 
             List<CommittedRevision> revisions() {

@@ -52,6 +52,18 @@ public class RecursivePublicationGuard implements DispatchInterceptor {
         return message.addMetadata(PUBLICATION_DEPTH_METADATA_KEY, Integer.toString(depth));
     }
 
+    /**
+     * Gives a Model event the publication depth of the message that caused its commit. Applying an update is the
+     * state change of that message rather than a further publication, so it is never rejected here; messages that
+     * handlers of the event publish are one level deeper as usual.
+     */
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        DeserializingMessage cause = DeserializingMessage.getCurrent();
+        return event.addMetadata(PUBLICATION_DEPTH_METADATA_KEY,
+                                 Integer.toString(cause == null ? 0 : readDepth(cause.getMetadata())));
+    }
+
     @Override
     public PreparedLocalDispatch prepareLocalDispatch(LocalDispatchDescriptor descriptor) {
         if (descriptor.messageType() == MessageType.SCHEDULE) {

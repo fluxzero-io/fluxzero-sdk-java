@@ -48,6 +48,9 @@ with `$`, together with the user. Explicit metadata on the event always wins ove
 Other `$` entries describe the request itself and are not copied. The event receives its trace and correlation fields
 the same way every other message does, as described below.
 
+The event a Model commit stores for an applied update follows the same rules. When a command is applied to a Model
+directly, that command is the trigger of the event; when a handler applies an update, the message it is handling is.
+
 ## Built-in correlation fields
 
 These are string-valued metadata entries. Their presence depends on configuration and the active message-handling

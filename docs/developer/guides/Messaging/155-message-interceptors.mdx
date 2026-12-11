@@ -78,6 +78,9 @@ Assuming you are configuring a `FluxzeroBuilder builder`:
   </TabItem>
 </Tabs>
 
+An interceptor registered for events also receives the event a Model commit stores for an applied update. Because that
+update has already been applied, the interceptor can change the event but cannot block it.
+
 ---
 
 ## Handler interceptor

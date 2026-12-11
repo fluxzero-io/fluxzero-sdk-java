@@ -240,6 +240,16 @@ public class DataProtectionInterceptor implements DispatchInterceptor, HandlerIn
         }
     }
 
+    /**
+     * Leaves a Model event unchanged: its protected values are replaced in the serialized form by
+     * {@link #modifySerializedMessage(SerializedMessage, DeserializingMessage, MessageType, String, String)}, which
+     * reuses the references of the applied update.
+     */
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        return event;
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,

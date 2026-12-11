@@ -224,6 +224,12 @@ public interface DispatchInterceptor {
             }
 
             @Override
+            public Message interceptModelEvent(Message event, DeserializingMessage update,
+                                               String dispatchNamespace) {
+                return delegate.interceptModelEvent(event, update, dispatchNamespace);
+            }
+
+            @Override
             public SerializedMessage modifySerializedMessage(SerializedMessage serializedMessage,
                                                              DeserializingMessage source, MessageType messageType,
                                                              String topic, String dispatchNamespace) {
@@ -293,6 +299,29 @@ public interface DispatchInterceptor {
                                                       DeserializingMessage source, MessageType messageType,
                                                       String topic, String namespace) {
         return modifySerializedMessage(serializedMessage, source.toMessage(), messageType, topic);
+    }
+
+    /**
+     * Intercepts the event a Model commit creates for an update it applied, before that event is serialized.
+     *
+     * <p>A Model commit does not publish through the event gateway: the update has already been applied when its
+     * event is created. This hook gives dispatch interceptors the same opportunity they have for other events. The
+     * default implementation delegates to {@link #interceptDispatch(Message, MessageType, String, String)} with
+     * {@link MessageType#EVENT}, so an interceptor written for events also sees Model events. While it runs, the
+     * current message is the message whose handling caused the commit, if any.</p>
+     *
+     * <p>The returned metadata and payload become the stored and published event. Replacing the payload does not
+     * change the Model state the commit already derived from the update, so later reconstruction applies the
+     * replacement. Returning {@code null} fails the commit: an update can only be suppressed before it is applied,
+     * for example with {@code @InterceptApply}.</p>
+     *
+     * @param event     the event about to be serialized, carrying the applied update as its payload
+     * @param update    the applied update as the Model pipeline evaluated it
+     * @param namespace the namespace the event is published to (can be null)
+     * @return the event to serialize
+     */
+    default Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        return interceptDispatch(event, MessageType.EVENT, null, namespace);
     }
 
     /**

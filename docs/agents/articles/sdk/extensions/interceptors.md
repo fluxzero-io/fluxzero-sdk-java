@@ -8,6 +8,12 @@ serialization. It may return the original/modified message, return `null` to sup
 `modifySerializedMessage(...)` operates after serialization; `monitorDispatch(...)` observes the final dispatch and
 must not mutate it.
 
+The event a Model commit creates for an applied update reaches the same interceptors through
+`interceptModelEvent(event, update, namespace)`, which delegates to `interceptDispatch(..., EVENT, ...)` by default.
+The current message is the one whose handling caused the commit, so correlation data points at it. The update has
+already been applied: returned metadata and a replaced payload become the stored event, while returning `null` fails
+the commit. Suppress an update before it is applied, with `@InterceptApply`.
+
 ```java
 final class CorrelationDispatchInterceptor implements DispatchInterceptor {
     @Override

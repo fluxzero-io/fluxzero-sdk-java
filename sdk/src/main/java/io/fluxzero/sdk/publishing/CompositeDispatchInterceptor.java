@@ -201,6 +201,17 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor {
     }
 
     @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        for (DispatchInterceptor interceptor : interceptors) {
+            if (event == null) {
+                return null;
+            }
+            event = interceptor.interceptModelEvent(event, update, namespace);
+        }
+        return event;
+    }
+
+    @Override
     public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,
                                                      MessageType messageType, String topic, String namespace) {
         for (DispatchInterceptor interceptor : interceptors) {
