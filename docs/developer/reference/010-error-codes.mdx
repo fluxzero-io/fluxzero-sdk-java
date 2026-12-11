@@ -34,6 +34,7 @@ improve between SDK versions, but published codes are not renumbered, renamed, o
 | [`FZ-SDK-0008`](#FZ-SDK-0008) | Tracking consumer configuration is invalid |
 | [`FZ-SDK-0009`](#FZ-SDK-0009) | Periodic schedule configuration is invalid |
 | [`FZ-SDK-0010`](#FZ-SDK-0010) | Tracking failed during runtime |
+| [`FZ-SDK-0011`](#FZ-SDK-0011) | A Model's `@Apply` method published a message |
 
 <h2 id="FZ-SDK-0001">FZ-SDK-0001: No Fluxzero instance is available</h2>
 
@@ -207,3 +208,23 @@ index.
 - Verify that the Fluxzero client and message store are reachable.
 - Check whether shutdown, interruption, or disconnect behavior was expected.
 - If the failure happened during normal processing, restart the affected tracker after resolving the underlying cause.
+
+<h2 id="FZ-SDK-0011">FZ-SDK-0011: A Model's @Apply method published a message</h2>
+
+A Model's `@Apply` method, or the `@Apply` method of one of its `@Member` entities, published a command, event, query,
+metric, web request, custom message or schedule. The update fails and nothing is stored. An `@Apply` method also runs
+when a Model that is not cached is rebuilt from its events, so the message would be published again on every rebuild,
+and it is not part of the Model commit.
+
+**You will usually see this when:**
+
+- `@Apply` calls `Fluxzero.publishEvent(...)`, `Fluxzero.publishMetrics(...)` or sends a command.
+- `@Apply` schedules a message or command.
+- A Model is loaded whose stored events reach an `@Apply` that publishes.
+
+**How to fix:**
+
+- Publish the message from a `@HandleEvent` handler of the applied event.
+- Use a `@Deadline` for delayed work.
+- Reads and logging in `@Apply` remain possible; only publications are rejected. Legacy `@Aggregate` applies are not
+  affected.

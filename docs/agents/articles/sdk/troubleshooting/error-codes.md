@@ -14,6 +14,7 @@ failure.
 | `FZ-SDK-0008` | Invalid tracking configuration | Check that each tracked handler matches one valid consumer, consumer names/configurations do not conflict, and handlers are registered before tracking starts. |
 | `FZ-SDK-0009` | Invalid periodic schedule | Configure a cron expression or positive delay, add `@Periodic` when calling periodic scheduling, or use `Periodic.DISABLED` deliberately. |
 | `FZ-SDK-0010` | Tracker runtime operation failed | Check the cause and managed-runtime connectivity; distinguish an expected shutdown/disconnect from failed position storage or tracker maintenance. |
+| `FZ-SDK-0011` | A Model `@Apply` published a message | Move the publication to a `@HandleEvent` handler of the applied event or to a `@Deadline`; `@Apply` also runs when an uncached Model is rebuilt. Aggregates are not affected. |
 
 ## Preserve useful context
 
