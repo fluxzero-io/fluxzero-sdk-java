@@ -45,7 +45,7 @@ The filter works through the whole result: also for an `Invoice` inside a list, 
 ## Options
 
 - **Switch on for more than one method.** `@FilterContent` on the handler class filters every result of the
-  class, and in `package-info.java` every result of the package.
+  class, and in `package-info.java` every result of the package and the packages below it.
 - **The value it is part of.** A second parameter of the type of the whole result gives the root:
   `Line filter(Sender sender, Order root)`.
 - **By hand.** `Fluxzero.filterContent(value, user)` filters a value outside a handler result.

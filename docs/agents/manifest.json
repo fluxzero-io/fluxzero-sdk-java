@@ -9746,6 +9746,10 @@
         {
           "path": "/docs/sdk/models/migration",
           "description": "Model migration"
+        },
+        {
+          "path": "/docs/sdk/search/document-lifecycle",
+          "description": "Document lifecycle"
         }
       ]
     },

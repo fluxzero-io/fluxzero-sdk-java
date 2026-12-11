@@ -4,9 +4,10 @@
 
 ## Purpose
 
-Commands, events and documents stay stored as they were written. When the class changes, the old data keeps its
-old shape. A revision on the class and an upcaster for the old shape let the application read both: the stored
-data is brought to the current shape each time it is read, and is never rewritten.
+Everything that Fluxzero stores stays as it was written: commands, events, documents, the state of a Model. When
+the class changes, the old data keeps its old shape. A revision on the class and an upcaster for the old shape
+let the application read both: the stored data is brought to the current shape each time it is read, and is
+never rewritten.
 
 ## A changed payload
 
@@ -68,6 +69,9 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
 - **Several revisions.** One upcaster per step: from 0 to 1, from 1 to 2. Data of revision 0 goes through both.
 - **Another type as well.** A method that takes and returns `Data<JsonNode>` can change the type and the
   revision: `data.withType("...").withRevision(2)`.
+- **An older shape for a caller.** `@Downcast` is the other way round: it brings a current value to an older
+  revision, with `Fluxzero.downcast(value, revision)`. Use it to keep answering a client of an API in the shape
+  that the client was built for.
 - **An event that becomes several, or disappears.** See `/docs/sdk/serialization/split-event-upcasters`.
 
 ## Edge cases
@@ -75,6 +79,11 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
 - **No upcaster for an old shape.** Nothing fails: the old data is read into the new class and a field that is
   not there is `null`. This is by design, so a change of shape without an upcaster loses the value without a
   sign.
+- **A class that is renamed or moved without a type alias.** A handler skips a message of a type that it does
+  not know. Old messages of the moved class are then no longer handled, and nothing fails.
+- **Rewrite stored documents.** An upcaster works each time a document is read; the stored document and what a
+  search finds keep the old shape. A handler with `@HandleDocument` that returns the document stores it in the
+  current shape; see `/docs/sdk/search/document-lifecycle`.
 - **Registering.** In a Spring application an upcaster class is a bean. In a test it is registered with
   `registerCasters`; passing it to `TestFixture.create(...)` only registers it as a handler.
 - **A value type inside other types.** An upcaster works on a stored type as a whole. When a value type such as
@@ -89,11 +98,11 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
 
 | Do not | Use instead |
 | --- | --- |
-| Change stored events | An upcaster; stored data stays as it is |
 | Keep the old field next to the new one "for old data" | A revision and an upcaster |
 | Fill in a made-up value for data that the old shape has | Carry the old value over |
 | Accept both shapes in `@Apply` or in a handler | An upcaster, so the rest of the code sees one shape |
 | Write an upcaster for a field that was only added | Nothing; it is `null` for old data |
+| Write an upcaster in an application that has never run in production | Change the class; there is no old data |
 
 ## Types
 
@@ -102,11 +111,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.serialization.Revision;
+import io.fluxzero.sdk.common.serialization.casting.Downcast;
 import io.fluxzero.sdk.common.serialization.casting.Upcast;
 ```
 
 ## More
 
 `/docs/sdk/serialization` describes serialization as a whole, `/docs/sdk/testing/revisioned-json` the JSON files
-for old data, and `/docs/sdk/serialization/metadata-upcasting` a change of metadata. `@Downcast` gives a reader
-that expects an older shape what it expects; it is described in `/docs/sdk/serialization`.
+for old data, and `/docs/sdk/serialization/metadata-upcasting` a change of metadata.
