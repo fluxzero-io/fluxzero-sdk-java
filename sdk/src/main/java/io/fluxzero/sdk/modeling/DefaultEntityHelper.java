@@ -397,7 +397,9 @@ public class DefaultEntityHelper implements EntityHelper {
                                     boolean wasApplying = Entity.isApplying();
                                     try {
                                         Entity.applying.set(true);
-                                        Object result = delegate.invoke();
+                                        Object result = entity.root() instanceof ModelRoot
+                                                ? ModelApplyPublicationGuard.run(delegate.getMethod(), delegate::invoke)
+                                                : delegate.invoke();
                                         if (result == null && !delegate.expectResult()) {
                                             return entity.get(); //Annotated method returned void - apparently the entity is mutable
                                         }

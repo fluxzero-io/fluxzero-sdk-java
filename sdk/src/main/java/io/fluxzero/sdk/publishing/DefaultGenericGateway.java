@@ -32,6 +32,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownSerializedTypeException;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.ModelApplyPublicationGuard;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
@@ -143,6 +144,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     @Override
     public CompletableFuture<Void> sendAndForget(Guarantee guarantee, UnaryOperator<SerializedMessage> interceptor,
                                                  Message... messages) {
+        checkPublication(messages);
         guarantee = guarantee == Guarantee.DEFAULT ? defaultGuarantee : guarantee;
         if (messages.length >= PARALLEL_SERIALIZATION_THRESHOLD) {
             return sendAndForgetParallel(guarantee, interceptor, messages);
@@ -315,6 +317,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     }
 
     private List<CompletableFuture<Message>> sendMessages(Guarantee guarantee, Message... messages) {
+        checkPublication(messages);
         if (messages.length >= PARALLEL_SERIALIZATION_THRESHOLD) {
             if (messages.length > SERIALIZATION_CHUNK_SIZE) {
                 List<CompletableFuture<Message>> results = new ArrayList<>(messages.length);
@@ -431,6 +434,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     @SneakyThrows
     @SuppressWarnings("unchecked")
     public <R> R sendAndWait(Object input) {
+        ModelApplyPublicationGuard.checkPublication(messageType, input == null ? null : input.getClass());
         if (input instanceof HasMessage hasMessage) {
             return sendAndWait(hasMessage.toMessage());
         }
@@ -481,6 +485,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
 
     @SneakyThrows
     private <R> R sendAndWaitMessage(Guarantee guarantee, Message message) {
+        ModelApplyPublicationGuard.checkPublication(messageType, message.getPayloadClass());
         Duration timeout = sendAndWaitTimeout(message);
         Message original = message;
         boolean originalLocalOnly = isLocalOnly(original.getPayloadClass());
@@ -538,6 +543,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     }
 
     private CompletableFuture<Message> sendSingle(Guarantee guarantee, Message message, Duration timeout) {
+        ModelApplyPublicationGuard.checkPublication(messageType, message.getPayloadClass());
         PendingRequest request = prepareRequest(message, timeout);
         return request.isExternal() ? sendRequest(guarantee, request) : request.result();
     }
@@ -636,6 +642,12 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 message.serialize(serializer), message, messageType, topic);
         return serializedMessage == null ? PendingRequest.completed(emptyReturnMessage())
                 : PendingRequest.external(updateRoute(serializedMessage), timeout);
+    }
+
+    private void checkPublication(Message[] messages) {
+        if (messages.length > 0) {
+            ModelApplyPublicationGuard.checkPublication(messageType, messages[0].getPayloadClass());
+        }
     }
 
     private Message interceptDispatch(Message message) {

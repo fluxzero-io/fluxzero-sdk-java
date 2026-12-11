@@ -91,6 +91,12 @@ payload may carry a plain or a typed ID, under the name of the Model's `@EntityI
 `@Association` property its handlers use for that Model. Models returned in a collection run their own `@AssertLegal`
 and `@Apply` methods per returned instance.
 
+An `@Apply` method only computes the Model's next state. It must not publish commands, events, queries, metrics, web
+requests, custom messages or schedules: it runs again whenever a Model that is not cached is rebuilt from its events,
+and what it publishes is not part of the commit. Fluxzero rejects such a publication with an `IllegalStateException`,
+so the update fails. React to the applied event in a `@HandleEvent` handler instead, or use `@Deadline` for delayed
+work. Reading other Models and logging remain possible.
+
 ## Calling the model pipeline explicitly
 
 An explicit command handler can enter the same pipeline exactly once:
