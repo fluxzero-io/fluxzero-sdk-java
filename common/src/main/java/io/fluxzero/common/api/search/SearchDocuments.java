@@ -19,6 +19,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.fluxzero.common.SearchUtils;
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
+import io.fluxzero.common.api.modeling.ModelSnapshotMutation;
 import io.fluxzero.common.search.Document.Path;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -64,7 +66,7 @@ import static io.fluxzero.common.search.Document.Path.isLongPath;
 @EqualsAndHashCode(callSuper = true)
 @Value
 @Builder(toBuilder = true)
-public class SearchDocuments extends Request {
+public class SearchDocuments extends Request implements ModelIdentifierMetric {
     @Default
     SearchQuery query = SearchQuery.builder().build();
     @Default
@@ -150,6 +152,20 @@ public class SearchDocuments extends Request {
     public SearchDocuments toMetric() {
         return lastHit == null ? this : new SearchDocuments(this);
     }
+
+    /**
+     * A search of Model snapshots names its Model in a facet constraint. Without Model identifiers it is reported as
+     * the measurements of that search; any other search is unchanged.
+     */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return query != null && query.getCollections() != null
+               && query.getCollections().contains(ModelSnapshotMutation.COLLECTION)
+                ? new Metric(query.getCollections(), sorting, maxSize, skip) : this;
+    }
+
+    /** One search of Model snapshots, without the Model it concerns. */
+    public record Metric(List<String> collections, List<String> sorting, Integer maxSize, int skip) {}
 
     public static class SearchDocumentsBuilder {
         private SearchDocumentsBuilder metric(boolean value) {

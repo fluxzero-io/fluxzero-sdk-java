@@ -16,6 +16,7 @@ package io.fluxzero.common.api.search;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.api.Request;
+import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
 
@@ -29,7 +30,7 @@ import java.beans.ConstructorProperties;
  */
 @EqualsAndHashCode(callSuper = true)
 @Value
-public class GetDocument extends Request {
+public class GetDocument extends Request implements ModelIdentifierMetric {
     /**
      * The unique ID of the document to fetch.
      */
@@ -78,4 +79,18 @@ public class GetDocument extends Request {
         }
         this.verifyModelState = verifyModelState;
     }
+
+    /**
+     * This request is its own metric. The document identifier is the Model identifier when a Model is read from its
+     * document, and the request cannot tell such a read apart from another, so without Model identifiers the document
+     * identifier is left out of every document read; the collection and read options remain.
+     */
+    @Override
+    public Object withoutModelIdentifiers() {
+        return new Metric(collection, includeModelHead, verifyModelState, includeDocumentVersion);
+    }
+
+    /** One document read, without the document it reads. */
+    public record Metric(String collection, boolean includeModelHead, boolean verifyModelState,
+                         boolean includeDocumentVersion) {}
 }

@@ -145,4 +145,33 @@ class SearchDocumentsMetricTest {
         assertEquals(new io.fluxzero.common.api.modeling.AwaitModelGraphProjection.Metric("orders", 4L, 4L, 1),
                      await.withoutModelIdentifiers());
     }
+
+    @Test
+    void documentReadsGraphRewritesAndSnapshotSearchesCanLeaveOutModelIdentifiers() {
+        assertEquals(new GetDocument.Metric("orders", true, true, false),
+                     new GetDocument("order-1", "orders", true, true).withoutModelIdentifiers());
+        assertEquals(new GetDocument.Metric("orders", false, false, false),
+                     new GetDocument("order-1", "orders").withoutModelIdentifiers());
+
+        var graphDocument = new SerializedDocument("order-1", 20L, 30L, "orders",
+                new Data<>(new byte[0], "document", 0, "application/json"), "summary", Set.of(), Set.of());
+        var rewrite = new RewriteModelGraphDocument(graphDocument, "manifest", io.fluxzero.common.Guarantee.STORED);
+        assertTrue(JsonUtils.asJson(rewrite).contains("order-1"));
+        assertEquals(new RewriteModelGraphDocument.Metric("orders", io.fluxzero.common.Guarantee.STORED),
+                     rewrite.withoutModelIdentifiers());
+
+        var snapshots = SearchDocuments.builder().query(SearchQuery.builder()
+                        .collection(io.fluxzero.common.api.modeling.ModelSnapshotMutation.COLLECTION)
+                        .constraint(io.fluxzero.common.api.search.constraints.FacetConstraint.matchFacet(
+                                io.fluxzero.common.api.modeling.ModelSnapshotMutation.MODEL_ID_FACET, "order-1"))
+                        .build())
+                .sorting(List.of("sequenceNumber")).maxSize(1).build();
+        assertTrue(JsonUtils.asJson(snapshots.toMetric()).contains("order-1"));
+        assertFalse(JsonUtils.asJson(snapshots.toMetric().withoutModelIdentifiers()).contains("order-1"));
+        assertFalse(JsonUtils.asJson(new CollectionSearchRequest(snapshots).toMetric().withoutModelIdentifiers())
+                            .contains("order-1"));
+
+        var plain = search(0).toBuilder().lastHit(null).build();
+        assertSame(plain, plain.withoutModelIdentifiers());
+    }
 }

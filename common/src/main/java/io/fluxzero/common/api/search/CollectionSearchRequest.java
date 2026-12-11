@@ -48,12 +48,19 @@ public final class CollectionSearchRequest extends Request implements ModelIdent
     }
 
     /**
-     * A Model search names its starting-point Models in the enveloped request. Without Model identifiers it is
-     * reported as the measurements of that search; any other search is unchanged.
+     * A Model search names its starting-point Models in the enveloped request, and a search of Model snapshots names
+     * its Model. Without Model identifiers such a search is reported as its measurements; any other search is
+     * unchanged.
      */
     @Override
     public Object withoutModelIdentifiers() {
-        return search instanceof SearchModelDocuments || search instanceof SearchModelGraphDocuments
-                ? ((ModelIdentifierMetric) search.toMetric()).withoutModelIdentifiers() : this;
+        if (search instanceof SearchModelDocuments || search instanceof SearchModelGraphDocuments) {
+            return ((ModelIdentifierMetric) search.toMetric()).withoutModelIdentifiers();
+        }
+        if (search instanceof SearchDocuments request) {
+            Object summary = request.toMetric().withoutModelIdentifiers();
+            return summary instanceof SearchDocuments ? this : summary;
+        }
+        return this;
     }
 }
