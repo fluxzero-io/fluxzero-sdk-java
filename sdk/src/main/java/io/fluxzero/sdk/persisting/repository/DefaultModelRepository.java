@@ -2624,17 +2624,20 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     SerializedMessage publication = serialize(
                             message, commitId, protocolSteps.size(), false,
                             routingTarget(graphPublished, List.of()), eventTime, eventCause);
-                    publication.setSource(source);
-                    publication = BinaryWire.prepareEnvelope(publication);
-                    Change anchor = graphPublished.getFirst();
-                    ModelCommitTarget publicationTarget = target(
-                            anchor.withEffects(false, true, false), message,
-                            anchor.beforeSequenceNumber(), false, migration, eventTime)
-                            .toBuilder().expectedSequenceNumber(null).build();
-                    protocolSteps.add(new ModelCommitStep(
-                            publication, true, List.of(publicationTarget)));
-                    if (!cascadeRoots.isEmpty()) {
-                        publicationSteps.put(message.getMessageId(), protocolSteps.size() - 1);
+                    // A suppressed publication is simply not published; the direct mutation itself is unaffected.
+                    if (publication != null) {
+                        publication.setSource(source);
+                        publication = BinaryWire.prepareEnvelope(publication);
+                        Change anchor = graphPublished.getFirst();
+                        ModelCommitTarget publicationTarget = target(
+                                anchor.withEffects(false, true, false), message,
+                                anchor.beforeSequenceNumber(), false, migration, eventTime)
+                                .toBuilder().expectedSequenceNumber(null).build();
+                        protocolSteps.add(new ModelCommitStep(
+                                publication, true, List.of(publicationTarget)));
+                        if (!cascadeRoots.isEmpty()) {
+                            publicationSteps.put(message.getMessageId(), protocolSteps.size() - 1);
+                        }
                     }
                 }
                 Long existingEventIndex = existingEventIndex(message);
@@ -2653,6 +2656,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                 message, commitId, protocolSteps.size(),
                                 transitions.stream().anyMatch(Change::cascadedDeletion),
                                 routingTarget(transitions, graphPublished), eventTime, eventCause);
+                if (event == null && eventRequired && !direct) {
+                    // Only reachable for an update that was not intercepted before it was applied.
+                    if (existingEventIndex != null || committedTransitions.stream().anyMatch(Change::storeEvent)) {
+                        throw new IllegalStateException(
+                                "A dispatch interceptor suppressed the event of Model update %s after it was applied"
+                                        .formatted(message.getPayloadClass().getName()));
+                    }
+                    publishEvent = false;
+                }
                 if (event != null) {
                     event.setSource(source);
                     event = BinaryWire.prepareEnvelope(event);
@@ -2942,7 +2954,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
              */
             io.fluxzero.sdk.common.Message event = internalLifecycleEvent || existingEventIndex != null
                                                    || message.getMessageType() == EVENT
-                    ? logicalMessage : intercept(logicalMessage, message, eventId, eventTime, eventCause);
+                    ? logicalMessage : message.getContext(InterceptedEvent.class)
+                    .map(intercepted -> logicalMessage.withMetadata(intercepted.metadata()))
+                    .orElseGet(() -> intercept(logicalMessage, message, eventId, eventTime, eventCause));
+            if (event == null) {
+                return null;
+            }
             SerializedMessage candidate = new SerializedMessage(
                     event.getPayload() == logicalMessage.getPayload()
                             ? source.getData() : serializer.serialize(event.getPayload()),
@@ -2976,6 +2993,30 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             return serialized;
         }
 
+        /**
+         * Passes an update that is about to be applied through event dispatch interception, with the message that
+         * caused the commit as the current message. The intercepted metadata is retained on the returned update for
+         * serialization. Returns {@code null} when an interceptor suppressed the event.
+         */
+        public DeserializingMessage interceptEvent(DeserializingMessage update) {
+            io.fluxzero.sdk.common.Message intercepted = intercept(
+                    update.toMessage(), update, update.getMessageId(), update.getTimestamp(), EventCause.current());
+            if (intercepted == null) {
+                return null;
+            }
+            Object payload = intercepted.getPayload();
+            if (payload != update.getPayload()) {
+                if (payload == null || payload.getClass() != update.getPayloadClass()) {
+                    throw new IllegalStateException(
+                            "A dispatch interceptor replaced Model update %s with %s; a replacement must have the "
+                            + "same type".formatted(update.getPayloadClass().getName(),
+                                                    payload == null ? null : payload.getClass().getName()));
+                }
+                update = update.withPayload(payload);
+            }
+            return update.putContext(InterceptedEvent.class, new InterceptedEvent(intercepted.getMetadata()));
+        }
+
         private io.fluxzero.sdk.common.Message intercept(
                 io.fluxzero.sdk.common.Message update, DeserializingMessage message, String eventId,
                 Instant eventTime, EventCause eventCause) {
@@ -2983,14 +3024,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             io.fluxzero.sdk.common.Message event = new io.fluxzero.sdk.common.Message(
                     update.getPayload(), CorrelatingInterceptor.modelEventMetadata(update.getMetadata(), cause),
                     eventId, eventTime);
-            io.fluxzero.sdk.common.Message intercepted = DeserializingMessage.withCurrent(
+            return DeserializingMessage.withCurrent(
                     cause, () -> dispatchInterceptor.interceptModelEvent(event, message, publicationNamespace));
-            if (intercepted == null) {
-                throw new IllegalStateException(
-                        "Model event was suppressed after @Apply evaluation; "
-                        + "logical event suppression must happen before model applies");
-            }
-            return intercepted;
         }
 
         private String routingTarget(List<Change> changes, List<Change> graphChanges) {
@@ -3157,6 +3192,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     transition.metadata().type(),
                     ignored -> sourceCollection(transition.metadata()))
                     .orElse(null);
+        }
+
+        /** The metadata event dispatch interception produced for an update, kept with the update until it is stored. */
+        private record InterceptedEvent(Metadata metadata) {
         }
 
         /**

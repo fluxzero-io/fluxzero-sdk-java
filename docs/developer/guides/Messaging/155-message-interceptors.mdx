@@ -78,8 +78,8 @@ Assuming you are configuring a `FluxzeroBuilder builder`:
   </TabItem>
 </Tabs>
 
-An interceptor registered for events also receives the event a Model commit stores for an applied update. Because that
-update has already been applied, the interceptor can change the event but cannot block it.
+An interceptor registered for events also receives the event of an update that a Model commit is about to apply. A
+payload it replaces is what the Model applies and stores, and an update it blocks is not applied.
 
 ---
 

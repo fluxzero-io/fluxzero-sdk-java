@@ -1161,6 +1161,12 @@ final class ModelPipeline {
         public DefaultModelRepository repository() { return repository; }
         @Override public MutationPlan.Compiler compiler() { return compiler; }
 
+        @Override
+        public DeserializingMessage interceptEvent(DeserializingMessage update) {
+            return applyOnly || migration || assertionsOnly || update.getMessageType() == MessageType.EVENT
+                    ? update : repositoryCommit.interceptEvent(update);
+        }
+
         private Long pinnedStateIndex;
         private final boolean applyOnly;
         private final boolean migration;

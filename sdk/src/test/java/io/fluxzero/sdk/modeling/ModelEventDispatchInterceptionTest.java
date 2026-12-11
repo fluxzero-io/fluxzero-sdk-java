@@ -26,6 +26,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.RecursivePublicationGuard;
 import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
@@ -36,6 +37,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The event a Model commit creates for an applied update passes dispatch interception like any other new event.
  */
 class ModelEventDispatchInterceptionTest {
+    private static final List<String> APPLIED_NAMES = new CopyOnWriteArrayList<>();
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -160,27 +163,59 @@ class ModelEventDispatchInterceptionTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void payloadReplacedByAnInterceptorIsTheStoredEvent(boolean async) {
+    void payloadReplacedByAnInterceptorIsAppliedAndStored(boolean async) {
+        APPLIED_NAMES.clear();
         DispatchInterceptor mask = (message, type, topic) -> message.getPayload() instanceof AccountRenamed renamed
+                                                             && !renamed.name().equals("***")
                 ? message.withPayload(new AccountRenamed(renamed.id(), "***")) : message;
         fixture(async, builder -> builder.addDispatchInterceptor(mask, MessageType.EVENT))
                 .givenCommands(new OpenAccount("a"))
                 .whenCommand(new RenameViaHandler("a", "secret"))
+                .expectNoErrors()
                 .expectThat(fc -> {
                     AccountRenamed stored = fc.serializer().deserialize(event(fc, AccountRenamed.class).getData());
                     assertEquals("***", stored.name());
+                    assertEquals(List.of("***"), APPLIED_NAMES, "the Model applies what is stored");
                 });
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void interceptorCannotSuppressAnAppliedUpdate(boolean async) {
+    void updateSuppressedByAnInterceptorChangesNothing(boolean async) {
+        APPLIED_NAMES.clear();
         DispatchInterceptor block = (message, type, topic) -> message.getPayload() instanceof AccountRenamed
                 ? null : message;
         fixture(async, builder -> builder.addDispatchInterceptor(block, MessageType.EVENT))
                 .givenCommands(new OpenAccount("a"))
                 .whenCommand(new RenameViaHandler("a", "n"))
-                .expectExceptionalResult(e -> root(e).getMessage().contains("suppressed after @Apply"));
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    assertTrue(events(fc, AccountRenamed.class).isEmpty(), "no event is stored or published");
+                    assertTrue(APPLIED_NAMES.isEmpty(), "the update is not applied");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void suppressedCommandIsNotApplied(boolean async) {
+        DispatchInterceptor block = (message, type, topic) -> message.getPayload() instanceof OpenAccount
+                ? null : message;
+        fixture(async, builder -> builder.addDispatchInterceptor(block, MessageType.EVENT))
+                .whenCommand(new OpenAccount("a"))
+                .expectNoErrors()
+                .expectThat(fc -> assertTrue(events(fc, OpenAccount.class).isEmpty()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void updateReturnedByAnApplyInterceptorIsCorrelatedWithTheHandledCommand(boolean async) {
+        fixture(async, UnaryOperator.identity()).givenCommands(new OpenAccount("a"))
+                .whenCommand(new RequestRename("a", "n"))
+                .expectThat(fc -> {
+                    Metadata metadata = event(fc, AccountRenamed.class).getMetadata();
+                    assertEquals(RequestRename.class.getName(), metadata.get("$trigger"));
+                    assertEquals("COMMAND", metadata.get("$triggerType"));
+                });
     }
 
     @ParameterizedTest
@@ -244,6 +279,13 @@ class ModelEventDispatchInterceptionTest {
     record NameReceived(String id, String name) {
     }
 
+    record RequestRename(String id, String name) {
+        @InterceptApply
+        AccountRenamed map() {
+            return new AccountRenamed(id, name);
+        }
+    }
+
     record RenameBoth(String first, String second, String name) {
     }
 
@@ -262,6 +304,7 @@ class ModelEventDispatchInterceptionTest {
 
         @Apply
         Account renamed(AccountRenamed event) {
+            APPLIED_NAMES.add(event.name());
             return new Account(id, event.name());
         }
     }

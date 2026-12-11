@@ -1415,15 +1415,16 @@ public final class ModelReducer {
                             && prepared.context().entity(target.modelId()) != null) {
                             commitBeginContext = prepared.context();
                             prepared.context().bindGraphReads(attempt);
-                            List<Change> transitions = prepared.reducer().apply(
-                                    current.message(), prepared.context(), true, true, new LinkedHashSet<>(), null);
+                            DeserializingMessage applied = resolver.interceptEvent(current.message());
+                            List<Change> transitions = applied == null ? List.of() : prepared.reducer().apply(
+                                    applied, prepared.context(), true, true, new LinkedHashSet<>(), null);
                             prepared.context().retainDeadlineOrigins(transitions);
                             attempt.evaluated(
                                     prepared.context().readStateIndex(),
                                     List.of(target.modelId()),
                                     Map.of(target.modelId(), target.modelType()),
                                     List.of(new CommitAttempt.Step(
-                                            current.message(), transitions)));
+                                            applied == null ? current.message() : applied, transitions)));
                             return attempt;
                         }
                     }
@@ -1555,12 +1556,19 @@ public final class ModelReducer {
                     interceptionPhase = interceptionPhase.next();
                 }
 
+                // Event dispatch interception decides what is applied: nothing, the update, or its replacement.
+                DeserializingMessage applied = mode == Mode.APPLY
+                        ? resolver.interceptEvent(current.message()) : current.message();
+                if (applied == null) {
+                    steps.add(new CommitAttempt.Step(current.message(), List.of(), -1, context.aliasReplayBindings()));
+                    continue;
+                }
                 if (mode.assertions) {
-                    cascadeBefore(attempt, steps.size(), current.message(), context, resolved.reducer(), resolver,
+                    cascadeBefore(attempt, steps.size(), applied, context, resolved.reducer(), resolver,
                             stagedValues, readModelIds, readModelTypes, mode == Mode.ASSERT);
                 }
                 List<Change> transitions = resolved.reducer().apply(
-                        current.message(), context, mode.applyHandlers, mode.assertions,
+                        applied, context, mode.applyHandlers, mode.assertions,
                         applyReadModelIds, assertionLoader, current.asserted(), mode.assertions ? attempt : null);
                 context.retainDeadlineOrigins(transitions);
                 readStateIndex = context.readStateIndex();
@@ -1575,7 +1583,7 @@ public final class ModelReducer {
                                 transition.modelType());
                     }
                 }
-                steps.add(new CommitAttempt.Step(current.message(), transitions, -1, context.aliasReplayBindings()));
+                steps.add(new CommitAttempt.Step(applied, transitions, -1, context.aliasReplayBindings()));
             }
             attempt.checkReadBoundary();
             attempt.evaluated(
@@ -2042,6 +2050,12 @@ public final class ModelReducer {
 
     @FunctionalInterface
     interface SubstepResolver {
+        /**
+         * Passes an update that is about to be applied through event dispatch interception. Returns the update to
+         * apply, which may carry a replaced payload, or {@code null} when an interceptor suppressed it.
+         */
+        default DeserializingMessage interceptEvent(DeserializingMessage update) { return update; }
+
         default ModelRepository repository() { return null; }
         default MutationPlan.Compiler compiler() { return null; }
 

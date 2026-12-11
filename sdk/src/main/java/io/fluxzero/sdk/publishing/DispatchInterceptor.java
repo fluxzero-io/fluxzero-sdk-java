@@ -302,23 +302,24 @@ public interface DispatchInterceptor {
     }
 
     /**
-     * Intercepts the event a Model commit creates for an update it applied, before that event is serialized.
+     * Intercepts the event of an update that a Model commit is about to apply.
      *
-     * <p>A Model commit does not publish through the event gateway: the update has already been applied when its
-     * event is created. This hook gives dispatch interceptors the same opportunity they have for other events. The
-     * default implementation delegates to {@link #interceptDispatch(Message, MessageType, String, String)} with
-     * {@link MessageType#EVENT}, so an interceptor written for events also sees Model events. While it runs, the
+     * <p>A Model commit does not publish through the event gateway; it stores and publishes the update it applies.
+     * This method gives dispatch interceptors the same opportunity they have for other events. The default
+     * implementation delegates to {@link #interceptDispatch(Message, MessageType, String, String)} with
+     * {@link MessageType#EVENT}, so an interceptor written for events also sees Model events. Override it only when
+     * a Model event needs different treatment than an event published through the gateway. While it runs, the
      * current message is the message whose handling caused the commit, if any.</p>
      *
-     * <p>The returned metadata and payload become the stored and published event. Replacing the payload does not
-     * change the Model state the commit already derived from the update, so later reconstruction applies the
-     * replacement. Returning {@code null} fails the commit: an update can only be suppressed before it is applied,
-     * for example with {@code @InterceptApply}.</p>
+     * <p>Interception happens after apply interceptors and before the update is applied. The returned metadata
+     * becomes the metadata of the event. A replaced payload, which must have the same type, is what the Model
+     * applies and what is stored. Returning {@code null} suppresses the update: it is not applied, stored or
+     * published, exactly like an apply that changes nothing.</p>
      *
-     * @param event     the event about to be serialized, carrying the applied update as its payload
-     * @param update    the applied update as the Model pipeline evaluated it
+     * @param event     the event to intercept, carrying the update as its payload
+     * @param update    the update as the Model pipeline evaluates it
      * @param namespace the namespace the event is published to (can be null)
-     * @return the event to serialize
+     * @return the event to apply and store, or {@code null} to suppress the update
      */
     default Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
         return interceptDispatch(event, MessageType.EVENT, null, namespace);
