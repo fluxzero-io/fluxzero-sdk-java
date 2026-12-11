@@ -68,12 +68,12 @@ class ModelApplyPublicationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void rebuildingAModelWhoseApplyPublishesFails(boolean async) {
+    @MethodSource("publications")
+    void rebuildingAModelWhoseApplyPublishesFails(Publication publication, boolean async) {
         fixture(async)
                 .givenCommands(new Create("c", null), new Increment("c"))
                 .whenExecuting(fc -> {
-                    rebuildPublication = Publication.METRICS;
+                    rebuildPublication = publication;
                     Exception error = assertThrows(Exception.class,
                             () -> Fluxzero.loadModel("c", Counter.class).get());
                     assertTrue(rejection(error, Increment.class.getName() + ".apply(..)"), error.toString());
