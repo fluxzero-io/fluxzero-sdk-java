@@ -50,6 +50,11 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$EvaluationMessage",
     "kind" : "class"
   }, {
+    "file" : "DefaultModelRepository.Commit.EventCause.json",
+    "name" : "DefaultModelRepository.Commit.EventCause",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$EventCause",
+    "kind" : "record"
+  }, {
     "file" : "DefaultModelRepository.Commit.EventCreationTime.json",
     "name" : "DefaultModelRepository.Commit.EventCreationTime",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$EventCreationTime",
@@ -58,6 +63,11 @@
     "file" : "DefaultModelRepository.Commit.GraphProjectionCommit.json",
     "name" : "DefaultModelRepository.Commit.GraphProjectionCommit",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$GraphProjectionCommit",
+    "kind" : "record"
+  }, {
+    "file" : "DefaultModelRepository.Commit.InterceptedEvent.json",
+    "name" : "DefaultModelRepository.Commit.InterceptedEvent",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$InterceptedEvent",
     "kind" : "record"
   }, {
     "file" : "DefaultModelRepository.Commit.Outcome.json",

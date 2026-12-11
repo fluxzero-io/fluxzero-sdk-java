@@ -26,6 +26,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "eventCause",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$Outcome.eventCause",
+    "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "eventCreationTime",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$Outcome.eventCreationTime",
     "type" : "java.time.Instant",
@@ -84,6 +92,11 @@
       "type" : "java.time.Instant",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "eventCause",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -122,6 +135,11 @@
     }, {
       "name" : "eventCreationTime",
       "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventCause",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

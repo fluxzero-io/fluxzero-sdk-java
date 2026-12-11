@@ -360,6 +360,11 @@
       "type" : "java.time.Instant",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "eventCause",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -412,6 +417,58 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "intercept",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#intercept",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventTime",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventCause",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "interceptEvent",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#interceptEvent",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Passes an update that is about to be applied through event dispatch interception, with the message that\n caused the commit as the current message. The intercepted metadata is retained on the returned update for\n serialization. Returns {@code null} when an interceptor suppressed the event.\n"
   }, {
     "name" : "nextSequence",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#nextSequence",
@@ -814,6 +871,11 @@
       "type" : "java.time.Instant",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "eventCause",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -1065,6 +1127,12 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "EventCause",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$EventCause",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "EventCreationTime",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$EventCreationTime",
     "kind" : "record",
@@ -1073,6 +1141,12 @@
   }, {
     "name" : "GraphProjectionCommit",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$GraphProjectionCommit",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "InterceptedEvent",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$InterceptedEvent",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]

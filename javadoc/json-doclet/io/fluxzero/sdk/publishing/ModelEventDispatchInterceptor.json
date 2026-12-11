@@ -1,0 +1,75 @@
+{
+  "name" : "ModelEventDispatchInterceptor",
+  "qualifiedName" : "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor",
+  "packageName" : "io.fluxzero.sdk.publishing",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Implemented by a {@link DispatchInterceptor} that treats the event of a Model commit differently from an event\n published through a gateway.\n\n <p>A Model commit stores and publishes the update it applies. Before the update is applied, its event passes the\n dispatch interceptors registered for {@link MessageType#EVENT} through\n {@link DispatchInterceptor#interceptDispatch(Message, MessageType, String, String)}, like any other event. An\n interceptor only implements this interface when that is not appropriate for a Model event; the SDK uses it for\n data protection, which protects the serialized event instead of the update the Model applies, and for the\n publication guard, which does not count the event as a further publication. Interceptors that delegate to other\n interceptors implement it to pass the distinction on.</p>\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ {
+    "name" : "intercept",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor#intercept",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "interceptor",
+      "type" : "io.fluxzero.sdk.publishing.DispatchInterceptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Intercepts a Model event with the given interceptor, using its Model-specific treatment when it has one and\n ordinary event dispatch interception otherwise.\n"
+  }, {
+    "name" : "interceptModelEvent",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor#interceptModelEvent",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Intercepts the event of an update that a Model commit is about to apply. The current message is the message\n whose handling caused the commit, if any.\n\n @param event     the event to intercept, carrying the update as its payload\n @param update    the update as the Model pipeline evaluates it\n @param namespace the namespace the event is published to (can be null)\n @return the event to apply and store, or {@code null} to suppress the update\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

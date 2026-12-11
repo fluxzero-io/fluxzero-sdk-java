@@ -78,6 +78,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "modelEventMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor#modelEventMetadata",
+    "returnType" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "updateMetadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cause",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the metadata a Model event starts with before dispatch interception: the metadata of the applied\n update without the reserved entries it merely copied from the message that caused the commit.\n\n <p>An update that is the handled message itself, or that was created while handling a message, carries that\n message's metadata. Entries a new event would not inherit from that message are removed when the update still\n holds the same value; application entries, the user entry, entries the update set itself and protected-data\n references stay.</p>\n\n @param updateMetadata the metadata of the applied update\n @param cause          the message whose handling caused the commit, or {@code null}\n @return the metadata for the Model event\n"
+  }, {
     "name" : "prepareLocalDispatch",
     "qualifiedName" : "io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor#prepareLocalDispatch",
     "returnType" : "io.fluxzero.sdk.publishing.PreparedLocalDispatch",

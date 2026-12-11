@@ -140,6 +140,11 @@
     "qualifiedName" : "io.fluxzero.sdk.publishing.MetricsGateway",
     "kind" : "interface"
   }, {
+    "file" : "ModelEventDispatchInterceptor.json",
+    "name" : "ModelEventDispatchInterceptor",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor",
+    "kind" : "interface"
+  }, {
     "file" : "PreparedLocalDispatch.json",
     "name" : "PreparedLocalDispatch",
     "qualifiedName" : "io.fluxzero.sdk.publishing.PreparedLocalDispatch",

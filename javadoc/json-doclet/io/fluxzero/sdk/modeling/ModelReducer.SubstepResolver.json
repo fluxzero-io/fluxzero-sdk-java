@@ -26,6 +26,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "interceptEvent",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver#interceptEvent",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Passes an update that is about to be applied through event dispatch interception. Returns the update to\n apply, which may carry a replaced payload, or {@code null} when an interceptor suppressed it.\n"
+  }, {
     "name" : "prefetch",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver#prefetch",
     "returnType" : "void",

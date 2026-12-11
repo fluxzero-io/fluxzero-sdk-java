@@ -8,7 +8,7 @@
   "documentation" : " Prevents runaway recursive publication loops by carrying a publication depth in message metadata.\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor" ],
+  "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor", "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor" ],
   "fields" : [ {
     "name" : "DEFAULT_MAX_DEPTH",
     "qualifiedName" : "io.fluxzero.sdk.publishing.RecursivePublicationGuard.DEFAULT_MAX_DEPTH",
@@ -89,6 +89,35 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "interceptModelEvent",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.RecursivePublicationGuard#interceptModelEvent",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Gives a Model event the publication depth of the message that caused its commit. Applying an update is the\n state change of that message rather than a further publication, so it is never rejected here; messages that\n handlers of the event publish are one level deeper as usual.\n"
   }, {
     "name" : "nextDepth",
     "qualifiedName" : "io.fluxzero.sdk.publishing.RecursivePublicationGuard#nextDepth",

@@ -8,7 +8,7 @@
   "documentation" : " A {@link DispatchInterceptor} that enables thread-local, dynamically scoped interceptors during message dispatch.\n\n <p>This class allows you to temporarily override dispatch behavior for one or more {@link MessageType}s within\n a specific scope (such as during the invocation of a handler or message batch). It is particularly useful for use\n cases where message output needs to be suppressed, enriched, rerouted, or filtered conditionally.\n\n <p>Adhoc interceptors are applied using\n {@link #runWithAdhocInterceptor(Runnable, DispatchInterceptor, MessageType...)} or\n {@link #runWithAdhocInterceptor(Callable, DispatchInterceptor, MessageType...)}.\n\n <h2>Typical Use Case: Disabling Metrics</h2>\n A common use case is disabling outbound metric messages for specific message consumers via {@link DisableMetrics}\n which internally uses this behavior:\n\n <pre>{@code\n @Consumer(batchInterceptors = DisableMetrics.class)\n public class OrderHandler {\n     @HandleEvent\n     public void on(OrderPlaced event) {\n         // This handler will execute with METRICS messages disabled\n     }\n }\n }</pre>\n\n <h2>Disabling All Adhoc Interceptors</h2>\n This behavior can be disabled globally by calling\n {@link io.fluxzero.sdk.configuration.FluxzeroBuilder#disableAdhocDispatchInterceptor()} during Fluxzero\n client setup. This is useful in highly constrained environments or when performance is critical.\n\n @see DispatchInterceptor\n @see DisableMetrics\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor" ],
+  "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor", "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor" ],
   "fields" : [ {
     "name" : "delegates",
     "qualifiedName" : "io.fluxzero.sdk.publishing.AdhocDispatchInterceptor.delegates",
@@ -124,6 +124,35 @@
     }, {
       "name" : "topic",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "interceptModelEvent",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.AdhocDispatchInterceptor#interceptModelEvent",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
