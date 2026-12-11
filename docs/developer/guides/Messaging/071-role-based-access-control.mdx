@@ -386,6 +386,12 @@ JSON; requiring `id()` does not change that wire format or add an automatic JSON
 accept complete-user metadata. If an application's stable ID changes, its provider must explicitly resolve
 earlier identity values while old messages remain in flight; the SDK does not infer identities from display names.
 
+A sender stored as an ID is only useful when `getUserById(...)` can rebuild the complete user, with its roles, every
+time the message is handled. From `fluxzero.defaults.version >= 2026.12.11` a provider states that by implementing
+`ResolvesUsersById`; a provider without it stores the complete user again. IDs that were stored earlier stay readable,
+and `fluxzero.auth.useUserIdMetadata` overrides the choice in both directions. A stored ID that `getUserById(...)`
+cannot resolve makes the message count as sent without a user; the provider logs the first such sender.
+
 ### Injecting only the sender's ID
 
 A handler, `@Apply`, `@AssertLegal` or `@InterceptApply` method that only needs to know who sent the message can
@@ -514,7 +520,8 @@ class MyUserProvider : AbstractUserProvider("Authorization", MyUser::class.java)
 Your `UserProvider` can also implement:
 
 - `getSystemUser()` — returns the default **system-level user** (used in tests and scheduled handlers)
-- `getUserById(...)` — used by test utilities like `fixture.whenCommandByUser(...)`
+- `getUserById(...)` — used by test utilities like `fixture.whenCommandByUser(...)`, and to resolve a sender that
+  is stored as an ID
 
 This ensures consistent behavior across environments.
 

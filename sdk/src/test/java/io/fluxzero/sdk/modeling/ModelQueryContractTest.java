@@ -60,8 +60,11 @@ class ModelQueryContractTest {
                     .children(PlainChild.class).size());
             assertFalse(Fluxzero.hasDocument("plain-child", PlainChild.class));
             assertTrue(Fluxzero.search(PlainChild.class).fetchAll().isEmpty());
-            assertThrows(IllegalArgumentException.class,
-                         () -> Fluxzero.search(PlainChild.class).whereParent("plain-root", PlainRoot.class));
+            String message = assertThrows(IllegalArgumentException.class,
+                         () -> Fluxzero.search(PlainChild.class).whereParent("plain-root", PlainRoot.class))
+                    .getMessage();
+            assertTrue(message.contains("PlainChild is not searchable")
+                       && message.contains("@Model(searchable = true)") && message.contains("pathInParent"), message);
             assertThrows(IllegalArgumentException.class, () -> Fluxzero.searchGraph(PlainRoot.class));
         }).expectNoErrors();
     }

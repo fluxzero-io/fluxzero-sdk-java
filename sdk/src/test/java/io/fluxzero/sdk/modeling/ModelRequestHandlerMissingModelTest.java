@@ -94,6 +94,15 @@ class ModelRequestHandlerMissingModelTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    void commandAppliedToAModelWithoutTheIdIsInvalid(boolean sync) {
+        fixture(sync).givenCommands(new CreateOrder("o1")).whenCommand(new MarkPaid(null))
+                .expectExceptionalResult(ValidationException.class)
+                .expectExceptionalResult(e -> "The ID of the order is required.".equals(e.getMessage()))
+                .andThen().whenCommand(new MarkPaid("o1")).expectSuccessfulResult();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void nullableParameterWithoutTheIdReceivesNull(boolean sync) {
         fixture(sync, new Receipts()).whenCommand(new SendOptionalReceipt(null)).expectResult("receipt:null");
     }
@@ -137,6 +146,7 @@ class ModelRequestHandlerMissingModelTest {
     @Model record Order(@EntityId String orderId) {}
     record CreateOrder(String orderId) { @Apply Order apply() { return new Order(orderId); } }
     record SendReceipt(String orderId) {}
+    record MarkPaid(String orderId) { @Apply Order apply(Order order) { return order; } }
     record SendOptionalReceipt(String orderId) {}
     record GetReceipt(String orderId) implements Request<String> {}
     record ReceiptRequested(String orderId) {}

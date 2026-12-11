@@ -27,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Ordered, flat dispatch chain that can compile the same order into a local policy. */
-final class CompositeDispatchInterceptor implements DispatchInterceptor {
+final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEventDispatchInterceptor {
     private final DispatchInterceptor[] interceptors;
     private final DispatchInterceptor[] monitoringInterceptors;
     private final DispatchInterceptor[] localStateOwners;
@@ -198,6 +198,17 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor {
                             messageType, topic);
         }
         return serialized;
+    }
+
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        for (DispatchInterceptor interceptor : interceptors) {
+            if (event == null) {
+                return null;
+            }
+            event = ModelEventDispatchInterceptor.intercept(interceptor, event, update, namespace);
+        }
+        return event;
     }
 
     @Override

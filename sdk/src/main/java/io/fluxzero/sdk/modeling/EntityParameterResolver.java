@@ -28,6 +28,7 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleMessage;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import lombok.AllArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
@@ -36,11 +37,13 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -73,6 +76,7 @@ import static io.fluxzero.sdk.common.ClientUtils.getConsumerNamespace;
  * handler methods are present in the same target class.
  */
 @AllArgsConstructor
+@Slf4j
 public class EntityParameterResolver implements PreparedParameterResolver<Object> {
 
     private final boolean checkCompatibility;
@@ -232,7 +236,17 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 // The handler would load this context anyway; an event handler does not match an absent Model.
                 Entity<?> target = binding.get().context(message)
                         .resolve(model.modelType(), model.associationProperty());
-                return target != null && target.isPresent();
+                boolean present = target != null && target.isPresent();
+                if (!present && binding.get().firstSkip(parameter) && log.isInfoEnabled()) {
+                    // INFO on purpose: WARN and above are forwarded to the error log, and an absent Model is often
+                    // an expected reason not to react.
+                    log.info("Skipped {} for {} {}: {} '{}' does not exist. Declare the parameter @Nullable to "
+                             + "handle the message without it.",
+                             parameter.getDeclaringExecutable().toGenericString(),
+                             message.getMessageType().name().toLowerCase(), message.getPayloadClass().getSimpleName(),
+                             model.modelType().getSimpleName(), references.modelId());
+                }
+                return present;
             }
             return true;
         }
@@ -328,7 +342,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
     private static RuntimeException missingModel(Object input, IllegalStateException technicalFailure) {
         DeserializingMessage message = currentMessage(input);
         return message != null && message.getMessageType().isRequest()
-                ? ModelErrors.NOT_FOUND_EXCEPTION : technicalFailure;
+                ? ModelErrors.notFound() : technicalFailure;
     }
 
     private static List<Graph<?>> modelCollection(
@@ -453,6 +467,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
     private static final class ModelBinding {
         private final MutationPlan.Resolution resolution;
         private volatile CommitAttempt context;
+        private Set<Parameter> skipped;
         private Map<String, ModelGraphResolver.Identity> identities;
         private Map<String, Graph<?>> graphs;
 
@@ -495,6 +510,14 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             return identity.entity().get();
         }
 
+
+        /** Whether this is the first time the handled message skips the handler for this parameter. */
+        private synchronized boolean firstSkip(Parameter parameter) {
+            if (skipped == null) {
+                skipped = new HashSet<>(2);
+            }
+            return skipped.add(parameter);
+        }
 
         private ModelBinding(MutationPlan.Resolution resolution) {
             this.resolution = resolution;

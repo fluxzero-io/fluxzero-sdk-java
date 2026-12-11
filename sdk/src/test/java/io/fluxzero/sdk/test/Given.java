@@ -474,8 +474,10 @@ public interface Given<Self extends Given<Self>> extends When {
      * schedules that reschedule themselves are handled realistically.
      * <p>
      * If disabled, the fixture advances time directly to the target timestamp in a single jump and processes only the
-     * schedules that are due at or before that time. This is faster for large time jumps, but may skip intermediate
-     * rescheduling effects.
+     * schedules that are due at or before that time. Each of them is handled once, as if it were due at the target
+     * time: a periodic schedule or a handler that reschedules itself plans its next run from the target time instead
+     * of from the deadline that was jumped over, so it does not run again within the same jump. This is faster for
+     * large time jumps, but skips intermediate runs.
      *
      * @param enabled whether to step through intermediate schedule deadlines when advancing time
      * @return this fixture instance for fluent configuration

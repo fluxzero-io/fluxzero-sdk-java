@@ -87,6 +87,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     private static final String NON_SEARCHABLE_MODEL_QUERY_PREFIX = "$nonSearchableModels/";
 
+
     @With
     private final Client client;
     @Getter
@@ -302,7 +303,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                     + " is not an independent model");
         }
         if (!metadata.isSearchable()) {
-            throw new IllegalArgumentException(rootModelType.getName() + " is not searchable");
+            throw metadata.notSearchable();
         }
         String rootCollection = modelSourceCollection(metadata)
                 .orElseThrow(() -> new IllegalArgumentException(
@@ -553,7 +554,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             }
             EntityMetadata metadata = EntityMetadata.validate(targetModelType);
             if (!metadata.isSearchable()) {
-                throw new IllegalArgumentException(targetModelType.getName() + " is not searchable");
+                throw metadata.notSearchable();
             }
             String collection = modelSourceCollection(metadata)
                     .orElseThrow(() -> new IllegalArgumentException(

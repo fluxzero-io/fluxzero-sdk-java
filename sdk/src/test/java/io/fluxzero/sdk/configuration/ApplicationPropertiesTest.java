@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ApplicationPropertiesTest {
     @Test
@@ -77,6 +78,81 @@ class ApplicationPropertiesTest {
                         encryption))
                 .build(LocalClient.newInstance())) {
             assertEquals("bar", fluxzero.apply(fc -> ApplicationProperties.getProperty("encrypted")));
+        }
+    }
+
+    @Test
+    void encryptValueWithoutKeyKeepsTheReadableFormOnCompatibilityDefaults() {
+        for (String defaultsVersion : new String[]{null, "2026.12.11"}) {
+            assertEquals("encrypted|no-op|secret", encryptWithoutKey(defaultsVersion, null));
+        }
+        assertEquals("encrypted|no-op|secret", encryptWithoutKey("2026.12.12", "false"));
+        assertEquals("encrypted|no-op|secret", encryptWithoutKey("2027.01.01", " false "));
+    }
+
+    @Test
+    void encryptValueWithoutKeyFailsFromTheDefaultsVersionOrWhenRequired() {
+        for (String defaultsVersion : new String[]{"2026.12.12", "2027.01.01"}) {
+            assertThrows(IllegalStateException.class, () -> encryptWithoutKey(defaultsVersion, null));
+        }
+        var failure = assertThrows(IllegalStateException.class, () -> encryptWithoutKey(null, "true"));
+        assertTrue(failure.getMessage().contains("ENCRYPTION_KEY"));
+        assertThrows(IllegalStateException.class, () -> encryptWithoutKey("2026.12.11", "true"));
+    }
+
+    @Test
+    void encryptValueWithKeyIsNotAffectedAndReadableFormStaysReadable() {
+        try (Fluxzero fluxzero = DefaultFluxzero.builder()
+                .replacePropertySource(existing -> new DecryptingPropertySource(
+                        new SimplePropertySource(Map.of(
+                                ApplicationProperties.DEFAULTS_VERSION_PROPERTY, "2026.12.12",
+                                "legacy", "encrypted|no-op|bar")).andThen(existing),
+                        encryption))
+                .build(LocalClient.newInstance())) {
+            String encrypted = fluxzero.apply(fc -> ApplicationProperties.encryptValue("secret"));
+            assertTrue(encrypted.startsWith("encrypted|ChaCha20|"));
+            assertFalse(encrypted.contains("secret"));
+            assertEquals("secret", fluxzero.apply(fc -> ApplicationProperties.decryptValue(encrypted)));
+        }
+        try (Fluxzero fluxzero = DefaultFluxzero.builder()
+                .replacePropertySource(existing -> new DecryptingPropertySource(
+                        new SimplePropertySource(Map.of(
+                                ApplicationProperties.DEFAULTS_VERSION_PROPERTY, "2026.12.12",
+                                "legacy", "encrypted|no-op|bar")).andThen(existing), (String) null))
+                .build(LocalClient.newInstance())) {
+            assertEquals("bar", fluxzero.apply(fc -> ApplicationProperties.getProperty("legacy")));
+            assertEquals("bar", fluxzero.apply(fc -> ApplicationProperties.decryptValue("encrypted|no-op|bar")));
+        }
+    }
+
+    @Test
+    void aTestFixtureEncryptsWithoutKeyUnlessAKeyIsExplicitlyRequired() {
+        assumeTrue("no-op".equals(testFixture.getFluxzero().apply(fc -> ApplicationProperties.getEncryption())
+                                          .getAlgorithm()), "an encryption key is configured in this environment");
+        TestFixture.create().withProperty(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, "2026.12.12")
+                .whenApplying(fc -> ApplicationProperties.encryptValue("secret"))
+                .expectResult("encrypted|no-op|secret");
+        TestFixture.createAsync().withProperty(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, "2026.12.12")
+                .whenApplying(fc -> ApplicationProperties.encryptValue("secret"))
+                .expectResult("encrypted|no-op|secret");
+        TestFixture.create().withProperty(ApplicationProperties.REQUIRE_ENCRYPTION_KEY_PROPERTY, "true")
+                .whenApplying(fc -> ApplicationProperties.encryptValue("secret"))
+                .expectExceptionalResult(IllegalStateException.class);
+    }
+
+    private static String encryptWithoutKey(String defaultsVersion, String requireKey) {
+        Map<String, String> properties = new java.util.HashMap<>();
+        if (defaultsVersion != null) {
+            properties.put(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, defaultsVersion);
+        }
+        if (requireKey != null) {
+            properties.put(ApplicationProperties.REQUIRE_ENCRYPTION_KEY_PROPERTY, requireKey);
+        }
+        try (Fluxzero fluxzero = DefaultFluxzero.builder()
+                .replacePropertySource(existing -> new DecryptingPropertySource(
+                        new SimplePropertySource(properties).andThen(existing), (String) null))
+                .build(LocalClient.newInstance())) {
+            return fluxzero.apply(fc -> ApplicationProperties.encryptValue("secret"));
         }
     }
 

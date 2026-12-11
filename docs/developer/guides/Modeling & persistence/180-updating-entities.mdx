@@ -526,6 +526,46 @@ With current-input checks disabled, interception selects the payloads to which a
 | Replace the payload | Only the replacement's matching assertions and apply methods run |
 | Split the payload | Each part's immediate assertions and apply run in order; later parts see earlier changes |
 
+## Map a command to its stored event
+
+An interceptor on a command can return the event to store, looking up or computing what the command does not carry.
+Set `input = InterceptedInput.PUBLISH` to publish the command as an event as well:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+record RegisterCard(WalletId walletId, String cardNumber) {
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    CardRegistered toEvent(Wallet wallet) {
+        return new CardRegistered(walletId, lastFour(cardNumber), wallet.cards().size() + 1);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+data class RegisterCard(val walletId: WalletId, val cardNumber: String) {
+    @InterceptApply(input = InterceptedInput.PUBLISH)
+    fun toEvent(wallet: Wallet) =
+        CardRegistered(walletId, lastFour(cardNumber), wallet.cards.size + 1)
+}
+```
+
+</TabItem>
+</Tabs>
+
+`CardRegistered` is asserted, applied, stored and published as usual. `RegisterCard` is published just before it in
+the same commit and is not stored, so it needs no `@Apply` method and a replay of the Model never sees it. Without
+`input`, the replaced command is discarded.
+
+The interceptor may return several updates or staged `Graph` changes; the command is published once, before them. It is published only when
+a replacement takes effect: not when the interceptor returns `null`, and not when the replacements leave every Model
+unchanged. An interceptor that sets `input` returns only the replacements: returning the command itself fails.
+`InterceptedInput` is in `io.fluxzero.sdk.persisting.eventsourcing`.
+
 ## Validate the current interceptor input
 
 Use `@InterceptApply(assertCurrent = AssertCurrent.ENABLED)` to retain legality checks for the input of that

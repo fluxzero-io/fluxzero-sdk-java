@@ -1677,7 +1677,9 @@
         "@SenderId",
         "UserProvider.getUserId",
         "fluxzero.model.replayActiveUserFallback",
-        "fluxzero.aggregate.replayActiveUserFallback"
+        "fluxzero.aggregate.replayActiveUserFallback",
+        "ResolvesUsersById",
+        "fluxzero.auth.useUserIdMetadata"
       ],
       "links": [
         {
@@ -3669,7 +3671,10 @@
         "@HandleSocketOpen",
         "@HandleSocketMessage",
         "whenPostByUser",
-        "whenGetByUser"
+        "whenGetByUser",
+        "NotFoundException",
+        "fluxzero.web.forbiddenStatus",
+        "fluxzero.errors.notFoundException"
       ],
       "links": [
         {
@@ -4839,6 +4844,7 @@
       "summary": "Use Jakarta validation, role annotations, @FilterContent, and the @ProtectData lifecycle at the correct handler boundary.",
       "source": "articles/sdk/validation.md",
       "symbols": [
+        "fluxzero.test.restoreProtectedData",
         "@Valid",
         "@NotNull",
         "@AssertTrue",
@@ -5850,6 +5856,7 @@
       "source": "articles/sdk/configuration/encrypted-properties.md",
       "symbols": [
         "ApplicationProperties.encryptValue",
+        "fluxzero.encryption.requireKey",
         "DefaultEncryption",
         "ENCRYPTION_KEY",
         "encrypted application properties"
@@ -7557,6 +7564,7 @@
         "@Apply",
         "@AssertLegal",
         "@InterceptApply",
+        "InterceptedInput",
         "Fluxzero.assertAndApply",
         "Fluxzero.commit",
         "automaticHandling",
@@ -7817,6 +7825,7 @@
         "@Apply",
         "@AssertLegal",
         "@InterceptApply",
+        "InterceptedInput",
         "Fluxzero.assertAndApply",
         "Fluxzero.commit",
         "automaticHandling",

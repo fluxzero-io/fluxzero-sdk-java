@@ -176,7 +176,8 @@ final class ModelPipeline {
     }
 
     private <T> CompletableFuture<Void> atomicGraphUpdate(AtomicGraphUpdate<T> operation, Message update) {
-        DeserializingMessage message = new DeserializingMessage(update, MessageType.COMMAND, serializer);
+        DeserializingMessage message = Commit.EventCause.mark(
+                new DeserializingMessage(update, MessageType.COMMAND, serializer));
         try {
             if (!repository.sharesReadContext(operation.repository)) {
                 throw new UnsupportedOperationException(
@@ -245,8 +246,8 @@ final class ModelPipeline {
         requireReplayableGraph(update);
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(modelType, "modelType");
-        DeserializingMessage message = new DeserializingMessage(
-                Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer)
+        DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
+                Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer))
                 .putContext(ExplicitModelTarget.class,
                             new ExplicitModelTarget(modelId, modelType));
         return assertAndApply(message, null, -1);
@@ -294,9 +295,9 @@ final class ModelPipeline {
             Message update,
             ModelCommitBatchingClient.ModelCommitBatch transportBatch,
             int transportSlot) {
-        return assertAndApply(new DeserializingMessage(
+        return assertAndApply(Commit.EventCause.mark(new DeserializingMessage(
                 Objects.requireNonNull(update, "update"),
-                MessageType.COMMAND, serializer), transportBatch, transportSlot);
+                MessageType.COMMAND, serializer)), transportBatch, transportSlot);
     }
 
     private CompletableFuture<Void> assertAndApply(
@@ -1206,6 +1207,12 @@ final class ModelPipeline {
         @Override
         public DefaultModelRepository repository() { return repository; }
         @Override public MutationPlan.Compiler compiler() { return compiler; }
+
+        @Override
+        public DeserializingMessage interceptEvent(DeserializingMessage update) {
+            return applyOnly || migration || assertionsOnly || update.getMessageType() == MessageType.EVENT
+                    ? update : repositoryCommit.interceptEvent(update);
+        }
 
         private Long pinnedStateIndex;
         private final boolean applyOnly;

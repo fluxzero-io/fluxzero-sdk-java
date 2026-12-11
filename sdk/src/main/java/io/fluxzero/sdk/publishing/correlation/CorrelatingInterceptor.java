@@ -25,6 +25,8 @@ import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import lombok.AllArgsConstructor;
 
+import java.util.Objects;
+
 import static io.fluxzero.sdk.Fluxzero.currentCorrelationData;
 import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.METADATA_KEY;
 import static io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.NAMESPACE_METADATA_KEY;
@@ -119,6 +121,31 @@ public class CorrelatingInterceptor implements DispatchInterceptor {
                 key -> key.equals(METADATA_KEY) || key.equals(NAMESPACE_METADATA_KEY)
                        || (key.startsWith(RESERVED_KEY_PREFIX) && !key.equals(DEFAULT_USER_KEY)
                            && withoutUser.containsKey(key)));
+    }
+
+    /**
+     * Returns the metadata a Model event starts with before dispatch interception: the metadata of the applied
+     * update without the reserved entries it merely copied from the message that caused the commit.
+     *
+     * <p>An update that is the handled message itself, or that was created while handling a message, carries that
+     * message's metadata. Entries a new event would not inherit from that message are removed when the update still
+     * holds the same value; application entries, the user entry, entries the update set itself and protected-data
+     * references stay.</p>
+     *
+     * @param updateMetadata the metadata of the applied update
+     * @param cause          the message whose handling caused the commit, or {@code null}
+     * @return the metadata for the Model event
+     */
+    public static Metadata modelEventMetadata(Metadata updateMetadata, DeserializingMessage cause) {
+        if (cause == null) {
+            return updateMetadata;
+        }
+        Metadata causeMetadata = cause.getMetadata();
+        Metadata inherited = inheritedMetadata(causeMetadata);
+        return updateMetadata.withoutIf(
+                key -> !key.equals(METADATA_KEY) && !key.equals(NAMESPACE_METADATA_KEY)
+                       && causeMetadata.containsKey(key) && !inherited.containsKey(key)
+                       && Objects.equals(causeMetadata.get(key), updateMetadata.get(key)));
     }
 
     @Override

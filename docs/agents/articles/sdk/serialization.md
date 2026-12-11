@@ -33,8 +33,9 @@ public record Project(ProjectId projectId, ProjectDetails details) {
 
 Use `@Upcast` for old serialized objects. Upcasters work at the top-level stored type, not at arbitrary nested field
 paths. Spring registers caster beans automatically. Outside Spring, call `serializer.registerCasters(...)`; in a
-fixture, call `TestFixture.create().registerCasters(...)` before supplying old data. Passing a caster to
-`TestFixture.create(caster)` only registers a handler, not its caster methods.
+fixture, call `TestFixture.create().registerCasters(...)` before supplying old data. An object passed as a handler
+to `TestFixture.create(handler)` or `registerHandlers(...)` has its own `@Upcast` and `@Downcast` methods registered
+as well, as a Spring bean has; a caster that is not a handler still needs `registerCasters(...)`.
 
 Use an `ObjectNode` upcaster when only JSON shape changes:
 

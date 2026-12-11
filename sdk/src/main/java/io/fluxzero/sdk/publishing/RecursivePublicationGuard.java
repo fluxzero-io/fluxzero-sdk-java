@@ -24,7 +24,7 @@ import static java.lang.String.format;
 /**
  * Prevents runaway recursive publication loops by carrying a publication depth in message metadata.
  */
-public class RecursivePublicationGuard implements DispatchInterceptor {
+public class RecursivePublicationGuard implements DispatchInterceptor, ModelEventDispatchInterceptor {
     public static final String PUBLICATION_DEPTH_METADATA_KEY = "$publicationDepth";
     public static final int DEFAULT_MAX_DEPTH = 100;
 
@@ -50,6 +50,18 @@ public class RecursivePublicationGuard implements DispatchInterceptor {
                     depth, maxPublicationDepth, messageType, message.getPayloadClass().getName()));
         }
         return message.addMetadata(PUBLICATION_DEPTH_METADATA_KEY, Integer.toString(depth));
+    }
+
+    /**
+     * Gives a Model event the publication depth of the message that caused its commit. Applying an update is the
+     * state change of that message rather than a further publication, so it is never rejected here; messages that
+     * handlers of the event publish are one level deeper as usual.
+     */
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        DeserializingMessage cause = DeserializingMessage.getCurrent();
+        return event.addMetadata(PUBLICATION_DEPTH_METADATA_KEY,
+                                 Integer.toString(cause == null ? 0 : readDepth(cause.getMetadata())));
     }
 
     @Override

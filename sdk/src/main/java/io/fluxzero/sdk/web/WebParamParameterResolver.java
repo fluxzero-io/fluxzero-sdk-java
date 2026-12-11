@@ -21,13 +21,16 @@ import io.fluxzero.common.reflection.ParameterRegistry;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import lombok.AllArgsConstructor;
 import lombok.Value;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 import static io.fluxzero.sdk.web.DefaultWebRequestContext.getWebRequestContext;
@@ -50,7 +53,10 @@ import static io.fluxzero.common.ObjectUtils.isBlank;
  *   <li>If neither is available, the name is resolved from a generated {@link ParameterRegistry} class.</li>
  * </ul>
  *
- * <p>If the parameter cannot be found in the request, {@code null} is returned.
+ * <p>If the parameter cannot be found in the request, {@code null} is returned. A primitive parameter cannot receive
+ * {@code null}: its absence, and a value that cannot be read as the declared type, is rejected with a
+ * {@link ValidationException} that names the parameter, which the default response mapper answers with 400 Bad
+ * Request. Declare a wrapper type such as {@code Integer} to make a parameter optional.
  *
  * @see WebRequest
  * @see io.fluxzero.common.api.Metadata
@@ -77,22 +83,42 @@ public class WebParamParameterResolver implements ParameterResolver<HasMessage> 
         return m -> {
             WebRequestContext context = getWebRequestContext((DeserializingMessage) m);
             Optional<ParamField> field = ReflectionUtils.getAnnotationAs(p, WebParam.class, ParamField.class);
-            return field.map(f -> {
-                        String value = f.getValue();
-                        String name;
-                        if (isBlank(value)) {
-                            if (p.isNamePresent()) {
-                                name = p.getName();
-                            } else {
-                                var registry = ParameterRegistry.of(p.getDeclaringExecutable().getDeclaringClass());
-                                name = registry.getParameterName(p);
-                            }
-                        } else {
-                            name = value;
-                        }
-                        return context.getParameter(name, f.getType());
-                    }).map(v -> v.as(p.getType())).orElse(null);
+            if (field.isEmpty()) {
+                return null;
+            }
+            ParamField f = field.get();
+            String value = f.getValue();
+            String name;
+            if (isBlank(value)) {
+                if (p.isNamePresent()) {
+                    name = p.getName();
+                } else {
+                    var registry = ParameterRegistry.of(p.getDeclaringExecutable().getDeclaringClass());
+                    name = registry.getParameterName(p);
+                }
+            } else {
+                name = value;
+            }
+            ParameterValue parameterValue = context.getParameter(name, f.getType());
+            Object result;
+            try {
+                result = parameterValue == null ? null : parameterValue.as(p.getType());
+            } catch (RuntimeException e) {
+                // The caller sent a value that cannot be read as the declared type.
+                throw invalidParameter(f.getType(), name, "invalid");
+            }
+            if (result == null && p.getType().isPrimitive()) {
+                // A primitive cannot represent an absent value; declare a wrapper type to make it optional.
+                throw invalidParameter(f.getType(), name, "required");
+            }
+            return result;
         };
+    }
+
+    private static ValidationException invalidParameter(WebParameterSource source, String name, String problem) {
+        return new ValidationException(
+                "The %s parameter '%s' is %s.".formatted(source.name().toLowerCase(Locale.ROOT), name, problem),
+                Set.of());
     }
 
     /**

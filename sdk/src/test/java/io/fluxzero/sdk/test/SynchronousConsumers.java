@@ -128,7 +128,8 @@ final class SynchronousConsumers {
 
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
-                return delegate.getInvoker(message).filter(invoker -> mayHandle(target, message, invoker));
+                return TestUserProvider.whileHandling(message, () -> delegate.getInvoker(message))
+                        .filter(invoker -> mayHandle(target, message, invoker));
             }
             // A cached invocation plan keyed only by Java payload class must never bypass this wire-level check.
         };

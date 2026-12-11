@@ -47,6 +47,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.Order;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.common.serialization.casting.CastInspector;
 import io.fluxzero.sdk.common.serialization.casting.Downcast;
 import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
@@ -66,8 +67,12 @@ import io.fluxzero.sdk.publishing.DefaultEventGateway;
 import io.fluxzero.sdk.publishing.DefaultMetricsGateway;
 import io.fluxzero.sdk.publishing.DefaultRequestHandler;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
 import io.fluxzero.sdk.scheduling.DefaultMessageScheduler;
 import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.scheduling.SchedulingInterceptor;
 import io.fluxzero.sdk.scheduling.ScheduledCommand;
 import io.fluxzero.sdk.scheduling.client.LocalSchedulingClient;
@@ -77,6 +82,7 @@ import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.DefaultTracking;
 import io.fluxzero.sdk.tracking.TrackingException;
 import io.fluxzero.sdk.tracking.Tracker;
+import io.fluxzero.sdk.tracking.handling.HandleMessage;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
@@ -95,6 +101,7 @@ import lombok.SneakyThrows;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.net.HttpCookie;
@@ -120,6 +127,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -372,7 +380,15 @@ public class TestFixture implements Given<TestFixture>, When {
         return new TestFixture(fluxzeroBuilder, fc -> Arrays.asList(handlers), client, false);
     }
 
+    /**
+     * Whether expectations compare published messages with their {@link ProtectData} values restored, as a handler
+     * receives them (default {@code true}). Set it to {@code false}, with {@link #withProperty(String, Object)} or in
+     * the test properties, to compare the messages as they are stored: with protected values removed.
+     */
+    public static final String RESTORE_PROTECTED_DATA_PROPERTY = "fluxzero.test.restoreProtectedData";
     public static Duration defaultResultTimeout = Duration.ofSeconds(2L);
+    private static final String SDK_PACKAGE = Fluxzero.class.getPackageName() + ".";
+    private static final String HANDLING_FRAME_CLASS = GivenWhenThenInterceptor.class.getName();
     public static Duration defaultConsumerTimeout = Duration.ofSeconds(5L);
     private static final LocalDate PER_HANDLER_DEFAULTS_VERSION = LocalDate.of(2026, 5, 20);
     private static final LocalDate PER_PACKAGE_DEFAULTS_VERSION = LocalDate.of(2026, 7, 27);
@@ -394,7 +410,12 @@ public class TestFixture implements Given<TestFixture>, When {
     private final Map<ActiveConsumer, PendingConsumer> consumers = new ConcurrentHashMap<>();
     private final Map<HandlerConsumerKey, Set<ConsumerIdentity>> handlerConsumers = new ConcurrentHashMap<>();
     private final Set<String> requestDispatches = ConcurrentHashMap.newKeySet();
+    private final Map<String, Object> unprotectedPayloads = new ConcurrentHashMap<>();
+    private final Set<String> droppedProtectedData = ConcurrentHashMap.newKeySet();
     private final ThreadLocal<Deque<ActiveHandler>> activeHandlers = ThreadLocal.withInitial(ArrayDeque::new);
+    private final ThreadLocal<Deque<Handling>> asyncHandlings = new ThreadLocal<>();
+    private final List<Handler<DeserializingMessage>> asyncHandlers = new CopyOnWriteArrayList<>();
+    private final Queue<Object> unassignedAsyncHandlers = new ConcurrentLinkedQueue<>();
 
     private FixtureResult fixtureResult = new FixtureResult();
     private MessageType tracedMessageType;
@@ -450,6 +471,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 .disableApplicationLifecycleMetrics()
                 .addParameterResolver(beanParameterResolver)
                 .addDispatchInterceptor(dispatchInterceptor)
+                .addDispatchInterceptor(new UnprotectedPayloadInterceptor(this))
                 .replaceIdentityProvider(p -> p == IdentityProvider.defaultIdentityProvider
                         ? PredictableIdentityProvider.defaultPredictableIdentityProvider() : p)
                 .replaceTaskScheduler(clock -> {
@@ -565,7 +587,10 @@ public class TestFixture implements Given<TestFixture>, When {
         public String get(String name) {
             return ofNullable(properties.get(name)).or(() -> ofNullable(base.get(name)))
                     .orElse(cleaningUp.get() && DefaultRequestHandler.SHUTDOWN_TIMEOUT_PROPERTY.equals(name)
-                                    ? "0" : null);
+                                    ? "0"
+                                    // A test may run without an encryption key; only an explicit property requires one.
+                                    : ApplicationProperties.REQUIRE_ENCRYPTION_KEY_PROPERTY.equals(name)
+                                    ? "false" : null);
         }
     }
 
@@ -693,10 +718,12 @@ public class TestFixture implements Given<TestFixture>, When {
                 return;
             }
             warnIfDuplicateHandlers(handlers);
+            fixture.registerCastersOf(handlers);
             if (fixture.synchronous) {
                 fixture.rememberConsumerAssignments(handlers);
             }
             if (!fixture.synchronous) {
+                fixture.unassignedAsyncHandlers.addAll(handlers);
                 fixture.registerAsyncHandlers(handlers);
                 return;
             }
@@ -785,6 +812,23 @@ public class TestFixture implements Given<TestFixture>, When {
         duplicateHandlerTypes.forEach(handlerType -> log.warn(
                 "Handler of type {} is registered more than once. Please make sure this is intentional.",
                 handlerType));
+    }
+
+    /**
+     * Registers the {@link Upcast} and {@link Downcast} methods of the given handlers, as Spring does for its beans.
+     * A class is only used when it can be instantiated without arguments; registering the same caster again has no
+     * effect.
+     */
+    private void registerCastersOf(List<?> handlers) {
+        Object[] casters = handlers.stream()
+                .filter(handler -> !(handler instanceof Handler<?>))
+                .filter(handler -> !(ifClass(handler) instanceof Class<?> type)
+                                   || ReflectionUtils.getDefaultConstructor(type).isPresent())
+                .filter(handler -> CastInspector.hasCasterMethods(handlerType(handler)))
+                .toArray();
+        if (casters.length > 0) {
+            getFluxzero().serializer().registerCasters(casters);
+        }
     }
 
     private Class<?> handlerType(Object handler) {
@@ -1064,7 +1108,9 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     /**
-     * Registers {@link Upcast}/{@link Downcast} handlers for the test fixture's serializer.
+     * Registers {@link Upcast}/{@link Downcast} handlers for the test fixture's serializer. Objects passed as handlers
+     * to {@code create(...)} or {@link #registerHandlers(List)} have their caster methods registered automatically; use
+     * this method for casters that are not handlers.
      */
     public TestFixture registerCasters(Object... casterCandidates) {
         return modifyFixture(fixture -> fixture.getFluxzero().serializer().registerCasters(casterCandidates));
@@ -1959,6 +2005,25 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
+    /**
+     * When time advances in a single jump, a schedule that was due before the target time is handled as if it were
+     * due at the target time. A test clock only makes a schedule late by jumping over its deadline, and handlers that
+     * plan their next run from the deadline would otherwise plan it in the past and run again within the same jump.
+     */
+    private DeserializingMessage atJumpTime(DeserializingMessage message) {
+        if (!skipScheduleDeadlines || message.getMessageType() != MessageType.SCHEDULE) {
+            return message;
+        }
+        Long index = message.getIndex();
+        Instant now = getCurrentTime();
+        if (index == null || !IndexUtils.timestampFromIndex(index).isBefore(now)
+            || !(message.toMessage() instanceof Schedule schedule)) {
+            return message;
+        }
+        return message.withMessage(new Schedule(schedule.getPayload(), schedule.getMetadata(), schedule.getMessageId(),
+                                                schedule.getTimestamp(), schedule.getScheduleId(), now));
+    }
+
     private Instant getNextTaskDeadline(Instant target) {
         if (getFluxzero().taskScheduler() instanceof InMemoryTaskScheduler scheduler) {
             return scheduler.getScheduledDeadlines().stream().filter(deadline -> !deadline.isAfter(target)).findFirst()
@@ -1966,6 +2031,54 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         return getFutureSchedules().stream().map(Schedule::getDeadline).filter(deadline -> !deadline.isAfter(target))
                 .findFirst().orElse(null);
+    }
+
+    /**
+     * Returns the given captured messages as a handler receives them: with the values of {@link ProtectData}
+     * properties put back. A message whose values a {@link DropProtectedData} handler dropped keeps its stored form, in
+     * which those values are absent. With {@link #RESTORE_PROTECTED_DATA_PROPERTY} set to false every message is
+     * returned as it was stored.
+     */
+    @SuppressWarnings("unchecked")
+    <M extends Message> List<M> withProtectedData(List<M> messages) {
+        if (messages.stream().noneMatch(this::hasRestorableData) || !restoreProtectedData()) {
+            return messages;
+        }
+        return messages.stream().map(message -> !hasRestorableData(message) ? message
+                : (M) message.withPayload(unprotectedPayloads.get(message.getMessageId()))).toList();
+    }
+
+    Map<String, List<Message>> withProtectedData(Map<String, List<Message>> customMessages) {
+        if (customMessages.values().stream().flatMap(List::stream).noneMatch(this::hasRestorableData)
+            || !restoreProtectedData()) {
+            return customMessages;
+        }
+        Map<String, List<Message>> result = new HashMap<>();
+        customMessages.forEach((topic, messages) -> result.put(topic, withProtectedData(messages)));
+        return result;
+    }
+
+    private boolean hasRestorableData(Message message) {
+        return hasProtectedData(message) && unprotectedPayloads.containsKey(message.getMessageId())
+               && !droppedProtectedData.contains(message.getMessageId());
+    }
+
+    private static boolean hasProtectedData(Message message) {
+        return message.getMetadata().containsKey(DataProtectionInterceptor.METADATA_KEY);
+    }
+
+    /** Remembers a payload before its protected values are removed for dispatch. */
+    private void rememberUnprotectedPayload(Message message) {
+        Object payload = message.getPayload();
+        if (payload != null && !hasProtectedData(message)
+            && !ReflectionUtils.getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
+            unprotectedPayloads.put(message.getMessageId(), payload);
+        }
+    }
+
+    private boolean restoreProtectedData() {
+        String configured = fluxzero.propertySource().get(RESTORE_PROTECTED_DATA_PROPERTY);
+        return configured == null || Boolean.parseBoolean(configured.trim());
     }
 
     protected void registerCommand(Message command) {
@@ -2051,23 +2164,110 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         for (ActiveHandler waitingHandler : activeHandlers.get()) {
             List<ConsumerIdentity> sharedConsumers = nestedHandler.getConsumers().stream()
-                    .filter(ConsumerIdentity::isSingleThreaded)
                     .filter(waitingHandler.getConsumers()::contains)
                     .toList();
             if (!sharedConsumers.isEmpty()) {
-                throw new IllegalStateException("""
-                        Synchronous TestFixture detected a production deadlock risk.
-
-                        `%s` is handling `%s` and sends `%s` while waiting for a result.
-                        `%s` handles that request, but both handlers may be assigned to the same consumer: %s.
-
-                        In production a consumer processes one message at a time, so the second handler cannot run \
-                        while the first handler is waiting.
-                        Put these handlers on separate consumers, or configure this TestFixture with the same \
-                        ConsumerConfiguration as production.""".formatted(
-                        waitingHandler.describe(), waitingHandler.messageDescription(),
-                        nestedHandler.messageDescription(), nestedHandler.describe(), sharedConsumers));
+                throw consumerDeadlock("Synchronous TestFixture detected a production deadlock risk.",
+                                       waitingHandler, nestedHandler, sharedConsumers);
             }
+        }
+    }
+
+    private static IllegalStateException consumerDeadlock(String summary, ActiveHandler waitingHandler,
+                                                          ActiveHandler nestedHandler,
+                                                          List<ConsumerIdentity> sharedConsumers) {
+        return new ConsumerDeadlockException("""
+                %s
+
+                `%s` is handling `%s` and sends `%s` while waiting for a result.
+                `%s` handles that request, but both handlers may be assigned to the same consumer: %s.
+
+                In production a consumer processes one message at a time, so the second handler cannot run \
+                while the first handler is waiting.
+                Put these handlers on separate consumers, or configure this TestFixture with the same \
+                ConsumerConfiguration as production.""".formatted(
+                summary, waitingHandler.describe(), waitingHandler.messageDescription(),
+                nestedHandler.messageDescription(), nestedHandler.describe(), sharedConsumers));
+    }
+
+    private Deque<Handling> beginAsyncHandling(DeserializingMessage message, HandlerInvoker invoker) {
+        Deque<Handling> handlings = asyncHandlings.get();
+        if (handlings == null) {
+            asyncHandlings.set(handlings = new ArrayDeque<>());
+        }
+        handlings.push(new Handling(message, invoker));
+        return handlings;
+    }
+
+    /**
+     * Reports a handler that waits for a request which only its own consumer can handle. The asynchronous fixture runs
+     * real consumers, so the wait would otherwise last until the request times out. The check runs on the handler's
+     * thread when it sends the request, and only for a send that blocks until the result arrives.
+     */
+    private void assertNoAsynchronousConsumerDeadlock(Message request, MessageType messageType, String topic) {
+        Deque<Handling> waitingHandlings = synchronous ? null : asyncHandlings.get();
+        if (waitingHandlings == null || waitingHandlings.isEmpty() || !messageType.isRequest()
+            || !senderWaitsForResult()) {
+            return;
+        }
+        for (Object handler; (handler = unassignedAsyncHandlers.poll()) != null; ) {
+            rememberConsumerAssignments(List.of(handler));
+        }
+        DeserializingMessage message = new DeserializingMessage(request, messageType, topic, fluxzero.serializer());
+        for (Handler<DeserializingMessage> handler : asyncHandlers) {
+            ActiveHandler nestedHandler;
+            try {
+                nestedHandler = handler.getInvoker(message)
+                        .filter(invoker -> handles(invoker, messageType))
+                        .map(invoker -> activeHandler(message, invoker)).orElse(null);
+            } catch (RuntimeException ignored) {
+                continue; // a handler that cannot be resolved here is not evidence of a deadlock
+            }
+            if (nestedHandler == null || nestedHandler.isPassive() || nestedHandler.getConsumers().isEmpty()) {
+                continue;
+            }
+            for (Handling waiting : waitingHandlings) {
+                ActiveHandler waitingHandler = activeHandler(waiting.message(), waiting.invoker());
+                List<ConsumerIdentity> sharedConsumers = nestedHandler.getConsumers().stream()
+                        .filter(waitingHandler.getConsumers()::contains)
+                        .toList();
+                if (!sharedConsumers.isEmpty()) {
+                    throw consumerDeadlock("TestFixture detected a consumer deadlock.",
+                                           waitingHandler, nestedHandler, sharedConsumers);
+                }
+            }
+        }
+    }
+
+    /**
+     * A handler answers for any message with a matching payload, whatever the message type it was created for.
+     */
+    private static boolean handles(HandlerInvoker invoker, MessageType messageType) {
+        List<Annotation> annotations = ReflectionUtils.getMethodAnnotations(invoker.getMethod(), HandleMessage.class);
+        return annotations.isEmpty() || annotations.stream()
+                .map(annotation -> annotation instanceof HandleMessage handleMessage ? handleMessage
+                        : annotation.annotationType().getAnnotation(HandleMessage.class))
+                .anyMatch(handleMessage -> handleMessage == null || handleMessage.value() == messageType);
+    }
+
+    /**
+     * Whether the request being dispatched on this thread is sent with a blocking {@code sendAndWait} method. Only the
+     * frames of the current handler invocation count: an outer handler that waits says nothing about this send.
+     */
+    private static boolean senderWaitsForResult() {
+        return StackWalker.getInstance().walk(frames -> frames
+                .takeWhile(frame -> !(frame.getClassName().equals(HANDLING_FRAME_CLASS)
+                                      && frame.getMethodName().contains("interceptHandling")))
+                .anyMatch(frame -> frame.getMethodName().startsWith("sendAndWait")
+                                   && frame.getClassName().startsWith(SDK_PACKAGE)));
+    }
+
+    private record Handling(DeserializingMessage message, HandlerInvoker invoker) {
+    }
+
+    private static class ConsumerDeadlockException extends IllegalStateException {
+        ConsumerDeadlockException(String message) {
+            super(message);
         }
     }
 
@@ -2075,18 +2275,35 @@ public class TestFixture implements Given<TestFixture>, When {
     @SuppressWarnings("unchecked")
     protected <R> R getDispatchResult(CompletableFuture<?> dispatchResult) {
         try {
-            return (R) (synchronous
-                    ? dispatchResult.get(0, MILLISECONDS)
-                    : dispatchResult.get(resultTimeout.toMillis(), MILLISECONDS));
+            if (synchronous) {
+                return (R) dispatchResult.get(0, MILLISECONDS);
+            }
+            R result = (R) dispatchResult.get(resultTimeout.toMillis(), MILLISECONDS);
+            throwConsumerDeadlock();
+            return result;
         } catch (ExecutionException e) {
+            throwConsumerDeadlock();
             if (e.getCause() instanceof TimeoutException timeout) {
                 throw enrichTimeout(timeout);
             }
             throw e.getCause();
         } catch (TimeoutException e) {
+            throwConsumerDeadlock();
             throw enrichTimeout(new TimeoutException(
                     "Test fixture did not receive a dispatch result in time. "
                     + "Perhaps some messages did not have handlers?"));
+        }
+    }
+
+    /**
+     * In the asynchronous fixture the result of a failed handler travels back as a generic technical error, or as an
+     * error response for a web request, which would hide why the handler failed. Report the deadlock itself instead.
+     */
+    private void throwConsumerDeadlock() {
+        for (Throwable error : fixtureResult.getErrors()) {
+            if (error instanceof ConsumerDeadlockException deadlock) {
+                throw deadlock;
+            }
         }
     }
 
@@ -2504,12 +2721,17 @@ public class TestFixture implements Given<TestFixture>, When {
 
         private void monitorDispatch(Message message, MessageType messageType, String topic, String namespace,
                                      boolean request, Integer segment, Long index, boolean localOnly) {
+            if (request && !localOnly) {
+                testFixture.assertNoAsynchronousConsumerDeadlock(message, messageType, topic);
+            }
             testFixture.fixtureResult.getTrace().monitorDispatch(message, messageType, topic, namespace);
             testFixture.recordObservation(TestFixtureObservation.dispatch(message, messageType, topic, namespace));
             if (!localOnly) {
                 testFixture.registerAutomaticHandler(message);
             }
-            if (request) {
+            if (request && testFixture.synchronous
+                && (testFixture.activeHandlers.get().isEmpty() || senderWaitsForResult())) {
+                // a handler that sends a request and returns its future does not occupy its consumer
                 testFixture.requestDispatches.add(message.getMessageId());
             }
 
@@ -2749,21 +2971,26 @@ public class TestFixture implements Given<TestFixture>, When {
 
         public Function<DeserializingMessage, Object> interceptHandling(
                 Function<DeserializingMessage, Object> function, HandlerInvoker invoker) {
-            return m -> testFixture.fluxzero.apply(ignored -> {
+            return received -> testFixture.fluxzero.apply(ignored -> {
+                DeserializingMessage m = testFixture.atJumpTime(received);
                 ActiveHandler activeHandler = testFixture.synchronous ? testFixture.activeHandler(m, invoker) : null;
                 Deque<ActiveHandler> activeHandlers = null;
+                Deque<Handling> asyncHandlings = testFixture.synchronous ? null : testFixture.beginAsyncHandling(m, invoker);
                 if (activeHandler != null) {
                     testFixture.assertNoSynchronousConsumerDeadlock(activeHandler);
                     activeHandlers = testFixture.activeHandlers.get();
                     activeHandlers.push(activeHandler);
                 }
                 try {
+                    if (m.containsMetadata(DataProtectionInterceptor.METADATA_KEY) && invoker.getMethod().isAnnotationPresent(DropProtectedData.class)) {
+                        testFixture.droppedProtectedData.add(m.getMessageId());
+                    }
                     testFixture.recordObservation(TestFixtureObservation.handling(m, invoker));
                     var traceScope = testFixture.fixtureResult.getTrace().beginHandling(m, invoker);
                     Object result = null;
                     Throwable error = null;
                     try {
-                        result = function.apply(m);
+                        result = TestUserProvider.whileHandling(m, () -> function.apply(m));
                         return result;
                     } catch (Throwable e) {
                         error = e;
@@ -2790,6 +3017,12 @@ public class TestFixture implements Given<TestFixture>, When {
                         }
                     }
                 } finally {
+                    if (asyncHandlings != null) {
+                        asyncHandlings.pop();
+                        if (asyncHandlings.isEmpty()) {
+                            testFixture.asyncHandlings.remove();
+                        }
+                    }
                     if (activeHandlers != null) {
                         activeHandlers.pop();
                         if (activeHandlers.isEmpty()) {
@@ -2826,6 +3059,16 @@ public class TestFixture implements Given<TestFixture>, When {
             super(message.getPayload(), message.getMetadata(), message.getMessageId(), message.getTimestamp());
             this.document = null;
             this.stored = stored;
+        }
+    }
+
+    /** Runs as the last interceptor before the built-in chain, which removes protected values from the payload. */
+    @Order(Order.HIGHEST_PRECEDENCE)
+    private record UnprotectedPayloadInterceptor(TestFixture testFixture) implements DispatchInterceptor {
+        @Override
+        public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+            testFixture.rememberUnprotectedPayload(message);
+            return message;
         }
     }
 
@@ -2898,6 +3141,7 @@ public class TestFixture implements Given<TestFixture>, When {
             Handler<DeserializingMessage> intercepted = HandlerInterceptor.super.wrap(handler);
             TestFixture fixture = delegate.testFixture;
             if (!fixture.synchronous) {
+                fixture.asyncHandlers.add(handler);
                 return intercepted;
             }
             if (Boolean.TRUE.equals(fixture.describingSynchronousConsumers.get())) {
@@ -2937,10 +3181,6 @@ public class TestFixture implements Given<TestFixture>, When {
         MessageType messageType;
         String topic;
         int threads;
-
-        boolean isSingleThreaded() {
-            return threads <= 1;
-        }
 
         @Override
         public String toString() {

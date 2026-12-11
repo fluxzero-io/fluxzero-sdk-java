@@ -197,6 +197,10 @@ You can also use these to extract other parts of the request:
 All of these annotations support implicit naming and type conversion.
 </Aside>
 
+A parameter that is absent from the request is `null`. Declare a wrapper type such as `Integer` (or a nullable type in
+Kotlin) for an optional parameter: a primitive parameter is required. A missing primitive value, or a value that
+cannot be converted to the declared type, is answered with `400 Bad Request` and a message that names the parameter.
+
 Named body parameters that are missing or JSON `null` may fall back to another configured parameter source.
 See <Jdoclink className="WebRequestContext" /> for source precedence and conversion.
 
@@ -484,6 +488,25 @@ date, the endpoint is not invoked. Deserialization failures return HTTP 400 with
 including when a `UserProvider` is configured. Unexpected technical failures return HTTP 500 with a fixed message. The original exceptions and causes remain available internally for diagnosis.
 Explicit `WebResponse` objects and custom response mappers remain under application control. These rules apply to
 both Java and Kotlin handlers.
+
+The mapper derives the status from the exception type:
+
+| Exception | Status |
+| --- | --- |
+| `ValidationException`, unreadable request | 400 |
+| `UnauthenticatedException` | 401 |
+| `UnauthorizedException` | 401, or 403 with `fluxzero.web.forbiddenStatus = true` |
+| `NotFoundException` | 404 |
+| other `FunctionalException` | 403 |
+| timeout | 503 |
+| anything else | 500 |
+
+A missing Model is reported as a plain `IllegalCommandException` (403) unless `fluxzero.errors.notFoundException = true`,
+which reports it as a `NotFoundException` (404). `NotFoundException` extends `IllegalCommandException`, and your own
+handlers can throw it as well. Both properties are enabled by `fluxzero.defaults.version` 2026.12.10 and later; see
+[application properties](/docs/guides/configuration/application-properties/). An application that receives a
+`NotFoundException` as the result of a command or query needs an SDK that contains the class, so upgrade the
+applications that call each other before enabling it.
 
 Validation paths, including collection indexes and map keys, remain available for identifying the failing field.
 Choose suitable public field keys and validation messages when exposing structured validation results. Internal

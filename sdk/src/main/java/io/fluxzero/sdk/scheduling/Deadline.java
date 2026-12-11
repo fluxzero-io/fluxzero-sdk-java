@@ -70,7 +70,10 @@ public @interface Deadline {
     TimeUnit timeUnit() default TimeUnit.MILLISECONDS;
 
     /**
-     * Stable category within the Model. Declare distinct names when a Model has multiple deadlines.
+     * Stable category within the Model. Declare distinct names when a Model has multiple deadlines: two deadlines
+     * of one Model with the same category, including two that leave it out, are rejected at compile time by
+     * {@link DeadlineProcessor} and otherwise when the Model is first used. The category identifies the stored deadline
+     * and its derived schedule ID, so renaming it changes that identity.
      */
     String value() default "default";
 

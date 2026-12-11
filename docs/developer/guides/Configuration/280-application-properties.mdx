@@ -143,6 +143,9 @@ Override it with `fluxzero.proxy.http2MaxResponseHeaderSize`
 | `>= 2026.10.04` | `fluxzero.interceptApply.assertCurrent = true` | Validating operations check the current input before each selected interceptor. Annotation ENABLED/DISABLED overrides the property; set false to retain replacement-only checks. |
 | `>= 2026.10.09` | `fluxzero.search.collectionValues = true` | Annotation-independent range and field sorting semantics. Upgrade the Runtime and prepare indexed collections before opting in; set false to retain legacy behavior. See [collection values](/docs/guides/modeling-and-persistence/document-index-and-search/#annotation-independent-collection-values). |
 | `>= 2026.10.18` | `fluxzero.model.aliasTargets = true` | Model commands distinguish primary-ID properties from alias properties. Activate after SDK and Runtime support identity selection; set false for compatibility selection. See [alias targets](/docs/guides/modeling-and-persistence/updating-entities/#selecting-a-model-by-alias). |
+| `>= 2026.12.10` | `fluxzero.errors.notFoundException = true`, `fluxzero.web.forbiddenStatus = true` | A missing Model is reported as a `NotFoundException` (an `IllegalCommandException`), which the default web response mapper answers with 404 instead of 403; an `UnauthorizedException` is answered with 403 instead of 401. Applications that receive a `NotFoundException` as a request result need an SDK that contains the class. Set a property to false to retain the previous behavior. See [error responses](/docs/guides/messaging/handling-web-requests/#error-responses-and-diagnostics). |
+| `>= 2026.12.11` | `fluxzero.auth.useUserIdMetadata` follows the user provider | `AbstractUserProvider` stores the sender of a message as a user ID only when the provider implements `ResolvesUsersById`, and as a complete user otherwise. Stored user IDs stay readable. Set the property to `true` to keep storing IDs without the interface, or to `false` to store complete users. |
+| `>= 2026.12.12` | `fluxzero.encryption.requireKey = true` | `ApplicationProperties.encryptValue` fails when no encryption key is configured, instead of returning `encrypted\|no-op\|<value>` with the value in readable form. Existing values stay readable. Set the property to `false` to retain the previous behavior. |
 
 The dedicated search override uses environment variable `FLUXZERO_SEARCH_COLLECTION_VALUES`. It wins in both directions:
 `true` enables the profile on older defaults, and `false` retains compatibility behavior on newer defaults.
@@ -208,6 +211,11 @@ Fluxzero supports secure storage of secrets using its built-in encryption utilit
 
    </TabItem>
    </Tabs>
+
+   Without an encryption key the result is `encrypted|no-op|secret-google-key`: marked as encrypted, but readable.
+   With `fluxzero.defaults.version >= 2026.12.12`, or `fluxzero.encryption.requireKey=true`
+   (`FLUXZERO_ENCRYPTION_REQUIRE_KEY`), `encryptValue` fails instead. A `TestFixture` does not require a key, so
+   tests can run without one.
 
 4. **Add encrypted values to your config**:
 

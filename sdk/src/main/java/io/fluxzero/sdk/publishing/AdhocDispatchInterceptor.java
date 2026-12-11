@@ -64,7 +64,15 @@ import java.util.stream.Stream;
  * @see DispatchInterceptor
  * @see DisableMetrics
  */
-public class AdhocDispatchInterceptor implements DispatchInterceptor {
+public class AdhocDispatchInterceptor implements DispatchInterceptor, ModelEventDispatchInterceptor {
+
+    @Override
+    public Message interceptModelEvent(Message event, DeserializingMessage update, String namespace) {
+        Map<MessageType, DispatchInterceptor> current = delegates.get();
+        DispatchInterceptor delegate = current == null ? null : current.get(MessageType.EVENT);
+        return delegate == null ? event
+                : ModelEventDispatchInterceptor.intercept(delegate, event, update, namespace);
+    }
 
     @Override
     public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,
