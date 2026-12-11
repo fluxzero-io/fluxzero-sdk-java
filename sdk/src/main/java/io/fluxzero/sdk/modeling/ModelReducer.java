@@ -22,6 +22,8 @@ import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptedInput;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -240,7 +242,9 @@ public final class ModelReducer {
             checked = true;
         }
         Object output = message.apply(ignored -> CommitAttempt.withGraphReads(context, selected::invoke));
-        return new Interception(output, checked);
+        InterceptApply annotation = selected.getMethodAnnotation();
+        return new Interception(output, checked, annotation != null && annotation.input().retained()
+                ? new RetainedInput(selected.getMethod(), annotation.input().resolve(), -1, null) : null);
     }
 
     private HandlerInvoker memberInterceptor(Entity<?> owner, DeserializingMessage message,
@@ -281,7 +285,65 @@ public final class ModelReducer {
         return ((Interception) result).output();
     }
 
-    private record Interception(Object output, boolean asserted) {}
+    private record Interception(Object output, boolean asserted, RetainedInput retainedInput) {}
+
+    /**
+     * The input of an interceptor that asked to retain it. {@code slot} is the step reserved for its publication,
+     * ahead of its replacements; {@code anchors} limits the Models it is published against when they are already known.
+     */
+    private record RetainedInput(Executable interceptor, InterceptedInput option, int slot, List<String> anchors) {
+        private static RetainedInput of(CommitAttempt.Step step) {
+            if (step.changes().isEmpty() || step.changes().getFirst().handler() == null) { return null; }
+            Executable handler = step.changes().getFirst().handler();
+            InterceptApply annotation = handler.getAnnotation(InterceptApply.class);
+            return annotation == null || !annotation.input().retained() ? null
+                    : new RetainedInput(handler, annotation.input().resolve(), -1,
+                            step.changes().stream().map(Change::modelId).toList());
+        }
+
+        /** Reserves the next step, so the input precedes its replacements without moving any later step. */
+        private RetainedInput reserve(DeserializingMessage input, List<CommitAttempt.Step> steps) {
+            steps.add(new CommitAttempt.Step(input, List.of()));
+            return new RetainedInput(interceptor, option, steps.size() - 1, anchors);
+        }
+
+        /** Whether the given outputs replace the input; the input itself may not be among them. */
+        private boolean replaces(DeserializingMessage source, List<?> outputs) {
+            for (Object output : outputs) {
+                if (output != null && source.getPayloadClass().equals(output instanceof HasMessage message
+                        ? message.toMessage().getPayloadClass() : output.getClass())) {
+                    throw new IllegalStateException(
+                            "@InterceptApply(input = %s) %s returned its input or another %s. It publishes its input itself, so it must return the updates that replace the input, or nothing."
+                                    .formatted(option, interceptor.toGenericString(),
+                                               source.getPayloadClass().getSimpleName()));
+                }
+            }
+            return !outputs.isEmpty();
+        }
+
+        /**
+         * Publishes the input in its reserved step, against the state that every Model its replacements changed had
+         * before them. Without an effective replacement the reserved step stays empty and nothing is published.
+         */
+        private void publish(DeserializingMessage input, List<CommitAttempt.Step> steps) {
+            Map<String, Change> first = new LinkedHashMap<>();
+            for (CommitAttempt.Step step : steps.subList(slot + 1, steps.size())) {
+                for (Change change : step.changes()) {
+                    if (change.active() && !change.deadlineOnly()
+                        && (anchors == null || anchors.contains(change.modelId()))) {
+                        first.putIfAbsent(change.modelId(), change);
+                    }
+                }
+            }
+            if (first.isEmpty()) { return; }
+            steps.set(slot, new CommitAttempt.Step(input, first.values().stream().map(change -> Change.applied(
+                    change.modelId(), change.modelType(), change.beforeSequenceNumber(),
+                    change.beforeLastEventIndex(), change.before(), change.before(), interceptor, null, false,
+                    new MutationPlan.EffectOverrides(EventPublication.ALWAYS, EventPublicationStrategy.PUBLISH_ONLY,
+                            change.conflictPolicy(),
+                            GraphProjectionCompletion.DEFAULT, AncestorValidation.DEFAULT))).toList()));
+        }
+    }
 
     List<Change> apply(
             DeserializingMessage message,
@@ -1336,6 +1398,11 @@ public final class ModelReducer {
         for (CommitAttempt.Step step : steps) {
             Objects.requireNonNull(step, "step");
             List<Change> changes = step.changes();
+            RetainedInput retained = RetainedInput.of(step);
+            if (retained != null) {
+                pending.add(new PendingSubstep(step.message(), null, InterceptionPhase.NONE, false, retained));
+                continue;
+            }
             if (!step.directMutation()) {
                 pending.add(new PendingSubstep(
                         step.message(), null, InterceptionPhase.NONE));
@@ -1439,6 +1506,7 @@ public final class ModelReducer {
             Map<String, Class<?>> readModelTypes =
                     new LinkedHashMap<>();
             List<CommitAttempt.Step> steps = new ArrayList<>();
+            List<PendingSubstep> rebasedInputs = null;
             long readStateIndex = -1L;
             boolean stateIndexPinned = false;
             int processed = 0;
@@ -1449,6 +1517,17 @@ public final class ModelReducer {
                             "Model commit exceeded %d interceptor substeps".formatted(MAX_SUBSTEPS));
                 }
                 PendingSubstep current = pending.removeFirst();
+                if (current.retainedInput() != null) {
+                    if (current.retainedInput().slot() >= 0) {
+                        current.retainedInput().publish(current.message(), steps);
+                    } else {
+                        // A rebase replays the steps in order: reserve the step and fill it once the rest is known.
+                        (rebasedInputs == null ? rebasedInputs = new ArrayList<>() : rebasedInputs).add(
+                                new PendingSubstep(current.message(), null, InterceptionPhase.NONE, false,
+                                        current.retainedInput().reserve(current.message(), steps)));
+                    }
+                    continue;
+                }
                 GraphMutation graphMutation = current.stagedChange();
                 ResolvedSubstep resolved = prepared == null
                         ? Objects.requireNonNull(
@@ -1539,7 +1618,19 @@ public final class ModelReducer {
                             current.message(), context, interceptionPhase, assertionLoader, checkCurrent, current.asserted());
                     if (resolved.reducer().intercepted(interception)) {
                         DeserializingMessage source = current.message();
-                        Object output = resolved.reducer().interceptionOutput(interception);
+                        Object emitted = resolved.reducer().interceptionOutput(interception);
+                        RetainedInput retained = ((Interception) interception).retainedInput();
+                        if (retained != null) {
+                            // Materialized once: the output may be a Stream.
+                            List<?> outputs = asStream(emitted).toList();
+                            emitted = outputs;
+                            if (retained.replaces(source, outputs) && mode.applyHandlers) {
+                                // The step precedes the replacements; it is filled once their changes are known.
+                                pending.addFirst(new PendingSubstep(source, null, InterceptionPhase.NONE, false,
+                                        retained.reserve(source, steps)));
+                            }
+                        }
+                        Object output = emitted;
                         InterceptionPhase completedPhase = interceptionPhase;
                         CommitAttempt.withGraphReads(context, () -> {
                             enqueueOutputs(source, output, pending, completedPhase, ((Interception) interception).asserted());
@@ -1547,7 +1638,8 @@ public final class ModelReducer {
                         });
                         resolver.prefetch(
                                 pending.stream()
-                                        .filter(substep -> substep.stagedChange() == null)
+                                        .filter(substep -> substep.stagedChange() == null
+                                                           && substep.retainedInput() == null)
                                         .map(PendingSubstep::message)
                                         .toList(),
                                 readStateIndex, stagedValues);
@@ -1584,6 +1676,9 @@ public final class ModelReducer {
                     }
                 }
                 steps.add(new CommitAttempt.Step(applied, transitions, -1, context.aliasReplayBindings()));
+            }
+            if (rebasedInputs != null) {
+                for (PendingSubstep input : rebasedInputs) { input.retainedInput().publish(input.message(), steps); }
             }
             attempt.checkReadBoundary();
             attempt.evaluated(
@@ -2130,9 +2225,14 @@ public final class ModelReducer {
     private record PendingSubstep(
             DeserializingMessage message,
             GraphMutation stagedChange,
-            InterceptionPhase interceptionPhase, boolean asserted) {
+            InterceptionPhase interceptionPhase, boolean asserted, RetainedInput retainedInput) {
         private PendingSubstep(DeserializingMessage message, GraphMutation stagedChange, InterceptionPhase phase) {
             this(message, stagedChange, phase, false);
+        }
+
+        private PendingSubstep(DeserializingMessage message, GraphMutation stagedChange, InterceptionPhase phase,
+                               boolean asserted) {
+            this(message, stagedChange, phase, asserted, null);
         }
     }
 
