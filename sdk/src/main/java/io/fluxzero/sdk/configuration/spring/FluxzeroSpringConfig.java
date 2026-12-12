@@ -118,6 +118,17 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     }
 
     /**
+     * Registers the post-processor that discovers {@link io.fluxzero.sdk.scheduling.Periodic} payload classes that
+     * handle their own schedules.
+     *
+     * @see PeriodicPostProcessor
+     */
+    @Bean
+    public static PeriodicPostProcessor periodicPostProcessor() {
+        return new PeriodicPostProcessor();
+    }
+
+    /**
      * Registers the {@link StatefulPostProcessor}, enabling discovery of stateful handler types within the
      * application's component-scan scope.
      *
@@ -172,8 +183,10 @@ public class FluxzeroSpringConfig implements BeanPostProcessor, DisposableBean {
     public void handle(ContextRefreshedEvent event) {
         Fluxzero fluxzero = context.getBean(Fluxzero.class);
         Optional<SpringHandlerRegistry> handlerRegistry = getBean(SpringHandlerRegistry.class);
-        List<Object> potentialHandlers = springBeans.stream()
-                .map(bean -> bean instanceof FluxzeroPrototype prototype ? prototype.getType() : bean).toList();
+        List<Object> potentialHandlers = PeriodicPostProcessor.withSelfHandlingPeriodicTypes(
+                springBeans.stream().filter(bean -> !(bean instanceof PeriodicPostProcessor.SelfHandlingPeriodicType))
+                        .map(bean -> bean instanceof FluxzeroPrototype prototype ? prototype.getType() : bean).toList(),
+                springBeans, fluxzero.propertySource());
         handlerRegistration.updateAndGet(r -> r == null ?
                 handlerRegistry.map(hr -> hr.registerHandlers(potentialHandlers))
                         .orElseGet(() -> fluxzero.registerHandlers(potentialHandlers)) : r);

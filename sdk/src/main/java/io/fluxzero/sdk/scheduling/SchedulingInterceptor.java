@@ -17,6 +17,7 @@ package io.fluxzero.sdk.scheduling;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInvoker;
@@ -26,6 +27,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
@@ -35,6 +37,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalAmount;
 import java.util.List;
@@ -99,6 +102,7 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
     public void initializePeriodicSchedules(Object target, String namespace) {
         Class<?> targetClass = target instanceof Handler<?> handler ? handler.getTargetClass() : asClass(target);
         List<Method> methods = getAnnotatedMethods(targetClass, HandleSchedule.class);
+        Periodic selfPeriodic = null;
         for (Method method : methods) {
             Periodic periodic = method.getAnnotation(Periodic.class);
             if (method.getParameterCount() > 0) {
@@ -109,8 +113,43 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
                 } catch (Exception e) {
                     log.error("Failed to initialize periodic schedule on method {}. Continuing...", method, e);
                 }
+            } else if (selfPeriodic == null) {
+                // Without a payload parameter, the method handles the @Periodic class that declares it.
+                Periodic typePeriodic = getTypeAnnotation(targetClass, Periodic.class);
+                selfPeriodic = typePeriodic == null ? null : periodic == null ? typePeriodic : periodic;
             }
         }
+        if (selfPeriodic != null && autoStartsSelfHandlingPayloads(Fluxzero.get().propertySource())) {
+            try {
+                initializePeriodicSchedule(targetClass, selfPeriodic, namespace);
+            } catch (Exception e) {
+                log.error("Failed to initialize periodic schedule of {}. Continuing...", targetClass, e);
+            }
+        }
+    }
+
+    /**
+     * Property that decides whether registering a {@link Periodic} payload class whose {@link HandleSchedule} method
+     * has no payload parameter starts its schedule, and whether Spring applications discover such classes through
+     * component scanning. Environment variable {@code FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING}.
+     * <p>
+     * When absent, it is enabled from {@code fluxzero.defaults.version} {@code 2026.12.13}.
+     */
+    public static final String AUTO_START_SELF_HANDLING_PROPERTY = "fluxzero.scheduling.autoStartSelfHandling";
+
+    private static final LocalDate AUTO_START_SELF_HANDLING_DEFAULTS_VERSION = LocalDate.of(2026, 12, 13);
+
+    /**
+     * Returns whether {@link Periodic} payloads that handle their own schedules start by themselves, as configured
+     * by {@link #AUTO_START_SELF_HANDLING_PROPERTY} or, when it is absent, by the defaults version.
+     *
+     * @param propertySource the application's property source
+     * @return {@code true} when such payloads start by themselves
+     */
+    public static boolean autoStartsSelfHandlingPayloads(PropertySource propertySource) {
+        String configured = propertySource.get(AUTO_START_SELF_HANDLING_PROPERTY);
+        return configured != null && !configured.isBlank() ? Boolean.parseBoolean(configured.trim())
+                : ApplicationProperties.defaultsVersionAtLeast(propertySource, AUTO_START_SELF_HANDLING_DEFAULTS_VERSION);
     }
 
     protected void initializePeriodicSchedule(Class<?> payloadType, Periodic periodic) {

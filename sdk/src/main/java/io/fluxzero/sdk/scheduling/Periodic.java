@@ -57,6 +57,23 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * {@link io.fluxzero.sdk.tracking.handling.LocalHandler}, or because it is declared on a non-{@code @TrackSelf}
  * payload type), periodic execution is triggered through Fluxzero's task scheduler.
  *
+ * <h2>Payloads that handle their own schedule</h2>
+ * A periodic payload type may declare its own {@link HandleSchedule} method. Registering that type as a handler
+ * starts its schedule, just as registering a separate handler of the payload does. Without registration, the
+ * schedule only runs after the application starts it, for example with
+ * {@link MessageScheduler#schedulePeriodic(Object)}, and it then runs locally in the application that scheduled it.
+ * <p>
+ * A registered payload type runs once per schedule: its schedules are delivered through tracking to the registered
+ * handler, not also locally to the payload. Tracking also delivers a schedule that is due while the application that
+ * created it is not running.
+ * <p>
+ * When the handler method has no parameter, registration starts the schedule only from
+ * {@code fluxzero.defaults.version} {@code 2026.12.13}, or when
+ * {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code true}. The same setting makes Spring
+ * applications register such payload types found by component scanning. An application that already starts such a
+ * schedule by hand with a different schedule ID should use the automatically started schedule instead, or set
+ * {@link #autoStart()} to {@code false}, so that it does not run two schedules.
+ *
  * <h2>Error Handling</h2>
  * If the schedule handler throws an exception:
  * <ul>
@@ -84,6 +101,17 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * @Value
  * @Periodic(delay = 5, timeUnit = TimeUnit.MINUTES)
  * public class RefreshData { ... }
+ * }</pre>
+ *
+ * <h3>Example: A Payload That Handles Its Own Schedule</h3>
+ * <pre>{@code
+ * @Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
+ * public class PurgeExpiredSessions {
+ *     @HandleSchedule
+ *     void handle() {
+ *         ...
+ *     }
+ * }
  * }</pre>
  *
  * <h3>Example: Weekly Schedule via Cron</h3>

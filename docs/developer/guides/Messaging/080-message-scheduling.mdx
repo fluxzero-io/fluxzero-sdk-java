@@ -243,6 +243,53 @@ For example, `@Periodic(delay = 60_000)` first runs after 60 seconds, while
 `@Periodic(cron = "*/5 * * * *")` first runs at the next five-minute boundary. Set `initialDelay = 0` when the first
 run should be immediate.
 
+### Payloads that handle their own schedule
+
+A periodic payload can handle its own schedule. Register the payload class as a handler, as you would register a
+separate handler, and its schedule starts:
+
+<Tabs>
+<TabItem value="Java" label="Java">
+
+```java
+@Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
+public class PurgeExpiredSessions {
+    @HandleSchedule
+    void handle() {
+        // remove expired sessions
+    }
+}
+```
+
+</TabItem>
+<TabItem value="Kotlin" label="Kotlin">
+
+```kotlin
+@Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
+class PurgeExpiredSessions {
+    @HandleSchedule
+    fun handle() {
+        // remove expired sessions
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+With the setting described below, Spring applications also register such classes found by component scanning. A
+shared library class therefore only runs in the applications that scan or register it.
+
+A registered class runs once per schedule. Fluxzero delivers its schedules through tracking, which also delivers a
+schedule that becomes due while the application is not running. A class that is not registered only runs after the
+application starts its schedule, for example with `Fluxzero.schedulePeriodic(...)`; it then
+runs in the application that scheduled it.
+
+A handler method without a parameter starts its schedule from `fluxzero.defaults.version=2026.12.13`, or with
+`fluxzero.scheduling.autoStartSelfHandling=true` (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`), which also enables
+the Spring scan. If your application already starts such a schedule by hand, use the automatically started schedule
+instead, or set `autoStart = false`, so that two schedules do not run side by side.
+
 ---
 
 ## Behavior and advanced options

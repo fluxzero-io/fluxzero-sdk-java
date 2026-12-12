@@ -24,20 +24,25 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
+import static io.fluxzero.sdk.configuration.ApplicationProperties.DEFAULTS_VERSION_PROPERTY;
+import static io.fluxzero.sdk.scheduling.SchedulingInterceptor.AUTO_START_SELF_HANDLING_PROPERTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Covers payloads that handle their own schedules: they run once per schedule when they are also registered as a
- * handler.
+ * handler, and registration starts a {@code @Periodic} payload whose handler method takes no parameter.
  */
 class PeriodicSelfHandlingTest {
     // Calls per application, so that parallel tests do not see each other's calls
@@ -59,6 +64,13 @@ class PeriodicSelfHandlingTest {
         }
     }
 
+    @Periodic(delay = 1, timeUnit = TimeUnit.MINUTES)
+    public static class SelfNoArg {
+        @HandleSchedule
+        void handle() {
+            record("noArg");
+        }
+    }
 
     public record Reminder() {
         @HandleSchedule
@@ -104,7 +116,33 @@ class PeriodicSelfHandlingTest {
         assertEquals(List.of("param", "param", "param"), calls(fixture));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void registrationStartsPayloadHandlingItsScheduleWithoutParameter(boolean async) {
+        var fixture = elapseThreeMinutes(fixture(async, Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "true"),
+                                                 new SelfNoArg()));
+        assertEquals(List.of("noArg", "noArg", "noArg"), calls(fixture));
+        assertTrue(fixture.getFluxzero().messageScheduler().getSchedule(SelfNoArg.class.getName()).isPresent());
+    }
 
+    @ParameterizedTest
+    @CsvSource(value = {
+            "null, null, false", "2026.12.12, null, false", "2026.12.13, null, true", "2027.01.01, null, true",
+            "2027.01.01, false, false", "null, true, true", "2026.12.12, true, true"}, nullValues = "null")
+    void defaultsVersionDecidesWhetherRegistrationStartsPayload(String version, String override, boolean started) {
+        var properties = new HashMap<String, String>();
+        if (version != null) {
+            properties.put(DEFAULTS_VERSION_PROPERTY, version);
+        }
+        if (override != null) {
+            properties.put(AUTO_START_SELF_HANDLING_PROPERTY, override);
+        }
+        assertEquals(started, SchedulingInterceptor.autoStartsSelfHandlingPayloads(new SimplePropertySource(properties)));
+        var fixture = elapseThreeMinutes(fixture(false, properties, new SelfNoArg()));
+        assertEquals(started, fixture.getFluxzero().messageScheduler().getSchedule(SelfNoArg.class.getName())
+                .isPresent());
+        assertEquals(started ? 3 : 0, calls(fixture).size());
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
