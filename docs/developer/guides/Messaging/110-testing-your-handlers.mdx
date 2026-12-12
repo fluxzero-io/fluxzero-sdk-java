@@ -598,6 +598,10 @@ body, so filtering does not run payload getters before validation. Unknown seria
 container payloads retain broad admission; verify their wire behavior with async tests. Explicit `@LocalHandler`
 methods and ordinary local self-handling commands/queries bypass consumer selection, just as they do in production.
 
+As in production, a message that a local handler handles reaches tracked handlers only when it would be published:
+when the local handler logs it with `@LocalHandler(logMessage = true)`. Every matching local event handler gets the
+event, and a locally handled request is not handled again by tracked handlers.
+
 The application property `fluxzero.tracking.consumerFiltering=false`
 (`FLUXZERO_TRACKING_CONSUMER_FILTERING`) or a per-consumer `consumerFiltering(false)` override disables this check.
 This applies to both Java and Kotlin fixtures.

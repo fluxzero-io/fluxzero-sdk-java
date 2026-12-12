@@ -106,6 +106,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     @Getter
     private final List<Handler<DeserializingMessage>> localHandlers = new CopyOnWriteArrayList<>();
     private final List<Class<?>> registeredClassHandlers = new CopyOnWriteArrayList<>();
+    private volatile boolean trackingStandIns;
 
     @Getter
     @NonNull
@@ -156,6 +157,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 invalidatePlans();
             };
         }
+        if (handlerFilter instanceof LocalDispatchFilter) {
+            trackingStandIns = true;
+        }
         Optional<Handler<DeserializingMessage>> handler = handlerFactory.createHandler(
                 target, handlerFilter, emptyList());
         handler.ifPresent(h -> {
@@ -179,6 +183,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
      */
     public void setSelfHandlerFilter(@NonNull HandlerFilter selfHandlerFilter) {
         this.selfHandlerFilter = selfHandlerFilter;
+        if (selfHandlerFilter instanceof LocalDispatchFilter) {
+            trackingStandIns = true;
+        }
         selfHandlers = selfHandlers(selfHandlerFilter);
         invalidatePlans();
     }
@@ -396,7 +403,6 @@ public class LocalHandlerRegistry implements HandlerRegistry {
 
     private enum StoredMessage { INSTANCE }
 
-    @SuppressWarnings("unchecked")
     private Optional<CompletableFuture<Object>> handleInConsumerNamespace(
             DeserializingMessage message, boolean allowExternalPublication) {
         List<Handler<DeserializingMessage>> localHandlers = getLocalHandlers(message);
@@ -405,68 +411,146 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         }
         boolean mayLogMessage = allowExternalPublication && message.getContext(StoredMessage.class).isEmpty();
         return message.apply(m -> {
-            boolean handled = false;
-            boolean logMessage = false;
-            boolean request = m.getMessageType().isRequest();
-            Fluxzero fluxzero = null;
-            CompletableFuture<Object> future = new CompletableFuture<>();
-            List<DeferredCompletion> deferredCompletions = null;
-            for (Handler<DeserializingMessage> handler : localHandlers) {
-                var optionalInvoker = handler.getInvoker(m);
-                if (optionalInvoker.isPresent()) {
-                    var invoker = optionalInvoker.get();
-                    boolean passive = invoker.isPassive();
-                    if (!handled || !request || passive) {
-                        boolean invokerLogsMessage = logMessage(invoker);
-                        if (invokerLogsMessage && !logMessage && mayLogMessage) {
-                            fluxzero = Fluxzero.getOptionally().orElse(null);
-                            if (fluxzero != null) {
-                                dispatchInterceptor.beforeExternalDispatch(
-                                        m.toMessage(), m.getMessageType(), m.getTopic());
-                            }
-                        }
-                        boolean deferredLog = false;
-                        try {
-                            Object result = Invocation.performInvocation(invoker, invoker::invoke);
-                            if (invoker.wasSkipped()) {
-                                continue;
-                            }
-                            if (result instanceof Optional<?> optional) {
-                                result = optional.orElse(null);
-                            }
-                            if (result instanceof CompletableFuture<?> asynchronous && invoker.maySkip()) {
-                                CompletableFuture<Object> response = responseFuture(asynchronous);
-                                if (deferredCompletions == null) {
-                                    deferredCompletions = new ArrayList<>();
-                                }
-                                deferredLog = invoker.isSkipPending();
-                                deferredCompletions.add(new DeferredCompletion(asynchronous, response, invoker,
-                                                                                invokerLogsMessage && deferredLog));
-                                result = response;
-                            }
-                            if (!passive && !future.isDone()) {
-                                if (result instanceof CompletableFuture<?>) {
-                                    future = ((CompletableFuture<Object>) result);
-                                } else {
-                                    future.complete(result);
-                                }
-                            }
-                        } catch (Throwable e) {
-                            if (passive) {
-                                log.error("Passive handler {} failed to handle a {}", invoker, m.getPayloadClass(),
-                                          e);
-                            } else {
-                                future.completeExceptionally(e);
-                            }
-                        } finally {
-                            if (!passive && !invoker.wasSkipped()) {
-                                handled = true;
-                            }
-                            logMessage = logMessage || invokerLogsMessage && !deferredLog && !invoker.wasSkipped();
-                        }
-                    }
+            LocalRun run = new LocalRun(m, mayLogMessage);
+            if (allowExternalPublication && trackingStandIns) {
+                /*
+                    A synchronous test fixture registers tracked handlers here as stand-ins. Like in production,
+                    they only get the message when it would be published: when no local handler handled it, or
+                    when a local handler logs it.
+                 */
+                List<HandlerInvoker> standIns = run.invokeLocalHandlers(localHandlers);
+                if (!standIns.isEmpty() && (!run.handled || run.logMessage)) {
+                    run.afterLocalHandling = run.handled;
+                    standIns.forEach(run::process);
+                }
+                return run.finish();
+            }
+            run.invoke(localHandlers);
+            return run.finish();
+        });
+    }
+
+    private final class LocalRun {
+        private final DeserializingMessage m;
+        private final boolean mayLogMessage;
+        private final boolean request;
+        private boolean handled;
+        private boolean logMessage;
+        private Fluxzero fluxzero;
+        private CompletableFuture<Object> future = new CompletableFuture<>();
+        private List<DeferredCompletion> deferredCompletions;
+        private boolean afterLocalHandling;
+
+        private LocalRun(DeserializingMessage m, boolean mayLogMessage) {
+            this.m = m;
+            this.mayLogMessage = mayLogMessage;
+            this.request = m.getMessageType().isRequest();
+        }
+
+        private void invoke(List<Handler<DeserializingMessage>> handlers) {
+            for (Handler<DeserializingMessage> handler : handlers) {
+                var invoker = handler.getInvoker(m);
+                if (invoker.isPresent()) {
+                    process(invoker.get());
                 }
             }
+        }
+
+        /*
+            Invokes the local handlers and returns the matching invokers of tracking stand-ins.
+         */
+        private List<HandlerInvoker> invokeLocalHandlers(List<Handler<DeserializingMessage>> handlers) {
+            List<HandlerInvoker> standIns = new ArrayList<>();
+            for (Handler<DeserializingMessage> handler : handlers) {
+                handler.getInvoker(m).ifPresent(invoker -> {
+                    if (ClientUtils.isLocalHandler(invoker, m)) {
+                        process(invoker);
+                    } else {
+                        standIns.add(invoker);
+                    }
+                });
+            }
+            return standIns;
+        }
+
+        @SuppressWarnings("unchecked")
+        private void process(HandlerInvoker invoker) {
+            if (afterLocalHandling) {
+                invokeAfterLocalHandling(invoker);
+                return;
+            }
+            boolean passive = invoker.isPassive();
+            if (!handled || !request || passive) {
+                boolean invokerLogsMessage = logMessage(invoker);
+                if (invokerLogsMessage && !logMessage && mayLogMessage) {
+                    fluxzero = Fluxzero.getOptionally().orElse(null);
+                    if (fluxzero != null) {
+                        dispatchInterceptor.beforeExternalDispatch(
+                                m.toMessage(), m.getMessageType(), m.getTopic());
+                    }
+                }
+                boolean deferredLog = false;
+                try {
+                    Object result = Invocation.performInvocation(invoker, invoker::invoke);
+                    if (invoker.wasSkipped()) {
+                        return;
+                    }
+                    if (result instanceof Optional<?> optional) {
+                        result = optional.orElse(null);
+                    }
+                    if (result instanceof CompletableFuture<?> asynchronous && invoker.maySkip()) {
+                        CompletableFuture<Object> response = responseFuture(asynchronous);
+                        if (deferredCompletions == null) {
+                            deferredCompletions = new ArrayList<>();
+                        }
+                        deferredLog = invoker.isSkipPending();
+                        deferredCompletions.add(new DeferredCompletion(asynchronous, response, invoker,
+                                                                        invokerLogsMessage && deferredLog));
+                        result = response;
+                    }
+                    if (!passive && !future.isDone()) {
+                        if (result instanceof CompletableFuture<?>) {
+                            future = ((CompletableFuture<Object>) result);
+                        } else {
+                            future.complete(result);
+                        }
+                    }
+                } catch (Throwable e) {
+                    if (passive) {
+                        log.error("Passive handler {} failed to handle a {}", invoker, m.getPayloadClass(),
+                                  e);
+                    } else {
+                        future.completeExceptionally(e);
+                    }
+                } finally {
+                    if (!passive && !invoker.wasSkipped()) {
+                        handled = true;
+                    }
+                    logMessage = logMessage || invokerLogsMessage && !deferredLog && !invoker.wasSkipped();
+                }
+            }
+        }
+
+        /*
+            Tracking stand-ins of a synchronous test fixture that get a message a local handler already handled and
+            logged. As tracked handlers, they cannot change the result of local handling.
+         */
+        private void invokeAfterLocalHandling(HandlerInvoker invoker) {
+            try {
+                Object result = Invocation.performInvocation(invoker, invoker::invoke);
+                if (result instanceof CompletableFuture<?> asynchronous) {
+                    asynchronous.whenComplete((ignored, e) -> {
+                        if (e != null) {
+                            log.error("Handler {} failed to handle a {}", invoker, m.getPayloadClass(), e);
+                        }
+                    });
+                }
+            } catch (Throwable e) {
+                log.error("Handler {} failed to handle a {}", invoker, m.getPayloadClass(), e);
+            }
+        }
+
+        private Optional<CompletableFuture<Object>> finish() {
             try {
                 return handled ? Optional.of(future) : Optional.empty();
             } finally {
@@ -508,7 +592,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     logMessage(m, publishingFluxzero);
                 }
             }
-        });
+        }
     }
 
     private CompletableFuture<Object> responseFuture(CompletableFuture<?> source) {

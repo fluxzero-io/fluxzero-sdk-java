@@ -174,7 +174,7 @@ import static java.util.stream.Stream.empty;
  * <p>
  * The fixture operates in one of two modes:
  * <ul>
- *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection and the handler and dispatch interceptors of their consumer, but not its batch interceptors, as there are no batches</li>
+ *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection and the handler and dispatch interceptors of their consumer, but not its batch interceptors, as there are no batches. As in production, they only get a message that a local handler handled when it is published, i.e. logged by the local handler</li>
  *   <li>{@link #createAsync(Object...)} — asynchronous mode: messages are dispatched and consumed across threads, closely simulating production runtime behavior</li>
  * </ul>
  * In async mode, handlers behave as they would in real deployments. This means:
