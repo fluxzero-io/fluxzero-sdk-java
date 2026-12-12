@@ -386,6 +386,13 @@ should exercise the same configuration as the application; see
 Stubs also use the normal namespace, authorization and interceptor rules. Test allowed and denied callers with a
 `UserProvider` that resolves their test identities. See [Testing your handlers](/docs/guides/messaging/testing-your-handlers) for fixture options.
 
+### What the stub receives
+
+A stub receives the request body as the external service would: the serialized payload, not the application's Java
+object. Its body parameter is read from that JSON, so declare it with a type of the stub's own or `JsonNode`.
+Requirements declared on the application's request type, such as `@RequiresAnyRole`, do not reach the stub; a body
+parameter of that type applies them again. The headers, the sender and `expectWebRequests(...)` are unaffected.
+
 ### What this test does not simulate
 
 The fixture routes native-HTTP settings to registered handlers too. It preserves the retry count/status policy

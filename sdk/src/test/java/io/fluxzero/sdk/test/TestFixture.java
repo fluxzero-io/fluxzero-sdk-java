@@ -190,6 +190,12 @@ import static java.util.stream.Stream.empty;
  * {@link io.fluxzero.sdk.web.WebRequestSettings} select native HTTP execution. This keeps registered mock endpoints
  * active. Native redirect policies are ignored rather than simulated. Configured retry counts and retryable response
  * statuses still apply, without waiting for the configured retry delay between fixture attempts.
+ * <p>
+ * A handler of an absolute URL with any scheme, such as {@code https://...} for a stub of an external service,
+ * receives the body as that service would: the serialized payload without its Java type, so requirements declared on the
+ * application's request type do not apply to it. Like an endpoint behind the proxy, it gets a JSON tree for an
+ * {@code application/json} content type and bytes otherwise; typed body parameters are read from the JSON. Web request
+ * expectations still compare the payload the application published.
  *
  * <p>
  * Handlers may be registered by class or by instance. In general:
@@ -3155,6 +3161,8 @@ public class TestFixture implements Given<TestFixture>, When {
 
         @Override
         public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
+            // Inside the fixture's own interception, outside every application interceptor
+            handler = ExternalWebRequests.deliverAsSent(handler);
             Handler<DeserializingMessage> intercepted = HandlerInterceptor.super.wrap(handler);
             TestFixture fixture = delegate.testFixture;
             if (!fixture.synchronous) {
