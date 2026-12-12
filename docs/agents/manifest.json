@@ -10151,7 +10151,7 @@
     {
       "path": "/docs/sdk/manuals/local-handling",
       "title": "Handle a message where it is sent",
-      "summary": "Manual for local handling: payloads that handle themselves, @TrackSelf to go through the log, @LocalHandler and logMessage, @LocalOnly, the event edge case and testing the difference with createAsync.",
+      "summary": "Manual for local handling: payloads that handle themselves, @LocalHandler on a class, method, package or payload, logMessage and logMetrics, schedules that handle themselves, @TrackSelf and @LocalOnly as options, and edge cases.",
       "source": "articles/sdk/manuals/local-handling.md",
       "symbols": [
         "LocalHandler",
@@ -10161,7 +10161,10 @@
         "LocalOnly",
         "io.fluxzero.sdk.publishing.LocalOnly",
         "LocalOnlyDispatchException",
-        "logMessage"
+        "logMessage",
+        "logMetrics",
+        "HandleSchedule",
+        "Periodic"
       ],
       "links": [
         {
@@ -10175,6 +10178,10 @@
         {
           "path": "/docs/sdk/manuals/routing-key",
           "description": "Routing keys"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Scheduling"
         },
         {
           "path": "/docs/sdk/web/outbound-requests",

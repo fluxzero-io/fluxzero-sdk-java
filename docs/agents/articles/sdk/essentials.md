@@ -194,7 +194,7 @@ does ask for one.
 | A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/handlers` |
 | Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/handlers` |
 | A message that may only be handled inside this application | `@LocalOnly` on the payload | `/docs/sdk/manuals/local-handling` |
-| Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class | `/docs/sdk/manuals/local-handling` |
+| Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class, method or package | `/docs/sdk/manuals/local-handling` |
 | Handle a self-handling payload through the message log instead of locally | `@TrackSelf` on the payload | `/docs/sdk/manuals/local-handling` |
 | Get the message that caused the current one | A `@Trigger` parameter | `/docs/sdk/handlers/error-corrections` |
 | Publish to and handle from a message log of your own | `Fluxzero.get().customGateway(topic)`, `@HandleCustom` | `/docs/sdk/manuals/custom-topics` |

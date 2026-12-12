@@ -23,6 +23,9 @@ The first query for a currency fetches the rate; the next ones within ten minute
 fetching. After ten minutes the next query fetches it again. The time is the time of Fluxzero, so a test moves it
 with `whenTimeElapses`.
 
+Keep the memoized call in a query like this one, even when only one handler needs the value. Other handlers ask for
+the rate with the query, the rate is fetched and remembered in one place, and a test checks it with `whenQuery`.
+
 | Need | Use |
 | --- | --- |
 | Compute a value when it is not there or has expired | `Fluxzero.memoizeIfAbsent(key, k -> ..., lifespan)` |
@@ -39,14 +42,15 @@ with `whenTimeElapses`.
   after a restart. Two test fixtures do not share values either.
 - **No limit.** Values without a lifespan stay as long as the application runs, and an expired value is only
   removed when its key is used again. Use it for a key with few values, such as a currency. For many keys use
-  `Fluxzero.get().cache()`, which has a maximum size. Give it a key type of your own, such as a record, because the
-  cache also holds the Models.
+  `Fluxzero.get().cache()`, which has a maximum size and drops values when memory runs low. Give it a key type of
+  your own, such as a record, because the cache also holds the Models.
 
 ## Do not
 
 | Do not | Use instead |
 | --- | --- |
 | Write a static map or a cache class | `Fluxzero.memoizeIfAbsent`, or `Fluxzero.get().cache()` for many keys |
+| Call `memoizeIfAbsent` for the same value in several handlers | One query that memoizes, such as `GetExchangeRate` |
 | Remember business facts, such as stock or an order status | A Model and a query |
 | Use the value as the truth that every instance shares | A Model, or ask the source |
 
