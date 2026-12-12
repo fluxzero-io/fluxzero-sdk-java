@@ -40,8 +40,8 @@ alone is left out.
 - **The creation counts as a change.** It is compared with nothing, so `hasChanged` is true for the first state.
 - **A deletion is a state too.** Its value is `null`, and `hasChanged` is true for it. Keep or skip it on purpose;
   in the history above it gives a price of `null`.
-- **Save `revisionStateIndex()`, not `stateIndex()`.** `stateIndex()` of a Graph that was loaded as it is now is
-  `-1`.
+- **Save `revisionStateIndex()`, not `stateIndex()`.** `revisionStateIndex()` is the moment this state began.
+  `stateIndex()` is the moment the whole Graph is read at; it is `-1` until the Graph has read a value.
 - **Filter before `limit`.** The filter may walk through more states than it returns, so always limit the result.
   For a long history on a busy screen, keep a searchable view instead.
 - **The Models below are not in it.** `revisions()` of a root shows the changes of the root itself. Follow changes
