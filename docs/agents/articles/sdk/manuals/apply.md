@@ -222,8 +222,11 @@ Leave these at their defaults unless a requirement names them.
 ## Edge cases
 
 - **Replay.** `@Apply` runs again whenever the Model is rebuilt from its events. It may only use the command and its
-  parameters. Do not search, call another system, publish a message or metric, read the clock or generate an ID in
-  it. Take the time as `Instant` parameter, and generate an ID where the command is created.
+  parameters. Do not search, call another system, read the clock or generate an ID in it. Take the time as
+  `Instant` parameter, and generate an ID where the command is created.
+- **Publishing is refused.** A message or metric published from `@Apply` makes the command fail with
+  `FZ-SDK-0011`, and nothing is stored. With `TestFixture.createAsync` the result is a technical error and the
+  details are in the log.
 - **The sender.** Take the sender's ID as `UserId` parameter. Do not take `Sender` in `@Apply`; during a rebuild
   there is no user, and the ID comes from the event.
 - **A required Model with an empty ID.** A Model parameter without `@Nullable` whose ID in the command is `null`

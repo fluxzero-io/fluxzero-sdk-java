@@ -79,7 +79,9 @@ the card number and throws it away. The Model is the same when it is loaded afte
   message, a document or a log line, is stored there as it is. Only the annotated field is protected.
 - **A field inside a field.** Every step of the path needs `@ProtectData`: the field that holds the value object
   and the field inside it.
-- **In a test.** `expectEvents` sees the stored shape: the protected field is `null`.
+- **In a test.** `expectEvents` and the other expectations compare the protected field with its value, as a
+  handler gets it. `fluxzero.test.restoreProtectedData=false` on the fixture compares the stored shape instead,
+  with `null`.
 
 ## Do not
 
