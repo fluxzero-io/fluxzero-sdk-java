@@ -187,7 +187,7 @@ does ask for one.
 | A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
 | Replace, correct or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
-| Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |
+| Earlier states of a Model and its relations | `Graph.revisions()`, `previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/manuals/graph-history` |
 | **Sending and handling messages** | | |
 | Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |
 | Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/manuals/routing-key` |
@@ -209,8 +209,8 @@ does ask for one.
 | Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/search/document-lifecycle` |
 | **Web** | | |
 | Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/web/routing-and-binding` |
-| Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/web/advanced-transport` |
-| OpenAPI documentation for endpoints | `@ApiDoc` | `/docs/sdk/web/api-discovery` |
+| Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/manuals/serve-static` |
+| OpenAPI documentation for endpoints | `@ApiDoc` | `/docs/sdk/manuals/api-doc` |
 | **Data protection and versioning** | | |
 | Keep a sensitive value out of the message log | `@ProtectData` on the field; `@DropProtectedData` on the handler that uses it last | `/docs/sdk/manuals/protected-data` |
 | Give a reader that expects an older shape what it expects | `@Downcast` | `/docs/sdk/serialization` |

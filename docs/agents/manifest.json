@@ -8801,6 +8801,18 @@
         {
           "path": "/docs/sdk/manuals/memoize",
           "description": "Remember a computed value for a while"
+        },
+        {
+          "path": "/docs/sdk/manuals/serve-static",
+          "description": "Serve a frontend or other static files"
+        },
+        {
+          "path": "/docs/sdk/manuals/api-doc",
+          "description": "Document endpoints with OpenAPI"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph-history",
+          "description": "Show the history of a Model"
         }
       ]
     },
@@ -9063,6 +9075,10 @@
         {
           "path": "/docs/sdk/entities/graph-events",
           "description": "Handlers of every graph change"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph-history",
+          "description": "The history of a Model"
         }
       ]
     },
@@ -9538,6 +9554,14 @@
         {
           "path": "/docs/sdk/manuals/web-requests",
           "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/serve-static",
+          "description": "Static files"
+        },
+        {
+          "path": "/docs/sdk/manuals/api-doc",
+          "description": "OpenAPI documentation"
         }
       ]
     },
@@ -10243,6 +10267,105 @@
         {
           "path": "/docs/sdk/manuals/queries",
           "description": "Queries"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/serve-static",
+      "title": "Serve a frontend or other static files",
+      "summary": "Manual for @ServeStatic: serve a frontend from resources/static with clean URLs, a fallback for single-page apps and cache headers, options, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/serve-static.md",
+      "symbols": [
+        "ServeStatic",
+        "io.fluxzero.sdk.web.ServeStatic",
+        "resourcePath",
+        "fallbackFile",
+        "ignorePaths",
+        "maxAgeSeconds"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/web/advanced-transport",
+          "description": "Static resources in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/api-doc",
+      "title": "Document endpoints with OpenAPI",
+      "summary": "Manual for @ApiDoc and @ApiDocInfo: generate an OpenAPI document from the endpoints, serve it with a reference page, required fields, excluded endpoints, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/api-doc.md",
+      "symbols": [
+        "ApiDoc",
+        "io.fluxzero.sdk.web.ApiDoc",
+        "ApiDocInfo",
+        "io.fluxzero.sdk.web.ApiDocInfo",
+        "serveOpenApi",
+        "serveApiReference",
+        "openapi.json"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery",
+          "description": "API discovery in depth"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery-options",
+          "description": "API discovery options"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/graph-history",
+      "title": "Show the history of a Model",
+      "summary": "Manual for the history of a Model: Graph.revisions() with hasChanged in a query, previous(), loadGraphAt with revisionStateIndex, current(), edge cases and what not to do.",
+      "source": "articles/sdk/manuals/graph-history.md",
+      "symbols": [
+        "revisions",
+        "Graph.revisions",
+        "previous",
+        "previousValue",
+        "hasChanged",
+        "loadGraphAt",
+        "revisionStateIndex",
+        "current"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/models/temporal-graphs",
+          "description": "Temporal Graphs in depth"
         }
       ]
     },

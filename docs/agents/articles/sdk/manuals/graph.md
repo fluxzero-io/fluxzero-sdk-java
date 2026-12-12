@@ -155,5 +155,5 @@ import io.fluxzero.sdk.web.PathParam;
 ## More
 
 The Javadoc of `Graph` lists every method, among them selecting part of a graph (`selectPaths`, `filterNodes`),
-walking it (`stream`), and earlier states (`revisions`, `playBackToCondition`). The limits of loading are in
-`Graph.Options`.
+walking it (`stream`), and earlier states (`playBackToCondition`). Showing the history of a Model with `revisions`
+is in `/docs/sdk/manuals/graph-history`. The limits of loading are in `Graph.Options`.
