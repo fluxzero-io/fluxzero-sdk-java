@@ -190,17 +190,17 @@ does ask for one.
 | Earlier states of a Model and its relations | `Graph.previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/models/temporal-graphs` |
 | **Sending and handling messages** | | |
 | Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |
-| Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/tracking` |
+| Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/manuals/routing-key` |
 | A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/handlers` |
 | Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/handlers` |
-| A message that may only be handled inside this application | `@LocalOnly` on the payload | `/docs/sdk/messages/local-only` |
-| Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class | `/docs/sdk/handlers` |
-| Handle a self-handling payload through the message log instead of locally | `@TrackSelf` on the payload | `/docs/sdk/messages/commands/self-handling` |
+| A message that may only be handled inside this application | `@LocalOnly` on the payload | `/docs/sdk/manuals/local-handling` |
+| Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class | `/docs/sdk/manuals/local-handling` |
+| Handle a self-handling payload through the message log instead of locally | `@TrackSelf` on the payload | `/docs/sdk/manuals/local-handling` |
 | Get the message that caused the current one | A `@Trigger` parameter | `/docs/sdk/handlers/error-corrections` |
 | Publish to and handle from a message log of your own | `Fluxzero.get().customGateway(topic)`, `@HandleCustom` | `/docs/sdk/manuals/custom-topics` |
 | The same behavior around every handler or every sent message | `HandlerInterceptor`, `DispatchInterceptor` | `/docs/sdk/manuals/interceptors` |
 | A custom type as handler parameter | `ParameterResolver` | `/docs/sdk/configuration/advanced-builder` |
-| Remember a computed value for a while | `Fluxzero.memoize(...)` | `/docs/sdk/messages/queries` |
+| Remember a computed value for a while | `Fluxzero.memoizeIfAbsent(key, k -> ..., lifespan)` | `/docs/sdk/manuals/memoize` |
 | Trace which message caused which | Automatic; read it with `Fluxzero.currentCorrelationData()` | `/docs/sdk/tracking` |
 | **Search** | | |
 | Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/entities/graph-search` |

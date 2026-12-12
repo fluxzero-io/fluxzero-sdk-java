@@ -8789,6 +8789,18 @@
         {
           "path": "/docs/sdk/manuals/interceptors",
           "description": "Add behavior around every message"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
+        },
+        {
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Handle messages about one thing in order"
+        },
+        {
+          "path": "/docs/sdk/manuals/memoize",
+          "description": "Remember a computed value for a while"
         }
       ]
     },
@@ -10133,6 +10145,97 @@
         {
           "path": "/docs/sdk/extensions/interceptors",
           "description": "Interceptors in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/local-handling",
+      "title": "Handle a message where it is sent",
+      "summary": "Manual for local handling: payloads that handle themselves, @TrackSelf to go through the log, @LocalHandler and logMessage, @LocalOnly, the event edge case and testing the difference with createAsync.",
+      "source": "articles/sdk/manuals/local-handling.md",
+      "symbols": [
+        "LocalHandler",
+        "io.fluxzero.sdk.tracking.handling.LocalHandler",
+        "TrackSelf",
+        "io.fluxzero.sdk.tracking.TrackSelf",
+        "LocalOnly",
+        "io.fluxzero.sdk.publishing.LocalOnly",
+        "LocalOnlyDispatchException",
+        "logMessage"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Routing keys"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Calling another system"
+        },
+        {
+          "path": "/docs/sdk/messages/commands/self-handling",
+          "description": "Local and tracked commands in depth"
+        },
+        {
+          "path": "/docs/sdk/messages/local-only",
+          "description": "The @LocalOnly boundary in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/routing-key",
+      "title": "Handle messages about one thing in order",
+      "summary": "Manual for @RoutingKey: messages with one key on one thread in order, keys from a field, a property or metadata, Model commands and events routed by Model ID, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/routing-key.md",
+      "symbols": [
+        "RoutingKey",
+        "io.fluxzero.sdk.publishing.routing.RoutingKey",
+        "threads",
+        "segment"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Segments and threads in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/memoize",
+      "title": "Remember a computed value for a while",
+      "summary": "Manual for Fluxzero.memoizeIfAbsent: keep a costly value in memory for a lifespan, scoped per class or globally, per running application, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/memoize.md",
+      "symbols": [
+        "memoizeIfAbsent",
+        "memoizeGloballyIfAbsent",
+        "memoize",
+        "getMemoized",
+        "Fluxzero.memoizeIfAbsent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
         }
       ]
     },
