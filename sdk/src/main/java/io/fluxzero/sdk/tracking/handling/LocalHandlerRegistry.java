@@ -46,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -423,7 +424,22 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     run.afterLocalHandling = run.handled;
                     standIns.forEach(run::process);
                 }
-                return run.finish();
+                Optional<CompletableFuture<Object>> result = run.finish();
+                CompletableFuture<Boolean> deferredPublication = standIns.isEmpty() || !run.handled || run.logMessage
+                        ? null : getLocalPublication(m);
+                if (deferredPublication != null && !deferredPublication.isDone()) {
+                    // A local handler decides later whether it logs the message; the stand-ins follow that decision.
+                    Runnable deliver = m.captureContext().wrap(() -> {
+                        run.afterLocalHandling = true;
+                        standIns.forEach(run::process);
+                    });
+                    deferredPublication.thenAccept(published -> {
+                        if (published) {
+                            deliver.run();
+                        }
+                    });
+                }
+                return result;
             }
             run.invoke(localHandlers);
             return run.finish();
@@ -558,18 +574,45 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     Fluxzero publishingFluxzero = fluxzero == null ? Fluxzero.getOptionally().orElse(null) : fluxzero;
                     boolean allowMirror = handled && !logMessage && mayLogMessage;
                     AtomicBoolean mirrored = new AtomicBoolean();
+                    AtomicBoolean published = new AtomicBoolean();
+                    int mirrors = 0;
+                    if (allowMirror) {
+                        for (DeferredCompletion completion : deferredCompletions) {
+                            if (completion.logMessage()) {
+                                mirrors++;
+                            }
+                        }
+                    }
+                    CompletableFuture<Boolean> publication = mirrors == 0 ? null : new CompletableFuture<>();
+                    AtomicInteger undecided = new AtomicInteger(mirrors);
+                    if (publication != null) {
+                        recordPublication(m, publication);
+                    }
                     var context = m.captureContext();
                     for (DeferredCompletion completion : deferredCompletions) {
-                        if (allowMirror && completion.logMessage()) {
+                        boolean mirror = allowMirror && completion.logMessage();
+                        // A handler that fails before its skip decision is never mirrored; its completion decides.
+                        AtomicBoolean decided = new AtomicBoolean(!mirror);
+                        Runnable decide = () -> {
+                            if (decided.compareAndSet(false, true) && undecided.decrementAndGet() == 0) {
+                                publication.complete(published.get());
+                            }
+                        };
+                        if (mirror) {
                             completion.invoker().onSkipDecision(context.wrap(() -> {
-                                if (!completion.invoker().wasSkipped() && mirrored.compareAndSet(false, true)) {
-                                    try {
-                                        logMessage(m, publishingFluxzero);
-                                    } catch (Throwable e) {
-                                        completion.response().completeExceptionally(e);
+                                try {
+                                    if (!completion.invoker().wasSkipped() && mirrored.compareAndSet(false, true)) {
+                                        try {
+                                            published.set(logMessage(m, publishingFluxzero));
+                                        } catch (Throwable e) {
+                                            completion.response().completeExceptionally(e);
+                                        }
                                     }
+                                } finally {
+                                    decide.run();
                                 }
                             }));
+                            completion.source().whenComplete((ignoredResult, ignoredError) -> decide.run());
                         }
                         completion.source().whenComplete(context.wrap((result, error) -> {
                             if (!completion.invoker().wasSkipped()) {
@@ -589,7 +632,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 if (handled && logMessage && mayLogMessage) {
                     Fluxzero publishingFluxzero = fluxzero == null
                             ? Fluxzero.getOptionally().orElse(null) : fluxzero;
-                    logMessage(m, publishingFluxzero);
+                    recordPublication(m, logMessage(m, publishingFluxzero) ? PUBLISHED : NOT_PUBLISHED);
                 }
             }
         }
@@ -608,7 +651,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         };
     }
 
-    private void logMessage(DeserializingMessage message, Fluxzero fluxzero) {
+    private boolean logMessage(DeserializingMessage message, Fluxzero fluxzero) {
         if (fluxzero != null) {
             dispatchInterceptor.beforeExternalDispatch(message.toMessage(), message.getMessageType(), message.getTopic());
             SerializedMessage serialized = dispatchInterceptor.modifySerializedMessage(
@@ -616,8 +659,39 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             if (serialized != null && AutomaticMetrics.allowsLocalAppend(message, fluxzero)) {
                 fluxzero.client().forNamespace(getConsumerNamespace(message))
                         .getGatewayClient(message.getMessageType(), message.getTopic()).append(Guarantee.NONE, serialized);
+                return true;
             }
         }
+        return false;
+    }
+
+    private static final CompletableFuture<Boolean> PUBLISHED = CompletableFuture.completedFuture(true);
+    private static final CompletableFuture<Boolean> NOT_PUBLISHED = CompletableFuture.completedFuture(false);
+
+    private record LocalPublication(CompletableFuture<Boolean> outcome) {
+    }
+
+    /**
+     * Returns whether a {@link LocalHandler#logMessage() logging} local handler publishes the given message.
+     * <p>
+     * The result is {@code null} when no local handler handled the message with logging, and an incomplete future when
+     * a handler defers that decision, for example until an asynchronous authorization check has completed.
+     *
+     * @param message the message offered to local handlers
+     * @return the publication outcome, or {@code null}
+     */
+    public static CompletableFuture<Boolean> getLocalPublication(DeserializingMessage message) {
+        return message.getContext(LocalPublication.class).map(LocalPublication::outcome).orElse(null);
+    }
+
+    /*
+        Several registries may handle the same message, for instance in different consumer namespaces; the message is
+        published when any of them logs it.
+     */
+    private static void recordPublication(DeserializingMessage message, CompletableFuture<Boolean> outcome) {
+        CompletableFuture<Boolean> previous = getLocalPublication(message);
+        message.putContext(LocalPublication.class, new LocalPublication(
+                previous == null ? outcome : previous.thenCombine(outcome, Boolean::logicalOr)));
     }
 
     @Override

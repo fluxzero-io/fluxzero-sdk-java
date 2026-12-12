@@ -223,11 +223,6 @@ public class DataProtectionInterceptor
     }
 
     @Override
-    public boolean storesLocalDispatchState() {
-        return true;
-    }
-
-    @Override
     public void completeLocalDispatch(Message message) {
         getProtectedDataReferences(message).forEach(pendingValues::remove);
     }

@@ -36,6 +36,7 @@ import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerResult;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
@@ -161,13 +162,16 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             if (message == null) {
                 continue;
             }
+            DeserializingMessage localMessage = null;
+            boolean published = false;
             try {
                 boolean localOnly = originalLocalOnly || isLocalOnly(message.getPayloadClass());
                 monitorDispatch(message, false, localOnly);
-                Optional<CompletableFuture<Object>> localResult = localOnly
-                        ? localHandlerRegistry.handle(localMessage(message), false)
-                        : canSkipLocalHandling(message)
-                                ? Optional.empty() : localHandlerRegistry.handle(localMessage(message, interceptor));
+                localMessage = localOnly ? localMessage(message)
+                        : canSkipLocalHandling(message) ? null : localMessage(message, interceptor);
+                Optional<CompletableFuture<Object>> localResult = localMessage == null ? Optional.empty()
+                        : localOnly ? localHandlerRegistry.handle(localMessage, false)
+                                : localHandlerRegistry.handle(localMessage);
                 if (localResult.isEmpty()) {
                     if (localOnly) {
                         if (messageType.isRequest()) {
@@ -182,6 +186,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                         continue;
                     }
                     serializedMessages.add(serializedMessage);
+                    published = true;
                 } else if (localResult.get().isCompletedExceptionally()) {
                     try {
                         localResult.get().getNow(null);
@@ -191,7 +196,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     }
                 }
             } finally {
-                dispatchInterceptor.completeLocalDispatch(message);
+                completeLocalDispatch(message, localMessage, published);
             }
         }
         if (!serializedMessages.isEmpty()) {
@@ -229,6 +234,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             Guarantee guarantee, UnaryOperator<SerializedMessage> interceptor,
             Message[] messages, int from, int until) {
         List<Message> externalMessages = new ArrayList<>(until - from);
+        java.util.BitSet externalPublished = new java.util.BitSet();
         try {
             for (int index = from; index < until; index++) {
                 Message candidate = messages[index];
@@ -238,13 +244,15 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     continue;
                 }
                 boolean external = false;
+                DeserializingMessage localMessage = null;
                 try {
                     boolean localOnly = originalLocalOnly || isLocalOnly(message.getPayloadClass());
                     monitorDispatch(message, false, localOnly);
-                    Optional<CompletableFuture<Object>> localResult = localOnly
-                            ? localHandlerRegistry.handle(localMessage(message), false)
-                            : canSkipLocalHandling(message)
-                                    ? Optional.empty() : localHandlerRegistry.handle(localMessage(message, interceptor));
+                    localMessage = localOnly ? localMessage(message)
+                            : canSkipLocalHandling(message) ? null : localMessage(message, interceptor);
+                    Optional<CompletableFuture<Object>> localResult = localMessage == null ? Optional.empty()
+                            : localOnly ? localHandlerRegistry.handle(localMessage, false)
+                                    : localHandlerRegistry.handle(localMessage);
                     if (localResult.isEmpty()) {
                         if (localOnly) {
                             if (messageType.isRequest()) {
@@ -264,7 +272,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     }
                 } finally {
                     if (!external) {
-                        dispatchInterceptor.completeLocalDispatch(message);
+                        completeLocalDispatch(message, localMessage, false);
                     }
                 }
             }
@@ -289,6 +297,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     serialized = interceptor.apply(serialized);
                     if (serialized != null) {
                         finalMessages[resultSize++] = updateRoute(serialized);
+                        externalPublished.set(i);
                     }
                 }
             }
@@ -300,7 +309,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                             ? finalMessages : java.util.Arrays.copyOf(finalMessages, resultSize)));
         } finally {
             // External candidates retain protected values until serialization and externalization have completed.
-            externalMessages.forEach(dispatchInterceptor::completeLocalDispatch);
+            completeExternalDispatches(externalMessages, externalPublished);
         }
     }
 
@@ -340,6 +349,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         PendingRequest[] requests = new PendingRequest[messages.length];
         List<Message> externalMessages = new ArrayList<>(messages.length);
         int[] externalIndices = new int[messages.length];
+        java.util.BitSet externalPublished = new java.util.BitSet();
         Duration[] externalTimeouts = new Duration[messages.length];
         int externalSize = 0;
         try {
@@ -353,10 +363,12 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     continue;
                 }
                 boolean external = false;
+                DeserializingMessage localMessage = null;
                 try {
                     boolean localOnly = originalLocalOnly || isLocalOnly(message.getPayloadClass());
                     monitorDispatch(message, true, localOnly);
-                    LocalHandlerResult localResult = handleLocally(message, localOnly);
+                    localMessage = localCandidate(message, localOnly);
+                    LocalHandlerResult localResult = handleLocally(localMessage, localOnly);
                     if (localResult.isHandled()) {
                         requests[i] = prepareLocalRequest(message, localResult.asFuture(), timeout);
                     } else {
@@ -371,7 +383,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     }
                 } finally {
                     if (!external) {
-                        dispatchInterceptor.completeLocalDispatch(message);
+                        completeLocalDispatch(message, localMessage, false);
                     }
                 }
             }
@@ -391,13 +403,17 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 Message message = externalMessages.get(i);
                 SerializedMessage serializedMessage = dispatchInterceptor.modifySerializedMessage(
                         serializedMessages.get(i), message, messageType, topic);
-                requests[requestIndex] = serializedMessage == null
-                        ? PendingRequest.completed(emptyReturnMessage())
-                        : PendingRequest.external(updateRoute(serializedMessage), externalTimeouts[requestIndex]);
+                if (serializedMessage == null) {
+                    requests[requestIndex] = PendingRequest.completed(emptyReturnMessage());
+                } else {
+                    requests[requestIndex] = PendingRequest.external(
+                            updateRoute(serializedMessage), externalTimeouts[requestIndex]);
+                    externalPublished.set(i);
+                }
             }
             return java.util.Arrays.asList(requests);
         } finally {
-            externalMessages.forEach(dispatchInterceptor::completeLocalDispatch);
+            completeExternalDispatches(externalMessages, externalPublished);
         }
     }
 
@@ -489,11 +505,13 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         if (message == null) {
             return null;
         }
-        PendingRequest request;
+        PendingRequest request = null;
+        DeserializingMessage localMessage = null;
         try {
             boolean localOnly = originalLocalOnly || isLocalOnly(message.getPayloadClass());
             monitorDispatch(message, true, localOnly);
-            LocalHandlerResult localResult = handleLocally(message, localOnly);
+            localMessage = localCandidate(message, localOnly);
+            LocalHandlerResult localResult = handleLocally(localMessage, localOnly);
             if (localResult.isCompletedSuccessfully()) {
                 return (R) responseMapper.mapPayload(localResult.getValue());
             }
@@ -501,7 +519,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     ? prepareLocalRequest(message, localResult.asFuture(), timeout)
                     : localOnly ? prepareMissingLocalHandler(message) : prepareExternalRequest(message, timeout);
         } finally {
-            dispatchInterceptor.completeLocalDispatch(message);
+            completeLocalDispatch(message, localMessage, request != null && request.isExternal());
         }
         CompletableFuture<R> future = (request.isExternal() ? sendRequest(guarantee, request) : request.result())
                 .thenApply(Message::getPayload);
@@ -550,16 +568,18 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         if (message == null) {
             return PendingRequest.completed(emptyReturnMessage());
         }
+        PendingRequest request = null;
+        DeserializingMessage localMessage = null;
         try {
             boolean localOnly = originalLocalOnly || isLocalOnly(message.getPayloadClass());
             monitorDispatch(message, true, localOnly);
-            LocalHandlerResult localResult = handleLocally(message, localOnly);
-            if (localResult.isHandled()) {
-                return prepareLocalRequest(message, localResult.asFuture(), timeout);
-            }
-            return localOnly ? prepareMissingLocalHandler(message) : prepareExternalRequest(message, timeout);
+            localMessage = localCandidate(message, localOnly);
+            LocalHandlerResult localResult = handleLocally(localMessage, localOnly);
+            request = localResult.isHandled() ? prepareLocalRequest(message, localResult.asFuture(), timeout)
+                    : localOnly ? prepareMissingLocalHandler(message) : prepareExternalRequest(message, timeout);
+            return request;
         } finally {
-            dispatchInterceptor.completeLocalDispatch(message);
+            completeLocalDispatch(message, localMessage, request != null && request.isExternal());
         }
     }
 
@@ -605,13 +625,43 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         }
     }
 
-    private LocalHandlerResult handleLocally(Message message, boolean localOnly) {
-        if (!localOnly && canSkipLocalHandling(message)) {
+    /*
+        Returns the message to offer to local handlers, or null when local handling can be skipped.
+     */
+    private DeserializingMessage localCandidate(Message message, boolean localOnly) {
+        return !localOnly && canSkipLocalHandling(message) ? null : localMessage(message);
+    }
+
+    private LocalHandlerResult handleLocally(DeserializingMessage localMessage, boolean localOnly) {
+        if (localMessage == null) {
             return LocalHandlerResult.notHandled();
         }
-        DeserializingMessage localMessage = localMessage(message);
         return localOnly ? localHandlerRegistry.handleResult(localMessage, false)
                 : localHandlerRegistry.handleResult(localMessage);
+    }
+
+    /*
+        Reports the outcome of a local dispatch candidate once it is final. A local handler that logs the message
+        publishes it as well; when it defers that decision, for example until an asynchronous authorization check,
+        the outcome is reported after the decision.
+     */
+    private void completeLocalDispatch(Message message, DeserializingMessage localMessage, boolean published) {
+        CompletableFuture<Boolean> localPublication = localMessage == null
+                ? null : LocalHandlerRegistry.getLocalPublication(localMessage);
+        if (localPublication == null || published) {
+            dispatchInterceptor.completeLocalDispatch(message, published);
+        } else if (localPublication.isDone()) {
+            dispatchInterceptor.completeLocalDispatch(message, localPublication.getNow(false));
+        } else {
+            localPublication.whenComplete((locallyPublished, ignored) -> dispatchInterceptor.completeLocalDispatch(
+                    message, Boolean.TRUE.equals(locallyPublished)));
+        }
+    }
+
+    private void completeExternalDispatches(List<Message> externalMessages, java.util.BitSet published) {
+        for (int i = 0; i < externalMessages.size(); i++) {
+            dispatchInterceptor.completeLocalDispatch(externalMessages.get(i), published.get(i));
+        }
     }
 
     private PendingRequest prepareMissingLocalHandler(Message message) {

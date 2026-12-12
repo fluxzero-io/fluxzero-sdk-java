@@ -16,16 +16,35 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.application.SimplePropertySource;
+import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.Order;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.FluxzeroBuilder;
+import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
+import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
+import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
+import io.fluxzero.sdk.tracking.handling.authentication.User;
+import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -110,6 +129,96 @@ class TestFixtureLocalHandlingTest {
         fixture(async, new LocalEventHandler(), new TrackedHandler())
                 .whenEvent(new Sentinel())
                 .expectThat(fc -> assertEquals(List.of("tracked-sentinel"), SEEN));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCommandLoggedAfterADeferredAuthorizationReachesTrackedHandlersWithItsProtectedData(boolean async) {
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        securedFixture(async, ready, new AtomicReference<>("admin"))
+                .whenExecuting(fc -> {
+                    Fluxzero.sendAndForgetCommand(new Message(new SecuredCommand("s3cr3t")).addMetadata("$user", "a"));
+                    ready.complete(null);
+                    Fluxzero.publishEvent(new Sentinel());
+                })
+                // Commands and events have their own consumers, so only the local handler is known to come first.
+                .expectThat(fc -> assertEquals("secured:s3cr3t", SEEN.getFirst()))
+                .expectThat(fc -> assertEquals(
+                        java.util.Set.of("secured:s3cr3t", "tracked-secured:s3cr3t", "tracked-sentinel"),
+                        java.util.Set.copyOf(SEEN)))
+                .expectThat(fc -> assertEquals(3, SEEN.size()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCommandThatADeferredAuthorizationKeepsLocalIsNotAwaited(boolean async) {
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        AtomicReference<String> role = new AtomicReference<>("admin");
+        // The command is dispatched for an admin; the role is revoked before the deferred handler is authorized.
+        securedFixture(async, ready, role)
+                .consumerTimeout(java.time.Duration.ofMinutes(1))
+                .whenExecuting(fc -> {
+                    START.set(System.nanoTime());
+                    Fluxzero.sendAndForgetCommand(new Message(new SecuredCommand("s3cr3t")).addMetadata("$user", "a"));
+                    role.set("member");
+                    ready.complete(null);
+                })
+                .expectThat(fc -> assertEquals(List.of(), SEEN))
+                .expectThat(fc -> org.junit.jupiter.api.Assertions.assertTrue(
+                        java.time.Duration.ofNanos(System.nanoTime() - START.get()).toSeconds() < 30,
+                        "The fixture waited for a command that was never published"));
+    }
+
+    private static TestFixture securedFixture(boolean async, CompletableFuture<Void> ready,
+                                              AtomicReference<String> role) {
+        UserProvider users = new AbstractUserProvider(MockUser.class) {
+            @Override
+            public User getSystemUser() {
+                return null;
+            }
+
+            @Override
+            public User getUserById(Object id) {
+                return new MockUser(role.get());
+            }
+        };
+        FluxzeroBuilder builder = DefaultFluxzero.builder().registerUserProvider(users)
+                .addHandlerInterceptor(new Deferring(ready), MessageType.COMMAND)
+                .replacePropertySource(source -> new SimplePropertySource(Map.of(
+                        AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY, "true")).andThen(source));
+        Object[] handlers = {new SecuredHandler(), new SecuredAudit(), new TrackedHandler()};
+        return async ? TestFixture.createAsync(builder, handlers) : TestFixture.create(builder, handlers);
+    }
+
+    /*
+        Runs before authorization and continues handling later, so the authorization decision is deferred as well.
+     */
+    @Order(Order.HIGHEST_PRECEDENCE)
+    record Deferring(CompletableFuture<Void> ready) implements HandlerInterceptor {
+        @Override
+        public Function<DeserializingMessage, Object> interceptHandling(Function<DeserializingMessage, Object> next,
+                                                                        HandlerInvoker invoker) {
+            return message -> ready.thenApply(ignored -> next.apply(message));
+        }
+    }
+
+    @RequiresAnyRole(value = "admin", throwIfUnauthorized = false)
+    record SecuredCommand(@ProtectData String secret) {
+    }
+
+    @LocalHandler(logMessage = true)
+    static class SecuredHandler {
+        @HandleCommand
+        void handle(SecuredCommand command) {
+            SEEN.add("secured:" + command.secret());
+        }
+    }
+
+    static class SecuredAudit {
+        @HandleCommand(passive = true)
+        void audit(SecuredCommand command) {
+            SEEN.add("tracked-secured:" + command.secret());
+        }
     }
 
     private static TestFixture fixture(boolean async, Object... handlers) {

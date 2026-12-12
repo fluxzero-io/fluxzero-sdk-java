@@ -38,7 +38,8 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
         this.monitoringInterceptors = interceptors.stream()
                 .filter(CompositeDispatchInterceptor::overridesMonitorDispatch)
                 .toArray(DispatchInterceptor[]::new);
-        this.localStateOwners = interceptors.stream().filter(DispatchInterceptor::storesLocalDispatchState)
+        this.localStateOwners = interceptors.stream()
+                .filter(CompositeDispatchInterceptor::observesLocalDispatch)
                 .toArray(DispatchInterceptor[]::new);
     }
 
@@ -80,6 +81,23 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
     private static boolean requiresMonitoringInterceptor(DispatchInterceptor interceptor, MessageType messageType) {
         return interceptor.getClass() != AdhocDispatchInterceptor.class
                || AdhocDispatchInterceptor.hasAdhocInterceptor(messageType);
+    }
+
+    /*
+        Only interceptors that override a local dispatch hook take part in it, so the default chain does no extra work.
+     */
+    private static boolean observesLocalDispatch(DispatchInterceptor interceptor) {
+        try {
+            Class<?> type = interceptor.getClass();
+            return type.getMethod("completeLocalDispatch", Message.class).getDeclaringClass()
+                           != DispatchInterceptor.class
+                   || type.getMethod("completeLocalDispatch", Message.class, boolean.class).getDeclaringClass()
+                           != DispatchInterceptor.class
+                   || type.getMethod("preserveLocalDispatchState", Message.class, Message.class).getDeclaringClass()
+                           != DispatchInterceptor.class;
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("DispatchInterceptor contract is missing a local dispatch hook", e);
+        }
     }
 
     private static boolean overridesMonitorDispatch(DispatchInterceptor interceptor) {
@@ -125,7 +143,7 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
             try {
                 message = interceptor.interceptLocalDispatch(message, messageType, topic, namespace);
             } catch (RuntimeException | Error e) {
-                completeLocalDispatch(previous);
+                completeLocalDispatch(previous, false);
                 throw e;
             }
             if (message != previous) {
@@ -152,8 +170,10 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
     }
 
     @Override
-    public boolean storesLocalDispatchState() {
-        return localStateOwners.length > 0;
+    public void completeLocalDispatch(Message message, boolean published) {
+        for (DispatchInterceptor stateOwner : localStateOwners) {
+            stateOwner.completeLocalDispatch(message, published);
+        }
     }
 
     @Override
