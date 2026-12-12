@@ -35,19 +35,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class TestFixtureLocalHandlingTest {
     private static final List<String> SEEN = new CopyOnWriteArrayList<>();
+    private static final java.util.concurrent.atomic.AtomicLong START = new java.util.concurrent.atomic.AtomicLong();
 
     @BeforeEach
     void reset() {
         SEEN.clear();
     }
 
-    /*
-        Synchronous only: the asynchronous fixture already behaves like this, but waits for its consumer timeout because
-        it expects tracked handling of an event as soon as it is dispatched, before local handling keeps it local.
-     */
-    @org.junit.jupiter.api.Test
-    void everyLocalHandlerOfAnEventGetsItButTrackedHandlersDoNot() {
-        fixture(false, new LocalEventHandler(), new OtherLocalEventHandler(), new TrackedHandler())
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void everyLocalHandlerOfAnEventGetsItButTrackedHandlersDoNot(boolean async) {
+        fixture(async, new LocalEventHandler(), new OtherLocalEventHandler(), new TrackedHandler())
                 .whenExecuting(fc -> {
                     Fluxzero.publishEvent(new LocalEvent());
                     Fluxzero.publishEvent(new Sentinel());
@@ -87,6 +85,23 @@ class TestFixtureLocalHandlingTest {
                     Fluxzero.publishEvent(new Sentinel());
                 })
                 .expectThat(fc -> assertEquals(List.of("local-command", "local-passive", "tracked-sentinel"), SEEN));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anAsynchronousFixtureDoesNotWaitForAnEventThatStaysLocal(boolean async) {
+        // Without local handling the fixture waits for the tracked handler; here nothing will ever consume the event.
+        fixture(async, new LocalEventHandler(), new TrackedHandler())
+                .consumerTimeout(java.time.Duration.ofMinutes(1))
+                .whenExecuting(fc -> {
+                    long start = System.nanoTime();
+                    Fluxzero.publishEvent(new LocalEvent());
+                    START.set(start);
+                })
+                .expectThat(fc -> assertEquals(List.of("local"), SEEN))
+                .expectThat(fc -> org.junit.jupiter.api.Assertions.assertTrue(
+                        java.time.Duration.ofNanos(System.nanoTime() - START.get()).toSeconds() < 30,
+                        "The fixture waited for an event that was never published"));
     }
 
     @ParameterizedTest

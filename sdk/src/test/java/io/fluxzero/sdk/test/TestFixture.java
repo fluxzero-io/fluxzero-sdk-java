@@ -2634,6 +2634,30 @@ public class TestFixture implements Given<TestFixture>, When {
         private record ScheduleInputKey(String namespace, String scheduleId) {}
         private final Map<LocalSchedulingClient, Registration> schedulingMonitors = new ConcurrentHashMap<>();
         private final Map<InterceptedMessage, DispatchOrigin> dispatchOrigins = new ConcurrentHashMap<>();
+        private final Set<String> externalDispatches = ConcurrentHashMap.newKeySet();
+
+        /*
+            A gateway serializes a message only to publish it, before it completes the dispatch.
+         */
+        private void markExternalDispatch(Message message) {
+            if (!testFixture.synchronous && message != null) {
+                externalDispatches.add(message.getMessageId());
+            }
+        }
+
+        /*
+            A message that local handling kept local is never published, so no consumer will handle it. Stop waiting
+            for it rather than until the consumer timeout.
+         */
+        private void completeLocalDispatch(Message message) {
+            if (testFixture.synchronous || message == null || externalDispatches.remove(message.getMessageId())) {
+                return;
+            }
+            synchronized (testFixture.consumers) {
+                testFixture.consumers.values().forEach(consumer -> consumer.removeMessage(message.getMessageId()));
+                testFixture.checkConsumers();
+            }
+        }
 
         protected void interceptClientDispatch(MessageType messageType, String topic,
                                                String namespace, List<SerializedMessage> messages) {
@@ -3129,6 +3153,31 @@ public class TestFixture implements Given<TestFixture>, When {
         public void monitorLocalOnlyDispatch(Message message, MessageType messageType, String topic, String namespace,
                                              boolean request) {
             delegate.monitorDispatch(message, messageType, topic, namespace, request, true);
+        }
+
+        @Override
+        public SerializedMessage modifySerializedMessage(SerializedMessage serializedMessage, Message message,
+                                                         MessageType messageType, String topic) {
+            delegate.markExternalDispatch(message);
+            return serializedMessage;
+        }
+
+        @Override
+        public void beforeExternalDispatch(Message message, MessageType messageType, String topic) {
+            delegate.markExternalDispatch(message);
+        }
+
+        /*
+            Opts in to completeLocalDispatch, which Fluxzero only calls on interceptors that keep local dispatch state.
+         */
+        @Override
+        public boolean storesLocalDispatchState() {
+            return true;
+        }
+
+        @Override
+        public void completeLocalDispatch(Message message) {
+            delegate.completeLocalDispatch(message);
         }
 
     }
