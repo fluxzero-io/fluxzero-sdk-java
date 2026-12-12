@@ -280,10 +280,11 @@ class PurgeExpiredSessions {
 With the setting described below, Spring applications also register such classes found by component scanning. A
 shared library class therefore only runs in the applications that scan or register it.
 
-A registered class runs once per schedule. Fluxzero delivers its schedules through tracking, which also delivers a
-schedule that becomes due while the application is not running. A class that is not registered only runs after the
-application starts its schedule, for example with `Fluxzero.schedulePeriodic(...)`; it then
-runs in the application that scheduled it.
+The class is a local handler: each schedule runs once, in the application that started it. Fluxzero keeps the
+schedule in that application's memory rather than in the Fluxzero Runtime, so it stops with the application and starts
+again when the application registers the class. A class that is not registered only runs after the application starts
+its schedule, for example with `Fluxzero.schedulePeriodic(...)`. See [Local handling](/docs/guides/messaging/local-handling)
+for schedules that should also be stored.
 
 A handler method without a parameter starts its schedule from `fluxzero.defaults.version=2026.12.13`, or with
 `fluxzero.scheduling.autoStartSelfHandling=true` (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`), which also enables

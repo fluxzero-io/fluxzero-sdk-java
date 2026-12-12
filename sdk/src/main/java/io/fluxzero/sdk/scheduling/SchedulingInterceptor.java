@@ -190,7 +190,9 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
 
     protected void initializePeriodicSchedule(MessageScheduler messageScheduler, Schedule schedule, Periodic periodic) {
         Optional<Schedule> currentSchedule = messageScheduler.getSchedule(schedule.getScheduleId());
-        if (currentSchedule.isEmpty()) {
+        // A locally handled schedule lives in memory: a stored copy, e.g. from an earlier SDK version, is replaced
+        if (currentSchedule.isEmpty() || messageScheduler instanceof DefaultMessageScheduler defaultScheduler
+                                         && defaultScheduler.replaceStoredLocalSchedule(currentSchedule.get())) {
             AsyncCompletionScope.await(() -> messageScheduler.schedule(schedule, true, Guarantee.STORED));
         } else if (shouldReplacePeriodicSchedule(currentSchedule.get(), periodic)) {
             AsyncCompletionScope.await(() -> messageScheduler.schedule(schedule, false, Guarantee.STORED));

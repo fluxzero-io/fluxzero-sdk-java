@@ -55,7 +55,9 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * <p>
  * When the matching {@link HandleSchedule} method is local (for example through
  * {@link io.fluxzero.sdk.tracking.handling.LocalHandler}, or because it is declared on a non-{@code @TrackSelf}
- * payload type), periodic execution is triggered through Fluxzero's task scheduler.
+ * payload type), periodic execution is triggered through Fluxzero's task scheduler. Such a schedule is kept in memory
+ * by the application that started it: it is not stored in the Fluxzero Runtime, ends when that application stops, and
+ * starts again when the application registers the handler again.
  *
  * <h2>Payloads that handle their own schedule</h2>
  * A periodic payload type may declare its own {@link HandleSchedule} method. Registering that type as a handler
@@ -63,9 +65,9 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * schedule only runs after the application starts it, for example with
  * {@link MessageScheduler#schedulePeriodic(Object)}, and it then runs locally in the application that scheduled it.
  * <p>
- * A registered payload type runs once per schedule: its schedules are delivered through tracking to the registered
- * handler, not also locally to the payload. Tracking also delivers a schedule that is due while the application that
- * created it is not running.
+ * The payload's handler is a local handler, also when its type is registered: each schedule runs once, in the
+ * application that started it. Stored schedules of that type, for example from other applications, only reach it when
+ * it is annotated with {@code @LocalHandler(allowExternalMessages = true)} or {@code @TrackSelf}.
  * <p>
  * When the handler method has no parameter, registration starts the schedule only from
  * {@code fluxzero.defaults.version} {@code 2026.12.13}, or when

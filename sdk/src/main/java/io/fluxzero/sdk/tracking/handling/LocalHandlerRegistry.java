@@ -39,7 +39,9 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -52,7 +54,6 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
-import static io.fluxzero.common.reflection.ReflectionUtils.asClass;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedMethods;
 import static io.fluxzero.sdk.common.ClientUtils.getConsumerNamespace;
 import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
@@ -109,8 +110,8 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     @Getter
     private final List<Handler<DeserializingMessage>> localHandlers = new CopyOnWriteArrayList<>();
     private final List<Class<?>> registeredClassHandlers = new CopyOnWriteArrayList<>();
-    // Registered handler types that receive their own schedules through tracking
-    private final List<Class<?>> trackedScheduleHandlers = new CopyOnWriteArrayList<>();
+    // Types of handler instances that stand in for tracked handlers, as in a synchronous TestFixture
+    private final List<Class<?>> standInHandlerTypes = new CopyOnWriteArrayList<>();
     private volatile boolean trackingStandIns;
 
     @Getter
@@ -119,6 +120,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     private final AtomicLong handlerVersion = new AtomicLong();
     private final ConcurrentHashMap<Object, PreparedLocalPlan> preparedPlans = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Class<?>, RawPlanCache> rawPlans = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Class<?>, ScheduleHandling> scheduleHandling = new ConcurrentHashMap<>();
     private volatile CachedPlan lastPreparedPlan;
     private volatile RawPlanCache rawPlanCache;
 
@@ -162,64 +164,37 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 invalidatePlans();
             };
         }
-        Registration trackedSchedules = Registration.noOp();
         if (handlerFilter instanceof LocalDispatchFilter) {
             trackingStandIns = true;
-            // a synchronous fixture registers here what tracking would deliver
-            trackedSchedules = registerTrackedHandler(target);
         }
         Optional<Handler<DeserializingMessage>> handler = handlerFactory.createHandler(
                 target, handlerFilter, emptyList());
+        /*
+            A stand-in instance of a payload class handles that payload as its own local self-handler, so the payload's
+            self-handler is not added a second time.
+         */
+        Class<?> standInType = handlerFilter instanceof LocalDispatchFilter && !(target instanceof Class<?>)
+                ? target.getClass() : null;
         handler.ifPresent(h -> {
             localHandlers.add(h);
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.add(targetClass);
             }
+            if (standInType != null) {
+                standInHandlerTypes.add(standInType);
+            }
             invalidatePlans();
         });
-        return trackedSchedules.merge(() -> handler.ifPresent(h -> {
+        return () -> handler.ifPresent(h -> {
             localHandlers.remove(h);
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.remove(targetClass);
             }
-            invalidatePlans();
-        }));
-    }
-
-    /**
-     * Registers a handler that receives messages through tracking, so that a payload of its type no longer handles
-     * its own schedules locally as well.
-     * <p>
-     * A schedule whose payload handles itself is normally delivered locally when it is due. When that payload type is
-     * also registered as a tracked handler of its own schedules, the tracked handler receives the schedule from the
-     * Fluxzero Runtime and the payload's own handler is not invoked a second time. Tracking also delivers schedules
-     * that outlive the application instance that scheduled them. Other message types keep their behavior.
-     *
-     * @param target the registered handler instance, class or {@link Handler}
-     * @return a registration that restores local self-handling when cancelled
-     */
-    public Registration registerTrackedHandler(Object target) {
-        Class<?> type = target instanceof Handler<?> h ? h.getTargetClass() : asClass(target);
-        if (type == null || getAnnotatedMethods(type, HandleSchedule.class).isEmpty()) {
-            return Registration.noOp();
-        }
-        trackedScheduleHandlers.add(type);
-        invalidatePlans();
-        return () -> {
-            trackedScheduleHandlers.remove(type);
-            invalidatePlans();
-        };
-    }
-
-    private boolean schedulesHandledByTrackedHandler(Class<?> payloadClass) {
-        for (Class<?> type : trackedScheduleHandlers) {
-            if (type.isAssignableFrom(payloadClass) && getAnnotatedMethods(type, HandleSchedule.class).stream()
-                    .anyMatch(m -> m.getParameterCount() == 0
-                                   || m.getParameterTypes()[0].isAssignableFrom(payloadClass))) {
-                return true;
+            if (standInType != null) {
+                standInHandlerTypes.remove(standInType);
             }
-        }
-        return false;
+            invalidatePlans();
+        });
     }
 
     /**
@@ -238,6 +213,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         handlerVersion.incrementAndGet();
         preparedPlans.clear();
         rawPlans.clear();
+        scheduleHandling.clear();
         lastPreparedPlan = null;
         rawPlanCache = null;
     }
@@ -695,6 +671,13 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     }
 
     private boolean logMessage(DeserializingMessage message, Fluxzero fluxzero) {
+        if (message.getMessageType() == MessageType.SCHEDULE) {
+            /*
+                Schedules cannot be appended to the schedule log. The scheduler stores a schedule that a local handler
+                logs, and the Fluxzero Runtime publishes that copy to the schedule log when it is due.
+             */
+            return true;
+        }
         if (fluxzero != null) {
             dispatchInterceptor.beforeExternalDispatch(message.toMessage(), message.getMessageType(), message.getTopic());
             SerializedMessage serialized = dispatchInterceptor.modifySerializedMessage(
@@ -761,9 +744,77 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         return selfHandlers.apply(payloadClass)
                 .filter(ignored -> registeredClassHandlers.stream()
                         .noneMatch(handlerClass -> handlerClass.isAssignableFrom(payloadClass)))
-                .filter(ignored -> messageType != MessageType.SCHEDULE || trackedScheduleHandlers.isEmpty()
-                                   || !schedulesHandledByTrackedHandler(payloadClass))
+                .filter(ignored -> standInHandlerTypes.isEmpty() || !standInHandlerTypes.contains(payloadClass))
                 .map(h -> Stream.concat(localHandlers.stream(), Stream.of(h)).toList()).orElse(localHandlers);
+    }
+
+    /**
+     * Describes how the local handlers of a message treat it.
+     */
+    public enum LocalHandling {
+        /** No local handler handles the message. */
+        NONE,
+        /** Local handlers handle the message and keep it within this application. */
+        LOCAL_ONLY,
+        /** Local handlers handle the message and at least one of them {@link LocalHandler#logMessage() logs} it. */
+        LOGGED
+    }
+
+    /**
+     * Returns how local handlers would treat a schedule with the given payload type. The answer is derived from the
+     * handler methods that may accept the payload, without resolving their parameters, so it neither loads state nor
+     * depends on it: a local handler that turns out not to handle a schedule when it is due is still counted. Handlers
+     * that stand in for tracked handlers, as in a synchronous TestFixture, are not local handlers.
+     *
+     * @param payloadType the payload type of the schedule
+     * @return whether local handlers may handle such a schedule, and whether one of them logs it
+     */
+    public LocalHandling getScheduleHandling(Class<?> payloadType) {
+        long version = handlerVersion.get();
+        ScheduleHandling cached = scheduleHandling.get(payloadType);
+        if (cached != null && cached.version() == version) {
+            return cached.handling();
+        }
+        LocalHandling result = LocalHandling.NONE;
+        for (Handler<DeserializingMessage> handler : getLocalHandlers(MessageType.SCHEDULE, payloadType)) {
+            Class<?> target = handler.getTargetClass();
+            if (target == null) {
+                continue;
+            }
+            for (Method method : getAnnotatedMethods(target, HandleSchedule.class)) {
+                if (!mayAcceptSchedule(method, payloadType)) {
+                    continue;
+                }
+                // the same rule as ClientUtils.isLocalHandler, for a schedule of the given type
+                Optional<LocalHandler> annotation = getLocalHandlerAnnotation(target, method);
+                if (annotation.isEmpty() && !(target.equals(payloadType) && !ClientUtils.isSelfTracking(target, method))) {
+                    continue;
+                }
+                if (annotation.map(LocalHandler::logMessage).orElse(false)) {
+                    result = LocalHandling.LOGGED;
+                    break;
+                }
+                result = LocalHandling.LOCAL_ONLY;
+            }
+            if (result == LocalHandling.LOGGED) {
+                break;
+            }
+        }
+        if (scheduleHandling.size() < maxPlanCacheSize) {
+            scheduleHandling.put(payloadType, new ScheduleHandling(version, result));
+        }
+        return result;
+    }
+
+    private record ScheduleHandling(long version, LocalHandling handling) {}
+
+    private static boolean mayAcceptSchedule(Method method, Class<?> payloadType) {
+        HandleSchedule annotation = method.getAnnotation(HandleSchedule.class);
+        if (annotation != null && annotation.allowedClasses().length > 0
+            && Arrays.stream(annotation.allowedClasses()).noneMatch(c -> c.isAssignableFrom(payloadType))) {
+            return false;
+        }
+        return method.getParameterCount() == 0 || method.getParameterTypes()[0].isAssignableFrom(payloadType);
     }
 
     /**

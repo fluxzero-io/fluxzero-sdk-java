@@ -1349,8 +1349,8 @@ public class TestFixture implements Given<TestFixture>, When {
         var classes = Arrays.stream(schedules).filter(ReflectionUtils::isClass).map(ReflectionUtils::asClass).collect(
                 toSet());
         for (Class<?> c : classes) {
-            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local) {
-                var match = local.getFutureSchedules(getFluxzero().serializer())
+            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient) {
+                var match = getFutureSchedules()
                         .stream().filter(s -> c.isAssignableFrom(s.getPayloadClass()))
                         .min(Comparator.comparing(Schedule::getDeadline))
                         .orElseThrow(() -> new IllegalStateException("No future schedule of type " + c + " found"));
@@ -1689,8 +1689,8 @@ public class TestFixture implements Given<TestFixture>, When {
     @Override
     public Then<?> whenScheduleExpires(Object schedule) {
         if (ReflectionUtils.ifClass(schedule) instanceof Class<?> c) {
-            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local) {
-                var match = local.getFutureSchedules(getFluxzero().serializer())
+            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient) {
+                var match = getFutureSchedules()
                         .stream().filter(s -> c.isAssignableFrom(s.getPayloadClass()))
                         .min(Comparator.comparing(Schedule::getDeadline))
                         .orElseThrow(() -> new IllegalStateException("No future schedule of type " + c + " found"));
@@ -1855,8 +1855,17 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     protected List<Schedule> getFutureSchedules() {
-        return getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local ?
+        List<Schedule> stored = getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local ?
                 local.getFutureSchedules(getFluxzero().serializer()) : emptyList();
+        if (!(getFluxzero().messageScheduler() instanceof DefaultMessageScheduler scheduler)
+            || scheduler.getInMemorySchedules().isEmpty()) {
+            return stored;
+        }
+        // schedules that local handlers keep within the application are not stored
+        Instant now = getCurrentTime();
+        return Stream.concat(stored.stream(), scheduler.getInMemorySchedules().stream()
+                        .filter(schedule -> schedule.getDeadline().isAfter(now)))
+                .sorted(Comparator.comparing(Schedule::getDeadline)).toList();
     }
 
     protected SerializedSchedule getSchedule(String scheduleId) {

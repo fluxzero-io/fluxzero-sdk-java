@@ -72,7 +72,6 @@ import io.fluxzero.sdk.publishing.ResultGateway;
 import io.fluxzero.sdk.publishing.WebRequestGateway;
 import io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider;
 import io.fluxzero.sdk.publishing.correlation.DefaultCorrelationDataProvider;
-import io.fluxzero.sdk.scheduling.DefaultMessageScheduler;
 import io.fluxzero.sdk.scheduling.MessageScheduler;
 import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.scheduling.Schedule;
@@ -1914,11 +1913,8 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     private Registration registerScheduleLocalHandler(Object handler) {
-        MessageScheduler scheduler = messageScheduler();
-        Registration local = scheduler instanceof HasLocalHandlers localHandlers
+        return messageScheduler() instanceof HasLocalHandlers localHandlers
                 ? localHandlers.registerHandler(handler) : Registration.noOp();
-        return scheduler instanceof DefaultMessageScheduler defaultScheduler
-                ? local.merge(defaultScheduler.registerTrackedHandler(handler)) : local;
     }
 
     /**

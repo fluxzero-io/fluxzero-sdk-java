@@ -175,7 +175,8 @@ public class DefaultHandlerFactory implements HandlerFactory {
         Optional<Handler<DeserializingMessage>> result = Optional.of(handlerAnnotation)
                 .map(a -> HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(a)
                         .handlerFilter(handlerFilter).messageFilter(handlerFilter instanceof LocalDispatchFilter split
-                                ? split.restrict(messageFilter) : messageFilter)
+                                ? split.restrict(messageFilter) : handlerFilter instanceof TrackedHandlerFilter tracked
+                                ? tracked.restrict(messageFilter) : messageFilter)
                         .methodInvocationValidator(methodInvocationValidator)
                         .describeParameterRoles(method -> (messageType == MessageType.EVENT
                                 || messageType == MessageType.NOTIFICATION)
