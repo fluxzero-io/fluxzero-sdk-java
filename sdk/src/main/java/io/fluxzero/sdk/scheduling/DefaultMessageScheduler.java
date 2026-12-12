@@ -34,6 +34,7 @@ import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.scheduling.client.SchedulingClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
@@ -395,6 +396,19 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
     @Override
     public Registration registerHandler(Object target) {
         return registerLocalHandler(() -> HasLocalHandlers.super.registerHandler(target));
+    }
+
+    /**
+     * Registers a handler that receives schedules through tracking. A payload of its type then leaves its own
+     * schedules to that handler instead of also handling them locally.
+     *
+     * @param target the registered handler
+     * @return a registration that restores local self-handling when cancelled
+     * @see LocalHandlerRegistry#registerTrackedHandler(Object)
+     */
+    public Registration registerTrackedHandler(Object target) {
+        return localHandlerRegistry instanceof LocalHandlerRegistry registry
+                ? registry.registerTrackedHandler(target) : Registration.noOp();
     }
 
     @Override

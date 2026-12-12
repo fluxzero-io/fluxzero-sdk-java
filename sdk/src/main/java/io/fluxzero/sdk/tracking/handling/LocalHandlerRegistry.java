@@ -52,6 +52,8 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
+import static io.fluxzero.common.reflection.ReflectionUtils.asClass;
+import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedMethods;
 import static io.fluxzero.sdk.common.ClientUtils.getConsumerNamespace;
 import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
 import static io.fluxzero.sdk.common.ClientUtils.runInLocalHandlerNamespace;
@@ -107,6 +109,8 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     @Getter
     private final List<Handler<DeserializingMessage>> localHandlers = new CopyOnWriteArrayList<>();
     private final List<Class<?>> registeredClassHandlers = new CopyOnWriteArrayList<>();
+    // Registered handler types that receive their own schedules through tracking
+    private final List<Class<?>> trackedScheduleHandlers = new CopyOnWriteArrayList<>();
     private volatile boolean trackingStandIns;
 
     @Getter
@@ -158,8 +162,11 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 invalidatePlans();
             };
         }
+        Registration trackedSchedules = Registration.noOp();
         if (handlerFilter instanceof LocalDispatchFilter) {
             trackingStandIns = true;
+            // a synchronous fixture registers here what tracking would deliver
+            trackedSchedules = registerTrackedHandler(target);
         }
         Optional<Handler<DeserializingMessage>> handler = handlerFactory.createHandler(
                 target, handlerFilter, emptyList());
@@ -170,13 +177,49 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             }
             invalidatePlans();
         });
-        return () -> handler.ifPresent(h -> {
+        return trackedSchedules.merge(() -> handler.ifPresent(h -> {
             localHandlers.remove(h);
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.remove(targetClass);
             }
             invalidatePlans();
-        });
+        }));
+    }
+
+    /**
+     * Registers a handler that receives messages through tracking, so that a payload of its type no longer handles
+     * its own schedules locally as well.
+     * <p>
+     * A schedule whose payload handles itself is normally delivered locally when it is due. When that payload type is
+     * also registered as a tracked handler of its own schedules, the tracked handler receives the schedule from the
+     * Fluxzero Runtime and the payload's own handler is not invoked a second time. Tracking also delivers schedules
+     * that outlive the application instance that scheduled them. Other message types keep their behavior.
+     *
+     * @param target the registered handler instance, class or {@link Handler}
+     * @return a registration that restores local self-handling when cancelled
+     */
+    public Registration registerTrackedHandler(Object target) {
+        Class<?> type = target instanceof Handler<?> h ? h.getTargetClass() : asClass(target);
+        if (type == null || getAnnotatedMethods(type, HandleSchedule.class).isEmpty()) {
+            return Registration.noOp();
+        }
+        trackedScheduleHandlers.add(type);
+        invalidatePlans();
+        return () -> {
+            trackedScheduleHandlers.remove(type);
+            invalidatePlans();
+        };
+    }
+
+    private boolean schedulesHandledByTrackedHandler(Class<?> payloadClass) {
+        for (Class<?> type : trackedScheduleHandlers) {
+            if (type.isAssignableFrom(payloadClass) && getAnnotatedMethods(type, HandleSchedule.class).stream()
+                    .anyMatch(m -> m.getParameterCount() == 0
+                                   || m.getParameterTypes()[0].isAssignableFrom(payloadClass))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -718,6 +761,8 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         return selfHandlers.apply(payloadClass)
                 .filter(ignored -> registeredClassHandlers.stream()
                         .noneMatch(handlerClass -> handlerClass.isAssignableFrom(payloadClass)))
+                .filter(ignored -> messageType != MessageType.SCHEDULE || trackedScheduleHandlers.isEmpty()
+                                   || !schedulesHandledByTrackedHandler(payloadClass))
                 .map(h -> Stream.concat(localHandlers.stream(), Stream.of(h)).toList()).orElse(localHandlers);
     }
 
