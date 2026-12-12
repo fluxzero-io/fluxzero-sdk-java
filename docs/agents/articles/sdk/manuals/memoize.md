@@ -29,6 +29,7 @@ with `whenTimeElapses`.
 | Share the value with other classes | `Fluxzero.memoizeGloballyIfAbsent(key, k -> ..., lifespan)` |
 | Store a value you already have | `Fluxzero.memoize(key, value, lifespan)` |
 | Read a value without computing it | `Fluxzero.getMemoized(key)`, or `null` |
+| Many keys, such as a value per customer | `Fluxzero.get().cache().computeIfAbsent(new DiscountKey(customerId), k -> ...)` |
 
 ## Edge cases
 
@@ -37,14 +38,15 @@ with `whenTimeElapses`.
 - **Per running application.** Every running instance of the application keeps its own values, and they are gone
   after a restart. Two test fixtures do not share values either.
 - **No limit.** Values without a lifespan stay as long as the application runs, and an expired value is only
-  removed when its key is used again. Use a key with few values, such as a currency, and not an order or customer
-  ID.
+  removed when its key is used again. Use it for a key with few values, such as a currency. For many keys use
+  `Fluxzero.get().cache()`, which has a maximum size. Give it a key type of your own, such as a record, because the
+  cache also holds the Models.
 
 ## Do not
 
 | Do not | Use instead |
 | --- | --- |
-| Write a static map or a cache class | `Fluxzero.memoizeIfAbsent` |
+| Write a static map or a cache class | `Fluxzero.memoizeIfAbsent`, or `Fluxzero.get().cache()` for many keys |
 | Remember business facts, such as stock or an order status | A Model and a query |
 | Use the value as the truth that every instance shares | A Model, or ask the source |
 

@@ -33,9 +33,12 @@ movements of one SKU are spread over the threads and can be handled in another o
 | A key from a property, also a nested one | `@RoutingKey("sku")` on the payload class, or `@RoutingKey("item/sku")` |
 | A key from the metadata | `@RoutingKey("warehouse")` on the class, with that key in the metadata of the message |
 | Commands and events of a Model | Nothing; the Model ID is the key |
+| A command of a Model routed by something else | `@RoutingKey` on that field; it wins for the command and its event |
 
 ## Edge cases
 
+- **A command on several Models** has no Model ID as key: the command and its event land on any thread. Give it a
+  `@RoutingKey` when the order matters.
 - **One thread, several keys.** A thread handles all the keys that land on it, so a slow message also holds up
   the other keys on that thread.
 - **The value counts as text.** The key is the `toString()` of the value. Two values with the same text are the
@@ -48,7 +51,7 @@ movements of one SKU are spread over the threads and can be handled in another o
 
 | Do not | Use instead |
 | --- | --- |
-| Put `@RoutingKey` on a command or event of a Model | Nothing; the Model ID is the key |
+| Put `@RoutingKey` on the Model ID of a command or event | Nothing; the Model ID is the key already |
 | Give a consumer one thread only to keep messages in order | A routing key, so the consumer can use more threads |
 | Keep track of order yourself in a handler | A routing key |
 
