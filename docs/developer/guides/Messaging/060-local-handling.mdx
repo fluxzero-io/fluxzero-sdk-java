@@ -59,6 +59,11 @@ storing it in the Fluxzero Runtime, so it ends when the application stops. With 
 the schedule is stored as well, and the Runtime publishes it to the schedule log when it is due, after the local
 handler has run.
 
+Use a local schedule for work that belongs to one running instance, such as checking its own resources. Each
+instance keeps its own schedules: another instance cannot look one up or cancel it, and a periodic local schedule runs
+in every instance. For a schedule that must survive a restart or run once for the whole application, such as a
+reminder, use a tracked handler, or `@TrackSelf` on a payload that handles itself.
+
 A local handler does not receive messages that other applications publish, including stored schedules. That also
 holds for a self-handling payload class that you register as a handler. Set
 `@LocalHandler(allowExternalMessages = true)` to receive those as well, or use `@TrackSelf` for tracked delivery.

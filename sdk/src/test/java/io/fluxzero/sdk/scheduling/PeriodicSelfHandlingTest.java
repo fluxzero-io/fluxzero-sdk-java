@@ -272,6 +272,28 @@ class PeriodicSelfHandlingTest {
         assertEquals(List.of("observed ping"), calls(fixture));
     }
 
+    @Test
+    void storedScheduleReplacesInMemoryScheduleWithTheSameId() {
+        var fixture = fixture(true, new PingObserver());
+        var scheduler = (DefaultMessageScheduler) fixture.getFluxzero().messageScheduler();
+        var registration = scheduler.registerHandler(new LocalPingHandler());
+        fixture.given(fc -> fc.messageScheduler().schedule(new Ping(), "ping", Duration.ofMinutes(1)));
+        assertEquals(1, scheduler.getInMemorySchedules().size());
+
+        // Without its local handler the same ID is stored; the in-memory schedule must not outlive it
+        registration.cancel();
+        Instant deadline = fixture.getFluxzero().clock().instant().plus(Duration.ofMinutes(3));
+        fixture.given(fc -> fc.messageScheduler().schedule(new Ping(), "ping", deadline));
+        assertEquals(List.of(), scheduler.getInMemorySchedules());
+        assertEquals(deadline, scheduler.getSchedule("ping").orElseThrow().getDeadline());
+
+        fixture.whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
+        assertEquals(List.of(), calls(fixture));
+        assertEquals(deadline, scheduler.getSchedule("ping").orElseThrow().getDeadline());
+        fixture.whenTimeElapses(Duration.ofMinutes(2)).expectThat(fc -> {});
+        assertEquals(List.of("observed ping"), calls(fixture));
+    }
+
     public record Ping() {
     }
 

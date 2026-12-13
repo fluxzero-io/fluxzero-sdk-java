@@ -166,6 +166,13 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
                              ifAbsent, fluxzero);
             return CompletableFuture.completedFuture(null);
         }
+        if (inMemorySchedules.containsKey(message.getScheduleId())) {
+            // A schedule that is stored after all takes the place of the one this application kept in memory.
+            if (ifAbsent) {
+                return CompletableFuture.completedFuture(null);
+            }
+            discardInMemorySchedule(message.getScheduleId());
+        }
         var serializedSchedule = new SerializedSchedule(message.getScheduleId(),
                                                         message.getDeadline().toEpochMilli(), serializedMessage, ifAbsent);
         CompletableFuture<Void> completion = AsyncCompletionScope.takeOwnership(() -> {
@@ -545,6 +552,18 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             return false;
         }
         return withLocalDeliveryLock(scheduleId, () -> inMemorySchedules.remove(scheduleId) != null);
+    }
+
+    private void discardInMemorySchedule(String scheduleId) {
+        withLocalDeliveryLock(scheduleId, () -> {
+            if (inMemorySchedules.remove(scheduleId) != null) {
+                LocalScheduleTask task = localScheduleTasks.get(scheduleId);
+                if (task != null && task.delivery == Delivery.IN_MEMORY && localScheduleTasks.remove(scheduleId, task)) {
+                    task.cancel();
+                }
+            }
+            return null;
+        });
     }
 
     protected void runIfExpired(LocalScheduleTask task, Schedule schedule) {
