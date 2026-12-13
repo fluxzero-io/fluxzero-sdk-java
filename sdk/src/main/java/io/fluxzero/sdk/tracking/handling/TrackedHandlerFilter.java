@@ -73,9 +73,16 @@ public record TrackedHandlerFilter(@NonNull MessageType messageType) implements 
         public MessageFilter<? super DeserializingMessage> prepare(Executable executable,
                                                                    Class<? extends Annotation> handlerAnnotation,
                                                                    Class<?> targetClass) {
-            return mayHandleOwnPayload(executable, targetClass) ? this : MessageFilter.allowAll();
+            return mayHandleOwnPayload(executable, targetClass) ? NOT_OWN_PAYLOAD : MessageFilter.allowAll();
         }
     };
+
+    /*
+        Prepared for a method that is known to be a local self-handler, so that tracking only compares the payload
+        class of each message.
+     */
+    private static final MessageFilter<DeserializingMessage> NOT_OWN_PAYLOAD =
+            (message, executable, handlerAnnotation, targetClass) -> !targetClass.equals(message.getPayloadClass());
 
     /*
         A method is a local self-handler only when it may receive a payload of its own class and neither @LocalHandler
