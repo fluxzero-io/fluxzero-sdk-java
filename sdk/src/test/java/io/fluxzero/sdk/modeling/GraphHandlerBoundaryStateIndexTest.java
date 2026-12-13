@@ -115,6 +115,46 @@ class GraphHandlerBoundaryStateIndexTest {
                 .expectResult(List.of(-1L, 0L));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void injectedAndLoadedGraphShowTheSameStateInAnEventHandler(boolean async) {
+        var differences = new CopyOnWriteArrayList<String>();
+        var handled = new CopyOnWriteArrayList<String>();
+        Object handler = new Object() {
+            @HandleEvent
+            void observe(SetItem event, Graph<Item> injected) {
+                if (event.name().equals("first")) {
+                    // A later change must not show up in either Graph of this event
+                    Fluxzero.sendCommandAndWait(new SetItem(event.itemId(), "later"));
+                }
+                Graph<Item> loaded = Fluxzero.loadGraph(event.itemId(), Item.class);
+                compare(differences, event.name(), describe(injected), describe(loaded));
+                handled.add(event.name());
+            }
+        };
+        (async ? TestFixture.createAsync(handler) : TestFixture.create(handler))
+                .whenCommand(new SetItem("item", "first"))
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    assertEquals(List.of("first", "later"), handled.stream().sorted().toList());
+                    assertEquals(List.of(), differences);
+                });
+    }
+
+    private static List<Object> describe(Graph<Item> graph) {
+        Graph<Item> previous = graph.previous();
+        return List.of(graph.stateIndex(), graph.get().name(), graph.sequenceNumber(), graph.revisionStateIndex(),
+                       String.valueOf(graph.lastEventId()), graph.isPresent(),
+                       previous == null ? "none" : String.valueOf(previous.get()),
+                       graph.revisions().map(Graph::sequenceNumber).toList(), graph.stateIndex());
+    }
+
+    private static void compare(List<String> differences, String name, List<Object> injected, List<Object> loaded) {
+        if (!injected.equals(loaded)) {
+            differences.add("%s: injected %s, loaded %s".formatted(name, injected, loaded));
+        }
+    }
+
     @Model
     record Item(@EntityId String itemId, String name) {
     }
