@@ -1376,6 +1376,36 @@ final class GraphState {
         return resolved == null ? stateIndex : resolved;
     }
 
+    /**
+     * Returns the state index of a view, resolving it first for a root that was loaded lazily by ID inside an event
+     * or notification handler. Such a root is bound to the state its message produced, but its index is only known
+     * once that boundary has been resolved against storage, which otherwise happens on the first read.
+     */
+    long resolvedStateIndex() {
+        long current = stateIndex();
+        if (current >= 0L || !boundToHandlerMessage()) {
+            return current;
+        }
+        NodeData source = root.data();
+        synchronized (source) {
+            sourceIdentity(source);
+        }
+        return stateIndex();
+    }
+
+    private boolean boundToHandlerMessage() {
+        if (!(root.data().resolution instanceof NodeData.LazyIdentity) || !metadataNavigation() || historicalValues
+            || boundary.stateIndex() != null || Entity.isLoading()
+            || CommitAttempt.currentReadContext(repository) != null) {
+            return false;
+        }
+        DeserializingMessage message = DeserializingMessage.getCurrent();
+        return message != null
+               && (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION)
+               && ModelEventMetadata.readBoundary(message.getMetadata(), message.getMessageType(), message.getIndex())
+                  != null;
+    }
+
     boolean complete() {
         return complete;
     }
@@ -2489,7 +2519,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public long stateIndex() {
-        return state.stateIndex();
+        return state.resolvedStateIndex();
     }
 
     @Override

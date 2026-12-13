@@ -226,6 +226,10 @@ requested durable boundary, without overlaying pending current writes.
 became effective. `sequenceNumber()` counts that Model's revisions. These are different coordinates: do not use a
 Model sequence number as a global state index, or assume a wall-clock timestamp identifies a unique commit.
 
+A Graph that an event or notification handler receives or loads with `Fluxzero.loadGraph(...)` is bound to the state
+its message produced, and `stateIndex()` returns that index from the start. Elsewhere, a Graph loaded by ID and type
+pins its boundary on its first read; until then `stateIndex()` is `-1`.
+
 For example, suppose Project last changed at state index 10, Note at 20 and Task at 30, followed by another Task
 change at 40. A Graph selected at boundary 30 reads:
 
