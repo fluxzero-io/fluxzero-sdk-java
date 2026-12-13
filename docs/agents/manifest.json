@@ -8813,6 +8813,22 @@
         {
           "path": "/docs/sdk/manuals/graph-history",
           "description": "Show the history of a Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/constraints",
+          "description": "Constraints that come with the SDK"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Store a searchable document that is not a Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/decimal",
+          "description": "Money and other exact decimal values"
+        },
+        {
+          "path": "/docs/sdk/manuals/json-utils",
+          "description": "Convert objects to and from JSON"
         }
       ]
     },
@@ -10443,6 +10459,140 @@
         {
           "path": "/docs/sdk/entities/kotlin-models",
           "description": "Kotlin Models And Updates"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/constraints",
+      "title": "Constraints that come with the SDK",
+      "summary": "Manual for the constraints of the SDK: @Length, @Range, @URL, @UUID, @UniqueElements and @CreditCardNumber, a constraint of your own, ValidationUtils and @ValidateWith, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/constraints.md",
+      "symbols": [
+        "@Length",
+        "@Range",
+        "@URL",
+        "@UUID",
+        "@UniqueElements",
+        "@CreditCardNumber",
+        "@ValidateWith",
+        "ValidationUtils",
+        "ConstraintValidator"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/validation/capabilities",
+          "description": "Validation Provider Capabilities"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/documents",
+      "title": "Store a searchable document that is not a Model",
+      "summary": "Manual for Fluxzero.index and @HandleDocument: store, replace, find and delete a document that is not a Model, @Searchable and @EntityId, testing with whenSearching, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/documents.md",
+      "symbols": [
+        "Fluxzero.index",
+        "Fluxzero.prepareIndex",
+        "indexAndWait",
+        "Fluxzero.deleteDocument",
+        "Fluxzero.deleteCollection",
+        "Fluxzero.getDocument",
+        "@Searchable",
+        "@HandleDocument",
+        "@SearchExclude",
+        "IndexOperation",
+        "whenSearching"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search Document And Collection Maintenance"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/decimal",
+      "title": "Money and other exact decimal values",
+      "summary": "Manual for Decimal: exact decimal values with numerical equality, arithmetic, rounding, JSON form, constraints and search, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/decimal.md",
+      "symbols": [
+        "Decimal",
+        "io.fluxzero.common.Decimal",
+        "toBigDecimal",
+        "setScale"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/manuals/constraints",
+          "description": "Constraints that come with the SDK"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/json-utils",
+      "title": "Convert objects to and from JSON",
+      "summary": "Manual for JsonUtils: write and read JSON as Fluxzero does, convert between types, trees, merge, JSON files with @class and @extends, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/json-utils.md",
+      "symbols": [
+        "JsonUtils",
+        "asJson",
+        "asPrettyJson",
+        "fromJson",
+        "fromFile",
+        "convertValue",
+        "readTree",
+        "valueToTree",
+        "newObjectNode",
+        "JsonUtils.merge"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
         }
       ]
     }

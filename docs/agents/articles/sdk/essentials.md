@@ -165,10 +165,10 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | A new unique identifier | `Fluxzero.generateId(OrderId.class)` where the command is created | `/docs/sdk/manuals/ids` |
 | The current time | `Fluxzero.currentTime()`, or an `Instant` parameter for the time of the message | `/docs/sdk/scheduling` |
 | Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/manuals/configuration` |
-| Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/serialization` |
-| Money and other exact decimal values | `Decimal` | `/docs/sdk/serialization/decimal` |
+| Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/manuals/json-utils` |
+| Money and other exact decimal values | `Decimal` | `/docs/sdk/manuals/decimal` |
 | Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/models/conflicts` |
-| Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/validation` |
+| Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/manuals/constraints` |
 | An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/models/actions-java` |
 | The errors of a domain | One interface per domain with each error as a constant, such as `OrderErrors.notPaid`; a static method when the message needs a value. Rules throw them and tests expect them | `/docs/sdk/essentials/example-app` |
 
@@ -205,8 +205,8 @@ does ask for one.
 | **Search** | | |
 | Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/entities/graph-search` |
 | Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/entities/graph-search` |
-| Store a searchable document that is not a Model or stateful handler | `Fluxzero.index(...)` | `/docs/sdk/search/manual-indexing` |
-| Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/search/document-lifecycle` |
+| Store a searchable document that is not a Model or stateful handler | `Fluxzero.index(...)` | `/docs/sdk/manuals/documents` |
+| Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/manuals/documents` |
 | **Web** | | |
 | Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/web/routing-and-binding` |
 | Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/manuals/serve-static` |
