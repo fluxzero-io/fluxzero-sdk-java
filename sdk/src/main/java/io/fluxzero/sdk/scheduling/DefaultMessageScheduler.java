@@ -66,9 +66,10 @@ import static io.fluxzero.sdk.tracking.IndexUtils.indexFromTimestamp;
  * matching local handler, a {@link TaskScheduler} task wakes up at the deadline and invokes the local handler in-process.
  * <p>
  * A schedule that local handlers keep within the application is not stored in the Fluxzero Runtime: it only exists in
- * this scheduler and ends with it. Only a local handler that {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage()
- * logs} its message has the schedule stored as well; it is then handled locally and published to the schedule log when
- * it is due. Schedules that are bound to a parent Model, and Model deadlines, are always stored.
+ * this scheduler and ends with it. That also holds when a local handler
+ * {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage() logs} its message: the schedule is published to the
+ * schedule log once it has been handled locally. Schedules that are bound to a parent Model, and Model deadlines, are
+ * always stored.
  */
 @lombok.extern.slf4j.Slf4j
 @AllArgsConstructor
@@ -161,7 +162,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
                         commandParents != null && commandParents.declared()
                         || ownershipMessage.getMetadata().containsKey(ScheduleParents.BINDINGS_KEY));
         LocalHandling localHandling = parents.isEmpty() ? getLocalHandling(scheduledMessage) : LocalHandling.NONE;
-        if (localHandling == LocalHandling.LOCAL_ONLY) {
+        if (localHandling != LocalHandling.NONE) {
             scheduleInMemory(scheduledMessage.withMetadata(serializedMessage.getMetadata()), serializedMessage,
                              ifAbsent, fluxzero);
             return CompletableFuture.completedFuture(null);
@@ -191,7 +192,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         });
         return AsyncCompletionScope.register(completion.whenComplete(ThreadLocalContext.capture().wrap((ignored, error) -> {
             if (error == null) {
-                scheduleLocalDelivery(scheduledMessage, ifAbsent, fluxzero, localHandling == LocalHandling.LOGGED);
+                scheduleLocalDelivery(scheduledMessage, ifAbsent, fluxzero);
             }
         })));
     }
@@ -417,9 +418,8 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
      * same ID, for example one stored before the application restarted.
      * <p>
      * When local handlers keep such a schedule within the application, the stored copy (e.g. written by an earlier SDK
-     * version) is cancelled and this method returns {@code true}, so that the caller schedules it again in memory. When
-     * a local handler logs the schedule, the stored copy is kept and handled locally when it is due. Other schedules are
-     * left alone.
+     * version) is cancelled and this method returns {@code true}, so that the caller schedules it again in memory.
+     * Other schedules are left alone.
      *
      * @param stored a schedule returned by {@link #getSchedule(Object)}
      * @return {@code true} when the stored copy was cancelled and should be scheduled again
@@ -429,14 +429,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         if (inMemorySchedules.containsKey(id)) {
             return false;
         }
-        LocalHandling handling = getLocalHandling(stored);
-        if (handling == LocalHandling.LOGGED) {
-            if (!localScheduleTasks.containsKey(id)) {
-                scheduleLocalDelivery(stored, false, Fluxzero.getOptionally().orElse(null), true);
-            }
-            return false;
-        }
-        if (handling != LocalHandling.LOCAL_ONLY) {
+        if (getLocalHandling(stored) == LocalHandling.NONE) {
             return false;
         }
         cancelLocalDelivery(id);
@@ -479,17 +472,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
     }
 
     protected void scheduleLocalDelivery(Schedule schedule, boolean ifAbsent, Fluxzero fluxzero) {
-        scheduleLocalDelivery(schedule, ifAbsent, fluxzero, false);
-    }
-
-    /**
-     * Arranges local delivery of a schedule that was stored in the Fluxzero Runtime.
-     *
-     * @param logged whether a local handler logs the schedule, in which case the stored copy is left to be published
-     *               to the schedule log when it is due
-     */
-    protected void scheduleLocalDelivery(Schedule schedule, boolean ifAbsent, Fluxzero fluxzero, boolean logged) {
-        if (!logged && !shouldScheduleLocalDelivery(schedule)) {
+        if (!shouldScheduleLocalDelivery(schedule)) {
             return;
         }
         Optional<Schedule> storedSchedule = getSchedule(schedule.getScheduleId());
@@ -497,7 +480,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             return;
         }
         Schedule localSchedule = storedSchedule.orElse(schedule);
-        LocalScheduleTask task = new LocalScheduleTask(localSchedule, fluxzero, logged ? Delivery.LOGGED : Delivery.STORED);
+        LocalScheduleTask task = new LocalScheduleTask(localSchedule, fluxzero);
         LocalScheduleTask previous = localScheduleTasks.put(schedule.getScheduleId(), task);
         if (previous != null) {
             previous.cancel();
@@ -614,8 +597,8 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
     protected void handleLocalSchedule(LocalScheduleTask task) {
         Fluxzero fluxzero = Optional.ofNullable(task.fluxzero).or(() -> Fluxzero.getOptionally()).orElse(null);
         Runnable localHandling = () -> {
-            if (task.delivery != Delivery.STORED) {
-                handleUnstoredLocalSchedule(task);
+            if (task.delivery == Delivery.IN_MEMORY) {
+                handleInMemorySchedule(task);
                 return;
             }
             // A delayed ordinary schedule callback may have picked up this same committed deadline envelope.
@@ -673,21 +656,17 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
     /*
         An in-memory schedule exists only here. Like other locally handled messages it falls back to the Fluxzero
         Runtime when no local handler handles it after all, for example because a Model it requires does not exist.
-        A logged schedule is handled when its task fires, without consulting or cancelling the stored copy: the Fluxzero
-        Runtime publishes that copy to the schedule log when it is due.
      */
-    private void handleUnstoredLocalSchedule(LocalScheduleTask task) {
+    private void handleInMemorySchedule(LocalScheduleTask task) {
         String id = task.schedule.getScheduleId();
         Schedule selected = withLocalDeliveryLock(id, () -> {
             if (!localScheduleTasks.remove(id, task)) {
                 return null;
             }
-            if (task.delivery == Delivery.IN_MEMORY) {
-                if (inMemorySchedules.get(id) != task.schedule) {
-                    return null;
-                }
-                inMemorySchedules.remove(id);
+            if (inMemorySchedules.get(id) != task.schedule) {
+                return null;
             }
+            inMemorySchedules.remove(id);
             return task.schedule;
         });
         if (selected == null) {
@@ -697,7 +676,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             var result = localHandlerRegistry.handle(deserializingMessage(selected));
             if (result.isPresent()) {
                 result.get().get();
-            } else if (task.delivery == Delivery.IN_MEMORY) {
+            } else {
                 getSchedulingClient().schedule(Guarantee.STORED, new SerializedSchedule(
                         id, selected.getDeadline().toEpochMilli(), task.serializedMessage, false)).get();
             }
@@ -741,10 +720,9 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
 
     /*
         How a local schedule task delivers its schedule: STORED schedules are cancelled in the Fluxzero Runtime before
-        they are handled, LOGGED schedules remain stored so that they are published to the schedule log, and IN_MEMORY
-        schedules exist only in this scheduler.
+        they are handled, and IN_MEMORY schedules exist only in this scheduler.
      */
-    private enum Delivery { STORED, LOGGED, IN_MEMORY }
+    private enum Delivery { STORED, IN_MEMORY }
 
     protected class LocalScheduleTask {
         private volatile Schedule schedule;

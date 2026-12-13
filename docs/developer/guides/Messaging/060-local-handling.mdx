@@ -56,8 +56,9 @@ again. An event that a dispatch interceptor suppresses is not stored and does no
 
 A schedule whose handler is local stays in the application that scheduled it. Fluxzero keeps it in memory instead of
 storing it in the Fluxzero Runtime, so it ends when the application stops. With `@LocalHandler(logMessage = true)`
-the schedule is stored as well, and the Runtime publishes it to the schedule log when it is due, after the local
-handler has run.
+the schedule stays in memory as well; once the local handler has run, the schedule is published to the schedule log,
+like other logged local messages. That record shows that the schedule ran. A tracked handler that receives it does
+not start a periodic schedule again.
 
 Use a local schedule for work that belongs to one running instance, such as checking its own resources. Each
 instance keeps its own schedules: another instance cannot look one up or cancel it, and a periodic local schedule runs

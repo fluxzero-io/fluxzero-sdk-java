@@ -2610,6 +2610,14 @@ public class TestFixture implements Given<TestFixture>, When {
         return Optional.empty();
     }
 
+    /*
+        The record of a schedule that a logging local handler handled is published right away, under an ID of its
+        own. It is awaited like any published message, not like a schedule that may still be cancelled or replaced.
+     */
+    private static boolean isLoggedLocally(Schedule schedule) {
+        return schedule.getMetadata().containsKey(Schedule.loggedLocallyMetadataKey);
+    }
+
     protected boolean checkConsumers() {
         if (synchronous) {
             return true;
@@ -2618,7 +2626,7 @@ public class TestFixture implements Given<TestFixture>, When {
             //either all consumer messages have been processed (aka removed), or they're schedules firing in the future
             if (consumers.values().stream().allMatch(c -> c.messages().allMatch(
                     m -> {
-                        if (m instanceof Schedule s) {
+                        if (m instanceof Schedule s && !isLoggedLocally(s)) {
                             //ensure schedule isn't canceled or expired
                             var currentSchedule = getSchedule(s.getScheduleId());
                             return currentSchedule == null || Instant.ofEpochMilli(currentSchedule.getTimestamp())
@@ -3341,8 +3349,9 @@ public class TestFixture implements Given<TestFixture>, When {
             if (isCompleted(segment, index)) {
                 return;
             }
-            if (message instanceof Schedule schedule) {
+            if (message instanceof Schedule schedule && !isLoggedLocally(schedule)) {
                 messages.removeIf(pending -> pending.message() instanceof Schedule existing
+                                                     && !isLoggedLocally(existing)
                                                      && existing.getScheduleId().equals(schedule.getScheduleId()));
             }
             messages.add(new PendingMessage(message, segment, index));

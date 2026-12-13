@@ -235,7 +235,8 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
         Periodic methodPeriodic = ofNullable(handler.getMethod())
                 .map(method -> method.getAnnotation(Periodic.class)).orElse(null);
         return (schedule, descriptor, combiner, next) -> {
-            if (schedule.getMessageType() == MessageType.SCHEDULE) {
+            if (schedule.getMessageType() == MessageType.SCHEDULE
+                && !schedule.getMetadata().containsKey(Schedule.loggedLocallyMetadataKey)) {
                 long deadline = millisFromIndex(schedule.getIndex());
                 Periodic periodic = methodPeriodic == null
                         ? getTypeAnnotation(schedule.getPayloadClass(), Periodic.class) : methodPeriodic;

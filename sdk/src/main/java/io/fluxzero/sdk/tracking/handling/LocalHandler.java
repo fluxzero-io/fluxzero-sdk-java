@@ -61,8 +61,10 @@ import java.lang.annotation.Target;
  *
  * <h2>Schedules</h2>
  * A schedule with a local handler stays in the application that scheduled it: it is kept in memory, not stored in the
- * Fluxzero Runtime, and ends when that application stops. With {@link #logMessage()} the schedule is also stored, and
- * the Runtime publishes it to the schedule log when it is due. A schedule that no local handler handles when it is
+ * Fluxzero Runtime, and ends when that application stops. That also holds with {@link #logMessage()}: the schedule
+ * is published to the schedule log once it has been handled locally, marked with
+ * {@link io.fluxzero.sdk.scheduling.Schedule#loggedLocallyMetadataKey} so that a handler that receives this record
+ * does not schedule a periodic payload again. A schedule that no local handler handles when it is
  * due, for example because a Model it requires does not exist, falls back to the Runtime like other local messages.
  *
  * <h2>Self-handling payloads</h2>

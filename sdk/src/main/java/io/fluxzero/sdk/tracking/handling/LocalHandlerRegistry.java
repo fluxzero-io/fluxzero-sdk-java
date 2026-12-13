@@ -19,6 +19,7 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerFilter;
@@ -33,6 +34,8 @@ import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
+import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.TrackSelf;
 import lombok.Getter;
 import lombok.NonNull;
@@ -671,17 +674,25 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     }
 
     private boolean logMessage(DeserializingMessage message, Fluxzero fluxzero) {
-        if (message.getMessageType() == MessageType.SCHEDULE) {
-            /*
-                Schedules cannot be appended to the schedule log. The scheduler stores a schedule that a local handler
-                logs, and the Fluxzero Runtime publishes that copy to the schedule log when it is due.
-             */
-            return true;
-        }
         if (fluxzero != null) {
             dispatchInterceptor.beforeExternalDispatch(message.toMessage(), message.getMessageType(), message.getTopic());
             SerializedMessage serialized = dispatchInterceptor.modifySerializedMessage(
                     message.getSerializedObject(), message.toMessage(), message.getMessageType(), message.getTopic());
+            if (serialized != null && message.getMessageType() == MessageType.SCHEDULE) {
+                /*
+                    Schedules cannot be appended to the schedule log. A schedule that is due, stored under an ID of its
+                    own, is published to that log by the Fluxzero Runtime right away. The ID keeps this copy apart from
+                    the schedule itself, which a periodic handler may already have scheduled again. The copy is marked
+                    as a record, so that a handler that receives it does not schedule a periodic payload once more.
+                 */
+                fluxzero.client().forNamespace(getConsumerNamespace(message)).getSchedulingClient().schedule(
+                        Guarantee.NONE, new SerializedSchedule(
+                                "%s@%s".formatted(message.getMessageId(), fluxzero.identityProvider().nextTechnicalId()),
+                                IndexUtils.millisFromIndex(message.getIndex()),
+                                serialized.withMetadata(serialized.getMetadata().with(
+                                        Schedule.loggedLocallyMetadataKey, "true")), false));
+                return true;
+            }
             if (serialized != null && AutomaticMetrics.allowsLocalAppend(message, fluxzero)) {
                 fluxzero.client().forNamespace(getConsumerNamespace(message))
                         .getGatewayClient(message.getMessageType(), message.getTopic()).append(Guarantee.NONE, serialized);

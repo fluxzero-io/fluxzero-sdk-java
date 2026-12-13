@@ -80,6 +80,14 @@ public class Schedule extends Message {
         return remainder == 0 ? deadline : deadline.plusNanos(NANOS_PER_MILLI - remainder);
     }
 
+    /**
+     * Metadata key that marks a schedule in the schedule log as the record of a schedule that a
+     * {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage() logging} local handler already handled. A
+     * handler that receives such a record does not schedule a {@link Periodic} payload again; the application that
+     * handled the schedule locally does that.
+     */
+    public static String loggedLocallyMetadataKey = "$loggedLocally";
+
     @NonNull String scheduleId;
 
     @NonNull Instant deadline;

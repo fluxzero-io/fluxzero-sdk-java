@@ -16,8 +16,8 @@ A payload type may declare its own `@HandleSchedule` method. Register that type 
 and to make it run once per schedule. Its handler stays a local handler: the schedule is kept in memory in the
 application that started it (not stored in the Runtime), stops with that application and restarts on registration.
 Tracking does not deliver stored schedules of that type to it unless it has `@LocalHandler(allowExternalMessages =
-true)` or `@TrackSelf`; `@LocalHandler(logMessage = true)` stores the schedule and lets the Runtime publish it to the
-schedule log when due. An unregistered payload type only runs after the application starts the schedule (for example
+true)` or `@TrackSelf`; with `@LocalHandler(logMessage = true)` the schedule also stays in memory, and each handled
+run is published to the schedule log as a record that does not start the schedule elsewhere. An unregistered payload type only runs after the application starts the schedule (for example
 with `schedulePeriodic(...)`), locally in that application. For a handler method without a parameter, registration starts the schedule only from
 `fluxzero.defaults.version >= 2026.12.13` or with `fluxzero.scheduling.autoStartSelfHandling=true`
 (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`); the same setting makes Spring register such types found by

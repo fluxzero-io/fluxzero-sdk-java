@@ -187,11 +187,12 @@ class PeriodicSelfHandlingTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void loggingLocalHandlerStoresScheduleAndPublishesItWhenDue(boolean async) {
+    void loggingLocalHandlerKeepsScheduleInMemoryAndPublishesItWhenHandled(boolean async) {
         var fixture = fixture(async, new LoggedObserver());
         var schedulingClient = (LocalSchedulingClient) fixture.getFluxzero().client().getSchedulingClient();
         fixture.given(fc -> fc.messageScheduler().schedule(new Logged(), "logged", Duration.ofMinutes(1)));
-        assertNotNull(schedulingClient.getSchedule("logged"));
+        assertNull(schedulingClient.getSchedule("logged"));
+        assertTrue(fixture.getFluxzero().messageScheduler().getSchedule("logged").isPresent());
 
         fixture.whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
         assertEquals(List.of("logged", "observed"), calls(fixture).stream().sorted().toList());
@@ -292,6 +293,22 @@ class PeriodicSelfHandlingTest {
         assertEquals(deadline, scheduler.getSchedule("ping").orElseThrow().getDeadline());
         fixture.whenTimeElapses(Duration.ofMinutes(2)).expectThat(fc -> {});
         assertEquals(List.of("observed ping"), calls(fixture));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void loggedPeriodicScheduleIsPublishedEveryPeriod(boolean async) {
+        var fixture = elapseThreeMinutes(fixture(async, LoggedPeriodic.class, new LoggedPeriodicObserver()));
+        assertEquals(List.of("loggedPeriodic", "loggedPeriodic", "loggedPeriodic",
+                             "observedPeriodic", "observedPeriodic", "observedPeriodic"),
+                     calls(fixture).stream().sorted().toList());
+    }
+
+    public static class LoggedPeriodicObserver {
+        @HandleSchedule
+        void observe(LoggedPeriodic schedule) {
+            record("observedPeriodic");
+        }
     }
 
     public record Ping() {
