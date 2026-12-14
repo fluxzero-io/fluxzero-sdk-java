@@ -18,11 +18,11 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.stream.Stream;
@@ -71,30 +71,35 @@ class TestFixtureSpyingTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false,", "true,", "false,manual", "true,manual"})
-    void spyingPreservesTargetedModelCommits(boolean async, String source) {
-        var expected = new Counter("selected", 1, source);
-        (async ? TestFixture.createAsync() : TestFixture.create()).spy()
-                .givenCommands(new CreateCounter("other"), new CreateCounter("selected"))
-                .whenApplying(fc -> {
-                    var graph = Fluxzero.loadGraph("selected", Counter.class);
-                    var update = new Increment();
-                    return source == null ? graph.assertAndApply(update).get()
-                            : graph.assertAndApply(update, Metadata.of("source", source)).get();
-                })
-                .expectResult(expected)
-                .expectOnlyEvents(new Increment())
-                .expectNoErrors()
+    @ValueSource(booleans = {false, true})
+    void spyingPreservesTargetedModelCommits(boolean async) {
+        var fixture = fixture(async).givenCommands(new CreateCounter("first"), new CreateCounter("second"));
+        var first = new Counter("first", 1, null);
+
+        var plain = fixture.whenApplying(fc -> counter("first").assertAndApply(new Increment()).get());
+        var checked = expectIncrementAndRejectRepeat(plain, first, new Counter("second", 0, null));
+
+        var tagged = checked.andThen().whenApplying(fc -> counter("second")
+                .assertAndApply(new Increment(), Metadata.of("source", "manual")).get());
+        expectIncrementAndRejectRepeat(tagged, new Counter("second", 1, "manual"), first);
+    }
+
+    private static Then<?> expectIncrementAndRejectRepeat(Then<Counter> result, Counter selected, Counter other) {
+        return result.expectResult(selected).expectOnlyEvents(new Increment()).expectNoErrors()
                 .andThen()
-                .whenExecuting(fc -> Fluxzero.loadGraph("selected", Counter.class).assertAndApply(new Increment()))
+                .whenExecuting(fc -> counter(selected.id()).assertAndApply(new Increment()))
                 .expectExceptionalResult(e -> e instanceof IllegalStateException
                         && "Counter limit reached".equals(e.getMessage()))
                 .expectNoEvents()
                 .expectThat(fc -> {
                     assertTrue(mockingDetails(fc.modelRepository()).isSpy());
-                    assertEquals(expected, Fluxzero.loadGraph("selected", Counter.class).get());
-                    assertEquals(new Counter("other", 0, null), Fluxzero.loadGraph("other", Counter.class).get());
+                    assertEquals(selected, counter(selected.id()).get());
+                    assertEquals(other, counter(other.id()).get());
                 });
+    }
+
+    private static Graph<Counter> counter(String id) {
+        return Fluxzero.loadGraph(id, Counter.class);
     }
 
     private TestFixture fixture(boolean async) {
