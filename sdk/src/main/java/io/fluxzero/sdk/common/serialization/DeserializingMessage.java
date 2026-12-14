@@ -177,6 +177,14 @@ public class DeserializingMessage implements HasMessage {
         this.messageType = messageType;
         this.topic = topic;
         this.serializer = serializer;
+        // Proxy frames can lack a media type. Keep the actual decoder available even if the application
+        // registered a forwarding serializer. Never change the wire format or force payload conversion.
+        if (messageType == MessageType.WEBREQUEST && serializer instanceof AbstractSerializer<?> decoder) {
+            var data = delegate.getSerializedObject().getData();
+            if (data != null && "unknown".equals(data.getFormat())) {
+                putContext(AbstractSerializer.class, decoder);
+            }
+        }
     }
 
     public DeserializingMessage(@NonNull Message message, MessageType messageType, Serializer serializer) {

@@ -19,18 +19,23 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.HasMetadata;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.test.Then;
 import io.fluxzero.sdk.test.When;
 import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
@@ -44,6 +49,43 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class WebInputFailureTest {
+    @Test
+    void strictSocketBindingUsesTheDecoderBehindADelegatingSerializer() {
+        var jackson = new JacksonSerializer();
+        var wrapper = (Serializer) Proxy.newProxyInstance(Serializer.class.getClassLoader(),
+                new Class<?>[]{Serializer.class}, (proxy, method, args) -> method.invoke(jackson, args));
+        var endpoint = new SocketEndpoint();
+        var fixture = TestFixture.createAsync(DefaultFluxzero.builder().replaceSerializer(wrapper), endpoint);
+        try (var ignored = fixture.getFluxzero()) {
+            for (String json : List.of("{\"revision\":1,\"revision\":2}", "{\"revision\":2} {}")) {
+                fixture.whenWebRequest(frame(json)).expectError(DeserializationException.class);
+            }
+            assertEquals(0, endpoint.calls.get());
+            fixture.whenWebRequest(frame("{\"revision\":2}")).expectWebResponses(2L);
+            assertEquals(1, endpoint.calls.get());
+        }
+    }
+
+    private static WebRequest frame(String json) {
+        return WebRequest.builder().method(HttpRequestMethod.WS_MESSAGE).url("/direct")
+                .metadata(Metadata.of(WebRequest.sessionIdKey, "session"))
+                .contentType("unknown").payload(json.getBytes(StandardCharsets.UTF_8)).build();
+    }
+
+    static class SocketEndpoint {
+        final AtomicInteger calls = new AtomicInteger();
+
+        @HandleSocketMessage(value = "/direct", strictBody = true)
+        long handle(Revision body) {
+            calls.incrementAndGet();
+            return body.revision;
+        }
+    }
+
+    static class Revision {
+        public long revision;
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void strictBodyRejectsAmbiguityAcrossChunks(boolean jsonHeader) {

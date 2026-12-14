@@ -22,6 +22,7 @@ import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
+import io.fluxzero.sdk.common.serialization.AbstractSerializer;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
@@ -203,7 +204,8 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
                 if (frame.isPresent()) {
                     validateJsonBytes(frame.get().bytes());
                 } else if (WebUtils.isJsonContentType(format) || "unknown".equals(format)
-                           && socket.getContext(WebsocketHandlerDecorator.NonJsonFrame.class).isEmpty()) {
+                           && socket.getContext(AbstractSerializer.class)
+                                   .map(decoder -> WebUtils.isJsonContentType(decoder.getFormat())).orElse(false)) {
                     validateJsonBytes(wire.getData().getValue());
                 }
             } else if (WebUtils.isJsonContentType(format)) {
