@@ -16,6 +16,7 @@
 package io.fluxzero.sdk.test;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.fluxzero.common.LazyInputStream;
 import io.fluxzero.common.DelegatingClock;
 import io.fluxzero.common.DirectExecutorService;
 import io.fluxzero.common.Guarantee;
@@ -104,6 +105,9 @@ import lombok.SneakyThrows;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
@@ -421,6 +425,8 @@ public class TestFixture implements Given<TestFixture>, When {
     private final ThreadLocal<Deque<Handling>> asyncHandlings = new ThreadLocal<>();
     private final List<Handler<DeserializingMessage>> asyncHandlers = new CopyOnWriteArrayList<>();
     private final Queue<Object> unassignedAsyncHandlers = new ConcurrentLinkedQueue<>();
+    private final Map<String, ByteArrayOutputStream> streamedWebResponses = new ConcurrentHashMap<>();
+    private final Set<String> streamedWebResponsesSeen = ConcurrentHashMap.newKeySet();
 
     private FixtureResult fixtureResult = new FixtureResult();
     private MessageType tracedMessageType;
@@ -2142,8 +2148,32 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     protected void registerWebResponse(WebResponse response) {
-        if (!response.getMetadata().contains("function", "ack")) {
+        if (response.getMetadata().contains("function", "ack")) {
+            return;
+        }
+        ByteArrayOutputStream body = streamedWebResponses.get(response.getMessageId());
+        if (body == null) {
             fixtureResult.getWebResponses().add(response);
+        } else if (streamedWebResponsesSeen.add(response.getMessageId())) {
+            /*
+                Publishing a streamed response reads and closes its stream. Let the test read the published body
+                instead, once, as it reads the stream of a response that was not published.
+             */
+            fixtureResult.getWebResponses().add(response.withPayload(new LazyInputStream(() -> {
+                synchronized (body) {
+                    return new ByteArrayInputStream(body.toByteArray());
+                }
+            })));
+        }
+    }
+
+    private void captureStreamedWebResponse(SerializedMessage chunk, Message response) {
+        if (response.getPayload() instanceof InputStream && chunk.getData().getValue() != null) {
+            ByteArrayOutputStream body = streamedWebResponses.computeIfAbsent(
+                    response.getMessageId(), ignored -> new ByteArrayOutputStream());
+            synchronized (body) {
+                body.writeBytes(chunk.getData().getValue());
+            }
         }
     }
 
@@ -3126,6 +3156,15 @@ public class TestFixture implements Given<TestFixture>, When {
          * serializes it. The applied update holds the protected values; a payload that an interceptor replaced is
          * still serialized with them at this point.
          */
+        @Override
+        public SerializedMessage modifySerializedMessage(SerializedMessage serialized, Message message,
+                                                         MessageType messageType, String topic) {
+            if (messageType == MessageType.WEBRESPONSE && serialized != null && message != null) {
+                testFixture.captureStreamedWebResponse(serialized, message);
+            }
+            return serialized;
+        }
+
         @Override
         public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,
                                                          MessageType messageType, String topic, String namespace) {

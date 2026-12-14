@@ -1321,6 +1321,16 @@ public class HandleWebTest {
         }
 
         @Test
+        void asyncFixtureReadsContentsOfPublishedStaticResponse() {
+            TestFixture.createAsync(new ClasspathHandler(), new FileSystemHandler())
+                    .whenGet("/static/index.html")
+                    .expectWebResponse(testContents("<!DOCTYPE html>"))
+                    .andThen()
+                    .whenGet("/file/index.html")
+                    .expectWebResponse(r -> r.getStatus() == 200 && testContents("<!DOCTYPE html>").test(r));
+        }
+
+        @Test
         void serveHtmlFile() {
             testFixture.whenGet("/static/index.html")
                     .expectResult(testContents("<!DOCTYPE html>"));
