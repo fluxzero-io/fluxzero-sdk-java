@@ -157,7 +157,7 @@ class ProxyServerTest {
             enableRequestChunking(proxyRequestHandler, 64 * 1024);
             var calls = new AtomicInteger();
             testFixture.registerHandlers(new Object() {
-                @HandlePost(value = "/changes", bodyBinding = BodyBinding.EXACT)
+                @HandlePost(value = "/changes", bodyBinding = BodyBinding.EXACT, maxBodyBytes = 256 * 1024)
                 WebResponse change(Change body) {
                     calls.incrementAndGet();
                     return WebResponse.builder().status(body.expected.revision == 2 ? 200 : 409).build();
@@ -171,6 +171,7 @@ class ProxyServerTest {
             checkChange(valid + " {}", 400);
             checkChange(" ".repeat(64 * 1024) + valid.replace("2", "2e0"), 400);
             String chunked = valid + " ".repeat(256 * 1024 - valid.getBytes(StandardCharsets.UTF_8).length);
+            checkChange(chunked + " ", 413);
             assertEquals(0, calls.get());
             checkChange(chunked, 200);
             checkChange(valid.replace("2", "1"), 409);
@@ -1816,7 +1817,7 @@ class ProxyServerTest {
                     return "label=" + label;
                 }
 
-                @HandleSocketMessage(value = "/", bodyBinding = BodyBinding.EXACT)
+                @HandleSocketMessage(value = "/", bodyBinding = BodyBinding.EXACT, maxBodyBytes = 96)
                 String handle(Change input) {
                     calls.incrementAndGet();
                     return "revision=" + input.expected.revision;
@@ -1828,6 +1829,8 @@ class ProxyServerTest {
                     .expectResult("1000");
             testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped.replace(":2}", ":2.5}"), true)))
                     .expectResult("{\"requestId\":42,\"error\":\"Request failed\"}");
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped + " ".repeat(50), true)))
+                    .expectResult("1000");
             assertEquals(0, calls.get());
             testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(body, true))).expectResult("revision=2");
             testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped, true)))

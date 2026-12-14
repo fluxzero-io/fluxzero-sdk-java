@@ -214,6 +214,24 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     }
 
     /**
+     * Waits for the final chunk and checks the combined size before allocating the aggregate.
+     * Returns empty when the payload exceeds the inclusive byte limit.
+     */
+    public Optional<byte[]> getAggregatedPayloadBytes(int maxBytes) {
+        awaitCompletion();
+        synchronized (source) {
+            long total = 0;
+            for (byte[] chunk : chunks) {
+                total += chunk.length;
+                if (total > maxBytes) {
+                    return Optional.empty();
+                }
+            }
+            return Optional.of(getAggregatedPayloadBytes());
+        }
+    }
+
+    /**
      * Switches this message to streaming-only mode. Subsequent chunks are exposed through the input stream but are no
      * longer retained in heap for full-payload aggregation.
      */

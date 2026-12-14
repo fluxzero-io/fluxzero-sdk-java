@@ -148,7 +148,12 @@ Floating-point rounding is allowed, but overflow and underflow to zero fail. Use
 `Instant`. Other module-defined types follow their Jackson deserializers. Jakarta Validation sees only
 successfully bound DTOs.
 
-The default mapper returns HTTP 400 for malformed input. A custom mapper can override it.
-Document lexical requirements alongside the generated OpenAPI schema. For both fixture modes use
+`maxBodyBytes` independently limits a whole body by actual bytes, including whitespace and socket envelopes.
+Use one limit per handler method. The limit is checked before the media type.
+A JSON reply or explicitly typed binary `SocketResponse` with a pending request ID is exempt.
+The default proxy sends untyped frames, so unrecognized binary frames remain bounded. The default limit is `-1` (disabled).
+Keep proxy limits for transport buffering. The default mapper returns HTTP 413 for
+`WebBodyTooLargeException` and HTTP 400 for other binding failures. A custom mapper can override either status.
+Document the lexical and size requirements alongside the generated OpenAPI schema. For both fixture modes use
 `WebRequest.post("/changes").rawJson(json).build()` with a string or byte array. Ordinary JSON serialization
-may encode a byte array as Base64. A prebuilt object cannot prove lexical constraints.
+may encode a byte array as Base64. A prebuilt object cannot prove lexical or byte constraints.

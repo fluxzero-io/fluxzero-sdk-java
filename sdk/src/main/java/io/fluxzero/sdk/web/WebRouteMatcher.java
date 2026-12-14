@@ -61,6 +61,10 @@ class WebRouteMatcher<T> {
         }
     }
 
+    Stream<T> values() {
+        return routes.stream().map(Route::value);
+    }
+
     List<io.fluxzero.common.api.tracking.ConsumerFilter.RoutePattern> consumerRoutes() {
         List<io.fluxzero.common.api.tracking.ConsumerFilter.RoutePattern> result = new ArrayList<>();
         for (Route<T> route : routes) {

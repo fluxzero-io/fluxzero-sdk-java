@@ -29,13 +29,13 @@ import io.fluxzero.sdk.tracking.handling.authentication.User;
 import lombok.AllArgsConstructor;
 import lombok.SneakyThrows;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
-import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -61,7 +61,7 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  * </ul>
  *
  * Body deserialization failures are reported during invocation rather than treated as a route mismatch.
- * The default web response mapper returns HTTP 400 without exposing internal deserialization details.
+ * The default web response mapper returns HTTP 413 for an exceeded body limit and HTTP 400 for malformed input.
  *
  * @see HandleWeb
  */
@@ -91,10 +91,10 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
      */
     @Override
     public Function<HasMessage, Object> resolve(Parameter p, Annotation methodAnnotation) {
-        return resolve(p, BodyBinding.of(p.getDeclaringExecutable()));
+        return resolve(p, WebBodyPolicy.of(p.getDeclaringExecutable()));
     }
 
-    private Function<HasMessage, Object> resolve(Parameter p, BodyBinding policy) {
+    private Function<HasMessage, Object> resolve(Parameter p, WebBodyPolicy policy) {
         Type type = p.getParameterizedType();
         return m -> checkPayload(resolvePayload(m, p, type, policy));
     }
@@ -121,14 +121,14 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             if (getClass() != WebPayloadParameterResolver.class) {
                 return test(message, parameter) ? resolve(parameter, methodAnnotation) : null;
             }
-            var policy = BodyBinding.of(parameter.getDeclaringExecutable());
+            var policy = WebBodyPolicy.of(parameter.getDeclaringExecutable());
             if (authoriseUser && !hasStreamingPayload(message, policy)) {
                 Type type = parameter.getParameterizedType();
                 Object payload = resolvePayload(message, parameter, type, policy);
                 if (shouldIgnore(payload)) {
                     return null;
                 }
-                if (policy == BodyBinding.EXACT || policy == BodyBinding.STRICT && !isRaw(type)) {
+                if (policy.requiresInput() || policy.binding() == BodyBinding.STRICT && !isRaw(type)) {
                     return m -> checkPayload(m == message ? payload : resolvePayload(m, parameter, type, policy));
                 }
             }
@@ -142,7 +142,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     @Override
     public boolean test(HasMessage message, Parameter parameter) {
-        var policy = BodyBinding.of(parameter.getDeclaringExecutable());
+        var policy = WebBodyPolicy.of(parameter.getDeclaringExecutable());
         return !authoriseUser || hasStreamingPayload(message, policy)
                || !shouldIgnore(resolvePayload(message, parameter, parameter.getParameterizedType(), policy));
     }
@@ -151,8 +151,8 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
         return payload != null && ignoreSilently(payload.getClass(), User.getCurrent());
     }
 
-    private boolean hasStreamingPayload(HasMessage message, BodyBinding policy) {
-        if (policy == BodyBinding.EXACT && message instanceof DeserializingMessage wire) {
+    private boolean hasStreamingPayload(HasMessage message, WebBodyPolicy policy) {
+        if (policy.requiresInput() && message instanceof DeserializingMessage wire) {
             if (wire instanceof ChunkedDeserializingMessage) {
                 return true;
             }
@@ -183,16 +183,23 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     @SneakyThrows
-    private Object resolvePayload(HasMessage message, Parameter parameter, Type type, BodyBinding policy) {
+    private Object resolvePayload(HasMessage message, Parameter parameter, Type type, WebBodyPolicy policy) {
         try {
-            if (policy == BodyBinding.EXACT) {
-                return ExactJsonBinding.checkElements(parameter, resolveExactJson(message, type), elementNullability);
+            if (policy.requiresInput()) {
+                var input = policy.read(message);
+                if (policy.binding() == BodyBinding.EXACT) {
+                    return ExactJsonBinding.checkElements(parameter, input.bindExact(type), elementNullability);
+                }
+                if (type == InputStream.class) {
+                    return new ByteArrayInputStream(input.bytes(), input.offset(), input.length());
+                }
+                message = input.message();
             }
             if (message instanceof DeserializingMessage m && shouldBindFormPayload(m, parameter)) {
                 var formObject = DefaultWebRequestContext.getWebRequestContext(m).formObject();
                 return formObject.isEmpty() ? null : JsonUtils.convertValue(formObject, type);
             }
-            if (policy == BodyBinding.STRICT && !isRaw(type)) {
+            if (policy.binding() == BodyBinding.STRICT && !isRaw(type)) {
                 return resolveStrictJson(message, type);
             }
             return message.getPayloadAs(type);
@@ -210,34 +217,6 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     static boolean isRaw(Type type) {
         return type == String.class || type == byte[].class
                || type instanceof Class<?> c && InputStream.class.isAssignableFrom(c);
-    }
-
-    static Object resolveExactJson(HasMessage message, Type type) {
-        ExactJsonBinding.requireJson(message);
-        if (message instanceof ChunkedDeserializingMessage chunks) {
-            return ExactJsonBinding.bind(chunks.getAggregatedPayloadBytes(), type, false);
-        }
-        if (message instanceof DeserializingMessage wire && wire.getSerializedObjectIfPresent().isPresent()) {
-            var request = wire instanceof DefaultSocketSession.RequestMessage wrapped ? wrapped : null;
-            var data = wire.getSerializedObject().getData();
-            if (request != null) {
-                return ExactJsonBinding.bind(request.frame, type, true);
-            }
-            var view = data.byteArrayView();
-            return view == null ? ExactJsonBinding.bind(data.getValue(), type, false)
-                    : ExactJsonBinding.bind(view.array(), view.offset(), view.length(), type, false);
-        }
-        try {
-            byte[] bytes = switch (message.getPayload()) {
-                case byte[] b -> b;
-                case String text -> text.getBytes(StandardCharsets.UTF_8);
-                case InputStream stream -> stream.readAllBytes();
-                case null, default -> throw new DeserializationException("Expected original request bytes or JSON text");
-            };
-            return ExactJsonBinding.bind(bytes, type, false);
-        } catch (IOException e) {
-            throw new DeserializationException("Could not read web request body", e);
-        }
     }
 
     private static Object resolveStrictJson(HasMessage message, Type type) throws IOException {

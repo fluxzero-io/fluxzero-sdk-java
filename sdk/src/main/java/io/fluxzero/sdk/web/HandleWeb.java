@@ -69,6 +69,17 @@ public @interface HandleWeb {
     BodyBinding bodyBinding() default BodyBinding.DEFAULT;
 
     /**
+     * Inclusive byte limit for a single whole request body, independent of the binding policy.
+     * Use the same limit for every route on the method. The limit is checked before the media type.
+     * The default {@code -1} disables this check. Counts actual input including whitespace and a socket
+     * request envelope. A reply with a pending ID can exceed the limit when identified by its JSON envelope
+     * or an explicit binary {@link SocketResponse} type. Untyped binary frames remain bounded.
+     * A stream is buffered up to the limit before binding. This is separate from proxy
+     * transport limits. A violation produces {@link WebBodyTooLargeException} and HTTP 413 by default.
+     */
+    int maxBodyBytes() default -1;
+
+    /**
      * Determines how the handler responds when referenced protected data is no longer available.
      */
     MissingProtectedDataPolicy onMissingProtectedData() default MissingProtectedDataPolicy.DEFAULT;

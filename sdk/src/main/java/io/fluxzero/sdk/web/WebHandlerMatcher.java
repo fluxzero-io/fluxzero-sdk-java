@@ -120,6 +120,14 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         return new WebRouteRegistry();
     }
 
+    /**
+     * Creates a registry for a standalone WebSocket decorator that may not be a parameter resolver.
+     * The decorator uses the matched routes to enforce frame limits before decoding socket envelopes.
+     */
+    public static Object createRouteRegistry(WebsocketHandlerDecorator sockets) {
+        return new WebRouteRegistry(sockets);
+    }
+
     protected static WebHandlerMatcher create(Object handler, Class<?> type,
                                               List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
                                               HandlerConfiguration<DeserializingMessage> config) {
@@ -146,10 +154,22 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                                               WebRouteRegistry routeRegistry) {
         var matchers = concat(getAllMethods(type).stream(), stream(type.getDeclaredConstructors()))
                 .filter(m -> config.methodMatches(type, m))
-                .map(m -> BodyBinding.forHandler(m) == BodyBinding.EXACT
-                        ? new BodyMethodMatcher(m, type, parameterResolvers, config)
-                        : new MethodHandlerMatcher<>(m, type, parameterResolvers, config)).toList();
-        return new WebHandlerMatcher(handler, matchers, routeRegistry);
+                .map(m -> {
+                    var policy = WebBodyPolicy.forHandler(m);
+                    return policy.requiresInput() ? new BodyMethodMatcher(m, type, parameterResolvers, config, policy)
+                            : new MethodHandlerMatcher<>(m, type, parameterResolvers, config);
+                }).toList();
+        var result = new WebHandlerMatcher(handler, matchers, routeRegistry);
+        if (routeRegistry.sockets != null) {
+            routeRegistry.sockets.registerFrameLimits(type, result.routes);
+        } else {
+            for (var resolver : parameterResolvers) {
+                if (resolver instanceof WebsocketHandlerDecorator sockets) {
+                    sockets.registerFrameLimits(type, result.routes);
+                }
+            }
+        }
+        return result;
     }
 
     private static final class BodyMethodMatcher extends MethodHandlerMatcher<DeserializingMessage> {
@@ -160,7 +180,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
 
         BodyMethodMatcher(Executable method, Class<?> type,
                           List<ParameterResolver<? super DeserializingMessage>> resolvers,
-                          HandlerConfiguration<DeserializingMessage> config) {
+                          HandlerConfiguration<DeserializingMessage> config, WebBodyPolicy policy) {
             super(method, type, resolvers, config.toBuilder().describeParameterRoles(ignored -> true).build());
             int required = 0;
             for (int i = 0; i < getParameterCount(); i++) {
@@ -181,7 +201,8 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 if (body == 0) {
                     required++;
                 }
-                if (body >= 0 && !WebPayloadParameterResolver.isRaw(p.getType())) {
+                if (body >= 0 && (policy.binding() != BodyBinding.EXACT
+                                  || !WebPayloadParameterResolver.isRaw(p.getType()))) {
                     bodyCandidates.add(p);
                 }
             }

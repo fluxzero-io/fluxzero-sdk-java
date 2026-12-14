@@ -14,6 +14,7 @@
 
 package io.fluxzero.sdk.web;
 
+import com.fasterxml.jackson.core.JsonToken;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.TaskScheduler;
@@ -37,6 +38,7 @@ import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -222,13 +224,61 @@ public class DefaultSocketSession implements SocketSession {
      * exceptionally.
      */
     public Optional<HandlerInvoker> tryCompleteRequest(DeserializingMessage message) {
+        return tryCompleteRequest(message, false);
+    }
+
+    Optional<HandlerInvoker> tryCompletePendingRequest(DeserializingMessage message) {
+        if (pendingRequests.isEmpty()) {
+            return Optional.empty();
+        }
+        // An oversized frame may still be a reply. Inspect only the envelope before asking the
+        // configured decoder for a result. A request takes precedence even if it also has a result.
+        var data = message.getSerializedObject().getData();
+        if (SocketResponse.class.getName().equals(data.getType()) && !WebUtils.isJsonContentType(data.getFormat())
+            && !"unknown".equals(data.getFormat())) {
+            return tryCompleteRequest(message, true);
+        }
+        var view = data.byteArrayView();
+        try (var parser = view == null ? JsonUtils.reader.createParser(data.getValue())
+                : JsonUtils.reader.createParser(view.array(), view.offset(), view.length())) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return Optional.empty();
+            }
+            boolean correlated = false, response = false;
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                String name = parser.currentName();
+                var token = parser.nextToken();
+                switch (name) {
+                    case "request" -> { return Optional.empty(); }
+                    case "requestId" -> {
+                        if (correlated || token != JsonToken.VALUE_NUMBER_INT
+                            || !pendingRequests.containsKey(parser.getLongValue())) {
+                            return Optional.empty();
+                        }
+                        correlated = true;
+                    }
+                    case "result", "error" -> response = true;
+                }
+                parser.skipChildren();
+            }
+            if (!correlated || !response || parser.currentToken() != JsonToken.END_OBJECT || parser.nextToken() != null) {
+                return Optional.empty();
+            }
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+        return tryCompleteRequest(message, true);
+    }
+
+    private Optional<HandlerInvoker> tryCompleteRequest(DeserializingMessage message, boolean pendingOnly) {
         SocketResponse response;
         try {
             response = message.getPayloadAs(SocketResponse.class);
         } catch (Throwable ignored) {
             return Optional.empty();
         }
-        if (response == null || !response.isValid()) {
+        if (response == null || !response.isValid()
+            || pendingOnly && !pendingRequests.containsKey(response.getRequestId())) {
             return Optional.empty();
         }
         return Optional.of(

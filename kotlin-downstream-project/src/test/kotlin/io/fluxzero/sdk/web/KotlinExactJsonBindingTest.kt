@@ -37,7 +37,7 @@ class KotlinExactJsonBindingTest {
         @HandlePost("/nested", bodyBinding = EXACT)
         fun nested(items: List<List<Long>>) = items.size
 
-        @HandlePost("/changes", bodyBinding = EXACT)
+        @HandlePost("/changes", bodyBinding = EXACT, maxBodyBytes = 256 * 1024)
         fun change(body: Change): Long = body.expected.revision
     }
 
