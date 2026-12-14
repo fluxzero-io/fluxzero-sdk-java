@@ -765,9 +765,8 @@ public abstract class AbstractSerializer<I> implements Serializer {
      * Handles deserialization of objects in formats other than the current default (e.g., fallback string
      * deserialization).
      */
-    @SuppressWarnings({"unchecked", "rawtypes"})
     protected Stream<DeserializingObject<byte[], ?>> deserializeOtherFormat(SerializedObject<byte[]> s) {
-        return Stream.of(new DeserializingObject(s, (Function<Type, Object>) type -> {
+        Function<Type, Object> decode = type -> {
             try {
                 if (Object.class.equals(type)) {
                     return s.data().getValue();
@@ -787,7 +786,20 @@ public abstract class AbstractSerializer<I> implements Serializer {
             } catch (Exception e) {
                 throw new DeserializationException("Could not deserialize a " + s.data().getType(), e);
             }
-        }));
+        };
+        return Stream.of("unknown".equals(s.data().getFormat())
+                ? new UntypedPayload<>(s, decode, this) : new DeserializingObject<>(s, decode));
+    }
+
+    // Only the decoder knows which format it will use for a payload without a media type.
+    // The serializer that wraps the result in a message can be a forwarding adapter.
+    static final class UntypedPayload<S extends SerializedObject<byte[]>> extends DeserializingObject<byte[], S> {
+        final AbstractSerializer<?> decoder;
+
+        UntypedPayload(S object, Function<Type, Object> decode, AbstractSerializer<?> decoder) {
+            super(object, decode);
+            this.decoder = decoder;
+        }
     }
 
     /**

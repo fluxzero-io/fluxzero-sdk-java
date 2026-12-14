@@ -30,11 +30,11 @@ import io.fluxzero.sdk.test.Then;
 import io.fluxzero.sdk.test.When;
 import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -49,11 +49,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class WebInputFailureTest {
-    @Test
-    void strictSocketBindingUsesTheDecoderBehindADelegatingSerializer() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void strictSocketBindingUsesTheDecoderBehindADelegatingSerializer(boolean inheritDefaults) {
         var jackson = new JacksonSerializer();
         var wrapper = (Serializer) Proxy.newProxyInstance(Serializer.class.getClassLoader(),
-                new Class<?>[]{Serializer.class}, (proxy, method, args) -> method.invoke(jackson, args));
+                new Class<?>[]{Serializer.class}, (proxy, method, args) -> inheritDefaults && method.isDefault()
+                        ? InvocationHandler.invokeDefault(proxy, method, args) : method.invoke(jackson, args));
         var endpoint = new SocketEndpoint();
         var fixture = TestFixture.createAsync(DefaultFluxzero.builder().replaceSerializer(wrapper), endpoint);
         try (var ignored = fixture.getFluxzero()) {

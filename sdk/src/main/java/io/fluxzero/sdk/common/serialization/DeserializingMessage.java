@@ -177,13 +177,8 @@ public class DeserializingMessage implements HasMessage {
         this.messageType = messageType;
         this.topic = topic;
         this.serializer = serializer;
-        // Proxy frames can lack a media type. Keep the actual decoder available even if the application
-        // registered a forwarding serializer. Never change the wire format or force payload conversion.
-        if (messageType == MessageType.WEBREQUEST && serializer instanceof AbstractSerializer<?> decoder) {
-            var data = delegate.getSerializedObject().getData();
-            if (data != null && "unknown".equals(data.getFormat())) {
-                putContext(AbstractSerializer.class, decoder);
-            }
+        if (messageType == MessageType.WEBREQUEST && delegate instanceof AbstractSerializer.UntypedPayload<?> payload) {
+            putContext(AbstractSerializer.class, payload.decoder);
         }
     }
 
@@ -537,12 +532,10 @@ public class DeserializingMessage implements HasMessage {
     public DeserializingMessage withData(Data<byte[]> data) {
         var serializedMessage = getSerializedObject().withData(data);
         var result = serializer.deserializeMessage(serializedMessage, messageType);
-        // A replacement may be the first untyped frame. Preserve its decoder alongside existing
-        // context entries without adding anything to the original message.
-        if (result.context != null && result.context.containsKey(AbstractSerializer.class)
-            && (context == null || !context.containsKey(AbstractSerializer.class))) {
+        if (result.delegate instanceof AbstractSerializer.UntypedPayload<?> && result.context != null) {
+            // Retain the replacement decoder without modifying the original message's context.
             if (context != null) {
-                result.context.putAll(context);
+                context.forEach(result.context::putIfAbsent);
             }
             return result;
         }
