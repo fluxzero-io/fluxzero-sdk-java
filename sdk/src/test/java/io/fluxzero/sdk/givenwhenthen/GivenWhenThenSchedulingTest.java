@@ -506,9 +506,9 @@ class GivenWhenThenSchedulingTest {
 
     @Test
     void testExpectScheduledCommand_async() {
-        Instant deadline = Instant.now().plusSeconds(10);
-        TestFixture.createAsync(new CommandHandler())
-                .whenCommand(new YieldsScheduledCommand("command", "testId", deadline))
+        TestFixture fixture = TestFixture.createAsync(new CommandHandler());
+        Instant deadline = fixture.getCurrentTime().plusSeconds(10);
+        fixture.whenCommand(new YieldsScheduledCommand("command", "testId", deadline))
                 .expectScheduledCommand("command");
     }
 
@@ -766,16 +766,16 @@ class GivenWhenThenSchedulingTest {
 
     @Test
     void testScheduledCommand_async() {
-        Instant deadline = Instant.now().plusSeconds(10);
-        TestFixture.createAsync(new CommandHandler())
-                .givenScheduledCommands(new Schedule("some command", deadline).addMetadata("a", "b"))
+        TestFixture fixture = TestFixture.createAsync(new CommandHandler());
+        Instant deadline = fixture.getCurrentTime().plusSeconds(10);
+        fixture.givenScheduledCommands(new Schedule("some command", deadline).addMetadata("a", "b"))
                 .whenTimeAdvancesTo(deadline)
                 .expectCommands("some command");
     }
 
     @Test
     void testScheduledCommandCancellation() {
-        Instant deadline = Instant.now().plusSeconds(10);
+        Instant deadline = subject.getCurrentTime().plusSeconds(10);
         String scheduleId = "testId";
         subject.givenScheduledCommands(new Schedule("some command", scheduleId, deadline))
                 .given(fc -> Fluxzero.cancelSchedule(scheduleId))

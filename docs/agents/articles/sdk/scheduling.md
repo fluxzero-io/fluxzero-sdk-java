@@ -37,6 +37,11 @@ Fluxzero.scheduleCommand(
 );
 ```
 
+`schedule` and `scheduleCommand` use the first millisecond at or after the requested instant. For a
+`Duration`, the SDK adds the delay to `Fluxzero.currentTime()` before rounding. Keep the original deadline
+in the payload for state comparisons. Guard against clock skew and stale deliveries. Existing timers and
+automatic periodic timing keep their deadlines.
+
 Schedule IDs are part of the contract. If a schedule with the same ID already exists, the default behavior replaces it.
 Prefer `ScheduleId.of(type, id)` when different schedule categories use the same domain ID. Pass the same typed value
 to schedule, look up and cancel; Fluxzero persists its stable `type:id` string representation. `MessageScheduler`
