@@ -18,7 +18,7 @@ application that started it (not stored in the Runtime), stops with that applica
 Tracking does not deliver stored schedules of that type to it unless it has `@LocalHandler(allowExternalMessages =
 true)` or `@TrackSelf`; with `@LocalHandler(logMessage = true)` the schedule also stays in memory, and each handled
 run is published to the schedule log as a record that does not start the schedule elsewhere. An unregistered payload type only runs after the application starts the schedule (for example
-with `schedulePeriodic(...)`), locally in that application. For a handler method without a parameter, registration starts the schedule only from
+with `schedulePeriodic(...)`), locally in that application. A handler method without a parameter in a `@Periodic` payload type handles only that type; registration starts its schedule only from
 `fluxzero.defaults.version >= 2026.12.13` or with `fluxzero.scheduling.autoStartSelfHandling=true`
 (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`); the same setting makes Spring register such types found by
 component scanning, so a shared library type only runs in applications whose scan includes it. When an application

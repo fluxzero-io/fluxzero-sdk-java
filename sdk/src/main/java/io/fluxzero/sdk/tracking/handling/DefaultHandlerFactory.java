@@ -39,6 +39,7 @@ import io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator;
 import io.fluxzero.sdk.modeling.HandlerRepository;
 import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.tracking.Consumer;
+import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.tracking.TrackSelf;
 import io.fluxzero.sdk.web.ApiReferenceEndpoint;
 import io.fluxzero.sdk.web.DefaultWebRequestContext;
@@ -53,6 +54,7 @@ import io.fluxzero.sdk.web.WebsocketHandlerDecorator;
 import lombok.NonNull;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Executable;
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -162,7 +164,35 @@ public class DefaultHandlerFactory implements HandlerFactory {
         this.trackingMetricsEnabled = trackingMetricsEnabled;
         this.serializer = serializer;
         this.handlerAnnotation = getHandlerAnnotation(messageType);
-        this.messageFilter = computeMessageFilter();
+        var filter = computeMessageFilter();
+        this.messageFilter = messageType == MessageType.SCHEDULE ? OWN_PERIODIC_PAYLOAD.and(filter) : filter;
+    }
+
+    /*
+        A schedule handler method without a parameter handles the @Periodic payload class that declares it. It is not
+        a handler of every schedule, as it would be in a class that is not a schedule payload itself.
+     */
+    private static final MessageFilter<DeserializingMessage> OWN_PERIODIC_PAYLOAD = new MessageFilter<>() {
+        @Override
+        public boolean test(DeserializingMessage message, Executable executable,
+                            Class<? extends Annotation> handlerAnnotation, Class<?> targetClass) {
+            return !declaresOwnPeriodicPayload(executable, targetClass)
+                   || targetClass.isAssignableFrom(message.getPayloadClass());
+        }
+
+        @Override
+        public MessageFilter<? super DeserializingMessage> prepare(Executable executable,
+                                                                   Class<? extends Annotation> handlerAnnotation,
+                                                                   Class<?> targetClass) {
+            return declaresOwnPeriodicPayload(executable, targetClass)
+                    ? (message, e, a, t) -> targetClass.isAssignableFrom(message.getPayloadClass())
+                    : MessageFilter.allowAll();
+        }
+    };
+
+    private static boolean declaresOwnPeriodicPayload(Executable executable, Class<?> targetClass) {
+        return targetClass != null && executable.getParameterCount() == 0
+               && ReflectionUtils.getTypeAnnotation(targetClass, Periodic.class) != null;
     }
 
     @Override

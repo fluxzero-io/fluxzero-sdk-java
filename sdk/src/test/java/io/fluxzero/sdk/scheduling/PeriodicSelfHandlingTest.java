@@ -129,6 +129,16 @@ class PeriodicSelfHandlingTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void payloadHandlingItsScheduleWithoutParameterIgnoresOtherSchedules(boolean async) {
+        var fixture = fixture(async, Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "true"), SelfNoArg.class);
+        // A schedule of another type in the schedule log, for example one a tracked handler handles
+        storeSchedule(fixture, new Ping(), "other");
+        elapseThreeMinutes(fixture);
+        assertEquals(List.of("noArg", "noArg", "noArg"), calls(fixture));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void registrationStartsPayloadHandlingItsScheduleWithoutParameter(boolean async) {
         var fixture = elapseThreeMinutes(fixture(async, Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "true"),
                                                  new SelfNoArg()));

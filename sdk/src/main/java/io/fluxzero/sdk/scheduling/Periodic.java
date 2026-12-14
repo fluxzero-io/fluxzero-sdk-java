@@ -69,7 +69,8 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * application that started it. Stored schedules of that type, for example from other applications, only reach it when
  * it is annotated with {@code @LocalHandler(allowExternalMessages = true)} or {@code @TrackSelf}.
  * <p>
- * When the handler method has no parameter, registration starts the schedule only from
+ * A handler method without a parameter in a {@code @Periodic} payload type handles schedules of that type only, not
+ * other schedules. Registration starts its schedule only from
  * {@code fluxzero.defaults.version} {@code 2026.12.13}, or when
  * {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code true}. The same setting makes Spring
  * applications register such payload types found by component scanning. An application that already starts such a

@@ -286,7 +286,7 @@ again when the application registers the class. A class that is not registered o
 its schedule, for example with `Fluxzero.schedulePeriodic(...)`. See [Local handling](/docs/guides/messaging/local-handling)
 for schedules that should also be stored.
 
-A handler method without a parameter starts its schedule from `fluxzero.defaults.version=2026.12.13`, or with
+A handler method without a parameter handles only the `@Periodic` type that declares it. It starts its schedule from `fluxzero.defaults.version=2026.12.13`, or with
 `fluxzero.scheduling.autoStartSelfHandling=true` (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`), which also enables
 the Spring scan. If your application already starts such a schedule by hand, use the automatically started schedule
 instead, or set `autoStart = false`, so that two schedules do not run side by side.
