@@ -206,6 +206,19 @@ a stored session cookie, call `withoutCookies("session")`; pass several names to
 Later responses can still store cookies. Explicit `Cookie` headers are unchanged; use `withoutHeader("Cookie")`
 to remove a header previously set with `withHeader`.
 
+## Testing the original JSON
+
+When testing [strict JSON input](/docs/guides/messaging/handling-web-requests/#strict-json-input),
+send the original JSON. Constructing a DTO first loses duplicate keys and the distinction between
+`2` and `2.0`.
+
+Pass `WebRequest.post("/changes").rawJson(json).build()` to `whenWebRequest` in either fixture mode.
+The builder encodes a string as UTF-8 without parsing or quoting it. Pass a byte array to send the exact bytes,
+including invalid UTF-8. Both overloads default to `application/json` and respect an explicit content type.
+
+For a `long` revision on an exact endpoint, check that `{"expected":{"revision":2}}` succeeds and
+`{"expected":{"revision":2.0}}` returns HTTP 400 with the default response mapper.
+
 ## Testing error responses and exceptions
 
 Fluxzero allows you to verify how your web endpoints handle exceptional scenarios. This includes asserting

@@ -139,15 +139,17 @@ public class DefaultSocketSession implements SocketSession {
 
     static final class RequestMessage extends DeserializingMessage {
         final byte[] frame;
+        final String format;
 
-        RequestMessage(DeserializingMessage payload, byte[] frame) {
+        RequestMessage(DeserializingMessage payload, byte[] frame, String format) {
             super(payload);
             this.frame = frame;
+            this.format = format;
         }
 
         @Override
         public DeserializingMessage withMetadata(Metadata metadata) {
-            return new RequestMessage(super.withMetadata(metadata), frame);
+            return new RequestMessage(super.withMetadata(metadata), frame, format);
         }
 
         static boolean usesJsonDecoder(DeserializingMessage message) {
@@ -165,8 +167,11 @@ public class DefaultSocketSession implements SocketSession {
                                                      Handler<DeserializingMessage> handler) {
         SocketRequest request;
         byte[] frame;
+        String format;
         try {
-            frame = message.getSerializedObject().getData().getValue();
+            var data = message.getSerializedObject().getData();
+            frame = data.getValue();
+            format = data.getFormat();
             request = JsonUtils.fromJson(frame, SocketRequest.class);
         } catch (Throwable ignored) {
             return Optional.empty();
@@ -175,7 +180,7 @@ public class DefaultSocketSession implements SocketSession {
             return Optional.empty();
         }
         var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
-        return new RequestMessage(payload, frame)
+        return new RequestMessage(payload, frame, format)
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
                             @Override

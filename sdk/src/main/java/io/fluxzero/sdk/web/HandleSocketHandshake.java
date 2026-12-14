@@ -41,6 +41,9 @@ public @interface HandleSocketHandshake {
      */
     boolean strictBody() default false;
 
+    /** Selects how a typed JSON request body is bound. Exact binding includes strict syntax checks. */
+    BodyBinding bodyBinding() default BodyBinding.DEFAULT;
+
     /** Determines how the handler responds when referenced protected data is no longer available. */
     MissingProtectedDataPolicy onMissingProtectedData() default MissingProtectedDataPolicy.DEFAULT;
 

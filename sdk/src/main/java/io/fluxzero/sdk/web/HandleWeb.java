@@ -51,15 +51,22 @@ import java.lang.annotation.Target;
 @HandleMessage(MessageType.WEBREQUEST)
 public @interface HandleWeb {
     /**
-     * Enables strict body syntax checks. Currently, typed JSON bodies must contain exactly one value without duplicate keys,
-     * including in nested objects. Invalid input fails before handler invocation and the default response mapper
-     * returns HTTP 400. The default is {@code false}, retaining the configured binding behavior.
-     * <p>
-     * Raw String, byte array, InputStream, form and non-JSON bindings retain their existing behavior.
-     * Programmatically supplied typed objects have no JSON syntax to validate. The configured serializer
-     * still performs typed binding after the syntax check.
+     * Enables {@link BodyBinding#STRICT} when {@link #bodyBinding()} is {@link BodyBinding#DEFAULT}.
+     * An explicit {@code STRICT} or {@code EXACT} applies whether this flag is true or false.
      */
     boolean strictBody() default false;
+
+    /**
+     * Selects how to bind a typed request body. {@link BodyBinding#DEFAULT} honors {@link #strictBody()}.
+     * {@link BodyBinding#STRICT} checks JSON syntax before normal binding. Programmatically supplied
+     * typed objects have no JSON syntax to validate. Invalid input maps to HTTP 400 by default.
+     * <p>
+     * {@link BodyBinding#EXACT} also checks token types and accepts only UTF-8 JSON. Supply the original
+     * input, for example with {@link WebRequest.Builder#rawJson(String)}. Exact binding requires
+     * one whole typed body. Injected parameters may accompany it. Raw, named body and form parameters
+     * cannot be combined with exact binding.
+     */
+    BodyBinding bodyBinding() default BodyBinding.DEFAULT;
 
     /**
      * Determines how the handler responds when referenced protected data is no longer available.

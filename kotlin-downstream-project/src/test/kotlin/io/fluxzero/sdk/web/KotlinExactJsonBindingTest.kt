@@ -1,0 +1,64 @@
+/*
+ * Copyright (c) Fluxzero IP B.V. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.fluxzero.sdk.web
+
+import io.fluxzero.sdk.common.serialization.DeserializationException
+import io.fluxzero.sdk.test.TestFixture
+import io.fluxzero.sdk.web.BodyBinding.EXACT
+import org.junit.jupiter.api.Test
+
+class KotlinExactJsonBindingTest {
+    data class Expected(val revision: Long)
+    data class Change(val expected: Expected, val note: String? = null)
+    data class Batch(val items: List<Expected>, val numbers: List<Long>, val optional: List<Long?>)
+
+    class Endpoint {
+        @HandlePost("/batch", bodyBinding = EXACT)
+        fun batch(body: Batch): Long = body.items.first().revision + body.numbers.first() + (body.optional.first() ?: 0)
+
+        @HandlePost("/changes", bodyBinding = EXACT)
+        fun change(body: Change): Long = body.expected.revision
+    }
+
+    @Test
+    fun respectsKotlinCollectionElementNullability() {
+        for (async in listOf(false, true)) {
+            val fixture = if (async) TestFixture.createAsync(Endpoint()) else TestFixture.create(Endpoint())
+            fixture.fluxzero.use {
+                fun post(items: String, numbers: String) = fixture.whenWebRequest(
+                    WebRequest.post("/batch").rawJson(
+                        """{"items":[$items],"numbers":[$numbers],"optional":[null]}"""
+                    ).build()
+                )
+                val item = """{"revision":2}"""
+                post(item, "1").expectWebResponse { it.status == 200 && it.getPayload<Any>().toString() == "3" }.andThen()
+                post("null", "1").expectError(DeserializationException::class.java).andThen()
+                post(item, "null").expectError(DeserializationException::class.java)
+            }
+        }
+    }
+
+    @Test
+    fun bindsKotlinParametersWithoutCoercion() {
+        val fixture = TestFixture.create(Endpoint())
+        fixture.fluxzero.use {
+            fun post(json: String) = fixture.whenWebRequest(WebRequest.post("/changes").rawJson(json).build())
+            post("""{"expected":{"revision":2}}""").expectResult(2L).andThen()
+            post("""{"expected":{"revision":2},"note":null}""").expectResult(2L).andThen()
+            post("""{"expected":null}""").expectError(DeserializationException::class.java).andThen()
+            post("""{"expected":{"revision":"2"}}""").expectError(DeserializationException::class.java)
+        }
+    }
+}

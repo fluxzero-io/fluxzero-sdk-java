@@ -122,10 +122,28 @@ A generated path alone does not prove runtime binding, and a direct method call 
 
 ## Strict typed JSON bodies
 
-Set `strictBody = true` on `@HandleWeb` or any specialized HTTP/WebSocket handler annotation to reject duplicate
-object keys (including nested keys) and trailing JSON values before invoking a typed endpoint. The default response mapper returns HTTP 400. This is
-per endpoint and defaults to `false`; current strict checks apply to JSON, while other formats retain their
-configured serializer behavior. Other handlers keep their existing binding. It uses the original JSON bytes before permissive tree
-conversion, and works in Java and Kotlin. Raw String/byte-array/InputStream and form bindings are unchanged.
-A TestFixture request with a typed object does not contain ambiguous JSON syntax; use raw JSON input when testing
-syntax rejection. Serialized HTTP-style requests must carry raw JSON bytes rather than a serialized Java byte-array envelope.
+Use `bodyBinding = BodyBinding.STRICT` on `@HandleWeb` or a specialized HTTP or WebSocket annotation to reject
+duplicate keys (including nested keys) and trailing JSON values before binding. The default response mapper
+returns HTTP 400. The configured serializer still controls type conversions. Raw bodies, forms and non-JSON
+formats keep their existing behavior.
+
+`BodyBinding.DEFAULT` uses normal binding unless `strictBody = true`, which selects `STRICT`.
+An explicit `STRICT` or `EXACT` applies regardless of `strictBody`.
+
+Use `bodyBinding = BodyBinding.EXACT` for a typed whole JSON body when the original token type matters.
+This includes syntax checks, rejects unknown nested fields and integer coercion (including `2.0` and `2e0`),
+and preserves string whitespace. Send UTF-8 JSON with `application/json` or a `+json` media type.
+For Java record components use `@JsonSetter(nulls = Nulls.FAIL)` to reject explicit null and
+`@JsonProperty(required = true)` to require presence. Kotlin constructor nullability needs the Jackson Kotlin
+module, which also checks collection element nullability. A root JSON null is invalid even for `Optional`
+or `JsonNode`. Exactly one argument must use the web payload resolver. Injected services may accompany it.
+Use either a property's primary name or one of its Jackson aliases, at most once per object.
+Use lowercase canonical UUID map keys and finite numeric keys that round-trip to their original string.
+Floating-point rounding is allowed, but overflow and underflow to zero fail. Use ISO-8601 strings for
+`Instant`. Other module-defined types follow their Jackson deserializers. Jakarta Validation sees only
+successfully bound DTOs.
+
+The default mapper returns HTTP 400 for malformed input. A custom mapper can override it.
+Document lexical requirements alongside the generated OpenAPI schema. For both fixture modes use
+`WebRequest.post("/changes").rawJson(json).build()` with a string or byte array. Ordinary JSON serialization
+may encode a byte array as Base64. A prebuilt object cannot prove lexical constraints.
