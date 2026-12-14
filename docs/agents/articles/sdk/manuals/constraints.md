@@ -36,7 +36,9 @@ A payload that fails is refused with a `ValidationException`, with one line per 
 | Every element of a list | The constraint inside the type: `List<@Length(max = 3) String>` | `codes element length must be between 0 and 3` |
 
 Each one takes `message = "..."` for a text of your own. Such a text is reported as it is, without the name of the
-field in front, so name the field in it: `@Length(max = 3, message = "The code has at most 3 characters")`.
+field in front, so write a whole sentence that names the field:
+`@Length(max = 3, message = "The code has at most 3 characters")`. The path of the field stays available in
+`ValidationException.getViolationSummaries()`.
 
 ## A constraint of your own
 

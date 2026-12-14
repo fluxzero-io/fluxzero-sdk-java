@@ -56,7 +56,11 @@ with the later text.
 | One document by its ID | `Fluxzero.getDocument(id, ReleaseNote.class)`, an `Optional` |
 | Delete one document | `Fluxzero.deleteDocument(id, "release-notes")` |
 | Delete a whole collection | `Fluxzero.deleteCollection("release-notes")` |
+| A document that holds from one time to another | `timestampPath = "from", endPath = "until"` in `@Searchable` |
 | Keep a field out of the search but in the document | `@SearchExclude` on the field |
+| Keep a whole class out of the search, except some fields | `@SearchExclude` on the class, `@SearchInclude` on those fields |
+| A label on the document that is not a field of the class | `.addMetadata("source", "csv")` before `indexAndWait()` |
+| Find documents by such a label | `.matchMetadata("source", "csv")` on the search |
 
 Searching a collection works as in `/docs/sdk/manuals/search`: the same constraints, sorting and facets.
 
@@ -89,9 +93,10 @@ public class ReleaseNoteWatcher {
 }
 ```
 
-It gets the document each time it is stored, so two versions of one release note arrive as two calls. A method
-that returns a value changes the collection: a document of a higher revision replaces the stored one, and `null`
-deletes it. Changing the shape of stored documents this way is described in `/docs/sdk/manuals/versioning`.
+It gets the latest version of each document. When a document is stored twice shortly after each other, the
+handler can get both versions or only the second one. A method that returns a value changes the collection: a
+document of a higher revision replaces the stored one, and `null` deletes it. Changing the shape of stored
+documents this way is described in `/docs/sdk/manuals/versioning`.
 
 ## Edge cases
 
@@ -107,14 +112,28 @@ deletes it. Changing the shape of stored documents this way is described in `/do
   may be stored after the handler has finished, and a failure is then not seen.
 - **A document without a time.** With `timestampPath`, a document whose time is `null` matches every `since` and
   `before`.
+- **A period.** With `endPath` the document holds from its start up to and including its end. `since(t)` finds it
+  when its end is at or after `t`, `before(t)` when its start is before `t`, and `inPeriod(a, b)` when the two
+  overlap. A document with a start and no end holds from its start onward. An end before the start is stored as an
+  end equal to the start.
 - **An excluded field.** Text in a field with `@SearchExclude` is not found by `lookAhead` or `match`, also not
   when the search names that field. The document that a search returns still has the value.
+- **`@SearchInclude` does not reach into an excluded field.** An excluded field is left out with everything in it,
+  so `@SearchInclude` on a field of the nested class has no effect. Put `@SearchInclude` on the field that holds
+  the nested object, and `@SearchExclude` on the fields inside it that must stay out.
+- **Metadata is searched as text.** `lookAhead("csv")` and a `match` without a path also find a document that has
+  `csv` as a metadata value.
+- **Storing again replaces the metadata too.** A document that is stored again without `addMetadata` has no
+  metadata left.
+- **The `Metadata` parameter of a `@HandleDocument` method is not the metadata of the document.** It is empty for a
+  document stored with `addMetadata`. Read the metadata of a found document with
+  `Fluxzero.search(...).streamHits()` and `SearchHit.getMetadata()`.
 - **Deleting what is not there** gives no error.
 - **A handler that returns `null` deletes.** A `@HandleDocument` method with a return type removes the document
   when it returns `null`. Give the method `void` when it only reads.
-- **Only the latest version is certain.** A `@HandleDocument` handler that is behind can skip versions of a
-  document that were replaced in the meantime. Do not use it for work that must see every change; that is an event
-  handler.
+- **Only the latest version is certain.** A `@HandleDocument` handler skips versions of a document that were
+  replaced before it read them. A handler that starts later gets each document once, in its latest version. Do not
+  use it for work that must see every change; that is an event handler.
 
 ## Do not
 
@@ -131,6 +150,7 @@ deletes it. Changing the shape of stored documents this way is described in `/do
 
 ```java
 import io.fluxzero.common.search.SearchExclude;
+import io.fluxzero.common.search.SearchInclude;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.persisting.search.Searchable;
@@ -142,6 +162,6 @@ import io.fluxzero.sdk.tracking.handling.Request;
 
 ## More
 
-The options of an index operation, such as a period with an end time and metadata, are in the Javadoc of
+The other options of an index operation are in the Javadoc of
 `io.fluxzero.sdk.persisting.search.IndexOperation`. Moving and deleting many documents at once is in
 `/docs/sdk/operations/search-maintenance`.
