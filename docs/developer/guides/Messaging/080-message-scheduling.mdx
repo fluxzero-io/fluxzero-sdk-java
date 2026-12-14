@@ -129,6 +129,17 @@ class UserLifecycleHandler {
 
 ---
 
+## Deadline precision
+
+`schedule` and `scheduleCommand` use the first whole millisecond at or after the requested time.
+For example, a reminder for `12:00:00.000000001Z` is scheduled at `12:00:00.001Z`. A deadline already
+on a millisecond stays unchanged. For a `Duration`, the SDK adds the delay to the Fluxzero clock before
+rounding. `Schedule.reschedule` adds its offset to the stored millisecond.
+
+Keep the original deadline in the payload if the handler compares it with application state. The scheduled
+time alone cannot account for clock skew or stale delivery. Previously stored timers keep their deadlines,
+including any rounded down by an older SDK. Automatic periodic timing is unchanged.
+
 ## Schedule identity and lifecycle
 
 Use `ScheduleId` when different schedule categories can share the same domain ID. Fluxzero uses its stable `type:id`

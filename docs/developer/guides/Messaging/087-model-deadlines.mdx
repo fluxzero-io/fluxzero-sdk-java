@@ -50,6 +50,9 @@ handling. Give methods distinct categories such as `@Deadline("warning")` and `@
 with two deadlines in the same category, including two that leave it out, fails to compile when the SDK annotation
 processor runs and is otherwise rejected when the Model is first used.
 
+The SDK records and compares the effective schedule time, rounded up to a whole millisecond.
+Two expiry times that round to the same millisecond do not by themselves trigger a replacement.
+
 ## One-shot cron and delay
 
 When the annotation supplies timing, return the payload directly:

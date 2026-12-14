@@ -19,6 +19,9 @@ deadlines of one type with the same category, including two without one (`defaul
 `DeadlineProcessor` and otherwise an `IllegalArgumentException` when the Model metadata is built; the category keys the
 stored `DeadlineInfo` and the derived schedule ID, so do not rename one that is in use.
 
+The SDK records and compares the effective schedule time, rounded up to a whole millisecond.
+Two expiry times that round to the same millisecond do not by themselves trigger a replacement.
+
 ## One-shot cron and delay
 
 When the annotation supplies timing, return the payload directly:
