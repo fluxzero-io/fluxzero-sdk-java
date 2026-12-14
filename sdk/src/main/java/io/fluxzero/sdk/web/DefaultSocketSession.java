@@ -136,6 +136,10 @@ public class DefaultSocketSession implements SocketSession {
         return response;
     }
 
+    // Keep the frame available to the selected typed handler. Serializing the extracted tree below loses
+    // duplicate keys and extra root values, but non-strict handlers still need their usual decoded payload.
+    record RequestFrame(byte[] bytes) {}
+
     /**
      * Prepares an invoker for a valid socket request, wrapping synchronous or asynchronous results and failures in
      * correlated socket responses. Functional exception messages are preserved; other failures receive
@@ -145,8 +149,10 @@ public class DefaultSocketSession implements SocketSession {
     public Optional<HandlerInvoker> tryHandleRequest(DeserializingMessage message,
                                                      Handler<DeserializingMessage> handler) {
         SocketRequest request;
+        byte[] frame;
         try {
-            request = JsonUtils.fromJson(message.getSerializedObject().getData().getValue(), SocketRequest.class);
+            frame = message.getSerializedObject().getData().getValue();
+            request = JsonUtils.fromJson(frame, SocketRequest.class);
         } catch (Throwable ignored) {
             return Optional.empty();
         }
@@ -154,6 +160,7 @@ public class DefaultSocketSession implements SocketSession {
             return Optional.empty();
         }
         return message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0))
+                .putContext(RequestFrame.class, new RequestFrame(frame))
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
                             @Override

@@ -23,6 +23,7 @@ import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
+import io.fluxzero.sdk.common.serialization.AbstractSerializer;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.publishing.ResultGateway;
@@ -366,7 +367,11 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
         };
     }
 
+    enum NonJsonFrame { INSTANCE }
+
     protected Handler<DeserializingMessage> handleRequest(Handler<DeserializingMessage> handler) {
+        boolean json = serializer instanceof AbstractSerializer<?> configured
+                       && WebUtils.isJsonContentType(configured.getFormat());
         return new DelegatingHandler<DeserializingMessage>(handler) {
             @Override
             public ConsumerFilter getConsumerFilter() {
@@ -378,6 +383,10 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
                 if (!matches(message)) {
                     return delegate.getInvoker(message);
+                }
+                // Proxy frames use "unknown" for both text and binary. Respect other configured codecs.
+                if (!json) {
+                    message.putContext(NonJsonFrame.class, NonJsonFrame.INSTANCE);
                 }
                 return ofNullable(openSessions.get(sessionKey(message)))
                         .flatMap(session -> session.tryHandleRequest(message, delegate)

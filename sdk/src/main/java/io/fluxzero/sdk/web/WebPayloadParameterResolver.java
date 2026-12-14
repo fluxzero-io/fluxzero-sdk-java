@@ -22,6 +22,7 @@ import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
+import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
@@ -182,15 +183,31 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     private static Object resolveStrictJson(HasMessage message, Type type) throws IOException {
+        if (message instanceof ChunkedDeserializingMessage chunks) {
+            // The proxy marks individual chunks as octet-stream, even when the HTTP body is JSON.
+            if (WebUtils.isJsonContentType(WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null))
+                || WebUtils.isJsonContentType(chunks.getSerializedObject().getData().getFormat())) {
+                validateJsonBytes(chunks.getAggregatedPayloadBytes());
+            }
+            return message.getPayloadAs(type);
+        }
         // Inspect existing wire bytes before a permissive tree conversion can discard duplicate keys.
         // Do not materialize a wire envelope for local objects or consume a local stream during selection.
         var wire = message instanceof DeserializingMessage serialized
                 ? serialized.getSerializedObjectIfPresent().orElse(null) : null;
         if (wire != null) {
-            if (WebUtils.isJsonContentType(wire.getData().getFormat()) && wire.getData().getValue() != null) {
-                try (JsonParser parser = strictJson.createParser(wire.getData().getValue())) {
-                    validateSingleValue(parser);
+            String format = wire.getData().getFormat();
+            if (HttpRequestMethod.WS_MESSAGE.equals(wire.getMetadata().get(WebRequest.methodKey))) {
+                var socket = (DeserializingMessage) message;
+                var frame = socket.getContext(DefaultSocketSession.RequestFrame.class);
+                if (frame.isPresent()) {
+                    validateJsonBytes(frame.get().bytes());
+                } else if (WebUtils.isJsonContentType(format) || "unknown".equals(format)
+                           && socket.getContext(WebsocketHandlerDecorator.NonJsonFrame.class).isEmpty()) {
+                    validateJsonBytes(wire.getData().getValue());
                 }
+            } else if (WebUtils.isJsonContentType(format)) {
+                validateJsonBytes(wire.getData().getValue());
             }
             // A wire payload is already bound by its configured serializer, including non-JSON formats.
             return message.getPayloadAs(type);
@@ -202,21 +219,25 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
         Object payload = message.getPayload();
         if (payload instanceof InputStream stream) {
             byte[] bytes = stream.readAllBytes();
-            try (JsonParser parser = strictJson.createParser(bytes)) {
-                validateSingleValue(parser);
-            }
+            validateJsonBytes(bytes);
             return message.toMessage().withPayload(bytes).getPayloadAs(type);
         }
         if (payload instanceof byte[] bytes) {
-            try (JsonParser parser = strictJson.createParser(bytes)) {
-                validateSingleValue(parser);
-            }
+            validateJsonBytes(bytes);
         } else if (payload instanceof String text) {
             try (JsonParser parser = strictJson.createParser(text)) {
                 validateSingleValue(parser);
             }
         }
         return message.getPayloadAs(type);
+    }
+
+    private static void validateJsonBytes(byte[] bytes) throws IOException {
+        if (bytes != null) {
+            try (JsonParser parser = strictJson.createParser(bytes)) {
+                validateSingleValue(parser);
+            }
+        }
     }
 
     private static void validateSingleValue(JsonParser parser) throws IOException {

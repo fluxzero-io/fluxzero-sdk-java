@@ -15,10 +15,18 @@
 
 package io.fluxzero.sdk.web;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresUser;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import org.junit.jupiter.api.Test;
@@ -45,6 +53,35 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WebPayloadParameterResolverTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"x\":1,\"x\":2}", "{\"x\":1} {}"})
+    void strictSocketBindingChecksUntypedProxyFrames(String json) throws Exception {
+        var method = BodyPolicies.class.getDeclaredMethod("message", Input.class);
+        var wire = new SerializedMessage(
+                new Data<>(json.getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0, "unknown"),
+                Metadata.of(WebRequest.methodKey, HttpRequestMethod.WS_MESSAGE),
+                "frame", 0L);
+        var message = new JacksonSerializer().deserializeMessage(wire, MessageType.WEBREQUEST);
+        var prepared = new WebPayloadParameterResolver(true, false).resolveIfPossible(
+                method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class), message);
+        assertThrows(DeserializationException.class, () -> prepared.apply(message));
+    }
+
+    @Test
+    void strictSocketBindingPreservesBinarySerializer() throws Exception {
+        var method = BodyPolicies.class.getDeclaredMethod("message", Input.class);
+        var input = new Input(LocalDate.of(2026, 1, 20));
+        var wire = new SerializedMessage(new Data<>(new byte[]{1, 2}, null, 0, "unknown"),
+                Metadata.of(WebRequest.methodKey, HttpRequestMethod.WS_MESSAGE, WebRequest.sessionIdKey, "session"),
+                "frame", 0L);
+        var serializer = mock(Serializer.class);
+        var message = new DeserializingMessage(wire, type -> input, MessageType.WEBREQUEST, null, serializer);
+        var decorator = new WebsocketHandlerDecorator(null, serializer, null);
+        decorator.handleRequest(mock(Handler.class)).getInvoker(message);
+        assertSame(input, new WebPayloadParameterResolver(false, false)
+                .resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class)).apply(message));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void reportsOriginalFailureOnceDuringInvocation(boolean authorize) throws Exception {

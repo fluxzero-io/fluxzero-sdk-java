@@ -18,6 +18,7 @@ package io.fluxzero.sdk.web;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.HasMetadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -43,6 +44,43 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class WebInputFailureTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void strictBodyRejectsAmbiguityAcrossChunks(boolean jsonHeader) {
+        String body = jsonHeader ? "{\"count\":1} {}" : "{\"nested\":{\"x\":1,\"x\":2}}";
+        var endpoint = new StrictEndpoint();
+        var fixture = TestFixture.createAsync(endpoint);
+        try (var app = fixture.getFluxzero()) {
+            var request = jsonHeader ? request(body) : WebRequest.post("/typed").build();
+            var handled = new CompletableFuture<Integer>();
+            var monitor = app.client().getGatewayClient(MessageType.WEBRESPONSE).registerMonitor(
+                    batch -> batch.forEach(response -> handled.complete(WebResponse.getStatusCode(response.getMetadata()))));
+            try {
+                fixture.whenApplying(fc -> {
+                    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                    var parts = new SerializedMessage[2];
+                    for (int i = 0; i < 2; i++) {
+                        var data = new Data<>(java.util.Arrays.copyOfRange(bytes, i == 0 ? 0 : 7,
+                                                                          i == 0 ? 7 : bytes.length),
+                                              byte[].class.getName(), 0,
+                                              jsonHeader ? "application/octet-stream" : "application/json");
+                        parts[i] = new SerializedMessage(data, request.getMetadata().with(
+                                HasMetadata.FIRST_CHUNK, i == 0, HasMetadata.FINAL_CHUNK, i == 1,
+                                HasMetadata.CHUNK_INDEX, i),
+                                request.getMessageId(), request.getTimestamp().toEpochMilli());
+                        parts[i].setSource("web-input-test");
+                        parts[i].setRequestId(1);
+                    }
+                    fc.client().getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.STORED, parts).join();
+                    return handled.get(5, TimeUnit.SECONDS);
+                }).expectResult(400);
+                assertEquals(0, endpoint.invocations.get());
+            } finally {
+                monitor.cancel();
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void strictEndpointRejectsAmbiguousJsonBeforeInvocation(boolean async) {

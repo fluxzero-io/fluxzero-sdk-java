@@ -21,6 +21,8 @@ import ch.qos.logback.core.read.ListAppender;
 import ch.qos.logback.core.filter.Filter;
 import ch.qos.logback.core.spi.FilterReply;
 import io.fluxzero.common.TaskScheduler;
+import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
@@ -57,6 +59,34 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DefaultSocketSessionTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"requestId\":42,\"request\":{\"x\":1,\"x\":2}}",
+                            "{\"requestId\":42,\"request\":{}} {}"})
+    void strictSocketRequestPreservesCorrelationAndChecksOriginalFrame(String json) throws Exception {
+        var wire = new SerializedMessage(new Data<>(json.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                                   null, 0, "unknown"),
+                                         WebRequest.builder().method(HttpRequestMethod.WS_MESSAGE)
+                                                 .url("/socket").build().getMetadata(), "id", 0L);
+        var message = new JacksonSerializer().deserializeMessage(wire, WEBREQUEST);
+        var method = StrictHandler.class.getDeclaredMethod("handle", Map.class);
+        var resolver = new WebPayloadParameterResolver(true, false);
+        @SuppressWarnings("unchecked")
+        Handler<DeserializingMessage> handler = mock(Handler.class);
+        when(handler.getInvoker(any())).thenAnswer(invocation -> {
+            DeserializingMessage input = invocation.getArgument(0);
+            var argument = resolver.resolveIfPossible(method.getParameters()[0],
+                                                      method.getAnnotation(HandleSocketMessage.class), input);
+            return Optional.of(HandlerInvoker.call(() -> argument.apply(input)));
+        });
+        assertEquals(SocketResponse.error(42, "Request failed"),
+                     session.tryHandleRequest(message, handler).orElseThrow().invoke());
+    }
+
+    static class StrictHandler {
+        @HandleSocketMessage(strictBody = true)
+        void handle(Map<String, Integer> input) {}
+    }
+
     private final Logger logger = (Logger) LoggerFactory.getLogger(DefaultSocketSession.class);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final ResultGateway gateway = mock(ResultGateway.class);

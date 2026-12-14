@@ -147,6 +147,36 @@ class ProxyServerTest {
 
     @Nested
     class Basic {
+        @Test
+        void strictBodyChecksTheEntireChunkedJsonRequest() {
+            enableRequestChunking(proxyRequestHandler, 9);
+            var invocations = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/strict-chunks", strictBody = true)
+                String handle(TypedWebInput input) {
+                    invocations.incrementAndGet();
+                    return "count=" + input.count();
+                }
+            });
+            String validBody = "{\"count\":2.5}";
+            for (String json : List.of("{\"count\":2} {}", "{\"count\":2,\"extra\":{\"x\":1,\"x\":2}}", validBody)) {
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                boolean valid = json.equals(validBody);
+                testFixture.whenApplying(fc -> httpClient.send(
+                                newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/strict-chunks"))
+                                        .header("Content-Type", "application/problem+json; charset=UTF-8")
+                                        .version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(5))
+                                        .POST(BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)))
+                                        .build(), BodyHandlers.ofString()))
+                        .verifyResult(response -> {
+                            assertEquals(valid ? 200 : 400, response.statusCode());
+                            if (valid) {
+                                assertEquals("count=2", response.body());
+                            }
+                        });
+                assertEquals(valid ? 1 : 0, invocations.get());
+            }
+        }
 
         @Test
         void strictBodyEndpointRejectsDuplicateKeysAndTrailingValuesOverHttp() {
@@ -1733,6 +1763,25 @@ class ProxyServerTest {
     @Nested
     @Isolated
     class Websocket {
+        @Test
+        void strictTypedSocketRejectsAmbiguousFrames() {
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandleSocketMessage(value = "/", strictBody = true)
+                String handle(TypedWebInput input) {
+                    calls.incrementAndGet();
+                    return "count=" + input.count();
+                }
+            });
+            for (String json : List.of("{\"x\":1,\"x\":2}", "{\"count\":2} {}")) {
+                testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(json, true))).expectResult("1000");
+                assertEquals(0, calls.get());
+            }
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText("{\"count\":2}", true)))
+                    .expectResult("count=2");
+            assertEquals(1, calls.get());
+        }
+
         @Test
         void websocketRoundTripSurvivesConfiguredHeaderGrowth() {
             String previous = System.getProperty(ProxyServer.RESPONSE_HEADER_BUFFER_SIZE_PROPERTY);
