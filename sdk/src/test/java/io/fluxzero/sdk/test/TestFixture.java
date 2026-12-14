@@ -88,6 +88,7 @@ import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
+import io.fluxzero.sdk.tracking.handling.Invocation;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.LocalDispatchFilter;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
@@ -2522,7 +2523,7 @@ public class TestFixture implements Given<TestFixture>, When {
                                      && !handler.targetModelTypes().isEmpty());
     }
 
-    private static boolean hasAutomaticModelHandler(Class<?> payloadClass) {
+    static boolean hasAutomaticModelHandler(Class<?> payloadClass) {
         return EntityMetadata.of(payloadClass).handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
@@ -3041,6 +3042,12 @@ public class TestFixture implements Given<TestFixture>, When {
                         throw e;
                     } finally {
                         traceScope.close(result, error);
+                        if (error == null) {
+                            // A Model change may still be rejected when it is committed, after the handler returned
+                            var deferred = Invocation.deferredResult();
+                            (deferred == null ? Invocation.resultPublicationBarrier(m) : deferred).whenComplete(
+                                    (outcome, failure) -> traceScope.failAfterwards(failure));
+                        }
                         if (
                                 m.getMessageType().isRequest()
                                 && Tracker.current().map(Tracker::getMessageBatch)
