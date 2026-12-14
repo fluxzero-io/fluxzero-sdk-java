@@ -49,13 +49,14 @@ The ID of the Model that a command is about always gets `@NotNull`.
 public record DeliveryWindow(@NotNull LocalDate from, @NotNull LocalDate until) {
     @AssertTrue(message = "The window must end after it starts")
     boolean endsAfterStart() {
-        return from == null || until == null || !until.isBefore(from);
+        return !until.isBefore(from);
     }
 }
 ```
 
-The annotation decides; the method needs no special name. It returns `true` when another constraint already
-reports the problem, so a missing date is reported once. The message is what the sender gets.
+The annotation decides; the method needs no special name. The constraints on the fields are checked first, so the
+method uses both dates without a `null` check, and a missing date is reported once. The message is what the user
+gets; for a message that depends on the values see `/docs/sdk/manuals/constraints`.
 
 ## Where the constraints go
 

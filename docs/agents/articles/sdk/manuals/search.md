@@ -132,6 +132,7 @@ import io.fluxzero.sdk.persisting.search.Search;
 ## More
 
 The Javadoc of `Search` lists every constraint and way to fetch. Data that is not a Model or a stateful handler,
-such as a document from another system, is stored with `Fluxzero.index`; see `/docs/sdk/search/manual-indexing`. Sorting is in `/docs/sdk/search/sorting`, facets
+such as a document from another system, is stored with `Fluxzero.prepareIndex`; see
+`/docs/sdk/manuals/documents`. Sorting is in `/docs/sdk/search/sorting`, facets
 in `/docs/sdk/search/facets`, a worked list with count in `/docs/recipes/search-list-count`, views in
 `/docs/sdk/manuals/stateful`, and Graph search with its stored projection in `/docs/sdk/entities/graph-search`.

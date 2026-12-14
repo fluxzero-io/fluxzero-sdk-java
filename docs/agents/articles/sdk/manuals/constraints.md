@@ -4,26 +4,48 @@
 
 ## Purpose
 
-The Jakarta constraints (`@NotNull`, `@Size`, `@Email` and the others in `/docs/sdk/manuals/validation`) cover most
-fields. The SDK adds six for forms that would otherwise need a pattern or a validator of your own: a length, a
-range, a URL, a UUID, a list without doubles and a card number. They are used in the same way and reported in the
-same way.
+A constraint says what a well-formed command or query is: which values must be there and which form they have.
+Fluxzero checks the constraints of a request by itself, before a rule (`@AssertLegal`), `@Apply` or a handler sees
+it. A request that fails is refused with a `ValidationException` and nothing else happens. The basics, with the
+Jakarta constraints such as `@NotNull` and `@Size`, are in `/docs/sdk/manuals/validation`.
 
-## The six constraints
+This manual is about what comes on top of that: the six constraints that the SDK adds, a check over several
+fields, the message that the user gets, and a constraint of your own.
+
+A constraint looks only at the payload. A check that needs a Model or the sender, such as whether an order may
+still be changed, is a rule; see `/docs/sdk/manuals/assert-legal`.
+
+## Constraints on the details of a command
 
 ```java
-public record RegisterProduct(@NotBlank @Length(min = 2, max = 20) String name,
-                              @Range(min = 1, max = 100) int quantity,
-                              @Range(min = 0, max = 1000) Decimal price,
-                              @URL(protocol = "https") String website,
-                              @UUID String externalId,
-                              @UniqueElements List<String> tags,
-                              List<@Length(max = 3) String> codes) {
+public record RegisterProduct(@NotNull ProductId productId, @NotNull @Valid ProductDetails details) {
+    @Apply
+    Product apply() {
+        return new Product(productId, details);
+    }
+}
+
+public record ProductDetails(@NotBlank @Length(min = 2, max = 20) String name,
+                             @NotNull @Range(min = 0, max = 1000) Decimal price,
+                             @URL(protocol = "https") String website,
+                             @UniqueElements List<@Length(max = 10) String> tags,
+                             @NotNull @Range(min = 1, max = 100) Integer minimumOrder,
+                             @NotNull @Range(min = 1, max = 100) Integer maximumOrder) {
+    @AssertTrue(message = "The maximum order must be at least the minimum order")
+    boolean maximumNotBelowMinimum() {
+        return maximumOrder >= minimumOrder;
+    }
+
+    @Null(message = "${validatedValue}")
+    String tagProblem() {
+        return tags != null && tags.size() > 5 ? "A product has at most 5 tags, not " + tags.size() : null;
+    }
 }
 ```
 
-A payload that fails is refused with a `ValidationException`, with one line per field, such as
-`name length must be between 2 and 20`.
+The constraints are on the details value and not on the command. The command only has `@NotNull` on the ID and
+`@NotNull @Valid` on the details, so every command that carries `ProductDetails` checks it in the same way; see
+`/docs/sdk/manuals/model`.
 
 | Need | Use | Message |
 | --- | --- | --- |
@@ -33,12 +55,38 @@ A payload that fails is refused with a `ValidationException`, with one line per 
 | A UUID | `@UUID`; `@UUID(version = 4)` for one version | `must be a valid UUID` |
 | A list or set without doubles | `@UniqueElements` | `must only contain unique elements` |
 | A card number that passes its check digit | `@CreditCardNumber` | `must be a valid credit card number` |
-| Every element of a list | The constraint inside the type: `List<@Length(max = 3) String>` | `codes element length must be between 0 and 3` |
+| Every element of a list | The constraint inside the type: `List<@Length(max = 10) String>` | `element length must be between 0 and 10` |
 
-Each one takes `message = "..."` for a text of your own. Such a text is reported as it is, without the name of the
-field in front, so write a whole sentence that names the field:
-`@Length(max = 3, message = "The code has at most 3 characters")`. The path of the field stays available in
-`ValidationException.getViolationSummaries()`.
+## A check over several fields
+
+| Need | Use |
+| --- | --- |
+| A check with a fixed message | A method with `@AssertTrue(message = "...")` that returns `true` when the values are right |
+| A check whose message depends on the values | A method with `@Null(message = "${validatedValue}")` that returns `null` when the values are right, and the message otherwise |
+
+`${validatedValue}` stands for what the method returned, so the method writes its own message: with six tags the
+user gets `A product has at most 5 tags, not 6`. The annotation decides; the method needs no special name.
+
+The constraints on the fields are checked before the methods. A method therefore needs no check for a field that
+has its own constraint: `maximumNotBelowMinimum` uses both numbers without a `null` check, because they have
+`@NotNull`. A command without them is refused with `details minimumOrder must not be null` and
+`details maximumOrder must not be null`, and the method reports nothing. A field without `@NotNull`, such as
+`tags`, can still be `null` in a method.
+
+## The message
+
+The messages are for the end user. Every failed constraint gives one line, and the lines together are the message
+of the `ValidationException` that the sender gets.
+
+| The constraint has | The line is |
+| --- | --- |
+| No `message` | The path of the field and the standard text: `details name length must be between 2 and 20` |
+| `message = "..."` | That text as it is, without the path. Write a whole sentence that names what is wrong |
+
+After a web request the `WebResponseMapper` of the SDK turns a `ValidationException` into status 400 with the
+message as body, so an endpoint writes nothing for it; see `/docs/sdk/manuals/web`. A screen that shows a message
+next to its field reads `ValidationException.getViolationSummaries()`: each entry has the `path`, such as
+`details.name`, and the `message`.
 
 ## A constraint of your own
 
@@ -66,8 +114,8 @@ public record Address(@NotBlank String street, @Postcode String postcode) {
 }
 ```
 
-A wrong postcode is reported as `postcode must be a Dutch postcode`. For a form that one payload needs, a
-`@Pattern` on the field or an `@AssertTrue` method is enough.
+A wrong postcode is reported as `postcode must be a Dutch postcode`. For a form that one value needs, a
+`@Pattern` on the field or a method as above is enough.
 
 ## Other ways to validate
 
@@ -82,6 +130,11 @@ payload is then not checked.
 
 ## Edge cases
 
+- **Only requests are checked by themselves.** A command, a query and the body of a web request are refused when
+  they are not valid. An event that is published with `Fluxzero.publishEvent` is not checked: its handler is
+  called with the invalid payload.
+- **A method only reads.** After a field has failed, a method can still be called to collect more messages; an
+  exception that it throws is then ignored. So a method does nothing but compare and return.
 - **Null passes.** Every constraint here accepts `null`. Add `@NotNull` or `@NotBlank` when the value is required.
 - **A URL needs a scheme.** `example.com/lamp` is refused; `http://example.com/lamp` passes. With
   `protocol = "https"` an `http` address is refused.
@@ -98,7 +151,12 @@ payload is then not checked.
 | --- | --- |
 | Write a `@Pattern` for a URL or a UUID | `@URL`, `@UUID` |
 | Compare a list with a set in `@AssertTrue` to find doubles | `@UniqueElements` |
-| Write a validator class for a form that one payload has | `@Pattern` on the field, or an `@AssertTrue` method |
+| Write a validator class for a form that one value has | `@Pattern` on the field, or an `@AssertTrue` method |
+| Put a constraint on every field of a command | The constraints in the details value, and `@NotNull @Valid` on that field |
+| Repeat in a method what a constraint on a field already checks | Nothing; the fields are checked first |
+| Build the message of a check in a handler or an endpoint | `@Null(message = "${validatedValue}")` on a method that returns the message |
+| Catch a `ValidationException` in an endpoint to make a 400 | Nothing; it becomes a 400 by itself |
+| Write a message for developers, with class or field names | A sentence that the end user understands |
 | Add another validation library for these constraints | The constraints of the SDK; they have the same names as the common ones |
 | Call `ValidationUtils.assertValid` on a payload in its handler | Nothing; a payload is validated before it is handled |
 
@@ -107,6 +165,7 @@ payload is then not checked.
 ```java
 import io.fluxzero.common.Decimal;
 import io.fluxzero.sdk.tracking.handling.validation.ValidateWith;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.CreditCardNumber;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.Length;
@@ -118,6 +177,11 @@ import jakarta.validation.Constraint;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
 import jakarta.validation.Payload;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Null;
 ```
 
 ## More

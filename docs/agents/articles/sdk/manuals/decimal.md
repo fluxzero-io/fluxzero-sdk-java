@@ -37,7 +37,7 @@ same way; a plain number such as `12.5` is read as well.
 | Compare | `a.compareTo(b) < 0`; `a.equals(b)` for the same number |
 | Add up a list | `amounts.stream().reduce(Decimal.ZERO, Decimal::add)` |
 | A bound on the value | `@Positive`, `@PositiveOrZero`, `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax`, `@Digits`, `@Range` |
-| Search on the value | `Fluxzero.search(Wallet.class).between(12, 13, "balance")`; the document holds it as a number |
+| Search or sort on the value | `@Sortable` on the field and `Fluxzero.search(Wallet.class).between(12, 13, "balance")`; the document holds it as a number |
 | A `BigDecimal` for a library that needs one | `a.toBigDecimal()`, and `new Decimal(bigDecimal)` for the way back |
 
 ## Edge cases
@@ -80,4 +80,5 @@ import java.math.RoundingMode;
 ## More
 
 Every method of `BigDecimal` has a counterpart; see the Javadoc of `io.fluxzero.common.Decimal`. The constraints
-are in `/docs/sdk/manuals/validation` and `/docs/sdk/manuals/constraints`.
+are in `/docs/sdk/manuals/validation` and `/docs/sdk/manuals/constraints`, ranges and sorting in
+`/docs/sdk/manuals/search`.

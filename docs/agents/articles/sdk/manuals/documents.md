@@ -1,19 +1,24 @@
 # Store a searchable document that is not a Model
 
-`io.fluxzero.sdk.Fluxzero#index`, `io.fluxzero.sdk.tracking.handling.HandleDocument`
+`io.fluxzero.sdk.Fluxzero#prepareIndex`, `io.fluxzero.sdk.tracking.handling.HandleDocument`
 
 ## Purpose
 
-A Model with `searchable = true` and a `@Stateful` handler are stored as searchable documents by themselves. Now
-and then an application has to find something that is neither: a record that comes from another system, or a line
-in a list that only exists to be searched. `Fluxzero.index` stores such an object as a document, and
-`Fluxzero.search` finds it like any other.
+Fluxzero has a document store that can be searched. Fluxzero uses it itself: a searchable Model, a Model that is
+stored as a document, a snapshot and a `@Stateful` handler are all documents in it, and the application writes
+nothing for that.
 
-This is not for the state of the application. A fact that commands decide on is a Model; see
+An application can also keep collections of its own in the store, for what is none of those: a document that comes
+from another system, or a file. `Fluxzero.prepareIndex` stores such an object as a document, and `Fluxzero.search`
+finds it like any other.
+
+A collection of your own is not for the state of the application. A fact that commands decide on is a Model; see
 `/docs/sdk/manuals/model`. A view on Models that are already there is a search or a `@Stateful` handler; see
 `/docs/sdk/manuals/search` and `/docs/sdk/manuals/stateful`.
 
 ## Store, replace and delete
+
+A document has an ID, a collection and, when it needs one, a time range: a start and an end.
 
 ```java
 @Searchable(collection = "release-notes", timestampPath = "publishedAt")
@@ -33,17 +38,21 @@ public class ReleaseNotes {
     }
 }
 
-public record FindReleaseNotes(String term) implements Request<List<ReleaseNote>> {
+public record FindReleaseNotes(String term, Integer page) implements Request<List<ReleaseNote>> {
     @HandleQuery
     List<ReleaseNote> handle() {
-        return Fluxzero.<ReleaseNote>search("release-notes").lookAhead(term).fetchAll();
+        return Fluxzero.search(ReleaseNote.class)
+                .lookAhead(term)
+                .sortByTimestamp(true)
+                .skip((page == null ? 0 : page) * 20)
+                .fetch(20, ReleaseNote.class);
     }
 }
 ```
 
 `@Searchable` names the collection and `@EntityId` marks the ID of the document. Storing a document with an ID that
 is already in the collection replaces it, so a second `BuildPublished` for the same build leaves one release note
-with the later text.
+with the later text. `timestampPath` gives the document its time, here both the start and the end of its range.
 
 | Need | Use |
 | --- | --- |
@@ -51,18 +60,18 @@ with the later text.
 | The collection and ID of the document | `@Searchable(collection = "...")` on the class and `@EntityId` on a field |
 | A collection or ID that the class does not give | `Fluxzero.prepareIndex(document).id(id).collection("remarks").indexAndWait()` |
 | Store only when the ID is not there yet | `.ifNotExists(true)` before `indexAndWait()` |
-| The time of the document, for `since`, `before` and sorting by time | `timestampPath = "publishedAt"` in `@Searchable` |
-| Find documents | `Fluxzero.search("release-notes")`, or `Fluxzero.search(ReleaseNote.class)` |
+| A document with one time, for `since`, `before` and sorting by time | `timestampPath = "publishedAt"` in `@Searchable` |
+| Find documents | `Fluxzero.search(ReleaseNote.class)`, or `Fluxzero.search("release-notes")`; always with a page size |
 | One document by its ID | `Fluxzero.getDocument(id, ReleaseNote.class)`, an `Optional` |
 | Delete one document | `Fluxzero.deleteDocument(id, "release-notes")` |
 | Delete a whole collection | `Fluxzero.deleteCollection("release-notes")` |
-| A document that holds from one time to another | `timestampPath = "from", endPath = "until"` in `@Searchable` |
+| A document with a time range, from a start to an end | `timestampPath = "from", endPath = "until"` in `@Searchable` |
 | Keep a field out of the search but in the document | `@SearchExclude` on the field |
 | Keep a whole class out of the search, except some fields | `@SearchExclude` on the class, `@SearchInclude` on those fields |
 | A label on the document that is not a field of the class | `.addMetadata("source", "csv")` before `indexAndWait()` |
 | Find documents by such a label | `.matchMetadata("source", "csv")` on the search |
 
-Searching a collection works as in `/docs/sdk/manuals/search`: the same constraints, sorting and facets.
+Searching a collection works as in `/docs/sdk/manuals/search`: the same constraints, sorting, paging and facets.
 
 ## In a test
 
@@ -108,11 +117,12 @@ documents this way is described in `/docs/sdk/manuals/versioning`.
   `.id(...)` or with the three-argument call `Fluxzero.index(document, id, collection)`.
 - **Without `@Searchable` the collection is the class name.** `Fluxzero.search(Remark.class)` and
   `Fluxzero.search("Remark")` both find it.
-- **`Fluxzero.index(...)` does not wait.** It returns a future. In a handler use `indexAndWait()`, or the document
-  may be stored after the handler has finished, and a failure is then not seen.
-- **A document without a time.** With `timestampPath`, a document whose time is `null` matches every `since` and
-  `before`.
-- **A period.** With `endPath` the document holds from its start up to and including its end. `since(t)` finds it
+- **`Fluxzero.index(...)` does not wait.** It is the short form of `prepareIndex` and returns a future. In a
+  handler use `prepareIndex(document).indexAndWait()`, or the document may be stored after the handler has
+  finished, and a failure is then not seen.
+- **A document without a time range.** A document that has no time, or whose time is `null`, matches every
+  `since`, `before` and `inPeriod`.
+- **A time range.** With `endPath` the document holds from its start up to and including its end. `since(t)` finds it
   when its end is at or after `t`, `before(t)` when its start is before `t`, and `inPeriod(a, b)` when the two
   overlap. A document with a start and no end holds from its start onward. An end before the start is stored as an
   end equal to the start.
@@ -145,6 +155,7 @@ documents this way is described in `/docs/sdk/manuals/versioning`.
 | `Fluxzero.index(document, id)` to give an ID | `Fluxzero.prepareIndex(document).id(id)...`, or an `@EntityId` field |
 | Drop the future of `Fluxzero.index(...)` in a handler | `Fluxzero.prepareIndex(document).indexAndWait()` |
 | A database or a map of your own for a list that is searched | A collection |
+| `fetchAll()` for a list on a screen | `skip` and `fetch` with a page size |
 
 ## Types
 

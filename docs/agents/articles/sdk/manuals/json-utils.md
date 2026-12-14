@@ -59,8 +59,9 @@ A file can take over another with `"@extends": "note.json"` and give only what d
 ## Edge cases
 
 - **An unknown property is skipped.** JSON with a property that the class does not have is read without an error.
-- **A missing list is an empty list.** A property that is absent from the JSON is `null` in the object, except a
-  list, which is empty.
+- **A list, set or map is never `null`.** A property that is absent from the JSON, or `null` in it, is `null` in
+  the object. A list, a set and a map are empty instead, by design, so code that reads them needs no `null` check.
+  An array stays `null`.
 - **No type, no object.** `fromJson(json)` and `fromFile(path)` without a class need `@class` in the JSON; without
   it they throw an `InvalidTypeIdException`.
 - **`merge` replaces a nested value whole.** A patch with only the currency of the price gives a price with that
@@ -77,6 +78,7 @@ A file can take over another with `"@extends": "note.json"` and give only what d
 | Copy an object field by field to change one value | A `with` method on the record, or `JsonUtils.merge` for a patch |
 | Read a test file with `fromFile` in a test | The path as argument of the fixture method |
 | Change `JsonUtils.writer` or `JsonUtils.reader` | Annotations on the class, such as `@JsonProperty` |
+| Check a list or map from JSON for `null` | Nothing; it is empty when it was not given |
 
 ## Types
 

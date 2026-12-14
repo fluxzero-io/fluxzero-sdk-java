@@ -205,7 +205,7 @@ does ask for one.
 | **Search** | | |
 | Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/entities/graph-search` |
 | Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/entities/graph-search` |
-| Store a searchable document that is not a Model or stateful handler | `Fluxzero.index(...)` | `/docs/sdk/manuals/documents` |
+| Store a searchable document that is not a Model or stateful handler | `Fluxzero.prepareIndex(...)` | `/docs/sdk/manuals/documents` |
 | Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/manuals/documents` |
 | **Web** | | |
 | Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/web/routing-and-binding` |
