@@ -23,6 +23,7 @@ import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Payload classes discovered by the {@code @Periodic} component scan test. Each is guarded by a property so that
@@ -30,6 +31,20 @@ import java.util.concurrent.TimeUnit;
  */
 public final class PeriodicScanPayloads {
     private PeriodicScanPayloads() {
+    }
+
+    /**
+     * Counts the runs of {@link CountingPayload}, the one payload that the scan test lets run.
+     */
+    public static final AtomicInteger countedRuns = new AtomicInteger();
+
+    @Periodic(delay = 1, timeUnit = TimeUnit.MINUTES)
+    @ConditionalOnProperty("periodicScanTest")
+    public static class CountingPayload {
+        @HandleSchedule
+        void handle() {
+            countedRuns.incrementAndGet();
+        }
     }
 
     @Periodic(delay = 1, timeUnit = TimeUnit.MINUTES)

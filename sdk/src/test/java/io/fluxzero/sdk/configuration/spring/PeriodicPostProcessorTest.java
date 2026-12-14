@@ -21,28 +21,37 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads;
 import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads.BeanPayload;
+import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads.CountingPayload;
 import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads.HandledElsewhere;
 import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads.NoArgPayload;
 import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads.ParamPayload;
 import io.fluxzero.sdk.configuration.spring.periodicscan.PeriodicScanPayloads.SelfTrackedPayload;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.test.spring.FluxzeroTestConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static io.fluxzero.sdk.configuration.ApplicationProperties.DEFAULTS_VERSION_PROPERTY;
 import static io.fluxzero.sdk.scheduling.SchedulingInterceptor.AUTO_START_SELF_HANDLING_PROPERTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PeriodicPostProcessorTest {
+    private static final String TEST_DEFAULTS_VERSION = "periodicScanTest.defaultsVersion";
 
     @Test
     void registersAndStartsSelfHandlingPayloadsWhenEnabled() {
@@ -63,6 +72,36 @@ class PeriodicPostProcessorTest {
             assertFalse(started(fluxzero, NoArgPayload.class));
             assertFalse(started(fluxzero, ParamPayload.class));
             assertFalse(started(fluxzero, BeanPayload.class));
+        }
+    }
+
+    @Test
+    void startsSelfHandlingPayloadsFromTheDefaultsVersion() {
+        try (var context = context(Map.of(TEST_DEFAULTS_VERSION, "2026.12.13"))) {
+            assertTrue(started(context.getBean(Fluxzero.class), NoArgPayload.class));
+        }
+        try (var context = context(Map.of(TEST_DEFAULTS_VERSION, "2026.12.12"))) {
+            assertFalse(started(context.getBean(Fluxzero.class), NoArgPayload.class));
+        }
+        try (var context = context(Map.of())) {
+            assertFalse(started(context.getBean(Fluxzero.class), NoArgPayload.class));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scannedPayloadRunsOncePerPeriodInAnApplicationContext(boolean synchronous) {
+        PeriodicScanPayloads.countedRuns.set(0);
+        try (var context = context(Map.of(TEST_DEFAULTS_VERSION, "2026.12.13",
+                                          "fluxzero.test.sync", Boolean.toString(synchronous)),
+                                   FluxzeroTestConfig.class, FixtureScanConfig.class)) {
+            TestFixture fixture = context.getBean(TestFixture.class);
+            assertTrue(started(fixture.getFluxzero(), CountingPayload.class));
+            fixture.whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
+            assertEquals(1, PeriodicScanPayloads.countedRuns.get());
+            fixture.whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
+            fixture.whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
+            assertEquals(3, PeriodicScanPayloads.countedRuns.get());
         }
     }
 
@@ -92,13 +131,43 @@ class PeriodicPostProcessorTest {
     }
 
     private static AnnotationConfigApplicationContext context(boolean enabled) {
+        return context(Map.of(AUTO_START_SELF_HANDLING_PROPERTY, Boolean.toString(enabled)));
+    }
+
+    private static AnnotationConfigApplicationContext context(Map<String, Object> settings) {
+        return context(settings, ScanConfig.class);
+    }
+
+    private static AnnotationConfigApplicationContext context(Map<String, Object> settings, Class<?>... configs) {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new HashMap<>(Map.of("periodicScanTest", "true"));
-        properties.put(AUTO_START_SELF_HANDLING_PROPERTY, Boolean.toString(enabled));
+        properties.putAll(settings);
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("periodicScanTest", properties));
-        context.register(ScanConfig.class);
+        context.register(configs);
         context.refresh();
         return context;
+    }
+
+    @Configuration
+    @ConditionalOnProperty("periodicScanTest")
+    @ComponentScan(basePackageClasses = PeriodicScanPayloads.class)
+    static class FixtureScanConfig {
+        @Autowired
+        void configure(FluxzeroBuilder builder, Environment environment) {
+            useDefaultsVersion(builder, environment);
+        }
+    }
+
+    /*
+        The defaults version of the SDK's own test resources takes precedence over the Spring environment, so a test
+        that selects another version places it in front.
+     */
+    private static void useDefaultsVersion(FluxzeroBuilder builder, Environment environment) {
+        String version = environment.getProperty(TEST_DEFAULTS_VERSION);
+        if (version != null) {
+            builder.replacePropertySource(existing -> new SimplePropertySource(
+                    Map.of(DEFAULTS_VERSION_PROPERTY, version)).andThen(existing));
+        }
     }
 
     @Configuration
@@ -107,8 +176,9 @@ class PeriodicPostProcessorTest {
     @ComponentScan(basePackageClasses = PeriodicScanPayloads.class)
     static class ScanConfig {
         @Autowired
-        void configure(FluxzeroBuilder builder) {
+        void configure(FluxzeroBuilder builder, Environment environment) {
             builder.makeApplicationInstance(false);
+            useDefaultsVersion(builder, environment);
         }
     }
 }
