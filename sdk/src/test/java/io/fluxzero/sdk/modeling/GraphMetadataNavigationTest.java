@@ -751,6 +751,33 @@ class GraphMetadataNavigationTest {
     }
 
     @Test
+    void selectingIndividualChildPathsDoesNotReplayAnUnrequestedHistory() {
+        var client = new ObservedClient();
+        try (Fluxzero writer = app(client, new JacksonSerializer());
+             Fluxzero reader = app(client, new JacksonSerializer())) {
+            commit(writer, new CreateRoot("root", 1));
+            commit(writer, new CreateKnown("known", "root"));
+            commit(writer, new CreateSummary("summary", "root"));
+            // One event beyond the default replay page, so an unwanted continuation is visible too.
+            int revisions = 129;
+            for (int version = 1; version <= revisions; version++) {
+                commit(writer, new PutRevisionChild("history", "root", version));
+            }
+            catalog(reader, Root.class, KnownChild.class, Summary.class, RevisionChild.class);
+            Graph<Root> graph = reader.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class));
+            client.eventQueries.clear();
+
+            assertEquals(List.of(new KnownChild("known", "root")), graph.childModels("children", KnownChild.class));
+            assertEquals(List.of(new Summary("summary", "root")), graph.childModels("summaries", Summary.class));
+            var replayed = client.eventQueries.stream().flatMap(query -> query.getRequests().stream())
+                    .filter(request -> request.getMaxSize() > 0).map(request -> request.getModelId()).toList();
+
+            assertEquals(List.of(new RevisionChild("history", "root", revisions)), graph.childModels(RevisionChild.class));
+            assertEquals(List.of("known", "summary"), replayed);
+        }
+    }
+
+    @Test
     void selectedValuesReplayInBatchesWithoutLoadingUnrelatedModels() {
         var client = new ObservedClient();
         try (Fluxzero writer = app(client, new JacksonSerializer());
@@ -1350,6 +1377,11 @@ class GraphMetadataNavigationTest {
     }
     @Model(searchable = false, name = "known") record KnownChild(@EntityId String childId,
             @Parent(value = Root.class, pathInParent = "children") String rootId) {}
+    @Model(searchable = false) record Summary(@EntityId String childId,
+            @Parent(value = Root.class, pathInParent = "summaries") String rootId) {}
+    record CreateSummary(String childId, String rootId) {
+        @Apply Summary apply() { return new Summary(childId, rootId); }
+    }
     @Model(searchable = false, name = "foreign") record Foreign(@EntityId String childId,
             @Parent(value = Root.class, pathInParent = "children") String rootId) {}
     @Model(searchable = false, name = "foreign") record ForeignView(@EntityId String childId, String incompatibleField) {}
