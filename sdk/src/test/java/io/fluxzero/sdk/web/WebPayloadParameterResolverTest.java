@@ -65,6 +65,14 @@ class WebPayloadParameterResolverTest {
         var prepared = new WebPayloadParameterResolver(true, false).resolveIfPossible(
                 method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class), message);
         assertThrows(DeserializationException.class, () -> prepared.apply(message));
+        var original = new JacksonSerializer().deserializeMessage(
+                wire.withData(new Data<>("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0,
+                                         "application/json")), MessageType.WEBREQUEST);
+        var replaced = original.putContext(String.class, "trace").withData(wire.getData());
+        assertSame("trace", replaced.getContext(String.class).orElseThrow());
+        var resolver = new WebPayloadParameterResolver(false, false);
+        var bind = resolver.resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class));
+        assertThrows(DeserializationException.class, () -> bind.apply(replaced));
     }
 
     @Test

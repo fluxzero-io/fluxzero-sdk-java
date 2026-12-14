@@ -536,7 +536,17 @@ public class DeserializingMessage implements HasMessage {
      */
     public DeserializingMessage withData(Data<byte[]> data) {
         var serializedMessage = getSerializedObject().withData(data);
-        return withSameContext(serializer.deserializeMessage(serializedMessage, messageType));
+        var result = serializer.deserializeMessage(serializedMessage, messageType);
+        // A replacement may be the first untyped frame. Preserve its decoder alongside existing
+        // context entries without adding anything to the original message.
+        if (result.context != null && result.context.containsKey(AbstractSerializer.class)
+            && (context == null || !context.containsKey(AbstractSerializer.class))) {
+            if (context != null) {
+                result.context.putAll(context);
+            }
+            return result;
+        }
+        return withSameContext(result);
     }
 
     private DeserializingMessage withSameContext(DeserializingMessage result) {
