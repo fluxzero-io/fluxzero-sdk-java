@@ -40,6 +40,18 @@ class MessageSchedulerScheduleIdTest {
     }
 
     @Test
+    void schedulesDueInTheSameMillisecondLeaveTheFutureSetTogether() {
+        Instant due = START.plusSeconds(1);
+        TestFixture.createAsync().atFixedTime(START)
+                .givenSchedules(new Schedule("first", "a", due), new Schedule("second", "b", due),
+                                new Schedule("later", "c", due.plusMillis(1)))
+                .whenTimeAdvancesTo(due)
+                .expectOnlySchedules("later")
+                .andThen().whenTimeAdvancesTo(due.plusMillis(1))
+                .expectNoSchedules();
+    }
+
+    @Test
     void typedScheduleIdSurvivesSchedulingLookupAndCancellation() {
         Instant deadline = START.plus(Duration.ofHours(1));
 
