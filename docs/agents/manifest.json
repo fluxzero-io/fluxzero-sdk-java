@@ -10469,7 +10469,7 @@
     {
       "path": "/docs/sdk/manuals/constraints",
       "title": "Constraints that come with the SDK",
-      "summary": "Manual for constraints on a command or query: when they are checked, @Length, @Range, @URL, @UUID, @UniqueElements and @CreditCardNumber on a details value, a check over several fields with @AssertTrue or @Null and ${validatedValue}, fields before methods, the message for the end user and the 400 of a web request, a constraint of your own, ValidationUtils and @ValidateWith.",
+      "summary": "Manual for constraints on a command or query: when they are checked, @Length, @Range, @URL, @UUID, @UniqueElements and @CreditCardNumber on a details value, a check over several fields with @AssertTrue or @Null and ${validatedValue}, fields before methods, the message for the end user and the 400 of a web request, and when to write a constraint of your own.",
       "source": "articles/sdk/manuals/constraints.md",
       "symbols": [
         "@Length",
@@ -10517,7 +10517,7 @@
     {
       "path": "/docs/sdk/manuals/documents",
       "title": "Store a searchable document that is not a Model",
-      "summary": "Manual for collections of your own in the document store: Fluxzero.prepareIndex and @HandleDocument, store, replace, find with paging and delete a document that is not a Model, @Searchable and @EntityId, a time range with timestampPath and endPath, metadata, @SearchExclude and @SearchInclude, testing with whenSearching.",
+      "summary": "Manual for search collections of your own in the document store: Fluxzero.index, prepareIndex and @HandleDocument, store, replace, find with paging and delete a document that is not a Model, @Searchable and @EntityId, a time range, @SearchExclude and @SearchInclude, when a handler has to wait, testing through a query.",
       "source": "articles/sdk/manuals/documents.md",
       "symbols": [
         "Fluxzero.index",
@@ -10530,12 +10530,10 @@
         "@HandleDocument",
         "@SearchExclude",
         "IndexOperation",
-        "whenSearching",
         "@SearchInclude",
         "endPath",
         "timestampPath",
-        "addMetadata",
-        "matchMetadata"
+        "Consumer.awaitOutgoingWrites"
       ],
       "links": [
         {
@@ -10567,7 +10565,7 @@
     {
       "path": "/docs/sdk/manuals/decimal",
       "title": "Money and other exact decimal values",
-      "summary": "Manual for Decimal: exact decimal values with numerical equality, arithmetic, rounding, JSON form, constraints and search, edge cases and what not to do.",
+      "summary": "Manual for Decimal: a BigDecimal whose equal numbers are equal, for money and other exact values; JSON form, constraints, and the pitfalls of double and division.",
       "source": "articles/sdk/manuals/decimal.md",
       "symbols": [
         "Decimal",
@@ -10579,14 +10577,6 @@
         {
           "path": "/docs/sdk/essentials",
           "description": "What to use for what"
-        },
-        {
-          "path": "/docs/sdk/manuals/validation",
-          "description": "Validation"
-        },
-        {
-          "path": "/docs/sdk/manuals/constraints",
-          "description": "Constraints that come with the SDK"
         },
         {
           "path": "/docs/sdk/manuals/search",

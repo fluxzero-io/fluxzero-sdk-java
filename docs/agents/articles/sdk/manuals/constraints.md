@@ -90,101 +90,47 @@ next to its field reads `ValidationException.getViolationSummaries()`: each entr
 
 ## A constraint of your own
 
-Write one only for a form that returns in several payloads and that no constraint above covers. It is an
-annotation and a validator class:
-
-```java
-@Target({ElementType.FIELD, ElementType.RECORD_COMPONENT, ElementType.PARAMETER, ElementType.METHOD})
-@Retention(RetentionPolicy.RUNTIME)
-@Constraint(validatedBy = PostcodeValidator.class)
-public @interface Postcode {
-    String message() default "must be a Dutch postcode";
-    Class<?>[] groups() default {};
-    Class<? extends Payload>[] payload() default {};
-}
-
-public class PostcodeValidator implements ConstraintValidator<Postcode, String> {
-    @Override
-    public boolean isValid(String value, ConstraintValidatorContext context) {
-        return value == null || value.matches("[1-9][0-9]{3} ?[A-Z]{2}");
-    }
-}
-
-public record Address(@NotBlank String street, @Postcode String postcode) {
-}
-```
-
-A wrong postcode is reported as `postcode must be a Dutch postcode`. For a form that one value needs, a
-`@Pattern` on the field or a method as above is enough.
-
-## Other ways to validate
-
-| Need | Use |
-| --- | --- |
-| Check an object that is not a payload, such as a value read from another system | `ValidationUtils.assertValid(object)`, which throws the `ValidationException` |
-| Ask without an error | `ValidationUtils.isValid(object)`, or `checkValidity(object)` for the error as an `Optional` |
-| A payload that is checked with another set of constraints | `@ValidateWith(Draft.class)` on the payload and `groups = Draft.class` on its constraints |
-
-With `@ValidateWith(Draft.class)` only the constraints of that group run. A constraint without `groups` on the same
-payload is then not checked.
+Write one only for a form that returns in several values and that nothing above covers: an annotation with
+`@Constraint(validatedBy = PostcodeValidator.class)` and a class that implements
+`ConstraintValidator<Postcode, String>`, as in Jakarta Validation. For a form that one value needs, a `@Pattern`
+on the field or a method as above is enough.
 
 ## Edge cases
 
 - **Only requests are checked by themselves.** A command, a query and the body of a web request are refused when
-  they are not valid. An event that is published with `Fluxzero.publishEvent` is not checked: its handler is
-  called with the invalid payload.
+  they are not valid. An event that is published with `Fluxzero.publishEvent` is not checked.
 - **A method only reads.** After a field has failed, a method can still be called to collect more messages; an
   exception that it throws is then ignored. So a method does nothing but compare and return.
 - **Null passes.** Every constraint here accepts `null`. Add `@NotNull` or `@NotBlank` when the value is required.
-- **A URL needs a scheme.** `example.com/lamp` is refused; `http://example.com/lamp` passes. With
-  `protocol = "https"` an `http` address is refused.
-- **A UUID in upper case passes.** `@UUID(version = 4)` refuses a UUID of another version.
-- **A card number with spaces is refused.** `@CreditCardNumber(ignoreNonDigitCharacters = true)` accepts
-  `4111 1111 1111 1111`.
 - **`@Length` counts characters of text.** For the number of elements of a list use `@Size`.
-- **`@Range` takes whole numbers as bounds.** A `Decimal` of `1000.01` fails `@Range(max = 1000)`. For a bound with
-  decimals use `@DecimalMin` and `@DecimalMax`.
+- **`@Range` takes whole numbers as bounds.** For a bound with decimals use `@DecimalMin` and `@DecimalMax`.
 
 ## Do not
 
 | Do not | Use instead |
 | --- | --- |
-| Write a `@Pattern` for a URL or a UUID | `@URL`, `@UUID` |
-| Compare a list with a set in `@AssertTrue` to find doubles | `@UniqueElements` |
-| Write a validator class for a form that one value has | `@Pattern` on the field, or an `@AssertTrue` method |
 | Put a constraint on every field of a command | The constraints in the details value, and `@NotNull @Valid` on that field |
 | Repeat in a method what a constraint on a field already checks | Nothing; the fields are checked first |
 | Build the message of a check in a handler or an endpoint | `@Null(message = "${validatedValue}")` on a method that returns the message |
 | Catch a `ValidationException` in an endpoint to make a 400 | Nothing; it becomes a 400 by itself |
 | Write a message for developers, with class or field names | A sentence that the end user understands |
-| Add another validation library for these constraints | The constraints of the SDK; they have the same names as the common ones |
-| Call `ValidationUtils.assertValid` on a payload in its handler | Nothing; a payload is validated before it is handled |
+| Write a `@Pattern` or a validator class for a URL, a UUID or doubles in a list | `@URL`, `@UUID`, `@UniqueElements` |
 
 ## Types
 
 ```java
-import io.fluxzero.common.Decimal;
-import io.fluxzero.sdk.tracking.handling.validation.ValidateWith;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
-import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
-import io.fluxzero.sdk.tracking.handling.validation.constraints.CreditCardNumber;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.Length;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.Range;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.URL;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.UUID;
 import io.fluxzero.sdk.tracking.handling.validation.constraints.UniqueElements;
-import jakarta.validation.Constraint;
-import jakarta.validation.ConstraintValidator;
-import jakarta.validation.ConstraintValidatorContext;
-import jakarta.validation.Payload;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Null;
 ```
 
 ## More
 
-The Jakarta constraints and the order of the checks are in `/docs/sdk/manuals/validation`. What the validator of
-the SDK supports and leaves out is in `/docs/sdk/validation/capabilities`.
+The Jakarta constraints and the order of the checks are in `/docs/sdk/manuals/validation`. Validating an object by
+hand with `ValidationUtils`, validation groups with `@ValidateWith`, and what the validator of the SDK supports are
+in `/docs/sdk/validation/capabilities` and the Javadoc.
