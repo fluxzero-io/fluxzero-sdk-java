@@ -327,6 +327,12 @@ public @interface Consumer {
      * default), the consumer will start processing from the current end of the message log – i.e., it will only receive
      * new messages from this point forward.
      * </p>
+     * <p>
+     * The in-memory message log of a local client, which the asynchronous {@code TestFixture} uses, differs in its
+     * default: a new consumer there starts at the beginning of the log, so that a test does not depend on when its
+     * handlers are registered. A non-negative value is honored there as well, which makes it possible to test with
+     * a minimum index.
+     * </p>
      */
     long minIndex() default -1L;
 
