@@ -72,6 +72,13 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     private final boolean validatePayload;
     private final boolean authoriseUser;
 
+    /** Prepare the binding once when selection is independent of the current user and message. */
+    @Override
+    public Function<HasMessage, Object> prepare(Parameter p, Annotation methodAnnotation) {
+        return getClass() == WebPayloadParameterResolver.class && !authoriseUser
+               && ReflectionUtils.isOrHas(methodAnnotation, HandleWeb.class) ? resolve(p, methodAnnotation) : null;
+    }
+
     /**
      * Resolves the value for the given method parameter by converting the message payload to the expected parameter
      * type. If configured, it also validates and authorizes the payload.
@@ -186,7 +193,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     private static Object resolveStrictJson(HasMessage message, Type type) throws IOException {
         if (message instanceof ChunkedDeserializingMessage chunks) {
             // The proxy marks individual chunks as octet-stream, even when the HTTP body is JSON.
-            if (WebUtils.isJsonContentType(WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null))
+            if (WebUtils.isJsonContentType(DefaultWebRequestContext.contentType(message))
                 || WebUtils.isJsonContentType(chunks.getSerializedObject().getData().getFormat())) {
                 validateJsonBytes(chunks.getAggregatedPayloadBytes());
             }
@@ -214,7 +221,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             // A wire payload is already bound by its configured serializer, including non-JSON formats.
             return message.getPayloadAs(type);
         }
-        String contentType = WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null);
+        String contentType = DefaultWebRequestContext.contentType(message);
         if (contentType != null && !WebUtils.isJsonContentType(contentType)) {
             return message.getPayloadAs(type);
         }
@@ -253,7 +260,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     boolean shouldBindFormPayload(DeserializingMessage message, Parameter parameter) {
-        String contentType = WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null);
+        String contentType = DefaultWebRequestContext.contentType(message);
         Class<?> type = parameter.getType();
         return isFormContentType(contentType)
                && !type.isPrimitive()

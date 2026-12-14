@@ -43,16 +43,48 @@ import java.lang.annotation.Target;
 import java.lang.reflect.Method;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WebPayloadParameterResolverTest {
+    @Test
+    void bodyBindingUsesTheCurrentHeadersWhenAnInterceptorReplacesMetadata() throws Exception {
+        var request = WebRequest.post("/typed").contentType("application/json").build();
+        var wire = new DeserializingMessage(request, MessageType.WEBREQUEST, new JacksonSerializer());
+        DefaultWebRequestContext.getWebRequestContext(wire);
+        var form = WebRequest.post("/typed").contentType("application/x-www-form-urlencoded").build();
+        var parameter = Endpoint.class.getDeclaredMethod("strict", Input.class).getParameters()[0];
+        var resolver = new WebPayloadParameterResolver(false, false);
+        assertFalse(resolver.shouldBindFormPayload(wire, parameter));
+        assertTrue(resolver.shouldBindFormPayload(wire.withMetadata(form.getMetadata()), parameter));
+        assertFalse(resolver.shouldBindFormPayload(wire, parameter));
+    }
+
+    @Test
+    void preparedBindingUsesEachRequestsOwnBodyAndPreservesDynamicSelection() throws Exception {
+        var method = Endpoint.class.getDeclaredMethod("strict", Input.class);
+        var parameter = method.getParameters()[0];
+        var annotation = method.getAnnotation(HandlePost.class);
+        var bind = new WebPayloadParameterResolver(true, false).prepare(parameter, annotation);
+        assertNotNull(bind);
+        var first = new Input(LocalDate.of(2026, 1, 20));
+        assertEquals(first, bind.apply(new Message(first)));
+        assertThrows(DeserializationException.class, () -> bind.apply(new Message("{} {}")));
+        var next = new Input(LocalDate.of(2026, 1, 21));
+        assertEquals(next, bind.apply(new Message(next)));
+        assertNull(new WebPayloadParameterResolver(true, true).prepare(parameter, annotation));
+        assertNull(new WebPayloadParameterResolver(true, false) {}.prepare(parameter, annotation));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"{\"x\":1,\"x\":2}", "{\"x\":1} {}"})
     void strictSocketBindingChecksUntypedProxyFrames(String json) throws Exception {
