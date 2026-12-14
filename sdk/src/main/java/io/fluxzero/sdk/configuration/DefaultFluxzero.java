@@ -70,6 +70,7 @@ import io.fluxzero.sdk.publishing.correlation.DefaultCorrelationDataProvider;
 import io.fluxzero.sdk.publishing.correlation.TaskIdCorrelationDataProvider;
 import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.dataprotection.MissingProtectedDataPolicy;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.scheduling.DefaultMessageScheduler;
 import io.fluxzero.sdk.scheduling.MessageScheduler;
@@ -1022,12 +1023,12 @@ public class DefaultFluxzero implements Fluxzero {
                             runtimeParameterResolvers, handlerRepositorySupplier,
                             repositorySupplier, defaultResponseMapper)));
 
-            MetricsGateway metricsGateway =
-                    new DefaultMetricsGateway(configureDelivery.apply(createRequestGateway(
-                            client, METRICS, null, defaultRequestHandler,
-                            dispatchChains, handlerChains,
-                            runtimeParameterResolvers, handlerRepositorySupplier,
-                            repositorySupplier, defaultResponseMapper)));
+            var automaticMetrics = new AutomaticMetrics(configureDelivery.apply(createRequestGateway(
+                    client, METRICS, null, defaultRequestHandler,
+                    dispatchChains, handlerChains,
+                    runtimeParameterResolvers, handlerRepositorySupplier,
+                    repositorySupplier, defaultResponseMapper)));
+            MetricsGateway metricsGateway = automaticMetrics.applicationGateway();
 
             RequestHandler webRequestHandler = new DefaultRequestHandler(client, WEBRESPONSE);
             WebRequestGateway webRequestGateway =
@@ -1072,9 +1073,8 @@ public class DefaultFluxzero implements Fluxzero {
                                                                                                  repositorySupplier)).withDefaultGuarantee(
                     ApplicationProperties.getDefaultDeliveryGuarantee(propertySource, io.fluxzero.common.Guarantee.SENT));
 
-            if (!disableCacheEvictionMetrics) {
-                new CacheEvictionsLogger(metricsGateway).register(cache);
-            }
+            var evictionMetrics = disableCacheEvictionMetrics ? Registration.noOp()
+                    : new CacheEvictionsLogger(automaticMetrics).register(cache);
 
             ThrowingRunnable shutdownHandler = () -> {
                 var shutdownPool = newWorkerPool("fluxzero-shutdown-pool", 8);
@@ -1093,6 +1093,8 @@ public class DefaultFluxzero implements Fluxzero {
                                 }).collect(toList()));
                 defaultRequestHandler.close();
                 webRequestHandler.close();
+                automaticMetrics.stop();
+                ObjectUtils.tryRun(evictionMetrics::cancel);
                 cache.close();
                 relationshipsCache.close();
                 client.shutDown();

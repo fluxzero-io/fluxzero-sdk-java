@@ -201,7 +201,8 @@ Many metrics are emitted automatically by the Flux Java client:
 - Web request round-trip timings
 
 <Aside type="note">
-These built-in metrics help diagnose issues and improve observability with minimal effort.
+The SDK stops automatic handler, batch and cache eviction metrics before closing the client.
+If a handler finishes later, you may see its initial `HandleMessageEvent` without a matching `CompleteMessageEvent`.
 </Aside>
 
 ---
