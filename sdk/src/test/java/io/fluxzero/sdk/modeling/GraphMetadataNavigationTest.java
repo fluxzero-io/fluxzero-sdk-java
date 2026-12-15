@@ -32,11 +32,15 @@ import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -751,6 +755,240 @@ class GraphMetadataNavigationTest {
     }
 
     @Test
+    void selectingIndividualChildPathsDoesNotReplayAnUnrequestedHistory() {
+        var client = new ObservedClient();
+        try (Fluxzero writer = app(client, new JacksonSerializer());
+             Fluxzero reader = app(client, new JacksonSerializer())) {
+            commit(writer, new CreateRoot("root", 1));
+            commit(writer, new CreateKnown("known", "root"));
+            commit(writer, new CreateSummary("summary", "root"));
+            // One event beyond the default replay page, so an unwanted continuation is visible too.
+            int revisions = 129;
+            for (int version = 1; version <= revisions; version++) {
+                commit(writer, new PutRevisionChild("history", "root", version));
+            }
+            catalog(reader, Root.class, KnownChild.class, Summary.class, RevisionChild.class);
+            Graph<Root> graph = reader.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class));
+            client.eventQueries.clear();
+
+            assertEquals(List.of(new KnownChild("known", "root")), graph.childModels("children", KnownChild.class));
+            assertEquals(List.of(new Summary("summary", "root")), graph.childModels("summaries", Summary.class));
+            assertEquals(List.of(List.of("known"), List.of("summary")), valueBatches(client));
+
+            assertEquals(List.of(new RevisionChild("history", "root", revisions)), graph.childModels(RevisionChild.class));
+        }
+    }
+
+    @Nested
+    class LazyChildReads {
+        private final ObservedClient client = new ObservedClient();
+        private final List<Fluxzero> instances = new ArrayList<>();
+        private final Fluxzero writer = newInstance();
+
+        @BeforeEach
+        void createRoot() {
+            commit(writer, new CreateRoot("root", 1));
+        }
+
+        @AfterEach
+        void closeInstances() {
+            instances.reversed().forEach(Fluxzero::close);
+        }
+
+        private Fluxzero newInstance() {
+            var instance = app(client, new JacksonSerializer());
+            instances.add(instance);
+            return instance;
+        }
+
+        // Share the store, but never let the writer or a previous traversal warm the reader's cache.
+        private Graph<Root> coldGraph(Class<?>... types) {
+            var reader = newInstance();
+            catalog(reader, types);
+            Graph<Root> graph = reader.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class));
+            client.eventQueries.clear();
+            return graph;
+        }
+
+        private <T> List<Graph<T>> coldChildren(Class<T> type) {
+            return coldGraph(Root.class, type).children(type);
+        }
+
+        private void createKnownChildren(int count) {
+            for (int i = 0; i < count; i++) {
+                commit(writer, new CreateKnown("child-" + i, "root"));
+            }
+        }
+
+        private void revise(String id, int versions) {
+            for (int version = 1; version <= versions; version++) {
+                commit(writer, new PutRevisionChild(id, "root", version));
+            }
+        }
+
+        @Test
+        void lazyChildReadsBatchShortSiblingsWithoutFollowingALongHistory() {
+            commit(writer, new CreateKnown("other", "root"));
+            revise("history", 128);
+            var selected = List.of("first", "second", "third");
+            selected.forEach(id -> revise(id, 1));
+
+            var graph = coldGraph(Root.class, KnownChild.class, RevisionChild.class);
+            var children = graph.children(RevisionChild.class);
+            for (String id : selected) {
+                var child = children.stream().filter(c -> id.equals(c.id())).findFirst().orElseThrow();
+                assertEquals(new RevisionChild(id, "root", 1), child.get());
+            }
+            assertEquals(List.of(List.of("first"), List.of("second", "third")), valueBatches(client));
+            assertEquals(new RevisionChild("history", "root", 128),
+                         graph.find("history", RevisionChild.class).orElseThrow().get());
+        }
+
+        @Test
+        void shortReadsDoNotInheritAnEarlierLongHistory() {
+            for (int version = 1; version <= 8; version++) {
+                commit(writer, new PutRevisionChild("unrequested", "root", version));
+                commit(writer, new PutRevisionChild("first", "root", version));
+            }
+            revise("second", 1);
+            revise("other-history", 8);
+
+            var children = coldChildren(RevisionChild.class);
+            assertEquals(new RevisionChild("first", "root", 8), children.get(1).get());
+            assertEquals(new RevisionChild("second", "root", 1), children.get(2).get());
+            assertEquals(List.of(List.of("first"), List.of("second")), valueBatches(client));
+        }
+
+        @Test
+        void sparseReadsCannotGrowTheBatchByReadingUnusedSiblings() {
+            createKnownChildren(32);
+            var children = coldChildren(KnownChild.class);
+            int requested = 0;
+            for (int index : List.of(14, 12, 13, 10, 11)) {
+                assertEquals(new KnownChild("child-" + index, "root"), children.get(index).get());
+                requested++;
+                int loaded = valueBatches(client).stream().mapToInt(List::size).sum();
+                assertTrue(loaded <= 2 * requested, "Loaded " + loaded + " values for " + requested + " reads");
+            }
+        }
+
+        @Test
+        void typedTraversalBatchesValuesFromEitherEndOfACollection() {
+            for (int i = 0; i < 16; i++) {
+                commit(writer, new CreateKnown("child-" + i, "root"));
+                commit(writer, new CreateForeign("other-" + i, "root"));
+                if (i % 2 == 1) {
+                    commit(writer, new CreateForeign("extra-" + i, "root"));
+                }
+            }
+            for (boolean reverse : List.of(false, true)) {
+                var children = coldGraph(Root.class, KnownChild.class, Foreign.class).children(KnownChild.class);
+                assertEquals(new KnownChild("child-15", "root"), children.getLast().get());
+                assertBatchedRange(children, reverse ? 15 : 0, reverse ? -1 : 1);
+            }
+        }
+
+        @Test
+        void lazyReadsBatchPartialTraversalsInRelationshipOrder() {
+            createKnownChildren(32);
+            assertBatchedRange(coldChildren(KnownChild.class), 16, 1);
+            assertBatchedRange(coldChildren(KnownChild.class), 15, -1);
+            assertBatchedRange(coldChildren(KnownChild.class), 0, 2);
+        }
+
+        @Test
+        void typedTraversalDoesNotDependOnThePositionOfTheMatchingGroup() {
+            for (int i = 0; i < 16; i++) {
+                commit(writer, new CreateForeign("other-" + i, "root"));
+            }
+            createKnownChildren(16);
+            var children = coldGraph(Root.class, KnownChild.class, Foreign.class).children(KnownChild.class);
+            assertEquals(16, children.size());
+            assertBatchedRange(children, 0, 1);
+        }
+
+        private void assertBatchedRange(List<Graph<KnownChild>> children, int start, int step) {
+            for (int i = 0; i < 16; i++) {
+                int index = start + i * step;
+                assertEquals(new KnownChild("child-" + index, "root"), children.get(index).get());
+            }
+            var batches = valueBatches(client);
+            assertTrue(batches.size() <= 5, "Expected batching from index " + start + ", got " + batches);
+            int loaded = batches.stream().mapToInt(List::size).sum();
+            // The first speculative read can fall between two requested children before a stride is clear.
+            if (step == 2) {
+                assertTrue(loaded <= 17, "Unexpected reads outside the range " + batches);
+            } else {
+                assertEquals(16, loaded);
+            }
+        }
+
+        @Test
+        void failedReadAheadRetriesTheRequestedChildAlone() {
+            for (String id : List.of("first", "second", "broken")) {
+                commit(writer, new CreateKnown(id, "root"));
+            }
+            var children = coldChildren(KnownChild.class);
+            assertEquals(new KnownChild("first", "root"), children.getFirst().get());
+            client.eventQueries.clear();
+            var failure = new IllegalStateException("Cannot read broken child");
+            client.beforeEvents = query -> {
+                if (query.getRequests().stream().anyMatch(r -> r.getMaxSize() > 0 && "broken".equals(r.getModelId()))) {
+                    throw failure;
+                }
+            };
+
+            assertEquals(new KnownChild("second", "root"), children.get(1).get());
+            assertEquals(List.of(List.of("second", "broken"), List.of("second")), valueBatches(client));
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> children.get(2).get()));
+            assertEquals(List.of("broken"), valueBatches(client).getLast());
+        }
+
+        @Test
+        void lazyChildReadsKeepGrowingAcrossModelTypesAndPaths() {
+            for (int i = 0; i < 4; i++) {
+                commit(writer, new CreateKnown("known-" + i, "root"));
+                commit(writer, new CreateForeign("foreign-" + i, "root"));
+                commit(writer, new CreateSummary("summary-" + i, "root"));
+            }
+            var graph = coldGraph(Root.class, KnownChild.class, Foreign.class, Summary.class);
+            var children = graph.children("children");
+            var summaries = graph.children("summaries");
+            for (int i = 0; i < 4; i++) {
+                assertEquals(new KnownChild("known-" + i, "root"), children.get(2 * i).get());
+                assertEquals(new Foreign("foreign-" + i, "root"), children.get(2 * i + 1).get());
+            }
+            for (int i = 0; i < 4; i++) {
+                assertEquals(new Summary("summary-" + i, "root"), summaries.get(i).get());
+            }
+            assertUniqueBatches(12, 4);
+        }
+
+        @Test
+        void lazyChildReadsBatchGraduallyChangingHistoriesInEitherDirection() {
+            for (int i = 1; i <= 8; i++) {
+                revise("child-" + i, i);
+            }
+            for (boolean reverse : List.of(false, true)) {
+                var children = coldChildren(RevisionChild.class);
+                for (int i = 0; i < 8; i++) {
+                    int version = reverse ? 8 - i : i + 1;
+                    assertEquals(new RevisionChild("child-" + version, "root", version),
+                                 children.get(version - 1).get());
+                }
+                assertUniqueBatches(8, 4);
+            }
+        }
+
+        private void assertUniqueBatches(int values, int maxRequests) {
+            var batches = valueBatches(client);
+            assertTrue(batches.size() <= maxRequests, "Too many requests " + batches);
+            assertEquals(values, batches.stream().mapToInt(List::size).sum());
+            assertEquals(values, batches.stream().flatMap(List::stream).distinct().count());
+        }
+    }
+
+    @Test
     void selectedValuesReplayInBatchesWithoutLoadingUnrelatedModels() {
         var client = new ObservedClient();
         try (Fluxzero writer = app(client, new JacksonSerializer());
@@ -1250,6 +1488,12 @@ class GraphMetadataNavigationTest {
         }
     }
 
+    private static List<List<String>> valueBatches(ObservedClient client) {
+        return client.eventQueries.stream().map(query -> query.getRequests().stream()
+                .filter(request -> request.getMaxSize() > 0).map(request -> request.getModelId()).toList())
+                .filter(ids -> !ids.isEmpty()).toList();
+    }
+
     private static void seed(Fluxzero writer) {
         commit(writer, new CreateRoot("root", 1));
         commit(writer, new CreateKnown("known", "root"));
@@ -1302,8 +1546,8 @@ class GraphMetadataNavigationTest {
                             queries.add((GetModelGraph) arguments[0]);
                         }
                         if (method.getName().equals("getModelEvents")) {
-                            beforeEvents.accept((GetModelEvents) arguments[0]);
                             eventQueries.add((GetModelEvents) arguments[0]);
+                            beforeEvents.accept((GetModelEvents) arguments[0]);
                         }
                         if (method.getName().equals("commitModels")) {
                             beforeCommit.accept((CommitModels) arguments[0]);
@@ -1350,6 +1594,11 @@ class GraphMetadataNavigationTest {
     }
     @Model(searchable = false, name = "known") record KnownChild(@EntityId String childId,
             @Parent(value = Root.class, pathInParent = "children") String rootId) {}
+    @Model(searchable = false) record Summary(@EntityId String childId,
+            @Parent(value = Root.class, pathInParent = "summaries") String rootId) {}
+    record CreateSummary(String childId, String rootId) {
+        @Apply Summary apply() { return new Summary(childId, rootId); }
+    }
     @Model(searchable = false, name = "foreign") record Foreign(@EntityId String childId,
             @Parent(value = Root.class, pathInParent = "children") String rootId) {}
     @Model(searchable = false, name = "foreign") record ForeignView(@EntityId String childId, String incompatibleField) {}

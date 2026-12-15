@@ -252,6 +252,8 @@ class ModelDeadlineMetadataTest {
             app.withClock(Clock.fixed(START, ZoneOffset.UTC));
             commit(app, new PutMultiple("multiple", "first", false));
             var original = app.apply(fc -> Fluxzero.loadGraph("multiple", Multiple.class).deadlines());
+            Instant firstDeadline = START.plusSeconds(10).plusMillis(1);
+            assertEquals(firstDeadline, original.get("first").deadline());
             app.withClock(Clock.fixed(START.plusSeconds(1), ZoneOffset.UTC));
             var attempts = new java.util.concurrent.atomic.AtomicInteger();
             var boundary = new AtomicReference<Long>();
@@ -261,7 +263,7 @@ class ModelDeadlineMetadataTest {
                 assertEquals(boundary.get(), request.getReadStateIndex());
                 var deadlines = assertInstanceOf(io.fluxzero.common.api.modeling.CommitModelsWithDeadlines.class, request);
                 assertEquals(4 - call, deadlines.getDeadlineUpdates().size());
-                client.setClock(Clock.fixed(START.plusSeconds(call == 1 ? 10 : 20), ZoneOffset.UTC));
+                client.setClock(Clock.fixed(call == 1 ? firstDeadline : START.plusSeconds(20), ZoneOffset.UTC));
             };
             commit(app, new PutMultiple("multiple", "changed", true));
             assertEquals(3, attempts.get());

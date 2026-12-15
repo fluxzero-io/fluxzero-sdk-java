@@ -127,6 +127,54 @@ class ModelReplayCursorTest {
     }
 
     @Test
+    void graphReadAheadSharesTheMembershipBudgetAcrossTheActualBatch() {
+        var budget = new ModelReplayCursor.GraphReadAhead(1_026);
+        var target = new ModelHeadState("target", "child", 512, 10, true, false);
+        var sibling = new ModelHeadState("sibling", "child", 512, 10, true, false);
+        var small = new ModelHeadState("small", "child", 0, 10, true, false);
+
+        budget.request(CachedReplayModel.class, target);
+        assertTrue(budget.fits(sibling, target), "Two 513-event streams fit exactly");
+        budget.reserve("sibling", sibling);
+        assertFalse(budget.fits(small, target), "The outstanding sibling occupies the remaining budget");
+        budget.consume("sibling", CachedReplayModel.class, sibling);
+        assertTrue(budget.fits(small, target));
+        assertFalse(budget.fits(sibling, small), "A short read cannot inherit the earlier stream length");
+    }
+
+    @Test
+    void graphReadAheadBoundsCombinedHistoryEvenWhenIndividualSiblingsFit() {
+        var budget = new ModelReplayCursor.GraphReadAhead(1_000);
+        for (String id : List.of("one", "two", "three")) {
+            budget.request(CachedReplayModel.class, new ModelHeadState(id, "child", 0, 10, true, false));
+        }
+        var target = new ModelHeadState("target", "child", 3, 10, true, false);
+        var first = new ModelHeadState("first", "child", 7, 10, true, false);
+        var second = new ModelHeadState("second", "child", 7, 10, true, false);
+
+        assertTrue(budget.fits(first, target));
+        assertTrue(budget.fits(second, target));
+        budget.reserve("first", first);
+        assertFalse(budget.fits(second, target), "Sixteen speculative events exceed twice the seven requested");
+    }
+
+    @Test
+    void directReadDuringReplayConsumesTheReservationOnlyOnce() {
+        var budget = new ModelReplayCursor.GraphReadAhead(100);
+        var head = new ModelHeadState("pending", "child", 1, 10, true, false);
+        budget.request(CachedReplayModel.class, new ModelHeadState("first", "child", 1, 10, true, false));
+        assertEquals(1, budget.slotsForNextRead());
+        budget.reserve("pending", head);
+
+        // The direct read wins the race with publication of the speculative result.
+        assertNull(budget.consume("pending", CachedReplayModel.class, head));
+        assertEquals(2, budget.slotsForNextRead());
+        budget.loaded("pending", mock(Entity.class));
+        assertNull(budget.consume("pending", CachedReplayModel.class, head));
+        assertEquals(2, budget.slotsForNextRead());
+    }
+
+    @Test
     void blankFunctionalIdDoesNotAddAnInvalidProbeToAValidDecoratedRead() {
         LocalEventStoreClient client = mock(LocalEventStoreClient.class);
         when(client.getModelEvents(any())).thenAnswer(invocation -> {

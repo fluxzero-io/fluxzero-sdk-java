@@ -358,10 +358,10 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     }
 
     /**
-     * Deserializes and returns schedules after the current clock-derived index boundary without removing them.
+     * Returns only schedules after the current millisecond, regardless of their offset within it.
      */
     public synchronized List<Schedule> getFutureSchedules(Serializer serializer) {
-        return asList(scheduleIdsByIndex.tailMap(indexFromMillis(clock.millis()), false), serializer);
+        return asList(scheduleIdsByIndex.tailMap(maxIndexFromMillis(clock.millis()), false), serializer);
     }
 
     /**

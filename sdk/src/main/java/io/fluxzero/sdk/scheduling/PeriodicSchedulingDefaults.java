@@ -20,7 +20,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
@@ -65,13 +64,12 @@ final class PeriodicSchedulingDefaults {
     }
 
     static Instant nextDeadline(Periodic periodic, Instant now) {
-        return nextDeadline(periodic.cron(), periodic.timeZone(), periodic.delay(), periodic.timeUnit(), now);
+        return periodic.cron().isBlank()
+                ? now.plusMillis(periodic.timeUnit().toMillis(periodic.delay()))
+                : nextCronDeadline(periodic.cron(), periodic.timeZone(), now);
     }
 
-    static Instant nextDeadline(String cron, String timeZone, long delay, TimeUnit unit, Instant now) {
-        if (cron.isBlank()) {
-            return now.plusMillis(unit.toMillis(delay));
-        }
+    static Instant nextCronDeadline(String cron, String timeZone, Instant now) {
         return cronExpression(cron)
                 .map(e -> e.nextTimeAfter(now.atZone(ZoneId.of(timeZone))).toInstant())
                 .orElse(null);

@@ -19,6 +19,9 @@ deadlines of one type with the same category, including two without one (`defaul
 `DeadlineProcessor` and otherwise an `IllegalArgumentException` when the Model metadata is built; the category keys the
 stored `DeadlineInfo` and the derived schedule ID, so do not rename one that is in use.
 
+The SDK records and compares the effective schedule time, rounded up to a whole millisecond.
+Two expiry times that round to the same millisecond do not by themselves trigger a replacement.
+
 ## One-shot cron and delay
 
 When the annotation supplies timing, return the payload directly:
@@ -41,7 +44,8 @@ a plain payload requires cron or a nonnegative delay. Cron takes precedence when
 `Schedule` supplies its own timestamp. A `Message` return value preserves its application metadata.
 
 These are **one-shot deadlines**. Cron selects the first match after the change; it does not repeat automatically.
-Delay is measured from the change that creates or changes the desired payload. Both sides of the Model change are
+Delay is measured from the change that creates or changes the desired payload. The SDK adds the full delay,
+including fractional milliseconds, before rounding the deadline up. Both sides of the Model change are
 evaluated with the same reference clock. An unrelated write does not move the deadline, and an unchanged declaration
 does not recreate work. The SDK retains the originally planned time in Model metadata. Once that time has arrived,
 changes to time, payload, metadata or ID do not recreate the deadline. Returning `null` and subsequently a payload
