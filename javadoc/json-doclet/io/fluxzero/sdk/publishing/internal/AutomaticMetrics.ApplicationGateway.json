@@ -1,0 +1,46 @@
+{
+  "name" : "ApplicationGateway",
+  "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics$ApplicationGateway",
+  "packageName" : "io.fluxzero.sdk.publishing.internal",
+  "kind" : "class",
+  "modifiers" : [ "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : null,
+  "typeParameters" : [ ],
+  "superClass" : "io.fluxzero.sdk.publishing.DefaultMetricsGateway",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "monitor",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics$ApplicationGateway.monitor",
+    "type" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "ApplicationGateway",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics$ApplicationGateway#ApplicationGateway",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "delegate",
+      "type" : "io.fluxzero.sdk.publishing.GenericGateway",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "monitor",
+      "type" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

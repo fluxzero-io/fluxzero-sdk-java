@@ -1,0 +1,19 @@
+{
+  "package" : {
+    "name" : "internal",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal",
+    "documentation" : null
+  },
+  "files" : [ {
+    "file" : "AutomaticMetrics.json",
+    "name" : "AutomaticMetrics",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics",
+    "kind" : "class"
+  }, {
+    "file" : "AutomaticMetrics.ApplicationGateway.json",
+    "name" : "AutomaticMetrics.ApplicationGateway",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics$ApplicationGateway",
+    "kind" : "class"
+  } ],
+  "subdirectories" : [ ]
+}

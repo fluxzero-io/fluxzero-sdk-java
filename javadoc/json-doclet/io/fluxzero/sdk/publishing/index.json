@@ -200,6 +200,9 @@
     "name" : "dataprotection",
     "path" : "dataprotection"
   }, {
+    "name" : "internal",
+    "path" : "internal"
+  }, {
     "name" : "routing",
     "path" : "routing"
   } ]

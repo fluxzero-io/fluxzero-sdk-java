@@ -1,0 +1,170 @@
+{
+  "name" : "AutomaticMetrics",
+  "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics",
+  "packageName" : "io.fluxzero.sdk.publishing.internal",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " SDK monitors share the application's dispatch chain and local handlers. They stop before\n the client closes, even if a cache listener or a handler still holds the application context.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "io.fluxzero.sdk.publishing.DefaultMetricsGateway",
+  "interfaces" : [ "java.util.function.UnaryOperator<io.fluxzero.common.api.SerializedMessage>" ],
+  "fields" : [ {
+    "name" : "application",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics.application",
+    "type" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics.ApplicationGateway",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "defaultDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics.defaultDispatch",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "stopped",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics.stopped",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "AutomaticMetrics",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#AutomaticMetrics",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "delegate",
+      "type" : "io.fluxzero.sdk.publishing.GenericGateway",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "allowsLocalAppend",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#allowsLocalAppend",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "fluxzero",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "applicationGateway",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#applicationGateway",
+    "returnType" : "io.fluxzero.sdk.publishing.MetricsGateway",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "apply",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#apply",
+    "returnType" : "io.fluxzero.common.api.SerializedMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "forMonitor",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#forMonitor",
+    "returnType" : "io.fluxzero.sdk.publishing.MetricsGateway",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "fluxzero",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "publish",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#publish",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payload",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "guarantee",
+      "type" : "io.fluxzero.common.Guarantee",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "stop",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics#stop",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ {
+    "name" : "ApplicationGateway",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.internal.AutomaticMetrics$ApplicationGateway",
+    "kind" : "class",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ]
+  } ]
+}
