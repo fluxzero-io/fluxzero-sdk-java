@@ -90,3 +90,11 @@ This project is available under the [Apache License 2.0](LICENSE).
   <a href="https://fluxzero.io/about">About us</a> &nbsp;·&nbsp;
   <a href="https://fluxzero.io/contact">Contact us</a>
 </p>
+
+### Metrics consumer diagnostics
+
+Opt into local aggregation of existing metrics-consumer processing signals with
+`fluxzero.metrics.consumerMonitoring.enabled=true`. The SDK publishes cumulative `ConsumerMetricsSummary` snapshots
+once per minute by default; `fluxzero.metrics.consumerMonitoring.logToStdout=true` also writes them as JSON lines for
+diagnostics when the metrics pipeline is delayed. See the [metrics guide](docs/developer/guides/Messaging/160-metrics-messages.mdx)
+for interval configuration, delivery behavior, and measurement limits.
