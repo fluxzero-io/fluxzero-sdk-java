@@ -66,9 +66,10 @@ Fluxzero.schedule(
 );
 ```
 
-Handle schedule payloads with `@HandleSchedule`. For an ordinary non-periodic chain, returning a `Duration` schedules
-a follow-up run while `null` or `void` creates no next schedule. `@Periodic` is different: its metadata continues after
-a `null`/`void` result. Read periodic controls before combining handler return values with recurring scheduling.
+A non-periodic `@HandleSchedule` method can return an `Instant` or a `Duration` for the next run. A returned
+duration starts at the previous scheduled time. Both forms round the resulting deadline up to a whole
+millisecond. Returning `null` or `void` ends the chain. With `@Periodic`, a `null` or `void` result keeps
+the periodic schedule active. Read periodic controls before combining return values with recurring scheduling.
 
 ```java
 @HandleSchedule
