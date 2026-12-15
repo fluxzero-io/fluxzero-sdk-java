@@ -533,7 +533,6 @@ public class DeserializingMessage implements HasMessage {
         var serializedMessage = getSerializedObject().withData(data);
         var result = serializer.deserializeMessage(serializedMessage, messageType);
         if (result.delegate instanceof AbstractSerializer.UntypedPayload<?> && result.context != null) {
-            // Retain the replacement decoder without modifying the original message's context.
             if (context != null) {
                 context.forEach(result.context::putIfAbsent);
             }

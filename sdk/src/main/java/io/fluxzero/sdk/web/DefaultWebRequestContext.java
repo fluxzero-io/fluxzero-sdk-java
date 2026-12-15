@@ -69,7 +69,6 @@ public class DefaultWebRequestContext implements WebRequestContext {
         return message.computeContextIfAbsent(DefaultWebRequestContext.class, DefaultWebRequestContext::new);
     }
 
-    // Routing already decoded the headers. Interceptors can replace metadata while retaining the context.
     static String contentType(HasMessage message) {
         var metadata = message.getMetadata();
         if (message instanceof DeserializingMessage wire) {

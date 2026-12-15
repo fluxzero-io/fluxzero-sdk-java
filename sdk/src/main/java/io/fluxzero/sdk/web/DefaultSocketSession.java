@@ -18,6 +18,7 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.serialization.JsonUtils;
@@ -136,9 +137,19 @@ public class DefaultSocketSession implements SocketSession {
         return response;
     }
 
-    // Keep the frame available to the selected typed handler. Serializing the extracted tree below loses
-    // duplicate keys and extra root values, but non-strict handlers still need their usual decoded payload.
-    record RequestFrame(byte[] bytes) {}
+    static final class RequestMessage extends DeserializingMessage {
+        final byte[] frame;
+
+        RequestMessage(DeserializingMessage payload, byte[] frame) {
+            super(payload);
+            this.frame = frame;
+        }
+
+        @Override
+        public DeserializingMessage withMetadata(Metadata metadata) {
+            return new RequestMessage(super.withMetadata(metadata), frame);
+        }
+    }
 
     /**
      * Prepares an invoker for a valid socket request, wrapping synchronous or asynchronous results and failures in
@@ -159,8 +170,8 @@ public class DefaultSocketSession implements SocketSession {
         if (request == null || !request.isValid()) {
             return Optional.empty();
         }
-        return message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0))
-                .putContext(RequestFrame.class, new RequestFrame(frame))
+        var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
+        return new RequestMessage(payload, frame)
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
                             @Override

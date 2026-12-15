@@ -192,7 +192,6 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     private static Object resolveStrictJson(HasMessage message, Type type) throws IOException {
         if (message instanceof ChunkedDeserializingMessage chunks) {
-            // The proxy marks individual chunks as octet-stream, even when the HTTP body is JSON.
             if (WebUtils.isJsonContentType(DefaultWebRequestContext.contentType(message))
                 || WebUtils.isJsonContentType(chunks.getSerializedObject().getData().getFormat())) {
                 validateJsonBytes(chunks.getAggregatedPayloadBytes());
@@ -201,25 +200,20 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
         }
         // Inspect existing wire bytes before a permissive tree conversion can discard duplicate keys.
         // Do not materialize a wire envelope for local objects or consume a local stream during selection.
-        var wire = message instanceof DeserializingMessage serialized
-                ? serialized.getSerializedObjectIfPresent().orElse(null) : null;
-        if (wire != null) {
-            String format = wire.getData().getFormat();
-            if (HttpRequestMethod.WS_MESSAGE.equals(wire.getMetadata().get(WebRequest.methodKey))) {
-                var socket = (DeserializingMessage) message;
-                var frame = socket.getContext(DefaultSocketSession.RequestFrame.class);
-                if (frame.isPresent()) {
-                    validateJsonBytes(frame.get().bytes());
-                } else if (WebUtils.isJsonContentType(format) || "unknown".equals(format)
-                           && socket.getContext(AbstractSerializer.class)
-                                   .map(decoder -> WebUtils.isJsonContentType(decoder.getFormat())).orElse(false)) {
-                    validateJsonBytes(wire.getData().getValue());
-                }
-            } else if (WebUtils.isJsonContentType(format)) {
-                validateJsonBytes(wire.getData().getValue());
+        if (message instanceof DefaultSocketSession.RequestMessage request) {
+            validateJsonBytes(request.frame);
+            return request.getPayloadAs(type);
+        }
+        if (message instanceof DeserializingMessage wire && wire.getSerializedObjectIfPresent().isPresent()) {
+            var data = wire.getSerializedObject().getData();
+            if (WebUtils.isJsonContentType(data.getFormat())
+                || "unknown".equals(data.getFormat())
+                   && HttpRequestMethod.WS_MESSAGE.equals(wire.getMetadataValue(WebRequest.methodKey))
+                   && wire.getContext(AbstractSerializer.class)
+                           .map(decoder -> WebUtils.isJsonContentType(decoder.getFormat())).orElse(false)) {
+                validateJsonBytes(data.getValue());
             }
-            // A wire payload is already bound by its configured serializer, including non-JSON formats.
-            return message.getPayloadAs(type);
+            return wire.getPayloadAs(type);
         }
         String contentType = DefaultWebRequestContext.contentType(message);
         if (contentType != null && !WebUtils.isJsonContentType(contentType)) {

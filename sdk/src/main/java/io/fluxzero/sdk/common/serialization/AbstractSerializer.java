@@ -791,8 +791,6 @@ public abstract class AbstractSerializer<I> implements Serializer {
                 ? new UntypedPayload<>(s, decode, this) : new DeserializingObject<>(s, decode));
     }
 
-    // Only the decoder knows which format it will use for a payload without a media type.
-    // The serializer that wraps the result in a message can be a forwarding adapter.
     static final class UntypedPayload<S extends SerializedObject<byte[]>> extends DeserializingObject<byte[], S> {
         final AbstractSerializer<?> decoder;
 
