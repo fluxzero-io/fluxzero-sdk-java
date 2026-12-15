@@ -151,8 +151,13 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     }
 
     @Override
+    public SerializedMessage getSerializedObject(Serializer fallbackSerializer) {
+        return source == this ? super.getSerializedObject(fallbackSerializer) : representativeChunk;
+    }
+
+    @Override
     public Optional<SerializedMessage> getSerializedObjectIfPresent() {
-        return source == this ? super.getSerializedObjectIfPresent() : Optional.of(representativeChunk);
+        return Optional.of(getSerializedObject(serializer));
     }
 
     @Override
@@ -283,10 +288,7 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     }
 
     protected DeserializingMessage aggregatedMessage() {
-        if (source != this) {
-            return source.aggregatedMessage();
-        }
-        DeserializingMessage result = aggregatedMessage;
+        DeserializingMessage result = source.streamingOnly ? null : aggregatedMessage;
         if (result == null) {
             result = serializer.deserializeMessages(
                             java.util.stream.Stream.of(aggregatedSerializedMessage()), aggregatedMessageType, topic)

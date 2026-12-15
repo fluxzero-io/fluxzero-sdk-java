@@ -122,8 +122,18 @@ class WebPayloadParameterResolverTest {
         for (String tail : new String[]{" ", " {}"}) {
             var first = new SerializedMessage(new Data<>("{}".getBytes(UTF_8), null, 0),
                     metadata.with(HasMetadata.FIRST_CHUNK, "true", HasMetadata.CHUNK_INDEX, "0"), "id", 0L);
-            var chunks = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, new JacksonSerializer());
+            var serializer = new JacksonSerializer() {
+                @Override
+                public Stream<DeserializingMessage> deserializeMessages(
+                        Stream<SerializedMessage> messages, MessageType type, String topic) {
+                    return super.deserializeMessages(messages.peek(m -> assertEquals("id", m.getMetadata().get("trace"))),
+                                                     type, topic);
+                }
+            };
+            var chunks = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, serializer);
             var updated = chunks.withMetadata(metadata.with("trace", "id"));
+            assertSame(updated.getSerializedObject(), updated.getSerializedObject(serializer));
+            assertSame(updated.getSerializedObject(), updated.getSerializedObjectIfPresent().orElseThrow());
             chunks.appendChunk(new SerializedMessage(new Data<>(tail.getBytes(UTF_8), null, 0),
                     Metadata.of(HasMetadata.FINAL_CHUNK, "true", HasMetadata.CHUNK_INDEX, "1"), "id", 0L));
             if (tail.isBlank()) {
