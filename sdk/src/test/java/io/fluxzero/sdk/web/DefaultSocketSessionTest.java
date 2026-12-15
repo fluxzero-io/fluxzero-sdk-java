@@ -80,6 +80,7 @@ class DefaultSocketSessionTest {
         });
         assertEquals(SocketResponse.error(42, "Request failed"),
                      session.tryHandleRequest(message, handler).orElseThrow().invoke());
+        assertEquals(DeserializationException.class.getName(), logs.list.getFirst().getThrowableProxy().getClassName());
     }
 
     @ParameterizedTest
