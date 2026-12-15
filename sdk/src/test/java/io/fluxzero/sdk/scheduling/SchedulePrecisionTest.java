@@ -129,6 +129,33 @@ class SchedulePrecisionTest {
                 .expectSchedule(s -> "auto".equals(s.getScheduleId()) && SECOND.plusSeconds(5).equals(s.getDeadline()));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nonPeriodicFollowUpsRoundUpAfterResolvingTheDeadline(boolean async) {
+        Instant due = SECOND.plusSeconds(5).plusNanos(1);
+        Instant delivery = SECOND.plusSeconds(5).plusMillis(1);
+        var handler = new FollowUps();
+        (async ? TestFixture.createAsync(handler) : TestFixture.create(handler))
+                .atFixedTime(START)
+                .givenSchedules(new Schedule(new RetryAt(due), "absolute", SECOND),
+                                new Schedule(new RetryAfter(Duration.between(SECOND, due)), "relative", SECOND))
+                .whenTimeAdvancesTo(SECOND)
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    var scheduler = fc.messageScheduler();
+                    assertEquals(delivery, scheduler.getSchedule("absolute").orElseThrow().getDeadline());
+                    assertEquals(delivery, scheduler.getSchedule("relative").orElseThrow().getDeadline());
+                });
+    }
+
+    record RetryAt(Instant due) {}
+    record RetryAfter(Duration delay) {}
+
+    static class FollowUps {
+        @HandleSchedule Instant retry(RetryAt retry) { return retry.due(); }
+        @HandleSchedule Duration retry(RetryAfter retry) { return retry.delay(); }
+    }
+
     public record Ping() {}
 
     static class PeriodicHandler {

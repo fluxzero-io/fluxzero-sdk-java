@@ -232,10 +232,10 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
                 }
             }));
             return result;
-        } else if (result instanceof TemporalAmount) {
-            schedule(schedule, now.plus((TemporalAmount) result));
-        } else if (result instanceof TemporalAccessor) {
-            schedule(schedule, Instant.from((TemporalAccessor) result));
+        } else if (result instanceof TemporalAmount delay) {
+            scheduleOverride(schedule, now.plus(delay), periodic);
+        } else if (result instanceof TemporalAccessor deadline) {
+            scheduleOverride(schedule, Instant.from(deadline), periodic);
         } else if (result instanceof Schedule) {
             schedule((Schedule) result, schedule);
         } else if (result != null) {
@@ -287,7 +287,8 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
         }
         if (periodic != null && periodic.continueOnError()) {
             if (periodic.delayAfterError() >= 0) {
-                schedule(schedule, now.plusMillis(periodic.timeUnit().toMillis(periodic.delayAfterError())));
+                long delay = periodic.timeUnit().toMillis(periodic.delayAfterError());
+                scheduleOverride(schedule, now.plusMillis(delay), periodic);
             } else {
                 schedule(schedule, nextDeadline(periodic, now), periodic);
             }
@@ -295,8 +296,10 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
         throw result;
     }
 
-    private void schedule(DeserializingMessage message, Instant instant) {
-        schedule(message.getPayload(), clearCron(message.getMetadata()), instant, message);
+    private void scheduleOverride(DeserializingMessage message, Instant instant, Periodic periodic) {
+        // Explicit times override cron metadata. Only periodic chains keep the previous millisecond cadence.
+        schedule(message.getPayload(), clearCron(message.getMetadata()),
+                 periodic == null ? instant : instant.truncatedTo(MILLIS), message);
     }
 
     private void schedule(DeserializingMessage message, Instant instant, Periodic periodic) {
@@ -304,16 +307,15 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
     }
 
     private void schedule(Object payload, Metadata metadata, Instant instant, DeserializingMessage source) {
-        if (instant != null) {
-            // Preserve the cadence of automatic follow-ups, including handler-returned delays.
-            String id = metadata.getOrDefault(Schedule.scheduleIdMetadataKey, currentIdentityProvider().nextTechnicalId());
-            scheduleInternal(new Schedule(payload, metadata, id, instant.truncatedTo(MILLIS)), source);
-        }
+        String id = metadata.getOrDefault(Schedule.scheduleIdMetadataKey, currentIdentityProvider().nextTechnicalId());
+        scheduleInternal(new Schedule(payload, metadata, id, instant), source);
     }
 
     private void schedule(Object payload, Metadata metadata, Instant instant, Periodic periodic,
                           DeserializingMessage source) {
-        schedule(payload, markCron(metadata, periodic), instant, source);
+        if (instant != null) {
+            schedule(payload, markCron(metadata, periodic), instant.truncatedTo(MILLIS), source);
+        }
     }
 
     private void schedule(Schedule schedule, DeserializingMessage source) {
