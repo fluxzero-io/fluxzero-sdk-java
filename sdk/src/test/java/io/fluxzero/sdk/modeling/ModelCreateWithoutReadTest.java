@@ -121,8 +121,9 @@ class ModelCreateWithoutReadTest {
         start();
         try (Fluxzero earlierVersion = application(client.uncounted())) {
             commit(earlierVersion, new CreateDocumentItem("converted", 1));
+            // Closing the writer first can leave its last recorded tracker position behind this commit.
+            client.awaitTrackersAtHead();
         }
-        client.awaitTrackersAtHead();
         client.reset();
 
         RuntimeException failure = assertThrows(RuntimeException.class,
