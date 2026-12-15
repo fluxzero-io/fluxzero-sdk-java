@@ -18,6 +18,7 @@ package io.fluxzero.sdk.tracking.metrics.host;
 import io.fluxzero.common.Registration;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.publishing.MetricsGateway;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.metrics.host.collectors.ContainerCollector;
 import io.fluxzero.sdk.tracking.metrics.host.collectors.CpuCollector;
 import io.fluxzero.sdk.tracking.metrics.host.collectors.DiskCollector;
@@ -112,21 +113,22 @@ public class HostMetricsCollector {
      * periodic schedule.
      */
     public void collectAndPublishNow() {
-        collectAndPublish();
+        collectAndPublish(false);
     }
 
     private void scheduleNextCollection() {
         if (running.get()) {
-            Registration task = fluxzero.apply(fz -> fz.taskScheduler().schedule(configuration.getCollectionInterval(), this::collectAndPublish));
+            Registration task = fluxzero.apply(fz -> fz.taskScheduler().schedule(
+                    configuration.getCollectionInterval(), () -> collectAndPublish(true)));
             scheduledTask.set(task);
         }
     }
 
-    private void collectAndPublish() {
+    private void collectAndPublish(boolean scheduled) {
         fluxzero.execute(fz -> {
             try {
                 HostMetrics metrics = collectMetrics();
-                Fluxzero.publishMetrics(metrics);
+                (scheduled ? AutomaticMetrics.forMonitor(fz) : fz.metricsGateway()).publish(metrics);
             } catch (Exception e) {
                 log.warn("Failed to collect or publish host metrics", e);
             } finally {

@@ -20,8 +20,9 @@ The most useful SDK payloads for application operations are:
 
 `HandlerMonitor` and `TrackerMonitor` publish the standard handler and tracker signals. An initial
 `HandleMessageEvent(completed=false)` leaves the outcome pending until a matching `CompleteMessageEvent` arrives.
-The SDK stops automatic handler, batch and cache eviction metrics before it closes the client. A handler that
-finishes after that point can leave the initial signal without a matching completion.
+Before closing the client, the SDK stops automatic metrics for cache evictions, handler execution,
+skipped messages, batches, tracker pauses and scheduled host measurements.
+A handler that finishes later can leave the initial signal without a matching completion.
 
 Expired-request behavior is handler-specific. Commands preserve execution by default after a sender-side timeout,
 while queries and ordinary HTTP request handlers normally skip an indexed request that expired before invocation.
