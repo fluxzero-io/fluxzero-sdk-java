@@ -60,7 +60,7 @@ public enum BodyBinding {
 
     static BodyBinding forHandler(Executable method) {
         var binding = of(method);
-        var routes = ReflectionUtils.getMethodAnnotations(method, HandleWeb.class);
+        var routes = WebUtils.bodyAnnotations(method);
         if (routes.size() > 1) {
             boolean explicit = false, conflict = false;
             for (var route : routes) {

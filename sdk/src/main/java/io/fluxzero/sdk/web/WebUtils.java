@@ -24,8 +24,10 @@ import lombok.NonNull;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.net.HttpCookie;
 import java.net.URLEncoder;
@@ -153,6 +155,17 @@ public class WebUtils {
         String root = getHandlerPath(targetClass, handler, method);
         return annotations.stream().flatMap(a -> ReflectionUtils.getAnnotationAs(a, HandleWeb.class, WebParameters.class)
                         .stream().flatMap(webParameters -> webParameters.getWebPatterns(root))).toList();
+    }
+
+    static List<Annotation> bodyAnnotations(Executable method) {
+        var routes = ReflectionUtils.getMethodAnnotations(method, HandleWeb.class);
+        if (routes.size() != 1 || !(routes.getFirst() instanceof HandleWeb) || !(method instanceof Method m)) {
+            return routes;
+        }
+        var declaration = ReflectionUtils.getMethodOverrideHierarchy(m)
+                .filter(candidate -> candidate.isAnnotationPresent(HandleWeb.class)).findFirst().orElseThrow();
+        return ReflectionUtils.getAnnotations(declaration).stream()
+                .filter(a -> ReflectionUtils.isOrHas(a, HandleWeb.class)).toList();
     }
 
     /**

@@ -261,6 +261,11 @@ class WebBodyBindingTest {
                 @HandlePost("/last")
                 void last(Expected input) {}
             }));
+            assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
+                @HandleWeb("/mixed")
+                @HandlePost(value = "/mixed", bodyBinding = EXACT)
+                void mixed(Expected input) {}
+            }));
         }
     }
 
