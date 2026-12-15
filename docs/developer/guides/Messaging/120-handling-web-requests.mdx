@@ -474,7 +474,8 @@ fun submit(input: Submission): String = input.title
 
 For example, `{"title":"first","title":"second"}` and `{"title":"first"} {"title":"second"}` are rejected.
 All HTTP and WebSocket handler annotations support `bodyBinding`. Existing handlers can keep `strictBody = true`.
-The flag only affects `DEFAULT`.
+The flag only affects `DEFAULT`. When you set `bodyBinding`, all routes on one method must use the same
+effective binding. Use separate methods for different modes.
 
 | `bodyBinding` | `strictBody = false` (default) | `strictBody = true` |
 | --- | --- | --- |
@@ -526,15 +527,16 @@ media type ending in `+json`. The isolated Jackson reader uses DTO annotations a
 For `float` and `double`, normal rounding still applies. Overflow and rounding a nonzero number such as
 `1e-999` to zero fail binding. Send an `Instant` as an ISO-8601 string such as `"2026-01-01T00:00:00Z"`.
 A property with `@JsonAlias("rev")` can appear as `revision` or `rev`. Sending both fails binding.
-Use the lowercase form from `UUID.toString()` for UUID map keys. Numeric keys must be finite and
-match their Java string representation. This prevents `"-1"` and `"255"` from overwriting one another
-in a `Map<Byte, String>`.
+Send `URI` and `UUID` values as JSON strings. Use the lowercase form from `UUID.toString()` for UUID map keys.
+Numeric keys must be finite and match their Java string representation. This prevents `"-1"` and `"255"`
+from overwriting one another in a `Map<Byte, String>`.
 Other types provided by Jackson modules follow their own deserializers.
 
 A Java reference allows `null` by default. On a record component, Jackson's `@JsonSetter(nulls = Nulls.FAIL)`
 rejects explicit `null` and still allows omission. Add `@JsonProperty(required = true)` to require its presence.
-The whole body must be non-null, including for `Optional` and `JsonNode`. The Jackson Kotlin module
-enforces Kotlin nullability, including the difference between `List<Long>` and `List<Long?>`.
+The whole body must be non-null, including for `Optional` and `JsonNode`. For Kotlin, use the Jackson Kotlin
+module for DTO properties. With Kotlin reflection, a whole body parameter of type `List<Long>` also
+rejects `[null]`, while `List<Long?>` accepts it.
 Use Jakarta Validation for constraints on the bound DTO, such as a positive revision, and `@Valid` for
 nested validation. A binding failure reaches neither validation nor the handler. A well-formed stale revision
 can still produce an application response such as HTTP 409.

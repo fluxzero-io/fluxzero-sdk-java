@@ -146,7 +146,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                                               WebRouteRegistry routeRegistry) {
         var matchers = concat(getAllMethods(type).stream(), stream(type.getDeclaredConstructors()))
                 .filter(m -> config.methodMatches(type, m))
-                .map(m -> BodyBinding.of(m) == BodyBinding.EXACT
+                .map(m -> BodyBinding.forHandler(m) == BodyBinding.EXACT
                         ? new BodyMethodMatcher(m, type, parameterResolvers, config)
                         : new MethodHandlerMatcher<>(m, type, parameterResolvers, config)).toList();
         return new WebHandlerMatcher(handler, matchers, routeRegistry);

@@ -28,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -160,6 +161,16 @@ class ExactJsonBindingTest {
         for (String token : List.of("0.5", "2.0", "-128")) {
             reject(json.replace(token, "null"), Numbers.class);
         }
+    }
+
+    @Test
+    void stringBasedTypesRequireAStringToken() {
+        record Link(URI target, UUID id) {}
+        String json = "{\"target\":\"/changes\",\"id\":\"00000000-0000-0000-0000-000000000001\"}";
+        assertEquals(new Link(URI.create("/changes"), new UUID(0, 1)),
+                     ExactJsonBinding.bind(json.getBytes(UTF_8), Link.class, false));
+        reject("{\"target\":true}", Link.class);
+        reject("{\"id\":1234567890123456789012}", Link.class);
     }
 
     record Scalars(Byte small, Double amount, Float ratio, State state, List<String> names) {}

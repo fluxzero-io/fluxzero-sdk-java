@@ -183,7 +183,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     private Object resolvePayload(HasMessage message, Parameter parameter, Type type, BodyBinding policy) {
         try {
             if (policy == BodyBinding.EXACT) {
-                return resolveExactJson(message, type);
+                return ExactJsonBinding.checkElements(parameter, resolveExactJson(message, type));
             }
             if (message instanceof DeserializingMessage m && shouldBindFormPayload(m, parameter)) {
                 var formObject = DefaultWebRequestContext.getWebRequestContext(m).formObject();
@@ -210,20 +210,13 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     static Object resolveExactJson(HasMessage message, Type type) {
-        boolean socket = HttpRequestMethod.WS_MESSAGE.equals(message.getMetadata().get(WebRequest.methodKey));
-        if (!socket && !WebUtils.isJsonContentType(DefaultWebRequestContext.contentType(message))) {
-            throw new DeserializationException("Expected a JSON content type");
-        }
+        ExactJsonBinding.requireJson(message);
         if (message instanceof ChunkedDeserializingMessage chunks) {
             return ExactJsonBinding.bind(chunks.getAggregatedPayloadBytes(), type, false);
         }
         if (message instanceof DeserializingMessage wire && wire.getSerializedObjectIfPresent().isPresent()) {
             var request = wire instanceof DefaultSocketSession.RequestMessage wrapped ? wrapped : null;
             var data = wire.getSerializedObject().getData();
-            String format = request == null ? data.getFormat() : request.format;
-            if (socket && !WebUtils.isJsonContentType(format) && !"unknown".equals(format)) {
-                throw new DeserializationException("Expected a JSON socket message");
-            }
             if (request != null) {
                 return ExactJsonBinding.bind(request.frame, type, true);
             }

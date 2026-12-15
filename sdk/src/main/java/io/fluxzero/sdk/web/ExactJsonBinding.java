@@ -43,11 +43,24 @@ import com.fasterxml.jackson.databind.deser.std.DelegatingDeserializer;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.type.ArrayType;
+import io.fluxzero.common.reflection.KotlinReflectionUtils;
+import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 
 import java.io.IOException;
+import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+
+import static io.fluxzero.common.ObjectUtils.memoize;
 
 /** A separate reader for original web input. Never change the message serializer or its cached deserializers. */
 final class ExactJsonBinding {
@@ -84,6 +97,73 @@ final class ExactJsonBinding {
             return (Module) builder.getClass().getMethod("build").invoke(builder);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Exact Kotlin binding requires KotlinFeature.StrictNullChecks", e);
+        }
+    }
+
+    static void requireJson(HasMessage message) {
+        boolean socket = HttpRequestMethod.WS_MESSAGE.equals(message.getMetadata().get(WebRequest.methodKey));
+        String format;
+        if (socket && message instanceof DefaultSocketSession.RequestMessage request) {
+            format = request.format;
+        } else if (socket && message instanceof DeserializingMessage wire
+                   && wire.getSerializedObjectIfPresent().isPresent()) {
+            format = wire.getSerializedObject().getData().getFormat();
+        } else {
+            format = DefaultWebRequestContext.contentType(message);
+        }
+        if (!WebUtils.isJsonContentType(format) && !(socket && "unknown".equals(format))) {
+            throw new DeserializationException("Expected a JSON content type");
+        }
+    }
+
+    private static final ClassValue<Function<Parameter, List<Boolean>>> elementNullability = new ClassValue<>() {
+        @Override
+        protected Function<Parameter, List<Boolean>> computeValue(Class<?> owner) {
+            if (!ReflectionUtils.isKotlinReflectionSupported() || ReflectionUtils.getAnnotations(owner).stream()
+                    .noneMatch(a -> a.annotationType().getName().equals("kotlin.Metadata"))) {
+                return ignored -> List.of();
+            }
+            return memoize(parameter -> {
+                var result = new ArrayList<Boolean>();
+                var kotlin = KotlinReflectionUtils.asKotlinParameter(parameter);
+                var type = kotlin == null ? null : kotlin.getType();
+                while (type != null && !type.getArguments().isEmpty()) {
+                    type = type.getArguments().getLast().getType();
+                    if (type != null) {
+                        result.add(type.isMarkedNullable());
+                    }
+                }
+                return result;
+            });
+        }
+    };
+
+    static Object checkElements(Parameter parameter, Object body) {
+        if (body instanceof Collection<?> || body instanceof Map<?, ?> || body instanceof Object[]) {
+            var nullable = elementNullability.get(parameter.getDeclaringExecutable().getDeclaringClass()).apply(parameter);
+            checkElements(body, nullable, 0);
+        }
+        return body;
+    }
+
+    private static void checkElements(Object body, List<Boolean> nullable, int depth) {
+        if (depth == nullable.size()) {
+            return;
+        }
+        Collection<?> elements = switch (body) {
+            case Map<?, ?> map -> map.values();
+            case Object[] array -> Arrays.asList(array);
+            case Collection<?> collection -> collection;
+            default -> List.of();
+        };
+        for (var element : elements) {
+            if (element == null) {
+                if (!nullable.get(depth)) {
+                    throw new DeserializationException("Expected non-null JSON elements");
+                }
+            } else {
+                checkElements(element, nullable, depth + 1);
+            }
         }
     }
 

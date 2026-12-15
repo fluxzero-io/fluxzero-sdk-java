@@ -98,24 +98,31 @@ class WebBodyBindingTest {
         }
     }
 
-    @Test
-    void socketInputUsesTheOriginalFrameAndRespectsAnExplicitFormat() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void socketInputUsesTheOriginalFrameAndRespectsAnExplicitFormat(boolean async) {
         var jackson = new JacksonSerializer();
         var wrapper = (Serializer) Proxy.newProxyInstance(Serializer.class.getClassLoader(),
                 new Class<?>[]{Serializer.class}, (proxy, method, args) -> method.invoke(jackson, args));
-        var fixture = TestFixture.createAsync(DefaultFluxzero.builder().replaceSerializer(wrapper), new Object() {
+        var builder = DefaultFluxzero.builder().replaceSerializer(wrapper);
+        var endpoint = new Object() {
             @HandleSocketMessage(value = "/exact", bodyBinding = EXACT)
             long change(Expected body) { return body.revision; }
-        });
+        };
+        var fixture = async ? TestFixture.createAsync(builder, endpoint) : TestFixture.create(builder, endpoint);
         try (var ignored = fixture.getFluxzero()) {
-            for (String format : List.of("unknown", "application/octet-stream")) {
-                var response = fixture.whenWebRequest(WebRequest.builder().url("/exact")
+            for (String format : List.of("unknown", "application/json", "application/vnd.change+json",
+                                         "application/octet-stream", "text/plain")) {
+                var request = WebRequest.builder().url("/exact")
                         .method(HttpRequestMethod.WS_MESSAGE).metadata(Metadata.of(WebRequest.sessionIdKey, "session"))
-                        .contentType(format).payload("{\"revision\":2}".getBytes(UTF_8)).build());
-                if (format.equals("unknown")) {
+                        .contentType(format);
+                byte[] json = "{\"revision\":2}".getBytes(UTF_8);
+                var response = fixture.whenWebRequest((format.endsWith("json") ? request.rawJson(json)
+                        : request.payload(json)).build());
+                if (format.equals("unknown") || format.endsWith("json")) {
                     response.expectWebResponses(2L).andThen();
                 } else {
-                    response.expectError(DeserializationException.class);
+                    response.expectError(DeserializationException.class).andThen();
                 }
             }
         }
@@ -230,6 +237,29 @@ class WebBodyBindingTest {
             assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
                 @HandlePost(bodyBinding = EXACT)
                 void named(@BodyParam String field, Expected body) {}
+            }));
+        }
+    }
+
+    @Test
+    void routesSharingAMethodMustAgreeOnBinding() {
+        var fixture = TestFixture.create(new Object() {
+            @HandlePost(value = "/same", strictBody = true)
+            @HandlePut(value = "/same", bodyBinding = STRICT)
+            long same(Expected input) { return input.revision; }
+        });
+        try (var app = fixture.getFluxzero()) {
+            fixture.whenWebRequest(WebRequest.put("/same").rawJson("{\"revision\":2} {}").build())
+                    .expectError(DeserializationException.class);
+            assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
+                @HandlePost("/first")
+                @HandlePut(value = "/first", bodyBinding = EXACT)
+                void first(Expected input) {}
+            }));
+            assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
+                @HandlePut(value = "/last", bodyBinding = EXACT)
+                @HandlePost("/last")
+                void last(Expected input) {}
             }));
         }
     }

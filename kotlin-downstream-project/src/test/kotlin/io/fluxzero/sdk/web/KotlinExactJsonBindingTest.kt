@@ -28,6 +28,15 @@ class KotlinExactJsonBindingTest {
         @HandlePost("/batch", bodyBinding = EXACT)
         fun batch(body: Batch): Long = body.items.first().revision + body.numbers.first() + (body.optional.first() ?: 0)
 
+        @HandlePost("/numbers", bodyBinding = EXACT)
+        fun numbers(items: List<Long>) = items.size
+
+        @HandlePost("/nullable", bodyBinding = EXACT)
+        fun nullable(items: List<Long?>) = items.size
+
+        @HandlePost("/nested", bodyBinding = EXACT)
+        fun nested(items: List<List<Long>>) = items.size
+
         @HandlePost("/changes", bodyBinding = EXACT)
         fun change(body: Change): Long = body.expected.revision
     }
@@ -45,7 +54,15 @@ class KotlinExactJsonBindingTest {
                 val item = """{"revision":2}"""
                 post(item, "1").expectWebResponse { it.status == 200 && it.getPayload<Any>().toString() == "3" }.andThen()
                 post("null", "1").expectError(DeserializationException::class.java).andThen()
-                post(item, "null").expectError(DeserializationException::class.java)
+                post(item, "null").expectError(DeserializationException::class.java).andThen()
+                fixture.whenWebRequest(WebRequest.post("/numbers").rawJson("[1]").build())
+                    .expectWebResponse { it.status == 200 }.andThen()
+                fixture.whenWebRequest(WebRequest.post("/nullable").rawJson("[null]").build())
+                    .expectWebResponse { it.status == 200 }.andThen()
+                fixture.whenWebRequest(WebRequest.post("/nested").rawJson("[[null]]").build())
+                    .expectError(DeserializationException::class.java).andThen()
+                fixture.whenWebRequest(WebRequest.post("/numbers").rawJson("[null]").build())
+                    .expectError(DeserializationException::class.java)
             }
         }
     }

@@ -20,6 +20,7 @@ import com.fasterxml.jackson.core.util.JsonParserDelegate;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.deser.std.DelegatingDeserializer;
+import com.fasterxml.jackson.databind.deser.std.FromStringDeserializer;
 import com.fasterxml.jackson.databind.util.ClassUtil;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 
@@ -37,7 +38,8 @@ final class ExactScalars extends DelegatingDeserializer {
             return new ExactScalars(type, delegate);
         }
         return boxed == Byte.class || boxed == Float.class || boxed == Double.class || boxed == String.class
-               || boxed == Instant.class || boxed.isEnum() ? new ExactScalars(boxed, delegate) : delegate;
+               || boxed == Instant.class || boxed.isEnum() || delegate instanceof FromStringDeserializer<?>
+               ? new ExactScalars(boxed, delegate) : delegate;
     }
 
     private ExactScalars(Class<?> type, JsonDeserializer<?> delegate) {
@@ -52,7 +54,8 @@ final class ExactScalars extends DelegatingDeserializer {
 
     @Override
     public Object deserialize(JsonParser parser, DeserializationContext context) throws IOException {
-        if (type == String.class || type == Instant.class || type.isEnum()) {
+        if (type == String.class || type == Instant.class || type.isEnum()
+            || _delegatee instanceof FromStringDeserializer<?>) {
             if (!parser.hasToken(JsonToken.VALUE_STRING)) {
                 throw new DeserializationException("Expected a JSON string");
             }
@@ -67,7 +70,7 @@ final class ExactScalars extends DelegatingDeserializer {
                     throw new DeserializationException("Expected an ISO-8601 instant", e);
                 }
             }
-            if (!text.equals(text.strip())) {
+            if (type.isEnum() && !text.equals(text.strip())) {
                 throw new DeserializationException("Expected an exact JSON enum name");
             }
             return super.deserialize(parser, context);
