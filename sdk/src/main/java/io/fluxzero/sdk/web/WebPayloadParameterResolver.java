@@ -94,18 +94,19 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     private Function<HasMessage, Object> resolve(Parameter p, boolean strict) {
         Type type = p.getParameterizedType();
-        return m -> {
-            Object payload = resolvePayload(m, p, type, strict);
-            if (payload != null) {
-                if (validatePayload) {
-                    assertValid(payload);
-                }
-                if (authoriseUser) {
-                    assertAuthorized(payload.getClass(), User.getCurrent());
-                }
+        return m -> checkPayload(resolvePayload(m, p, type, strict));
+    }
+
+    private Object checkPayload(Object payload) {
+        if (payload != null) {
+            if (validatePayload) {
+                assertValid(payload);
             }
-            return payload;
-        };
+            if (authoriseUser) {
+                assertAuthorized(payload.getClass(), User.getCurrent());
+            }
+        }
+        return payload;
     }
 
     @Override
@@ -115,7 +116,21 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             return null;
         }
         try {
-            return test(message, parameter) ? resolve(parameter, methodAnnotation) : null;
+            if (getClass() != WebPayloadParameterResolver.class) {
+                return test(message, parameter) ? resolve(parameter, methodAnnotation) : null;
+            }
+            var strict = requiresStrictBody(parameter);
+            if (authoriseUser && !hasStreamingPayload(message)) {
+                Type type = parameter.getParameterizedType();
+                Object payload = resolvePayload(message, parameter, type, strict);
+                if (shouldIgnore(payload)) {
+                    return null;
+                }
+                if (strict) {
+                    return m -> checkPayload(m == message ? payload : resolvePayload(m, parameter, type, strict));
+                }
+            }
+            return resolve(parameter, strict);
         } catch (DeserializationException failure) {
             // The route still applies. Report this exact binding failure during invocation, inside the normal
             // error handling and response mapping, without attempting to deserialize the same body again.
@@ -124,18 +139,14 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     @Override
-    public boolean test(HasMessage m, Parameter p) {
-        return test(m, p, requiresStrictBody(p));
+    public boolean test(HasMessage message, Parameter parameter) {
+        var strict = requiresStrictBody(parameter);
+        return !authoriseUser || hasStreamingPayload(message)
+               || !shouldIgnore(resolvePayload(message, parameter, parameter.getParameterizedType(), strict));
     }
 
-    private boolean test(HasMessage m, Parameter p, boolean strict) {
-        if (authoriseUser && !hasStreamingPayload(m)) {
-            Object payload = resolvePayload(m, p, p.getParameterizedType(), strict);
-            if (payload != null && ignoreSilently(payload.getClass(), User.getCurrent())) {
-                return false;
-            }
-        }
-        return PreparedParameterResolver.super.test(m, p);
+    private static boolean shouldIgnore(Object payload) {
+        return payload != null && ignoreSilently(payload.getClass(), User.getCurrent());
     }
 
     private boolean hasStreamingPayload(HasMessage message) {

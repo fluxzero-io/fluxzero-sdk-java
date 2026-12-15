@@ -41,6 +41,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -105,6 +106,28 @@ class WebPayloadParameterResolverTest {
         var resolver = new WebPayloadParameterResolver(false, false);
         var bind = resolver.resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class));
         assertThrows(DeserializationException.class, () -> bind.apply(replaced));
+    }
+
+    @Test
+    void strictSelectionReadsTheBodyOnceAndChecksReplacementData() throws Exception {
+        var method = BodyPolicies.class.getDeclaredMethod("message", Input.class);
+        var reads = new AtomicInteger();
+        var data = new Data<byte[]>(() -> {
+            reads.incrementAndGet();
+            return "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }, null, 0, "application/json");
+        var metadata = WebRequest.builder().url("/socket").method(HttpRequestMethod.WS_MESSAGE).build().getMetadata();
+        var wire = new SerializedMessage(data, metadata, "id", 0L);
+        var input = new Input(null);
+        var message = new DeserializingMessage(wire, type -> input, MessageType.WEBREQUEST, null,
+                                               new JacksonSerializer());
+        var bind = new WebPayloadParameterResolver(true, true).resolveIfPossible(
+                method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class), message);
+
+        assertSame(input, bind.apply(message));
+        assertEquals(1, reads.get());
+        var replacement = new Data<>("{} {}".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0);
+        assertThrows(DeserializationException.class, () -> bind.apply(message.withData(replacement)));
     }
 
     @Test
