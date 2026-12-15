@@ -149,6 +149,10 @@ public class DefaultSocketSession implements SocketSession {
         public DeserializingMessage withMetadata(Metadata metadata) {
             return new RequestMessage(super.withMetadata(metadata), frame);
         }
+
+        static boolean usesJsonDecoder(DeserializingMessage message) {
+            return WebUtils.isJsonContentType(fallbackFormat(message));
+        }
     }
 
     /**

@@ -788,15 +788,15 @@ public abstract class AbstractSerializer<I> implements Serializer {
             }
         };
         return Stream.of("unknown".equals(s.data().getFormat())
-                ? new UntypedPayload<>(s, decode, this) : new DeserializingObject<>(s, decode));
+                ? new UntypedPayload<>(s, decode, getFormat()) : new DeserializingObject<>(s, decode));
     }
 
     static final class UntypedPayload<S extends SerializedObject<byte[]>> extends DeserializingObject<byte[], S> {
-        final AbstractSerializer<?> decoder;
+        final String format;
 
-        UntypedPayload(S object, Function<Type, Object> decode, AbstractSerializer<?> decoder) {
+        UntypedPayload(S object, Function<Type, Object> decode, String format) {
             super(object, decode);
-            this.decoder = decoder;
+            this.format = format;
         }
     }
 

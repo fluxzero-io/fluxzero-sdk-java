@@ -24,6 +24,7 @@ import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.AbstractSerializer;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -105,12 +106,21 @@ class WebPayloadParameterResolverTest {
                 wire.withData(new Data<>("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0,
                                          "application/json")), MessageType.WEBREQUEST);
         var replaced = original.putContext(String.class, "trace").withData(wire.getData());
+        assertTrue(original.getContext(AbstractSerializer.class).isEmpty());
         assertSame("trace", replaced.getContext(String.class).orElseThrow());
         replaced.putContext(String.class, "updated");
         assertEquals("updated", original.getContext(String.class).orElseThrow());
         var resolver = new WebPayloadParameterResolver(false, false);
         var bind = resolver.resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class));
         assertThrows(DeserializationException.class, () -> bind.apply(replaced));
+        var other = mock(AbstractSerializer.class);
+        var copy = replaced.putContext(AbstractSerializer.class, other).withMetadata(wire.getMetadata());
+        assertSame(other, copy.getContext(AbstractSerializer.class).orElseThrow());
+        assertThrows(DeserializationException.class, () -> bind.apply(copy));
+        copy.withoutContext(AbstractSerializer.class);
+        assertTrue(copy.getContext(AbstractSerializer.class).isEmpty());
+        assertSame(other, original.getContext(AbstractSerializer.class).orElseThrow());
+        assertThrows(DeserializationException.class, () -> bind.apply(copy));
     }
 
     @Test
