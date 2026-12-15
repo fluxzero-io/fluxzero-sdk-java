@@ -23,6 +23,7 @@ import io.fluxzero.common.api.modeling.AwaitModelGraphProjection;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.GetModelChange;
+import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.ModelCommitStep;
 import io.fluxzero.common.api.modeling.ModelCommitTarget;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
@@ -56,13 +57,18 @@ import io.fluxzero.common.api.tracking.SegmentRange;
 import io.fluxzero.common.serialization.compression.CompressionAlgorithm;
 import io.fluxzero.common.tracking.Tracker;
 import io.fluxzero.common.search.Document;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.websocket.JdkWebsocketConnector;
 import io.fluxzero.sdk.common.websocket.ServiceUrlBuilder;
 import io.fluxzero.sdk.common.websocket.WebsocketCloseReason;
 import io.fluxzero.sdk.common.websocket.WebsocketConnectionOptions;
 import io.fluxzero.sdk.common.websocket.WebsocketEndpoint;
 import io.fluxzero.sdk.common.websocket.WebsocketSession;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.persisting.eventsourcing.AggregateEventStream;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
@@ -104,6 +110,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.common.MessageType.CUSTOM;
 import static io.fluxzero.common.MessageType.EVENT;
+import static io.fluxzero.common.MessageType.METRICS;
+import static io.fluxzero.common.MessageType.QUERY;
 import static io.fluxzero.common.api.search.BulkUpdate.Type.delete;
 import static io.fluxzero.common.api.search.BulkUpdate.Type.index;
 import static io.fluxzero.common.api.search.SearchCollectionType.regular;
@@ -113,6 +121,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Execution(ExecutionMode.CONCURRENT)
@@ -170,6 +179,55 @@ class TestServerWebsocketContractTest {
                 .expectSuccessfulResult().expectNoErrors()
                 .expectThat(fc -> assertEquals(new AliasCompanion(id, "alias-code"),
                         io.fluxzero.sdk.Fluxzero.loadGraph("alias-code", AliasCompanion.class).get()));
+    }
+
+    @Test
+    void graphReadMetricsKeepTheTriggerDuringModelApplyAndReplay() {
+        var config = clientConfig("apply-metrics", UUID.randomUUID().toString(), null)
+                .toBuilder().disableMetrics(false).build().withGatewaySessions(METRICS, 1);
+        var phaseByRequest = new ConcurrentHashMap<String, String>();
+        var builder = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive()
+                .addDispatchInterceptor((message, type, topic) -> {
+                    if (Graph.isApplying() && message.getPayload() instanceof GetModelEvents.Metric) {
+                        String requestId = message.getMetadata().get("requestId");
+                        assertNull(phaseByRequest.putIfAbsent(requestId, Graph.isLoading() ? "replay" : "update"),
+                                   "Nested publication reached the interceptor");
+                        var failure = assertThrows(IllegalStateException.class,
+                                () -> Fluxzero.publishMetrics(message.getPayload(), message.getMetadata()));
+                        assertTrue(failure.getMessage().contains("FZ-SDK-0011"));
+                    }
+                    return message;
+                }, METRICS);
+        try (var app = builder.build(WebSocketClient.newInstance(config))) {
+            var update = new Message(new CreateReading("counter"), Metadata.of("$traceId", "write-trace"));
+            app.apply(fc -> fc.executeModelCommit(update).join());
+            var read = new DeserializingMessage(new Message("read", Metadata.of("$traceId", "read-trace")),
+                                                QUERY, app.serializer());
+            assertEquals(new Reading("counter", false), app.apply(fc -> read.apply(
+                    ignored -> Fluxzero.loadCurrentGraph("counter", Reading.class).get())));
+
+            // Wait for earlier metrics on this session to reach the server before reading the log.
+            app.metricsGateway().publish("fence", Metadata.empty(), STORED).join();
+            var metrics = app.client().getTrackingClient(METRICS).readFromIndex(0L, 1000).stream()
+                    .filter(m -> GetModelEvents.Metric.class.getName().equals(m.getType()))
+                    .map(SerializedMessage::getMetadata)
+                    .filter(m -> phaseByRequest.containsKey(m.get("requestId"))).toList();
+            assertEquals(List.of("update", "replay"),
+                         metrics.stream().map(m -> phaseByRequest.get(m.get("requestId"))).toList());
+            assertEquals(List.of("write-trace", "read-trace"), metrics.stream().map(m -> m.get("$traceId")).toList());
+            assertEquals(List.of(update.getMessageId(), read.getMessageId()),
+                         metrics.stream().map(m -> m.get("$correlationId")).toList());
+        }
+    }
+
+    @io.fluxzero.sdk.modeling.Model(searchable = false, cached = false)
+    record Reading(@io.fluxzero.sdk.modeling.EntityId String id, boolean present) {}
+
+    record CreateReading(String id) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply
+        Reading apply() {
+            return new Reading(id, Fluxzero.loadGraph("other", Reading.class).isPresent());
+        }
     }
 
     @Test

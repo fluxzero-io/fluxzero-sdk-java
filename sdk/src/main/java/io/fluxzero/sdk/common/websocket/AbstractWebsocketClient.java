@@ -665,7 +665,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     private void publishRequestMetrics(
             Request request, Object correlationData, String sessionId) {
         if (metricsEnabled()) {
-            tryPublishMetrics(request, applyCorrelationData(metricsMetadata(), correlationData)
+            WebsocketMetricDispatch.publish(this, request, applyCorrelationData(metricsMetadata(), correlationData)
                     .with("sessionId", sessionId).with("requestId", request.getRequestId()));
         }
     }
@@ -1687,6 +1687,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         try {
             Object metric = metricOf(message);
             if (metric != null) {
+                WebsocketMetricDispatch.prepare(message, metadata, metric);
                 Fluxzero.getOptionally().ifPresentOrElse(
                         f -> publishCorrelatedMetric(metric, metadata),
                         () -> client.getGatewayClient(METRICS).append(

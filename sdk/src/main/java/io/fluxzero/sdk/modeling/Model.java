@@ -56,10 +56,10 @@ import java.lang.annotation.Target;
  * supported.
  * <p>
  * A model's {@code @Apply} methods, including those of its {@link Member @Member} entities, must not publish messages.
- * They run again whenever a model that is not cached is rebuilt from its events, and they are not part of the commit,
- * so a gateway refuses any command, event, query, metric, web request, custom message or schedule dispatched while
- * one runs, with an {@link IllegalStateException} ({@code FZ-SDK-0011}) that fails the update. Handle the applied event in an event handler
- * instead, or use a {@link io.fluxzero.sdk.scheduling.Deadline @Deadline} for delayed work. Legacy aggregate applies
+ * They run again whenever an uncached model is rebuilt from its events. A command, event, query, metric, web
+ * request, custom message or schedule published by application code during this step fails the update with an
+ * {@link IllegalStateException} ({@code FZ-SDK-0011}). Handle the applied event in an event handler instead, or use
+ * a {@link io.fluxzero.sdk.scheduling.Deadline @Deadline} for delayed work. Legacy aggregate applies
  * are not affected.
  *
  * <h2>Persistence</h2>

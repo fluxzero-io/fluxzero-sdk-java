@@ -20,6 +20,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
@@ -38,8 +39,9 @@ import java.util.concurrent.Callable;
  * cached is rebuilt from its stored events, so anything it publishes would be published again on every rebuild, and
  * it is never part of the commit. Model application marks the thread while such a method runs, and Fluxzero registers
  * {@link #INSTANCE} as the first dispatch interceptor for commands, events, queries, custom messages, metrics, web
- * requests and schedules, so a message dispatched in that scope fails before any other interceptor sees it. Handle the
- * applied event instead, or use a {@code @Deadline} for delayed work.
+ * requests and schedules, so an application publication in that scope fails before any other interceptor sees it.
+ * The SDK may still report a WebSocket read through the normal metrics chain. Handle the applied event in an
+ * event handler, or use a {@code @Deadline} for delayed work.
  *
  * <p>Model events published by the commit are not affected, and neither are legacy {@code @Aggregate} applies, which
  * do not mark the thread. This class is part of the SDK's internal wiring between Model application and dispatch;
@@ -66,7 +68,10 @@ public final class ModelApplyPublicationGuard implements DispatchInterceptor, Mo
 
     @Override
     public Message interceptDispatch(Message message, MessageType messageType, String topic) {
-        checkPublication(messageType, message.getPayloadClass());
+        if (Graph.isApplying() && !(messageType == MessageType.METRICS && WebsocketMetricDispatch.claim(message))) {
+            throw new IllegalStateException(FluxzeroErrors.modelApplyPublished(
+                    describe(currentApply.get()), messageType, message.getPayloadClass()).format());
+        }
         return message;
     }
 
@@ -106,13 +111,6 @@ public final class ModelApplyPublicationGuard implements DispatchInterceptor, Mo
             } else {
                 currentApply.set(previous);
             }
-        }
-    }
-
-    private static void checkPublication(MessageType messageType, Class<?> payloadClass) {
-        if (Graph.isApplying()) {
-            throw new IllegalStateException(FluxzeroErrors.modelApplyPublished(
-                    describe(currentApply.get()), messageType, payloadClass).format());
         }
     }
 
