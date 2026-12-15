@@ -105,7 +105,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.fluxzero.common.Guarantee.STORED;
@@ -185,22 +184,19 @@ class TestServerWebsocketContractTest {
     @Test
     void graphReadMetricsKeepTheTriggerDuringModelApplyAndReplay() {
         var config = clientConfig("apply-metrics", UUID.randomUUID().toString(), null)
-                .toBuilder().disableMetrics(false).build();
-        var probing = new AtomicBoolean();
+                .toBuilder().disableMetrics(false).build().withGatewaySessions(METRICS, 1);
+        var phaseByRequest = new ConcurrentHashMap<String, String>();
         var builder = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive()
                 .addDispatchInterceptor((message, type, topic) -> {
-                    if (!Graph.isApplying() || !(message.getPayload() instanceof GetModelEvents.Metric)) {
-                        return message;
-                    }
-                    assertTrue(probing.compareAndSet(false, true), "Nested dispatch reached the interceptor");
-                    try {
+                    if (Graph.isApplying() && message.getPayload() instanceof GetModelEvents.Metric) {
+                        String requestId = message.getMetadata().get("requestId");
+                        assertNull(phaseByRequest.putIfAbsent(requestId, Graph.isLoading() ? "replay" : "update"),
+                                   "Nested publication reached the interceptor");
                         var failure = assertThrows(IllegalStateException.class,
                                 () -> Fluxzero.publishMetrics(message.getPayload(), message.getMetadata()));
                         assertTrue(failure.getMessage().contains("FZ-SDK-0011"));
-                        return message.addMetadata("phase", Graph.isLoading() ? "replay" : "update");
-                    } finally {
-                        probing.set(false);
                     }
+                    return message;
                 }, METRICS);
         try (var app = builder.build(WebSocketClient.newInstance(config))) {
             var update = new Message(new CreateReading("counter"), Metadata.of("$traceId", "write-trace"));
@@ -210,13 +206,17 @@ class TestServerWebsocketContractTest {
             assertEquals(new Reading("counter", false), app.apply(fc -> read.apply(
                     ignored -> Fluxzero.loadCurrentGraph("counter", Reading.class).get())));
 
+            // Wait for earlier metrics on this session to reach the server before reading the log.
             app.metricsGateway().publish("fence", Metadata.empty(), STORED).join();
             var metrics = app.client().getTrackingClient(METRICS).readFromIndex(0L, 1000).stream()
-                    .filter(m -> m.getType().equals(GetModelEvents.Metric.class.getName()))
-                    .map(SerializedMessage::getMetadata).filter(m -> m.containsKey("phase")).toList();
-            assertEquals(List.of("update", "replay"), metrics.stream().map(m -> m.get("phase")).toList());
+                    .filter(m -> GetModelEvents.Metric.class.getName().equals(m.getType()))
+                    .map(SerializedMessage::getMetadata)
+                    .filter(m -> phaseByRequest.containsKey(m.get("requestId"))).toList();
+            assertEquals(List.of("update", "replay"),
+                         metrics.stream().map(m -> phaseByRequest.get(m.get("requestId"))).toList());
             assertEquals(List.of("write-trace", "read-trace"), metrics.stream().map(m -> m.get("$traceId")).toList());
-            assertEquals(read.getMessageId(), metrics.getLast().get("$correlationId"));
+            assertEquals(List.of(update.getMessageId(), read.getMessageId()),
+                         metrics.stream().map(m -> m.get("$correlationId")).toList());
         }
     }
 

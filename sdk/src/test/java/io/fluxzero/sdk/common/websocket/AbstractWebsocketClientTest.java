@@ -309,7 +309,9 @@ class AbstractWebsocketClientTest {
             TestFixture.create().whenExecuting(ignored -> ModelApplyPublicationGuard.run(method, () -> {
                 client.tryPublishMetrics(request, metadata);
                 return null;
-            })).expectSuccessfulResult().expectNoMetrics();
+            })).expectSuccessfulResult().expectNoMetrics()
+                    .andThen().whenExecuting(ignored -> client.tryPublishMetrics(request, metadata))
+                    .expectMetrics(new Message(request.toMetric(), metadata));
         }
     }
 
