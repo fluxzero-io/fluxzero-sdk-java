@@ -131,7 +131,12 @@ class WebPayloadParameterResolverTest {
                 }
             };
             var chunks = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, serializer);
-            var updated = chunks.withMetadata(metadata.with("trace", "id"));
+            var copy = chunks.withMetadata(metadata.with("old", "value"));
+            var updated = copy.withMetadata(metadata.with("trace", "id"));
+            assertEquals("id", updated.getMetadataValue("trace"));
+            assertTrue(updated.containsMetadata("trace"));
+            assertFalse(updated.containsMetadata("old"));
+            assertFalse(chunks.containsMetadata("trace"));
             assertSame(updated.getSerializedObject(), updated.getSerializedObject(serializer));
             assertSame(updated.getSerializedObject(), updated.getSerializedObjectIfPresent().orElseThrow());
             chunks.appendChunk(new SerializedMessage(new Data<>(tail.getBytes(UTF_8), null, 0),

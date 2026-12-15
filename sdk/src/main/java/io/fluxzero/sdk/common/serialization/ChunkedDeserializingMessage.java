@@ -64,7 +64,7 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     private final NavigableMap<Long, SerializedMessage> pendingContinuations;
     private final CompletableFuture<Void> completed;
 
-    private volatile SerializedMessage aggregatedSerializedMessage;
+    private SerializedMessage aggregatedSerializedMessage;
     private volatile DeserializingMessage aggregatedMessage;
     private volatile Message streamingMessage;
     private volatile boolean streamingOnly;
@@ -131,12 +131,13 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     }
 
     private ChunkedDeserializingMessage(ChunkedDeserializingMessage input, Metadata metadata) {
-        super(input);
+        super(input.representativeChunk.withMetadata(metadata), __ -> null,
+              input.aggregatedMessageType, input.topic, input.serializer);
         source = input.source;
         serializer = source.serializer;
         aggregatedMessageType = source.aggregatedMessageType;
         topic = source.topic;
-        representativeChunk = source.representativeChunk.withMetadata(metadata);
+        representativeChunk = super.getSerializedObject();
         inputStream = source.inputStream;
         chunks = source.chunks;
         pendingContinuations = source.pendingContinuations;
@@ -147,17 +148,7 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     @Override
     public DeserializingMessage withMetadata(Metadata metadata) {
         return aggregatedMessageType == MessageType.WEBREQUEST
-                ? new ChunkedDeserializingMessage(this, metadata) : super.withMetadata(metadata);
-    }
-
-    @Override
-    public SerializedMessage getSerializedObject(Serializer fallbackSerializer) {
-        return source == this ? super.getSerializedObject(fallbackSerializer) : representativeChunk;
-    }
-
-    @Override
-    public Optional<SerializedMessage> getSerializedObjectIfPresent() {
-        return Optional.of(getSerializedObject(serializer));
+                ? withSameContext(new ChunkedDeserializingMessage(this, metadata)) : super.withMetadata(metadata);
     }
 
     @Override
@@ -219,71 +210,63 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
      * Returns the fully aggregated payload bytes, waiting for the final chunk when necessary.
      */
     public byte[] getAggregatedPayloadBytes() {
-        return aggregatedSerializedMessage().getData().getValue();
+        return source.aggregatedSerializedMessage().getData().getValue();
     }
 
     /**
      * Switches this message to streaming-only mode. Subsequent chunks are exposed through the input stream but are no
      * longer retained in heap for full-payload aggregation.
      */
-    public synchronized void enableStreamingOnlyMode() {
-        if (source != this) {
-            source.enableStreamingOnlyMode();
-            return;
+    public void enableStreamingOnlyMode() {
+        synchronized (source) {
+            source.streamingOnly = true;
+            chunks.clear();
+            source.aggregatedSerializedMessage = null;
+            source.aggregatedMessage = null;
         }
-        streamingOnly = true;
-        chunks.clear();
-        aggregatedSerializedMessage = null;
-        aggregatedMessage = null;
     }
 
     /**
      * Appends an additional chunk to this message.
      */
-    public synchronized void appendChunk(SerializedMessage chunk) {
-        if (source != this) {
-            source.appendChunk(chunk);
-            return;
-        }
-        aggregatedSerializedMessage = null;
-        aggregatedMessage = null;
-        byte[] bytes = chunk.getData().getValue();
-        if (!streamingOnly) {
-            chunks.add(bytes);
-        }
-        inputStream.append(bytes);
-        if (chunk.lastChunk()) {
-            inputStream.complete();
-            completed.complete(null);
+    public void appendChunk(SerializedMessage chunk) {
+        synchronized (source) {
+            source.aggregatedSerializedMessage = null;
+            source.aggregatedMessage = null;
+            byte[] bytes = chunk.getData().getValue();
+            if (!source.streamingOnly) {
+                chunks.add(bytes);
+            }
+            inputStream.append(bytes);
+            if (chunk.lastChunk()) {
+                inputStream.complete();
+                completed.complete(null);
+            }
         }
     }
 
     /**
      * Appends a continuation chunk that was already present in the current tracker batch.
      */
-    public synchronized void appendObservedContinuation(SerializedMessage message) {
-        if (source != this) {
-            source.appendObservedContinuation(message);
-            return;
+    public void appendObservedContinuation(SerializedMessage message) {
+        synchronized (source) {
+            if (!Objects.equals(getMessageId(), message.getMessageId())) {
+                throw new IllegalArgumentException("Continuation chunk belongs to a different message");
+            }
+            source.appendContinuation(message);
         }
-        if (!Objects.equals(getMessageId(), message.getMessageId())) {
-            throw new IllegalArgumentException("Continuation chunk belongs to a different message");
-        }
-        appendContinuation(message);
     }
 
     /**
      * Fails an incomplete stream and pending aggregated deserialization with the given error.
      * A body whose final chunk has already arrived remains readable.
      */
-    public synchronized void fail(Throwable error) {
-        if (source != this) {
-            source.fail(error);
-            return;
-        }
-        if (!completed.isDone()) {
-            inputStream.fail(error);
-            completed.completeExceptionally(error);
+    public void fail(Throwable error) {
+        synchronized (source) {
+            if (!completed.isDone()) {
+                inputStream.fail(error);
+                completed.completeExceptionally(error);
+            }
         }
     }
 
@@ -302,27 +285,23 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
         if (source != this) {
             return source.aggregatedSerializedMessage().withMetadata(getMetadata());
         }
+        checkAggregationEnabled();
+        awaitCompletion();
+        synchronized (this) {
+            checkAggregationEnabled();
+            if (aggregatedSerializedMessage == null) {
+                var data = representativeChunk.getData();
+                aggregatedSerializedMessage = representativeChunk.withData(new Data<>(
+                        join(chunks.toArray(byte[][]::new)), data.getType(), data.getRevision(), data.getFormat()));
+            }
+            return aggregatedSerializedMessage;
+        }
+    }
+
+    private void checkAggregationEnabled() {
         if (streamingOnly) {
             throw new IllegalStateException("Chunked payload aggregation is disabled for this streaming-only message");
         }
-        awaitCompletion();
-        SerializedMessage result = aggregatedSerializedMessage;
-        if (result == null) {
-            byte[] bytes;
-            synchronized (this) {
-                bytes = join(chunks.toArray(byte[][]::new));
-            }
-            var first = representativeChunk;
-            result = first.withData(new Data<>(
-                    bytes, first.getData().getType(), first.getData().getRevision(), first.getData().getFormat()));
-            result.setSource(first.getSource());
-            result.setTarget(first.getTarget());
-            result.setRequestId(first.getRequestId());
-            result.setIndex(first.getIndex());
-            result.setSegment(first.getSegment());
-            aggregatedSerializedMessage = result;
-        }
-        return result;
     }
 
     private ChunkProgress appendContinuation(SerializedMessage message) {
