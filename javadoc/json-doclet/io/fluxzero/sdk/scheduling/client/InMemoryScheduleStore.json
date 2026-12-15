@@ -427,7 +427,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Deserializes and returns schedules after the current clock-derived index boundary without removing them.\n"
+    "documentation" : " Returns only schedules after the current millisecond, regardless of their offset within it.\n"
   }, {
     "name" : "getSchedule",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore#getSchedule",

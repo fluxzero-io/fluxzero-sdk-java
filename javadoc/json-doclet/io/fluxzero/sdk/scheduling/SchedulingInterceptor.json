@@ -372,27 +372,6 @@
       "type" : "java.time.Instant",
       "varArgs" : false,
       "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "schedule",
-    "qualifiedName" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor#schedule",
-    "returnType" : "void",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "message",
-      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "instant",
-      "type" : "java.time.Instant",
-      "varArgs" : false,
-      "annotations" : [ ]
     }, {
       "name" : "periodic",
       "type" : "io.fluxzero.sdk.scheduling.Periodic",
@@ -505,6 +484,32 @@
     }, {
       "name" : "source",
       "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "scheduleOverride",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor#scheduleOverride",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "instant",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "periodic",
+      "type" : "io.fluxzero.sdk.scheduling.Periodic",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

@@ -18,11 +18,35 @@
       "callSuper" : "true"
     }
   } ],
-  "documentation" : " Represents a scheduled message to be delivered at a specific future time.\n <p>\n {@code Schedule} extends {@link Message} with a {@code scheduleId} and a {@code deadline} indicating when\n the message should be delivered.\n </p>\n\n <p>\n It supports transformation and enrichment just like a regular {@link Message}, and includes convenience\n methods for rescheduling.\n </p>\n\n <h2>Typical Usage</h2>\n <pre>{@code\n new Schedule(new Reminder(\"water the plants\"), Duration.ofHours(1));\n }</pre>\n\n @see Message\n",
+  "documentation" : " Represents a scheduled message to be delivered at a specific future time.\n <p>\n {@code Schedule} extends {@link Message} with a {@code scheduleId} and a {@code deadline} indicating when\n the message should be delivered.\n </p>\n\n <p>\n A deadline is stored at the first whole millisecond at or after the requested instant. This keeps\n a one-shot reminder from being consumed before a precise time check passes. Deadlines outside the\n scheduler index range are rejected with {@link IllegalArgumentException}.\n </p>\n\n <p>\n It supports transformation and enrichment just like a regular {@link Message}, and includes convenience\n methods for rescheduling.\n </p>\n\n <h2>Typical Usage</h2>\n <pre>{@code\n Fluxzero.schedule(new Reminder(\"water the plants\"), Duration.ofHours(1));\n }</pre>\n\n @see Message\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.sdk.common.Message",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "BEFORE_FIRST_DEADLINE",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule.BEFORE_FIRST_DEADLINE",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "LAST_DEADLINE",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule.LAST_DEADLINE",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "NANOS_PER_MILLI",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule.NANOS_PER_MILLI",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 1000000
+  }, {
     "name" : "deadline",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule.deadline",
     "type" : "java.time.@lombok.NonNull Instant",
@@ -405,7 +429,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " The time at which this scheduled message should be delivered.\n"
+    "documentation" : " The effective delivery time, rounded up to a whole millisecond.\n"
   }, {
     "name" : "getScheduleId",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule#getScheduleId",
@@ -449,7 +473,23 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns a new {@code Schedule} with the same {@code scheduleId} and a new deadline offset by the given duration.\n\n @param duration duration to shift the schedule forward\n @return rescheduled instance\n"
+    "documentation" : " Returns a new {@code Schedule} with the same {@code scheduleId} and a new deadline offset by the given duration.\n\n <p>The offset starts at the stored millisecond. The resulting deadline rounds up to a whole millisecond.\n\n @param duration duration to shift the schedule forward\n @return rescheduled instance\n"
+  }, {
+    "name" : "roundUpToMillisecond",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule#roundUpToMillisecond",
+    "returnType" : "java.time.Instant",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "deadline",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "withMessageId",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule#withMessageId",

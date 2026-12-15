@@ -72,7 +72,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Delay from the change that creates or changes the payload. Required for plain payloads\n without cron.\n"
+    "documentation" : " Delay from the change that creates or changes the payload. Required for plain payloads\n without cron. The SDK adds the full delay, including microseconds or nanoseconds, to the\n reference time before rounding the deadline up to a whole millisecond.\n"
   }, {
     "name" : "timeUnit",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.Deadline#timeUnit",
