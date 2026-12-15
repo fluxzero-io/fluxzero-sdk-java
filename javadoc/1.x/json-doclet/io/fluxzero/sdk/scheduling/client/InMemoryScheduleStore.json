@@ -279,7 +279,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "Returns only schedules after the current millisecond, regardless of their offset within it. "
   }, {
     "name" : "getSchedule",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore#getSchedule",
