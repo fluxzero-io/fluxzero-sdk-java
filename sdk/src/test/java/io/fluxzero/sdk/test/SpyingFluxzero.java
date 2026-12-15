@@ -251,6 +251,12 @@ public class SpyingFluxzero implements Fluxzero {
     }
 
     @Override
+    public CompletableFuture<Void> executeModelCommit(
+            Message update, String modelId, Class<?> modelType) {
+        return delegate.executeModelCommit(update, modelId, modelType);
+    }
+
+    @Override
     public CompletableFuture<Void> executeModelCommits(List<Message> updates) {
         return delegate.executeModelCommits(updates);
     }
