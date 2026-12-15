@@ -32,6 +32,7 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.TrackSelf;
 import lombok.Getter;
 import lombok.NonNull;
@@ -528,7 +529,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             dispatchInterceptor.beforeExternalDispatch(message.toMessage(), message.getMessageType(), message.getTopic());
             SerializedMessage serialized = dispatchInterceptor.modifySerializedMessage(
                     message.getSerializedObject(), message.toMessage(), message.getMessageType(), message.getTopic());
-            if (serialized != null) {
+            if (serialized != null && AutomaticMetrics.allowsLocalAppend(message, fluxzero)) {
                 fluxzero.client().forNamespace(getConsumerNamespace(message))
                         .getGatewayClient(message.getMessageType(), message.getTopic()).append(Guarantee.NONE, serialized);
             }

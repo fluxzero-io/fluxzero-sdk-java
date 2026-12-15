@@ -33,6 +33,7 @@ import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownSerializedTypeException;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerResult;
@@ -166,7 +167,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 Optional<CompletableFuture<Object>> localResult = localOnly
                         ? localHandlerRegistry.handle(localMessage(message), false)
                         : canSkipLocalHandling(message)
-                                ? Optional.empty() : localHandlerRegistry.handle(localMessage(message));
+                                ? Optional.empty() : localHandlerRegistry.handle(localMessage(message, interceptor));
                 if (localResult.isEmpty()) {
                     if (localOnly) {
                         if (messageType.isRequest()) {
@@ -243,7 +244,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     Optional<CompletableFuture<Object>> localResult = localOnly
                             ? localHandlerRegistry.handle(localMessage(message), false)
                             : canSkipLocalHandling(message)
-                                    ? Optional.empty() : localHandlerRegistry.handle(localMessage(message));
+                                    ? Optional.empty() : localHandlerRegistry.handle(localMessage(message, interceptor));
                     if (localResult.isEmpty()) {
                         if (localOnly) {
                             if (messageType.isRequest()) {
@@ -618,6 +619,12 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 ? PendingRequest.completed(CompletableFuture.failedFuture(
                         new LocalOnlyDispatchException(message.getPayloadClass(), messageType)))
                 : PendingRequest.completed(emptyReturnMessage());
+    }
+
+    private DeserializingMessage localMessage(Message message, UnaryOperator<SerializedMessage> interceptor) {
+        var local = localMessage(message);
+        // A logging local handler can append directly, bypassing the gateway's final interceptor.
+        return interceptor instanceof AutomaticMetrics metrics ? local.putContext(AutomaticMetrics.class, metrics) : local;
     }
 
     private DeserializingMessage localMessage(Message message) {
