@@ -32,6 +32,7 @@ import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -47,6 +48,49 @@ import java.util.function.Predicate;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelDeadlineTest {
+    @ParameterizedTest
+    @CsvSource({"0, 11", "1, 11", "999999, 12"})
+    void modelDelayKeepsMicrosecondsUntilAddedToTheClock(int startNanos, int deliveryMillis) {
+        Instant delivery = START.plusMillis(deliveryMillis);
+        TestFixture.create(MicrosecondAlarm.class, new Alarms()).atFixedTime(START.plusNanos(startNanos))
+                .givenCommands(new SetMicrosecondAlarm("alarm"))
+                .whenTimeAdvancesTo(delivery.minusMillis(1))
+                .expectNoEvents().expectNoErrors()
+                .andThen().whenTimeAdvancesTo(delivery)
+                .expectOnlyEvents(new Alarm("alarm")).expectNoErrors().expectNoSchedules();
+    }
+
+    @Model(searchable = false)
+    record MicrosecondAlarm(@EntityId String alarmId) {
+        @Deadline(delay = 10_001, timeUnit = TimeUnit.MICROSECONDS)
+        Alarm alarm() {
+            return new Alarm(alarmId);
+        }
+    }
+
+    record SetMicrosecondAlarm(String alarmId) {
+        @Apply
+        MicrosecondAlarm apply() {
+            return new MicrosecondAlarm(alarmId);
+        }
+    }
+
+    @Test
+    void recordedDeadlineAndReplacementUseTheSameSchedulerMillisecond() {
+        Instant requested = DUE.plusNanos(1);
+        TestFixture.create(ExplicitAlarm.class, new Alarms()).atFixedTime(START)
+                .givenCommands(new SetAlarm("alarm", requested, "first"))
+                .whenCommand(new SetAlarm("alarm", requested.plusNanos(1), "first"))
+                .expectSuccessfulResult().expectNoErrors().expectNoNewSchedules()
+                .expectThat(fc -> assertEquals(DUE.plusMillis(1),
+                        Fluxzero.loadGraph("alarm", ExplicitAlarm.class).deadlines().get("default").deadline()))
+                .andThen().givenTimeAdvancedTo(DUE)
+                .whenCommand(new SetAlarm("alarm", DUE.plusSeconds(1), "second"))
+                .expectSuccessfulResult().expectNoErrors().expectOnlyActiveScheduledCommands(new Alarm("second"))
+                .andThen().whenTimeAdvancesTo(DUE.plusSeconds(1))
+                .expectOnlyEvents(new Alarm("second")).expectNoErrors().expectNoSchedules();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void timeChangesDoNotReviveConsumedDeadlines(boolean async) {

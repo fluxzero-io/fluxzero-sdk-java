@@ -42,7 +42,9 @@ import java.lang.annotation.Target;
  * A {@code @HandleSchedule} method may return a value to control rescheduling behavior:
  * <ul>
  *     <li><b>{@code null}</b>: continue scheduling using the default strategy if the schedule is {@link Periodic}.</li>
- *     <li><b>{@link java.time.Duration} or {@link java.time.Instant}</b>: overrides the next schedule delay or time.</li>
+ *     <li><b>{@link java.time.Duration} or {@link java.time.Instant}</b>: overrides the next schedule delay or time.
+ *         For non-periodic handlers, the next time rounds up to a whole millisecond. A delay starts at the
+ *         previous scheduled time. Periodic handlers retain their existing millisecond cadence.</li>
  *     <li><b>A new payload</b>: schedules the returned object as the next scheduled message. If this new payload is annotated
  *         with {@link Periodic}, the periodic settings on that payload take precedence.</li>
  *     <li>Returning a new {@link io.fluxzero.sdk.scheduling.Schedule} reschedules that message using the specified payload and deadline.</li>

@@ -66,6 +66,9 @@ class ReminderSchedules {
 }
 ```
 
+The command carries the original deadline so the handler can compare it with the Model at full precision.
+Only the scheduled delivery time rounds up to a whole millisecond.
+
 Register this consumer with the application. `singleTracker = true` serializes its reconciliation work, including
 parent-triggered deletion and direct reminder events that may have different routing segments. Do not independently
 write the same schedule from another consumer. Stable IDs and current-intent reads make these effects repeatable.

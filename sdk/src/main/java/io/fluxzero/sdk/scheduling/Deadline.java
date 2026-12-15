@@ -62,7 +62,8 @@ public @interface Deadline {
 
     /**
      * Delay from the change that creates or changes the payload. Required for plain payloads
-     * without cron.
+     * without cron. The SDK adds the full delay, including microseconds or nanoseconds, to the
+     * reference time before rounding the deadline up to a whole millisecond.
      */
     long delay() default -1;
 
