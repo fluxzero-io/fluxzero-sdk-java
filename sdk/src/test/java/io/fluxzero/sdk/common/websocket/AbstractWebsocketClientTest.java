@@ -48,10 +48,12 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
+import io.fluxzero.sdk.modeling.ModelApplyPublicationGuard;
 import io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -294,6 +296,20 @@ class AbstractWebsocketClientTest {
                         assertEquals("stored-trace", DeserializingMessage.getCurrent().getMetadata().get("$traceId"));
                         return offset + 1;
                     }), (offset, event, failure) -> new IllegalStateException(failure))));
+        }
+    }
+
+    @Test
+    void callingTheMetricHookDirectlyDoesNotAuthorizeAPublicationDuringApply(TestInfo test) {
+        var config = WebSocketClient.ClientConfig.builder().runtimeBaseUrl("ws://127.0.0.1").name("direct").build();
+        var request = new TrackModelUpdates(20L, 1, 0L);
+        var metadata = Metadata.of("sessionId", "custom", "requestId", request.getRequestId());
+        var method = test.getTestMethod().orElseThrow();
+        try (var client = new TestClient(mock(WebsocketConnector.class), config)) {
+            TestFixture.create().whenExecuting(ignored -> ModelApplyPublicationGuard.run(method, () -> {
+                client.tryPublishMetrics(request, metadata);
+                return null;
+            })).expectSuccessfulResult().expectNoMetrics();
         }
     }
 

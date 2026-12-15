@@ -64,6 +64,9 @@ under `io.fluxzero.common.api.modeling`; use them for diagnostics, not as applic
 | `PlanModelDeletion.Metric` / `ModelDeletionPlan.Metric` | Physical erasure planning and the resulting scope |
 | `DeleteModel.Metric` / `ModelDeletionResult.Metric` | Erasure request and result, including affected Model scope |
 
+A Graph read inside Model `@Apply` can emit an automatic WebSocket request metric. During replay, correlate it
+with the request that caused reconstruction. Application code in `@Apply` may not publish metrics itself.
+
 Do not infer successful commit or completed erasure from the request metric alone. Inspect the result and qualify
 the application-facing completion boundary.
 

@@ -104,8 +104,9 @@ public interface Graph<T> {
      * of its {@link Member @Member} entities, is running on this thread. This is the case for a live update as well as
      * while a Model is rebuilt from its stored events.
      * <p>
-     * Fluxzero rejects every message published in this scope (error code {@code FZ-SDK-0011}). Interceptors and
-     * other application hooks can use this method to skip work that must not run while a Model's state is computed.
+     * Fluxzero rejects messages published by application code in this scope (error code {@code FZ-SDK-0011}).
+     * A WebSocket read may still dispatch an automatic SDK metric while this method returns {@code true}.
+     * Interceptors can use this method to skip side effects while a Model's state is computed.
      * Legacy {@code @Aggregate} applies are reported by {@link Entity#isApplying()} instead.
      *
      * @return {@code true} while a Model's {@code @Apply} method runs on this thread
