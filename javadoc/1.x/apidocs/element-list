@@ -44,6 +44,7 @@ io.fluxzero.sdk.publishing
 io.fluxzero.sdk.publishing.client
 io.fluxzero.sdk.publishing.correlation
 io.fluxzero.sdk.publishing.dataprotection
+io.fluxzero.sdk.publishing.internal
 io.fluxzero.sdk.publishing.routing
 io.fluxzero.sdk.scheduling
 io.fluxzero.sdk.scheduling.client
