@@ -64,6 +64,7 @@ import java.lang.reflect.Modifier;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -2101,13 +2102,13 @@ final class ModelReplayCursor {
                 String name = head.getModelType();
                 Class<?> type = modelTypeResolver.knownModelType(name, id).orElse(null);
                 // A recursive metadata closure may contain contracts outside the eventual cascade.
-                if (type != null && !recursive) {
+                boolean resolved = type != null && !recursive;
+                if (resolved) {
                     EntityMetadata.validate(type);
-                    if (direction == ModelRelationshipRead.Direction.CHILDREN && !roots.contains(id)
-                        && !boundary.before()) {
-                        values.siblings.put(id, new GraphValues.Sibling(type, head));
-                    }
                 }
+                int position = resolved && direction == ModelRelationshipRead.Direction.CHILDREN
+                               && !roots.contains(id) && !boundary.before()
+                        ? values.readAhead.addSibling(type, head) : -1;
                 nodes.put(id, new ModelGraphResolver.ModelNode(id, name, type,
                         new ModelGraphResolver.HeadValue() {
                             private ModelHeadState previousHead;
@@ -2146,13 +2147,7 @@ final class ModelReplayCursor {
                                 boolean tracked = cacheTracker != null && !historical && !boundary.before()
                                         && EntityMetadata.validate(valueType).rootConfiguration().orElseThrow()
                                                 .eventSourced();
-                                if (tracked) {
-                                    ModelCacheTracker.CurrentModel cached = cacheTracker.peekCurrentVersion(id, valueType);
-                                    if (cached != null && matchesRevision(cached.entity(), valueType, head)) {
-                                        return cached.entity();
-                                    }
-                                }
-                                Entity<?> entity = values.get(target, head, tracked);
+                                Entity<?> entity = values.get(target, head, tracked, position);
                                 return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
                             }
                         }));
@@ -2175,24 +2170,130 @@ final class ModelReplayCursor {
     }
 
     /**
-     * Reconstructs the values of the Models in one Graph relationship read. The first value is read alone. Each
-     * later read also takes as many sibling children as values were read before, so a caller that asks for every
-     * child causes a number of reads that grows with the logarithm of their count, and a caller that asks for a few
-     * never causes more than twice as many values to be read.
+     * Budget for a single relationship query, guarded by its GraphValues. Each requested child permits
+     * one outstanding sibling. Only consumption restores that slot, even if an attempted batch failed.
+     * Memberships estimate direct replay from the pinned heads, excluding bytes and replay dependencies.
      */
-    private final class GraphValues {
+    static final class GraphReadAhead {
         private record Sibling(Class<?> type, ModelHeadState head) {
         }
 
         private static final int MAX_BATCH = 256;
 
+        private final int membershipLimit;
+        // The position captured by each lazy value stays valid when other values are read.
+        private final List<Sibling> siblings = new ArrayList<>();
+        private final BitSet unread = new BitSet();
+        private final Set<Class<?>> requestedTypes = new LinkedHashSet<>();
+        /** A null value reserves the ID before replay starts. A concurrent caller can still read it directly. */
+        private final Map<String, Entity<?>> ahead = new HashMap<>();
+        private boolean mixedTypes;
+        private int remaining, requested;
+        private int lastPosition = -1, lastStep;
+        private long requestedMemberships, outstandingMemberships;
+
+        GraphReadAhead(int membershipLimit) {
+            this.membershipLimit = membershipLimit;
+        }
+
+        private int addSibling(Class<?> type, ModelHeadState head) {
+            // A stream that exhausts the whole budget cannot share a batch.
+            if (!head.isHistoryComplete() || head.isDeleted() || head.getSequenceNumber() < 0
+                || head.getSequenceNumber() >= membershipLimit - 1) {
+                return -1;
+            }
+            int position = siblings.size();
+            mixedTypes |= position > 0 && siblings.getFirst().type() != type;
+            unread.set(position);
+            remaining++;
+            siblings.add(new Sibling(type, head));
+            return position;
+        }
+
+        private boolean take(int position) {
+            if (position < 0 || !unread.get(position)) {
+                return false;
+            }
+            unread.clear(position);
+            remaining--;
+            return true;
+        }
+
+        private int stepFrom(int position) {
+            // In a typed selection the gaps between matching children can vary. Follow the
+            // direction, and only infer a repeated stride within a single-type collection.
+            int delta = position - lastPosition;
+            int step = !mixedTypes && delta == lastStep ? delta : Integer.signum(delta);
+            lastStep = lastPosition < 0 ? 0 : delta;
+            lastPosition = position;
+            return step;
+        }
+
+        private int next(int position, int step) {
+            int from = position + step;
+            int next = step < 0 ? unread.previousSetBit(Math.max(-1, from)) : unread.nextSetBit(from);
+            // A mixed traversal can revisit earlier children on another path.
+            if (next < 0 && requestedTypes.size() > 1) {
+                return step < 0 ? unread.previousSetBit(siblings.size() - 1) : unread.nextSetBit(0);
+            }
+            return next;
+        }
+
+        int slotsForNextRead() {
+            // Grow by at most the number already requested. Including this read, there must never
+            // be more unconsumed siblings than values the caller has asked for.
+            int available = requested + 1 - ahead.size();
+            return Math.min(MAX_BATCH - 1, Math.min(requested, available));
+        }
+
+        boolean fits(ModelHeadState candidate, ModelHeadState target) {
+            // Sequence numbers start at zero. Allow gradual growth, but do not use an earlier long read
+            // to justify replaying a long sibling alongside a short target.
+            long current = target.getSequenceNumber() + 1;
+            long size = candidate.getSequenceNumber() + 1;
+            long outstanding = outstandingMemberships + size;
+            return size <= 2 * current && outstanding <= 2 * (requestedMemberships + current)
+                   && current + outstanding <= membershipLimit;
+        }
+
+        boolean acceptsType(Class<?> type, Class<?> targetType, int scanRemaining, int slots) {
+            // Prefer requested types. Once the caller is traversing mixed types, fill otherwise unused slots.
+            return type == targetType || requestedTypes.contains(type)
+                   || requestedTypes.size() > 1 && scanRemaining <= slots;
+        }
+
+        void request(Class<?> type, ModelHeadState head) {
+            requestedTypes.add(type);
+            requested++;
+            requestedMemberships += head.getSequenceNumber() + 1;
+        }
+
+        void reserve(String id, ModelHeadState head) {
+            ahead.put(id, null);
+            outstandingMemberships += head.getSequenceNumber() + 1;
+        }
+
+        Entity<?> consume(String id, Class<?> type, ModelHeadState head) {
+            if (!ahead.containsKey(id)) {
+                return null;
+            }
+            outstandingMemberships -= head.getSequenceNumber() + 1;
+            request(type, head);
+            return ahead.remove(id);
+        }
+
+        void loaded(String id, Entity<?> entity) {
+            // A concurrent direct read may already have consumed the reservation.
+            ahead.replace(id, entity);
+        }
+    }
+
+    /** Reconstructs lazy child values at the pinned boundary, with one growing batch across paths and types. */
+    private final class GraphValues {
         private final long stateIndex;
         private final boolean historical;
         private final ModelCacheTracker cacheTracker;
-        /** Children whose value has not been read, in relationship order. */
-        private final Map<String, Sibling> siblings = new LinkedHashMap<>();
-        private final Map<String, Entity<?>> ahead = new HashMap<>();
-        private int read;
+        private final GraphReadAhead readAhead = new GraphReadAhead(settings.maxMembershipsPerRequest());
 
         private GraphValues(long stateIndex, boolean historical, ModelCacheTracker cacheTracker) {
             this.stateIndex = stateIndex;
@@ -2200,27 +2301,44 @@ final class ModelReplayCursor {
             this.cacheTracker = cacheTracker;
         }
 
-        private Entity<?> get(MutationPlan.ResolvedModel target, ModelHeadState head, boolean tracked) {
+        private Entity<?> get(MutationPlan.ResolvedModel target, ModelHeadState head, boolean tracked, int position) {
             String id = target.modelId();
-            List<MutationPlan.ResolvedModel> targets = new ArrayList<>();
-            Map<String, ModelHeadState> heads = new LinkedHashMap<>();
-            targets.add(target);
-            heads.put(id, head);
+            var cached = tracked ? cacheTracker.peekCurrentVersion(id, target.modelType()) : null;
+            boolean hit = cached != null && matchesRevision(cached.entity(), target.modelType(), head);
+            List<MutationPlan.ResolvedModel> targets;
+            Map<String, ModelHeadState> heads;
             synchronized (this) {
-                Entity<?> known = ahead.get(id);
-                if (known != null) {
-                    return known;
+                int step = position < 0 ? 1 : readAhead.stepFrom(position);
+                boolean firstRead = readAhead.take(position);
+                Entity<?> known = readAhead.consume(id, target.modelType(), head);
+                if (hit || known != null) {
+                    return hit ? cached.entity() : known;
                 }
-                boolean sibling = siblings.remove(id) != null;
-                if (sibling && requiresReplay(target, historical, head)) {
-                    var candidates = siblings.entrySet().iterator();
-                    for (int extra = Math.min(read, MAX_BATCH - 1); extra > 0 && candidates.hasNext(); ) {
-                        Map.Entry<String, Sibling> candidate = candidates.next();
-                        Class<?> type = candidate.getValue().type();
-                        ModelHeadState candidateHead = candidate.getValue().head();
+                targets = new ArrayList<>();
+                heads = new LinkedHashMap<>();
+                targets.add(target);
+                heads.put(id, head);
+                if (firstRead && requiresReplay(target, historical, head)) {
+                    int extra = readAhead.slotsForNextRead();
+                    // Inspect at most one batch of unread siblings, even when none fit.
+                    int limit = Math.min(readAhead.remaining, GraphReadAhead.MAX_BATCH);
+                    int index = position;
+                    for (int scan = limit; extra > 0 && scan > 0; scan--) {
+                        index = readAhead.next(index, step);
+                        if (index < 0) {
+                            break;
+                        }
+                        var candidate = readAhead.siblings.get(index);
+                        Class<?> type = candidate.type();
+                        ModelHeadState candidateHead = candidate.head();
+                        String candidateId = candidateHead.getModelId();
+                        if (!readAhead.fits(candidateHead, head)
+                            || !readAhead.acceptsType(type, target.modelType(), scan, extra)) {
+                            continue;
+                        }
                         var metadata = EntityMetadata.validate(type);
                         var candidateTarget = new MutationPlan.ResolvedModel(
-                                candidate.getKey(), type, MutationPlan.Access.READ_ONLY,
+                                candidateId, type, MutationPlan.Access.READ_ONLY,
                                 List.of(metadata.entityId().orElseThrow().name()));
                         boolean candidateTracked = cacheTracker != null && !historical
                                                    && metadata.rootConfiguration().orElseThrow().eventSourced();
@@ -2228,19 +2346,20 @@ final class ModelReplayCursor {
                         if (candidateTracked != tracked || !requiresReplay(candidateTarget, historical, candidateHead)) {
                             continue;
                         }
-                        candidates.remove();
-                        if (tracked && cacheTracker.peekCurrentVersion(candidate.getKey(), type)
-                                instanceof ModelCacheTracker.CurrentModel cached
-                            && matchesRevision(cached.entity(), type, candidateHead)) {
+                        readAhead.take(index);
+                        if (tracked && cacheTracker.peekCurrentVersion(candidateId, type)
+                                instanceof ModelCacheTracker.CurrentModel current
+                            && matchesRevision(current.entity(), type, candidateHead)) {
                             // Its own read finds the cached value.
                             continue;
                         }
                         targets.add(candidateTarget);
-                        heads.put(candidate.getKey(), candidateHead);
+                        heads.put(candidateId, candidateHead);
+                        readAhead.reserve(candidateId, candidateHead);
                         extra--;
                     }
+                    readAhead.request(target.modelType(), head);
                 }
-                read += targets.size();
             }
             Map<String, ModelCache.Stamp> publications = tracked ? new LinkedHashMap<>() : null;
             Map<String, Entity<?>> entities;
@@ -2269,7 +2388,7 @@ final class ModelReplayCursor {
                 }
                 if (loaded != target && entity != null) {
                     synchronized (this) {
-                        ahead.put(loaded.modelId(), entity);
+                        readAhead.loaded(loaded.modelId(), entity);
                     }
                 }
             }
