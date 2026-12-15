@@ -31,6 +31,8 @@ import io.fluxzero.sdk.publishing.GatewayException;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.client.LocalTrackingClient;
+import io.fluxzero.sdk.tracking.handling.HandleMetrics;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -131,6 +133,32 @@ class CacheEvictionMetricsTest {
             resume.complete(null);
             dispatch.awaitCompletion(Duration.ofSeconds(5));
             assertFalse(gateway.attempted);
+        }
+    }
+
+    @Test
+    void shutdownInsideLocalMetricsHandlerSkipsOnlyTheAutomaticAppend() {
+        var cache = new SoftReferenceCache(10, Runnable::run, null);
+        var handled = new ArrayList<CacheEvictionEvent>();
+        try (var app = builder(cache).build(LocalClient.newInstance(null))) {
+            app.metricsGateway().registerHandler(new Object() {
+                @HandleMetrics
+                @LocalHandler(logMessage = true)
+                void onEviction(CacheEvictionEvent event) {
+                    handled.add(event);
+                    if (handled.size() == 2) {
+                        app.close(true);
+                    }
+                }
+            });
+            app.execute(fc -> {
+                cache.clear();
+                assertEquals(1, fc.client().getTrackingClient(METRICS).readFromIndex(0, 10).size());
+                cache.clear();
+                assertEquals(2, handled.size());
+                assertThrows(IllegalStateException.class, () -> fc.metricsGateway().publish(handled.getLast()));
+                assertEquals(3, handled.size());
+            });
         }
     }
 

@@ -15,10 +15,12 @@
 package io.fluxzero.sdk.publishing.internal;
 
 import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.DefaultGenericGateway;
 import io.fluxzero.sdk.publishing.DefaultMetricsGateway;
 import io.fluxzero.sdk.publishing.GenericGateway;
@@ -63,6 +65,18 @@ public final class AutomaticMetrics extends DefaultMetricsGateway implements Una
         return gateway instanceof ApplicationGateway app
                 && (app.monitor.application == gateway || app.monitor.stopped)
                 ? app.monitor : gateway;
+    }
+
+    public static boolean allowsLocalAppend(DeserializingMessage message, Fluxzero fluxzero) {
+        if (message.getMessageType() != MessageType.METRICS) {
+            return true;
+        }
+        var origin = message.getContext(AutomaticMetrics.class).orElse(null);
+        if (origin == null) {
+            return true;
+        }
+        // A cache listener can run in another application's context. Either one may have stopped.
+        return !origin.stopped && !(fluxzero.metricsGateway() instanceof ApplicationGateway target && target.monitor.stopped);
     }
 
     public void stop() {
