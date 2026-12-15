@@ -37,9 +37,11 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 
+import static io.fluxzero.common.ObjectUtils.memoize;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertAuthorized;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertValid;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignoreSilently;
@@ -70,6 +72,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     private final boolean validatePayload;
     private final boolean authoriseUser;
+    private final Function<Parameter, List<Boolean>> elementNullability = memoize(ExactJsonBinding::elementNullability);
 
     /** Prepare the binding once when selection is independent of the current user and message. */
     @Override
@@ -183,7 +186,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     private Object resolvePayload(HasMessage message, Parameter parameter, Type type, BodyBinding policy) {
         try {
             if (policy == BodyBinding.EXACT) {
-                return ExactJsonBinding.checkElements(parameter, resolveExactJson(message, type));
+                return ExactJsonBinding.checkElements(parameter, resolveExactJson(message, type), elementNullability);
             }
             if (message instanceof DeserializingMessage m && shouldBindFormPayload(m, parameter)) {
                 var formObject = DefaultWebRequestContext.getWebRequestContext(m).formObject();

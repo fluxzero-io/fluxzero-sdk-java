@@ -60,8 +60,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 
-import static io.fluxzero.common.ObjectUtils.memoize;
-
 /** A separate reader for original web input. Never change the message serializer or its cached deserializers. */
 final class ExactJsonBinding {
     private static final JsonMapper mapper = createMapper();
@@ -116,32 +114,27 @@ final class ExactJsonBinding {
         }
     }
 
-    private static final ClassValue<Function<Parameter, List<Boolean>>> elementNullability = new ClassValue<>() {
-        @Override
-        protected Function<Parameter, List<Boolean>> computeValue(Class<?> owner) {
-            if (!ReflectionUtils.isKotlinReflectionSupported() || ReflectionUtils.getAnnotations(owner).stream()
+    static List<Boolean> elementNullability(Parameter parameter) {
+        if (!ReflectionUtils.isKotlinReflectionSupported()
+            || ReflectionUtils.getAnnotations(parameter.getDeclaringExecutable().getDeclaringClass()).stream()
                     .noneMatch(a -> a.annotationType().getName().equals("kotlin.Metadata"))) {
-                return ignored -> List.of();
-            }
-            return memoize(parameter -> {
-                var result = new ArrayList<Boolean>();
-                var kotlin = KotlinReflectionUtils.asKotlinParameter(parameter);
-                var type = kotlin == null ? null : kotlin.getType();
-                while (type != null && !type.getArguments().isEmpty()) {
-                    type = type.getArguments().getLast().getType();
-                    if (type != null) {
-                        result.add(type.isMarkedNullable());
-                    }
-                }
-                return result;
-            });
+            return List.of();
         }
-    };
+        var result = new ArrayList<Boolean>();
+        var kotlin = KotlinReflectionUtils.asKotlinParameter(parameter);
+        var type = kotlin == null ? null : kotlin.getType();
+        while (type != null && !type.getArguments().isEmpty()) {
+            type = type.getArguments().getLast().getType();
+            if (type != null) {
+                result.add(type.isMarkedNullable());
+            }
+        }
+        return result;
+    }
 
-    static Object checkElements(Parameter parameter, Object body) {
+    static Object checkElements(Parameter parameter, Object body, Function<Parameter, List<Boolean>> nullability) {
         if (body instanceof Collection<?> || body instanceof Map<?, ?> || body instanceof Object[]) {
-            var nullable = elementNullability.get(parameter.getDeclaringExecutable().getDeclaringClass()).apply(parameter);
-            checkElements(body, nullable, 0);
+            checkElements(body, nullability.apply(parameter), 0);
         }
         return body;
     }
