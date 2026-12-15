@@ -533,10 +533,10 @@ public class DeserializingMessage implements HasMessage {
         var serializedMessage = getSerializedObject().withData(data);
         var result = serializer.deserializeMessage(serializedMessage, messageType);
         if (result.delegate instanceof AbstractSerializer.UntypedPayload<?> && result.context != null) {
-            if (context != null) {
-                context.forEach(result.context::putIfAbsent);
+            if (context == null) {
+                return result;
             }
-            return result;
+            result.context.forEach(context::putIfAbsent);
         }
         return withSameContext(result);
     }

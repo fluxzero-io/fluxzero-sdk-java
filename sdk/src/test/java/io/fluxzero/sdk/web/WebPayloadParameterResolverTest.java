@@ -17,12 +17,14 @@ package io.fluxzero.sdk.web;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.HasMetadata;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
@@ -44,6 +46,7 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -103,9 +106,32 @@ class WebPayloadParameterResolverTest {
                                          "application/json")), MessageType.WEBREQUEST);
         var replaced = original.putContext(String.class, "trace").withData(wire.getData());
         assertSame("trace", replaced.getContext(String.class).orElseThrow());
+        replaced.putContext(String.class, "updated");
+        assertEquals("updated", original.getContext(String.class).orElseThrow());
         var resolver = new WebPayloadParameterResolver(false, false);
         var bind = resolver.resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class));
         assertThrows(DeserializationException.class, () -> bind.apply(replaced));
+    }
+
+    @Test
+    void strictBindingReadsAllChunksAfterMetadataChanges() throws Exception {
+        var method = Endpoint.class.getDeclaredMethod("strict", Input.class);
+        var bind = new WebPayloadParameterResolver(false, false)
+                .resolve(method.getParameters()[0], method.getAnnotation(HandlePost.class));
+        var metadata = WebRequest.post("/typed").contentType("application/json").build().getMetadata();
+        for (String tail : new String[]{" ", " {}"}) {
+            var first = new SerializedMessage(new Data<>("{}".getBytes(UTF_8), null, 0),
+                    metadata.with(HasMetadata.FIRST_CHUNK, "true", HasMetadata.CHUNK_INDEX, "0"), "id", 0L);
+            var chunks = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, new JacksonSerializer());
+            var updated = chunks.withMetadata(metadata.with("trace", "id"));
+            chunks.appendChunk(new SerializedMessage(new Data<>(tail.getBytes(UTF_8), null, 0),
+                    Metadata.of(HasMetadata.FINAL_CHUNK, "true", HasMetadata.CHUNK_INDEX, "1"), "id", 0L));
+            if (tail.isBlank()) {
+                assertEquals(new Input(null), bind.apply(updated));
+            } else {
+                assertThrows(DeserializationException.class, () -> bind.apply(updated));
+            }
+        }
     }
 
     @Test
