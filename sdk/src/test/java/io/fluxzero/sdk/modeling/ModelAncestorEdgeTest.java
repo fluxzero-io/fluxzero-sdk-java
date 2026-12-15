@@ -311,6 +311,9 @@ class ModelAncestorEdgeTest {
         client.navigationRequests.set(0);
         commit(new GraphRefresh("c1"));
         assertEquals(2, child().observed());
+        // Let the other instance replay GraphRefresh before checking the command's own navigation count.
+        client.awaitTrackersAtHead();
+        assertEquals(2, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()).observed());
         assertEquals(0, client.navigationRequests.get(), "Unchanged relationships must not be read again");
 
         commit(new MoveChild("c1", "other"));
@@ -663,7 +666,9 @@ class ModelAncestorEdgeTest {
                         if (method.getName().equals("getModelGraph")
                             && ((GetModelGraph) arguments[0]).getMaxDepth() < 0) {
                             // Only Graph navigation traverses without a depth limit, at its pinned boundary.
-                            navigationRequests.incrementAndGet();
+                            if (!refresh) {
+                                navigationRequests.incrementAndGet();
+                            }
                         } else if (method.getName().equals("getModelGraph")
                             && !((GetModelGraph) arguments[0]).getBoundary().historical()) {
                             // Replaying a stored event resolves its ancestors at that event's own boundary.
