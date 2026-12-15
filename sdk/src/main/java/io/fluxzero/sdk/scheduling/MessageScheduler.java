@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import static io.fluxzero.sdk.Fluxzero.currentTime;
+import static java.time.temporal.ChronoUnit.MILLIS;
 
 /**
  * Interface for scheduling deferred or periodic execution of messages in the Fluxzero Runtime.
@@ -58,6 +59,10 @@ import static io.fluxzero.sdk.Fluxzero.currentTime;
  *   <li>This is useful for scenarios where both immediate and delayed invocation use the same handler logic.</li>
  * </ul>
  *
+ * <p>One-shot deadlines use the first whole millisecond at or after the requested instant.
+ * For a {@link Duration}, the SDK adds the delay to {@link Fluxzero#currentTime()} before rounding.
+ * Automatic periodic scheduling retains its existing cadence.
+ *
  * <h2>Schedule identity</h2>
  * <p>All schedules are identified by a {@code scheduleId}. Use {@link ScheduleId} when the same domain identifier can
  * occur in different schedule categories. Typed overloads convert it to its stable string representation before the
@@ -73,7 +78,7 @@ import static io.fluxzero.sdk.Fluxzero.currentTime;
  * This interface underpins the static helpers in {@link io.fluxzero.sdk.Fluxzero}, such as:
  * <pre>
  *     Fluxzero.schedule(myPayload, Duration.ofMinutes(5));
- *     Fluxzero.scheduleCommand(myCommand, Instant.now().plusSeconds(10));
+ *     Fluxzero.scheduleCommand(myCommand, Fluxzero.currentTime().plusSeconds(10));
  * </pre>
  *
  * @see io.fluxzero.sdk.scheduling.Schedule
@@ -115,7 +120,7 @@ public interface MessageScheduler extends Namespaced<MessageScheduler> {
                 .orElseGet(() -> value instanceof HasMessage m ? m.getPayload().toString() : value.toString());
         Instant firstDeadline = PeriodicSchedulingDefaults.schedulePeriodicDeadline(periodic, Fluxzero.currentTime());
         if (firstDeadline != null) {
-            schedule(periodicSchedule(value, effectiveScheduleId, firstDeadline, periodic));
+            schedule(periodicSchedule(value, effectiveScheduleId, firstDeadline.truncatedTo(MILLIS), periodic));
         }
         return effectiveScheduleId;
     }

@@ -1149,7 +1149,8 @@ public class TestFixture implements Given<TestFixture>, When {
         List<Schedule> mappedSchedules = Arrays.stream(schedules)
                 .filter(Predicate.not(ReflectionUtils::isClass))
                 .map(p -> p instanceof Schedule s ? s :
-                new Schedule(p, getFluxzero().identityProvider().nextTechnicalId(), getCurrentTime())).toList();
+                new Schedule(p, getFluxzero().identityProvider().nextTechnicalId(),
+                             getCurrentTime().truncatedTo(ChronoUnit.MILLIS))).toList();
         self = self.givenSchedules(mappedSchedules.toArray(Schedule[]::new));
         var lastDeadline = mappedSchedules.stream().map(Schedule::getDeadline).max(Comparator.naturalOrder()).orElseGet(
                 self::getCurrentTime);
@@ -1467,7 +1468,7 @@ public class TestFixture implements Given<TestFixture>, When {
                     advanceTimeTo(s.getDeadline());
                 }
             } else {
-                fc.messageScheduler().schedule(message, getCurrentTime());
+                fc.messageScheduler().schedule(message, getCurrentTime().truncatedTo(ChronoUnit.MILLIS));
             }
             return null;
         });

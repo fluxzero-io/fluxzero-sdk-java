@@ -150,6 +150,9 @@ Use schedules to trigger schedule messages in the future or periodically.
 Prefer `ScheduleId.of(type, id)` when different schedule categories can share a domain ID, and reuse the same typed
 value for scheduling, lookup and cancellation. Fluxzero persists its stable `type:id` representation.
 
+Pass the original deadline or delay directly. The SDK rounds the resulting time up to a whole
+millisecond. Keep the original deadline in the payload for state comparisons.
+
 **Example: One-off Schedule**
 
 ```kotlin

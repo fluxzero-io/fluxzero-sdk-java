@@ -17,6 +17,7 @@ package io.fluxzero.sdk.scheduling;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import lombok.EqualsAndHashCode;
@@ -30,7 +31,6 @@ import java.time.Instant;
 import java.util.Map;
 
 import static io.fluxzero.sdk.Fluxzero.currentTime;
-import static java.time.temporal.ChronoUnit.MILLIS;
 
 /**
  * Represents a scheduled message to be delivered at a specific future time.
@@ -40,13 +40,19 @@ import static java.time.temporal.ChronoUnit.MILLIS;
  * </p>
  *
  * <p>
+ * A deadline is stored at the first whole millisecond at or after the requested instant. This keeps
+ * a one-shot reminder from being consumed before a precise time check passes. Deadlines outside the
+ * scheduler index range are rejected with {@link IllegalArgumentException}.
+ * </p>
+ *
+ * <p>
  * It supports transformation and enrichment just like a regular {@link Message}, and includes convenience
  * methods for rescheduling.
  * </p>
  *
  * <h2>Typical Usage</h2>
  * <pre>{@code
- * new Schedule(new Reminder("water the plants"), Duration.ofHours(1));
+ * Fluxzero.schedule(new Reminder("water the plants"), Duration.ofHours(1));
  * }</pre>
  *
  * @see Message
@@ -60,6 +66,19 @@ public class Schedule extends Message {
      * Metadata key for the schedule identifier.
      */
     public static String scheduleIdMetadataKey = "$scheduleId";
+
+    private static final int NANOS_PER_MILLI = 1_000_000;
+    private static final Instant BEFORE_FIRST_DEADLINE = IndexUtils.timestampFromIndex(Long.MIN_VALUE).minusMillis(1);
+    private static final Instant LAST_DEADLINE = IndexUtils.timestampFromIndex(Long.MAX_VALUE);
+
+    private static Instant roundUpToMillisecond(Instant deadline) {
+        // Check before rounding so neither Instant arithmetic nor the scheduler index can wrap.
+        if (!deadline.isAfter(BEFORE_FIRST_DEADLINE) || deadline.isAfter(LAST_DEADLINE)) {
+            throw new IllegalArgumentException("Deadline outside the scheduler index range: " + deadline);
+        }
+        int remainder = deadline.getNano() % NANOS_PER_MILLI;
+        return remainder == 0 ? deadline : deadline.plusNanos(NANOS_PER_MILLI - remainder);
+    }
 
     @NonNull String scheduleId;
 
@@ -92,7 +111,7 @@ public class Schedule extends Message {
     public Schedule(Object payload, Metadata metadata, String scheduleId, Instant deadline) {
         super(payload, metadata);
         this.scheduleId = scheduleId;
-        this.deadline = deadline.truncatedTo(MILLIS);
+        this.deadline = roundUpToMillisecond(deadline);
     }
 
     /**
@@ -103,7 +122,7 @@ public class Schedule extends Message {
                     String scheduleId, Instant deadline) {
         super(payload, metadata, messageId, timestamp);
         this.scheduleId = scheduleId;
-        this.deadline = deadline.truncatedTo(MILLIS);
+        this.deadline = roundUpToMillisecond(deadline);
     }
 
     /**
@@ -184,6 +203,8 @@ public class Schedule extends Message {
     /**
      * Returns a new {@code Schedule} with the same {@code scheduleId} and a new deadline offset by the given duration.
      *
+     * <p>The offset starts at the stored millisecond. The resulting deadline rounds up to a whole millisecond.
+     *
      * @param duration duration to shift the schedule forward
      * @return rescheduled instance
      */
@@ -200,7 +221,7 @@ public class Schedule extends Message {
     }
 
     /**
-     * The time at which this scheduled message should be delivered.
+     * The effective delivery time, rounded up to a whole millisecond.
      */
     public @NonNull Instant getDeadline() {
         return deadline;

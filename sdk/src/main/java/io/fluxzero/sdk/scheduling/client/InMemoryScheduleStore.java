@@ -186,8 +186,9 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
         super.truncate();
     }
 
+    /** Returns only schedules after the current millisecond, regardless of their offset within it. */
     public synchronized List<Schedule> getFutureSchedules(Serializer serializer) {
-        return asList(scheduleIdsByIndex.tailMap(indexFromMillis(clock.millis()), false), serializer);
+        return asList(scheduleIdsByIndex.tailMap(maxIndexFromMillis(clock.millis()), false), serializer);
     }
 
     public synchronized List<Schedule> removeExpiredSchedules(Serializer serializer) {
