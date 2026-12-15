@@ -26,6 +26,7 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.RequestHandler;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.metrics.IgnoreMessageEvent;
@@ -184,7 +185,7 @@ class ExpiredRequestDecorator implements HandlerDecorator {
         try {
             String consumer = Tracker.current().map(Tracker::getName)
                     .orElseGet(() -> "local-" + message.getMessageType());
-            Fluxzero.getOptionally().ifPresent(fc -> fc.metricsGateway().publish(new IgnoreMessageEvent(
+            Fluxzero.getOptionally().ifPresent(fc -> AutomaticMetrics.forMonitor(fc).publish(new IgnoreMessageEvent(
                     consumer, targetClass.getSimpleName(), message.getIndex(), message.getMessageType(),
                     message.getTopic(), formatType(message, executable, targetClass),
                     IgnoreMessageEvent.EXPIRED_REQUEST)));

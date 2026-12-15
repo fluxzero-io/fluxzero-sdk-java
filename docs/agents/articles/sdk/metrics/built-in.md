@@ -12,15 +12,17 @@ The most useful SDK payloads for application operations are:
 
 | Payload | Important fields and interpretation |
 | --- | --- |
-| `HandleMessageEvent` | `consumer`, `handler`, `messageIndex`, `messageType`, `topic`, `payloadType`, `exceptionalResult`, `nanosecondDuration`, and `completed`. A false `completed` means an asynchronous result still has a later completion signal. |
+| `HandleMessageEvent` | `consumer`, `handler`, `messageIndex`, `messageType`, `topic`, `payloadType`, `exceptionalResult`, `nanosecondDuration`, and `completed`. A false `completed` means an asynchronous result is pending. |
 | `CompleteMessageEvent` | The final success/failure and total duration of an asynchronous handler result. Correlate by consumer, handler, index, type, topic, and payload type. |
 | `ProcessBatchEvent` | `consumer`, `trackerId`, message type/topic, segment, last index, batch size, and duration. Use successive observations to diagnose throughput and stalled consumers. |
 | `IgnoreMessageEvent` | A matching handler was deliberately not invoked. `reason=expiredRequest` means its effective request timeout elapsed before invocation; this is not a handler failure. |
 | `PauseTrackerEvent` | Identifies a consumer and tracker that paused while idle or backing off. A pause alone is not failure evidence. |
 
-`HandlerMonitor` and `TrackerMonitor` publish the standard handler and tracker signals. For an asynchronous handler,
-do not count an initial `HandleMessageEvent(completed=false)` as a completed success; wait for the matching
-`CompleteMessageEvent`.
+`HandlerMonitor` and `TrackerMonitor` publish the standard handler and tracker signals. An initial
+`HandleMessageEvent(completed=false)` leaves the outcome pending until a matching `CompleteMessageEvent` arrives.
+Before closing the client, the SDK stops automatic metrics for cache evictions, handler execution,
+skipped messages, batches, tracker pauses and scheduled host measurements.
+A handler that finishes later can leave the initial signal without a matching completion.
 
 Expired-request behavior is handler-specific. Commands preserve execution by default after a sender-side timeout,
 while queries and ordinary HTTP request handlers normally skip an indexed request that expired before invocation.

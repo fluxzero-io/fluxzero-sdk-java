@@ -41,6 +41,7 @@ import java.util.function.Function;
 import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
 import static io.fluxzero.sdk.common.ClientUtils.isLocalSelfHandler;
 import static io.fluxzero.sdk.common.ClientUtils.isSelfTracking;
+import static io.fluxzero.sdk.publishing.internal.AutomaticMetrics.forMonitor;
 import static io.fluxzero.sdk.web.WebUtils.getWebPatterns;
 import static java.time.temporal.ChronoUnit.NANOS;
 
@@ -143,7 +144,7 @@ public class HandlerMonitor implements HandlerInterceptor {
         try {
             String consumer = Tracker.current().map(Tracker::getName).orElseGet(() -> "local-" + message.getMessageType());
             boolean completed = !(result instanceof CompletableFuture<?>) || ((CompletableFuture<?>) result).isDone();
-            Fluxzero.getOptionally().ifPresent(fc -> fc.metricsGateway().publish(new HandleMessageEvent(
+            Fluxzero.getOptionally().ifPresent(fc -> forMonitor(fc).publish(new HandleMessageEvent(
                     consumer, handler.getTargetClass().getSimpleName(),
                     message.getIndex(), message.getMessageType(), message.getTopic(),
                     typeFormatter.apply(message), exceptionalResult, start.until(Instant.now(), NANOS), completed)));
@@ -151,7 +152,7 @@ public class HandlerMonitor implements HandlerInterceptor {
                 Map<String, String> correlationData = Fluxzero.currentCorrelationData();
                 var context = message.captureContext();
                 ((CompletionStage<?>) result).whenComplete(context.wrap((r, e) ->
-                        Fluxzero.getOptionally().ifPresent(fc -> fc.metricsGateway().publish(
+                        Fluxzero.getOptionally().ifPresent(fc -> forMonitor(fc).publish(
                                 new CompleteMessageEvent(
                                         consumer, handler.getTargetClass().getSimpleName(),
                                         message.getIndex(), message.getMessageType(), message.getTopic(),

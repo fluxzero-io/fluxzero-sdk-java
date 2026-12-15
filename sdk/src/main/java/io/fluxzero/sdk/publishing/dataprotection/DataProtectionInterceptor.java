@@ -42,6 +42,7 @@ import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleMessage;
@@ -875,7 +876,7 @@ public class DataProtectionInterceptor
             String consumer = Tracker.current().map(Tracker::getName)
                     .or(() -> message.getContext(ConsumerConfiguration.class).map(ConsumerConfiguration::getName))
                     .orElseGet(() -> "local-" + message.getMessageType());
-            Fluxzero.getOptionally().ifPresent(fc -> fc.metricsGateway().publish(new IgnoreMessageEvent(
+            Fluxzero.getOptionally().ifPresent(fc -> AutomaticMetrics.forMonitor(fc).publish(new IgnoreMessageEvent(
                     consumer, invoker.getTargetClass().getSimpleName(), message.getIndex(), message.getMessageType(),
                     message.getTopic(), message.getType(), IgnoreMessageEvent.MISSING_PROTECTED_DATA)));
         } catch (Exception e) {

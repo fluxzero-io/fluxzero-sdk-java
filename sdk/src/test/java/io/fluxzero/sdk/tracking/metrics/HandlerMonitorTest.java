@@ -16,6 +16,7 @@ package io.fluxzero.sdk.tracking.metrics;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInput;
 import io.fluxzero.common.handling.HandlerInspector;
@@ -23,14 +24,19 @@ import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.publishing.GatewayException;
 import io.fluxzero.sdk.publishing.MetricsGateway;
+import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.TrackSelf;
+import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -38,6 +44,7 @@ import java.util.concurrent.CompletionStage;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.mock;
@@ -174,6 +181,33 @@ class HandlerMonitorTest {
 
         verify(applicationGateway).publish(isA(CompleteMessageEvent.class), isA(Metadata.class));
         assertNull(Fluxzero.instance.get());
+    }
+
+    @Test
+    void shutdownSkipsLateHandlerCompletionAndBatchMetrics() throws Exception {
+        var metrics = new ArrayList<Object>();
+        var app = TestFixture.create(DefaultFluxzero.builder().addDispatchInterceptor((message, type, topic) -> {
+            metrics.add(message.getPayload());
+            return message;
+        }, MessageType.METRICS)).getFluxzero();
+        var result = new CompletableFuture<Void>();
+        var invoker = HandlerInvoker.noOp(SelfHandler.class, SelfHandler.class.getDeclaredMethod("handle"));
+        var monitor = new HandlerMonitor();
+        var batch = new MessageBatch(new int[]{0, 1}, List.of(new Message("event").serialize(app.serializer())),
+                                     1L, null, true);
+        var config = ConsumerConfiguration.builder().name("test").build();
+        var tracker = new Tracker("id", MessageType.EVENT, null, config, batch);
+        app.execute(fc -> new TrackerMonitor().intercept(ignored -> {
+            monitor.interceptHandling(m -> result, invoker).apply(message("first"));
+            monitor.interceptHandling(m -> {
+                fc.close(true);
+                return null;
+            }, invoker).apply(message("last"));
+            result.complete(null);
+        }, tracker).accept(batch));
+
+        assertEquals(List.of(HandleMessageEvent.class), metrics.stream().map(Object::getClass).toList());
+        assertThrows(GatewayException.class, () -> app.metricsGateway().publish(metrics.getFirst()));
     }
 
     private static DeserializingMessage message(Object payload) {

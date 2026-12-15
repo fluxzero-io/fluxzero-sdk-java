@@ -104,7 +104,10 @@ fun on(event: HandleMessageEvent) {
 </Tabs>
 
 Use this to feed dashboards, update counters, or trigger alerts. For asynchronous handlers,
-`HandleMessageEvent.completed=false` means work is still pending; `CompleteMessageEvent` reports the final outcome.
+`HandleMessageEvent.completed=false` means work is still pending. `CompleteMessageEvent` reports the final outcome.
+Before closing the client, the SDK stops automatic metrics for cache evictions, handler execution,
+skipped messages, batches, tracker pauses and scheduled host measurements.
+If a handler finishes later, you may see its initial `HandleMessageEvent` without a matching `CompleteMessageEvent`.
 
 ---
 

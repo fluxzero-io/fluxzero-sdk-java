@@ -30,6 +30,7 @@ import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.AdhocDispatchInterceptor;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.MetricsGateway;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.BatchInterceptor;
 import io.fluxzero.sdk.tracking.BatchProcessingException;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -341,7 +342,7 @@ public class DefaultTracker implements Runnable, Registration {
         this.lastProcessedIndex = ofNullable(config.getMinIndex()).map(i -> i - 1).orElse(null);
         this.autoStorePosition = !config.storePositionManually();
         this.flowRegulator = config.getFlowRegulator();
-        this.metricsGateway = Fluxzero.getOptionally().map(Fluxzero::metricsGateway).orElse(null);
+        this.metricsGateway = Fluxzero.getOptionally().map(AutomaticMetrics::forMonitor).orElse(null);
     }
 
     private static ConsumerConfiguration withFluxzeroBatchInterceptors(ConsumerConfiguration config,
