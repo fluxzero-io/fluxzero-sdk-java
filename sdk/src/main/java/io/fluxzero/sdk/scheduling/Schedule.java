@@ -106,11 +106,21 @@ public class Schedule extends Message {
         if (value instanceof Schedule schedule) {
             return schedule;
         }
-        if (declaration.cron().isBlank() && declaration.delay() < 0) {
-            throw new IllegalArgumentException("A payload-returning @Deadline requires cron or a nonnegative delay");
+        Instant deadline;
+        if (declaration.cron().isBlank()) {
+            long delay = declaration.delay();
+            if (delay < 0) {
+                throw new IllegalArgumentException("A payload-returning @Deadline requires cron or a nonnegative delay");
+            }
+            var unit = declaration.timeUnit();
+            deadline = switch (unit) {
+                case NANOSECONDS, MICROSECONDS -> referenceTime.plus(delay, unit.toChronoUnit());
+                default -> referenceTime.plusMillis(unit.toMillis(delay));
+            };
+        } else {
+            deadline = PeriodicSchedulingDefaults.nextCronDeadline(
+                    declaration.cron(), declaration.timeZone(), referenceTime);
         }
-        Instant deadline = PeriodicSchedulingDefaults.nextDeadline(
-                declaration.cron(), declaration.timeZone(), declaration.delay(), declaration.timeUnit(), referenceTime);
         if (deadline == null) {
             return null;
         }

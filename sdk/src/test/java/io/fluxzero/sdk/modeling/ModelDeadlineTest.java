@@ -48,6 +48,33 @@ import java.util.function.Predicate;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelDeadlineTest {
+    @ParameterizedTest
+    @CsvSource({"0, 11", "1, 11", "999999, 12"})
+    void modelDelayKeepsMicrosecondsUntilAddedToTheClock(int startNanos, int deliveryMillis) {
+        Instant delivery = START.plusMillis(deliveryMillis);
+        TestFixture.create(MicrosecondAlarm.class, new Alarms()).atFixedTime(START.plusNanos(startNanos))
+                .givenCommands(new SetMicrosecondAlarm("alarm"))
+                .whenTimeAdvancesTo(delivery.minusMillis(1))
+                .expectNoEvents().expectNoErrors()
+                .andThen().whenTimeAdvancesTo(delivery)
+                .expectOnlyEvents(new Alarm("alarm")).expectNoErrors().expectNoSchedules();
+    }
+
+    @Model(searchable = false)
+    record MicrosecondAlarm(@EntityId String alarmId) {
+        @Deadline(delay = 10_001, timeUnit = TimeUnit.MICROSECONDS)
+        Alarm alarm() {
+            return new Alarm(alarmId);
+        }
+    }
+
+    record SetMicrosecondAlarm(String alarmId) {
+        @Apply
+        MicrosecondAlarm apply() {
+            return new MicrosecondAlarm(alarmId);
+        }
+    }
+
     @Test
     void recordedDeadlineAndReplacementUseTheSameSchedulerMillisecond() {
         Instant requested = DUE.plusNanos(1);
