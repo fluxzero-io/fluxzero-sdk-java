@@ -5,7 +5,7 @@
   "kind" : "class",
   "modifiers" : [ "final", "public" ],
   "annotations" : [ ],
-  "documentation" : " Rejects messages that a Model's {@link Apply @Apply} method publishes.\n\n <p>An {@code @Apply} method of a Model computes the Model's next state. It also runs when a Model that is not\n cached is rebuilt from its stored events, so anything it publishes would be published again on every rebuild, and\n it is never part of the commit. Model application marks the thread while such a method runs, and Fluxzero registers\n {@link #INSTANCE} as the first dispatch interceptor for commands, events, queries, custom messages, metrics, web\n requests and schedules, so a message dispatched in that scope fails before any other interceptor sees it. Handle the\n applied event instead, or use a {@code @Deadline} for delayed work.\n\n <p>Model events published by the commit are not affected, and neither are legacy {@code @Aggregate} applies, which\n do not mark the thread. This class is part of the SDK's internal wiring between Model application and dispatch;\n applications do not call it.\n",
+  "documentation" : " Rejects messages that a Model's {@link Apply @Apply} method publishes.\n\n <p>An {@code @Apply} method of a Model computes the Model's next state. It also runs when a Model that is not\n cached is rebuilt from its stored events, so anything it publishes would be published again on every rebuild, and\n it is never part of the commit. Model application marks the thread while such a method runs, and Fluxzero registers\n {@link #INSTANCE} as the first dispatch interceptor for commands, events, queries, custom messages, metrics, web\n requests and schedules, so an application publication in that scope fails before any other interceptor sees it.\n The SDK may still report a WebSocket read through the normal metrics chain. Handle the applied event in an\n event handler, or use a {@code @Deadline} for delayed work.\n\n <p>Model events published by the commit are not affected, and neither are legacy {@code @Aggregate} applies, which\n do not mark the thread. This class is part of the SDK's internal wiring between Model application and dispatch;\n applications do not call it.\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor", "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor" ],
@@ -61,27 +61,6 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "checkPublication",
-    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelApplyPublicationGuard#checkPublication",
-    "returnType" : "void",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "messageType",
-      "type" : "io.fluxzero.common.MessageType",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "payloadClass",
-      "type" : "java.lang.Class<?>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

@@ -135,6 +135,11 @@
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketEndpoint$ReceiveTiming",
     "kind" : "record"
   }, {
+    "file" : "WebsocketMetricDispatch.json",
+    "name" : "WebsocketMetricDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch",
+    "kind" : "class"
+  }, {
     "file" : "WebsocketSession.json",
     "name" : "WebsocketSession",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketSession",

@@ -1,0 +1,138 @@
+{
+  "name" : "WebsocketMetricDispatch",
+  "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch",
+  "packageName" : "io.fluxzero.sdk.common.websocket",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Identifies a queued request's own metric at the first dispatch interceptor. Neither the metric type nor\n the public request and session IDs distinguish it from a message published by an application.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "metadata",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch.metadata",
+    "type" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "metric",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch.metric",
+    "type" : "java.lang.Object",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "pending",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch.pending",
+    "type" : "java.lang.ThreadLocal<io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "request",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch.request",
+    "type" : "io.fluxzero.common.api.Request",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "WebsocketMetricDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch#WebsocketMetricDispatch",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.Request",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "claim",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch#claim",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Consume the exact dispatch before an application interceptor or local handler can republish it. "
+  }, {
+    "name" : "prepare",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch#prepare",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.api.JsonType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metric",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "publish",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.WebsocketMetricDispatch#publish",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.Request",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}
