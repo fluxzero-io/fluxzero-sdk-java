@@ -521,7 +521,8 @@ fun change(body: Change): Long = body.expected.revision
 
 The handler receives `2` for `{"expected":{"revision":2}}`. A string, `2.5`, `2.0`, `2e0` or an integer outside
 the range of a `long` fails binding. Exact binding includes the syntax checks and rejects unknown properties
-at any depth. It preserves whitespace in strings. Send UTF-8 `application/json` or a
+at any depth, even when a class or property declares `@JsonIgnoreProperties(ignoreUnknown = true)`.
+It preserves whitespace in strings. Send UTF-8 `application/json` or a
 media type ending in `+json`. The isolated Jackson reader uses DTO annotations and discovered modules.
 
 For `float` and `double`, normal rounding still applies. Overflow and rounding a nonzero number such as
@@ -537,8 +538,9 @@ On a Java record, `@JsonProperty(required = true)` requires a field to be presen
 `Boolean` still accepts `null`. Use `@JsonSetter(nulls = Nulls.FAIL)` to reject explicit `null` while allowing
 omission, or combine both annotations to require a non-null value.
 The whole body must be non-null, including for `Optional` and `JsonNode`. For Kotlin, use the Jackson Kotlin
-module for DTO properties. With Kotlin reflection, a whole body parameter of type `List<Long>` also
-rejects `[null]`, while `List<Long?>` accepts it.
+module for DTO properties. Kotlin reflection checks element nullability at each collection level for
+constructor parameters and whole bodies. For example, `List<List<Long>?>` allows a null row but requires
+numbers within each row. `List<List<Long?>>` requires each row but allows null entries within it.
 Use Jakarta Validation for constraints on the bound DTO, such as a positive revision, and `@Valid` for
 nested validation. A binding failure reaches neither validation nor the handler. A well-formed stale revision
 can still produce an application response such as HTTP 409.

@@ -14,6 +14,7 @@
 
 package io.fluxzero.sdk.web
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.fluxzero.sdk.common.serialization.DeserializationException
 import io.fluxzero.sdk.test.TestFixture
 import io.fluxzero.sdk.web.BodyBinding.EXACT
@@ -23,8 +24,16 @@ class KotlinExactJsonBindingTest {
     data class Expected(val revision: Long)
     data class Change(val expected: Expected, val note: String? = null)
     data class Batch(val items: List<Expected>, val numbers: List<Long>, val optional: List<Long?>)
+    data class Matrix(val optionalRows: List<List<Long>?>, val optionalValues: List<List<Long?>>)
+    data class Tree(val nodes: List<JsonNode>, val rows: List<List<JsonNode>?>)
 
     class Endpoint {
+        @HandlePost("/tree", bodyBinding = EXACT)
+        fun tree(body: Tree) = body.nodes.size + body.rows.size
+
+        @HandlePost("/matrix", bodyBinding = EXACT)
+        fun matrix(body: Matrix) = body.optionalRows.size + body.optionalValues.size
+
         @HandlePost("/batch", bodyBinding = EXACT)
         fun batch(body: Batch): Long = body.items.first().revision + body.numbers.first() + (body.optional.first() ?: 0)
 
@@ -39,6 +48,36 @@ class KotlinExactJsonBindingTest {
 
         @HandlePost("/changes", bodyBinding = EXACT, maxBodyBytes = 256 * 1024)
         fun change(body: Change): Long = body.expected.revision
+    }
+
+    @Test
+    fun rejectsNullElementsEvenWhenJacksonCreatesNullNodes() {
+        val fixture = TestFixture.create(Endpoint())
+        fixture.fluxzero.use {
+            fun post(node: String, row: String) = fixture.whenWebRequest(
+                WebRequest.post("/tree").rawJson("""{"nodes":[$node],"rows":[$row]}""").build()
+            )
+            post("1", "null").expectResult(2).andThen()
+            post("null", "null").expectError(DeserializationException::class.java).andThen()
+            post("1", "[null]").expectError(DeserializationException::class.java)
+        }
+    }
+
+    @Test
+    fun checksNullabilityAtEachLevelOfNestedCollections() {
+        for (async in listOf(false, true)) {
+            val fixture = if (async) TestFixture.createAsync(Endpoint()) else TestFixture.create(Endpoint())
+            fixture.fluxzero.use {
+                fun post(rows: String, values: String) = fixture.whenWebRequest(
+                    WebRequest.post("/matrix").rawJson(
+                        """{"optionalRows":[$rows],"optionalValues":[$values]}"""
+                    ).build()
+                )
+                post("[null]", "[1]").expectError(DeserializationException::class.java).andThen()
+                post("[1]", "null").expectError(DeserializationException::class.java).andThen()
+                post("null", "[null]").expectWebResponse { it.status == 200 }
+            }
+        }
     }
 
     @Test

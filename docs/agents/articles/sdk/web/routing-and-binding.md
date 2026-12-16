@@ -136,7 +136,8 @@ This includes syntax checks, rejects unknown nested fields and integer coercion 
 and preserves string whitespace. Send UTF-8 JSON with `application/json` or a `+json` media type.
 For Java record components use `@JsonSetter(nulls = Nulls.FAIL)` to reject explicit null and
 `@JsonProperty(required = true)` to require presence. Kotlin constructor nullability needs the Jackson Kotlin
-module. Kotlin reflection checks element nullability for a whole collection parameter, such as `List<Long>`.
+module. Kotlin reflection checks element nullability at each level of constructor and whole body collections.
+Unknown fields still fail when a DTO class or property declares `@JsonIgnoreProperties(ignoreUnknown = true)`.
 A root JSON null is invalid even for `Optional` or `JsonNode`. Exactly one argument must use
 the web payload resolver. Injected parameters such as `WebRequest`, `@PathParam` and `User` may accompany it.
 A required Java reference may still be null. Explicit `@JsonDeserialize(using = ...)` and

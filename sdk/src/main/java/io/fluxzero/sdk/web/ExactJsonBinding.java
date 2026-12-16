@@ -14,6 +14,7 @@
 
 package io.fluxzero.sdk.web;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
@@ -32,7 +33,7 @@ import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.Module;
+import com.fasterxml.jackson.databind.cfg.MapperConfig;
 import com.fasterxml.jackson.databind.deser.BeanDeserializerBase;
 import com.fasterxml.jackson.databind.deser.BeanDeserializerBuilder;
 import com.fasterxml.jackson.databind.deser.BeanDeserializerModifier;
@@ -40,8 +41,12 @@ import com.fasterxml.jackson.databind.deser.SettableBeanProperty;
 import com.fasterxml.jackson.databind.deser.ValueInstantiator;
 import com.fasterxml.jackson.databind.deser.impl.PropertyValueBuffer;
 import com.fasterxml.jackson.databind.deser.std.DelegatingDeserializer;
+import com.fasterxml.jackson.databind.introspect.Annotated;
+import com.fasterxml.jackson.databind.introspect.AnnotatedParameter;
+import com.fasterxml.jackson.databind.introspect.JacksonAnnotationIntrospector;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.type.ArrayType;
 import io.fluxzero.common.reflection.KotlinReflectionUtils;
 import io.fluxzero.common.reflection.ReflectionUtils;
@@ -50,6 +55,7 @@ import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 
 import java.io.IOException;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -57,6 +63,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -68,11 +75,30 @@ final class ExactJsonBinding {
         var module = new SimpleModule("Exact web input");
         module.setDeserializerModifier(new Properties());
         var factory = new JsonFactoryBuilder().disable(JsonFactory.Feature.CHARSET_DETECTION).build();
-        var builder = JsonMapper.builder(factory);
-        for (Module discovered : JsonMapper.findModules()) {
-            builder.addModule(exactModule(discovered));
-        }
-        return builder.addModule(module)
+        return JsonMapper.builder(factory)
+                .annotationIntrospector(new JacksonAnnotationIntrospector() {
+                    @Override
+                    public JsonIgnoreProperties.Value findPropertyIgnoralByName(MapperConfig<?> config, Annotated member) {
+                        // Jackson applies property overrides after configuring the bean deserializer.
+                        return super.findPropertyIgnoralByName(config, member).withoutIgnoreUnknown();
+                    }
+
+                    @Override
+                    public JsonSetter.Value findSetterInfo(Annotated member) {
+                        var settings = super.findSetterInfo(member);
+                        // Reject null tokens before a reader such as JsonNode can substitute a value.
+                        if (settings.getContentNulls() == Nulls.DEFAULT && member instanceof AnnotatedParameter p
+                            && p.getType().isContainerType() && !p.getType().getContentType().isContainerType()) {
+                            var nullable = elementNullability(p);
+                            if (!nullable.isEmpty() && !nullable.getFirst()) {
+                                return settings.withContentNulls(Nulls.FAIL);
+                            }
+                        }
+                        return settings;
+                    }
+                })
+                .findAndAddModules()
+                .addModule(module)
                 .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES,
                         DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS,
@@ -80,22 +106,6 @@ final class ExactJsonBinding {
                 .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
                 .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT, DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
                 .build();
-    }
-
-    private static Module exactModule(Module module) {
-        var type = module.getClass();
-        if (!type.getName().equals("com.fasterxml.jackson.module.kotlin.KotlinModule")) {
-            return module;
-        }
-        try {
-            var loader = type.getClassLoader();
-            var feature = loader.loadClass("com.fasterxml.jackson.module.kotlin.KotlinFeature");
-            var builder = loader.loadClass(type.getName() + "$Builder").getConstructor().newInstance();
-            builder.getClass().getMethod("enable", feature).invoke(builder, feature.getField("StrictNullChecks").get(null));
-            return (Module) builder.getClass().getMethod("build").invoke(builder);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Exact Kotlin binding requires KotlinFeature.StrictNullChecks", e);
-        }
     }
 
     static void requireJson(HasMessage message) {
@@ -114,10 +124,18 @@ final class ExactJsonBinding {
         }
     }
 
+    private static boolean isKotlin(Class<?> type) {
+        return ReflectionUtils.isKotlinReflectionSupported() && ReflectionUtils.getAnnotations(type).stream()
+                .anyMatch(a -> a.annotationType().getName().equals("kotlin.Metadata"));
+    }
+
+    private static List<Boolean> elementNullability(AnnotatedParameter parameter) {
+        return parameter.getMember() instanceof Executable creator
+                ? elementNullability(creator.getParameters()[parameter.getIndex()]) : List.of();
+    }
+
     static List<Boolean> elementNullability(Parameter parameter) {
-        if (!ReflectionUtils.isKotlinReflectionSupported()
-            || ReflectionUtils.getAnnotations(parameter.getDeclaringExecutable().getDeclaringClass()).stream()
-                    .noneMatch(a -> a.annotationType().getName().equals("kotlin.Metadata"))) {
+        if (!isKotlin(parameter.getDeclaringExecutable().getDeclaringClass())) {
             return List.of();
         }
         var result = new ArrayList<Boolean>();
@@ -140,7 +158,7 @@ final class ExactJsonBinding {
     }
 
     private static void checkElements(Object body, List<Boolean> nullable, int depth) {
-        if (depth == nullable.size()) {
+        if (body == null || depth == nullable.size()) {
             return;
         }
         Collection<?> elements = switch (body) {
@@ -150,7 +168,8 @@ final class ExactJsonBinding {
             default -> List.of();
         };
         for (var element : elements) {
-            if (element == null) {
+            // Nested readers may already have converted an explicit JSON null.
+            if (element == null || element instanceof NullNode || element instanceof Optional<?> o && o.isEmpty()) {
                 if (!nullable.get(depth)) {
                     throw new DeserializationException("Expected non-null JSON elements");
                 }
@@ -223,6 +242,27 @@ final class ExactJsonBinding {
     }
 
     private static final class Properties extends BeanDeserializerModifier {
+        private record ElementCheck(SettableBeanProperty property, List<Boolean> nullable) {}
+
+        // Jackson's content null policy propagates to nested containers. Kotlin declares it per level.
+        // Resolve the types once per deserializer and check the values before invoking the DTO constructor.
+        private List<ElementCheck> elementChecks(SettableBeanProperty[] arguments) {
+            if (arguments == null) {
+                return List.of();
+            }
+            var checks = new ArrayList<ElementCheck>();
+            for (var property : arguments) {
+                if (property.getType().isContainerType() && property.getType().getContentType().isContainerType()
+                    && property.getMember() instanceof AnnotatedParameter p) {
+                    var nullable = elementNullability(p);
+                    if (nullable.contains(false)) {
+                        checks.add(new ElementCheck(property, nullable));
+                    }
+                }
+            }
+            return checks;
+        }
+
         @Override
         public JsonDeserializer<?> modifyEnumDeserializer(DeserializationConfig config, JavaType type,
                                                           BeanDescription bean, JsonDeserializer<?> deserializer) {
@@ -281,15 +321,26 @@ final class ExactJsonBinding {
         public BeanDeserializerBuilder updateBuilder(DeserializationConfig config, BeanDescription bean,
                                                      BeanDeserializerBuilder builder) {
             builder.setIgnoreUnknownProperties(bean.getBeanClass() == Envelope.class);
-            if (bean.getBeanClass().isRecord()) {
+            boolean isRecord = bean.getBeanClass().isRecord();
+            List<ElementCheck> checks = isKotlin(bean.getBeanClass())
+                    ? elementChecks(builder.getValueInstantiator().getFromObjectArguments(config)) : List.of();
+            if (isRecord || !checks.isEmpty()) {
                 builder.setValueInstantiator(new ValueInstantiator.Delegating(builder.getValueInstantiator()) {
                     @Override
                     public Object createFromObjectWith(DeserializationContext context, SettableBeanProperty[] properties,
                                                        PropertyValueBuffer buffer) throws IOException {
-                        for (var property : properties) {
-                            if (!buffer.hasParameter(property) && !property.isRequired()
-                                && !property.getType().isPrimitive() && property.getMetadata().getValueNulls() == Nulls.FAIL) {
-                                buffer.assignParameter(property, null);
+                        if (isRecord) {
+                            for (var property : properties) {
+                                if (!buffer.hasParameter(property) && !property.isRequired()
+                                    && !property.getType().isPrimitive()
+                                    && property.getMetadata().getValueNulls() == Nulls.FAIL) {
+                                    buffer.assignParameter(property, null);
+                                }
+                            }
+                        }
+                        for (var check : checks) {
+                            if (buffer.hasParameter(check.property())) {
+                                checkElements(buffer.getParameter(check.property()), check.nullable(), 0);
                             }
                         }
                         return super.createFromObjectWith(context, properties, buffer);
