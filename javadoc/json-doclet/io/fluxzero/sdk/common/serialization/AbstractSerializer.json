@@ -480,12 +480,7 @@
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#deserializeOtherFormat",
     "returnType" : "java.util.stream.Stream<io.fluxzero.sdk.common.serialization.DeserializingObject<byte[],?>>",
     "modifiers" : [ "protected" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.SuppressWarnings",
-      "values" : {
-        "value" : "\"unchecked\",\"rawtypes\""
-      }
-    } ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "s",
@@ -1174,6 +1169,12 @@
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$TypeAliasResolver",
     "kind" : "class",
     "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "UntypedPayload",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$UntypedPayload",
+    "kind" : "class",
+    "modifiers" : [ "final", "static" ],
     "annotations" : [ ]
   } ]
 }

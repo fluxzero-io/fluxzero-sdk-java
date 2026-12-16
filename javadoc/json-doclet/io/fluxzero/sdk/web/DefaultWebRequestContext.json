@@ -26,6 +26,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "contentType",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext.contentType",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "cookieMap",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext.cookieMap",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
@@ -184,6 +192,22 @@
     "parameters" : [ {
       "name" : "contentType",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "contentType",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#contentType",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.HasMessage",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

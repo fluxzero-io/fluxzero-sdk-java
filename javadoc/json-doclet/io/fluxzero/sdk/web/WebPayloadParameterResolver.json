@@ -49,6 +49,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "checkPayload",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#checkPayload",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payload",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "hasStreamingPayload",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#hasStreamingPayload",
     "returnType" : "boolean",
@@ -133,6 +149,30 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "prepare",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#prepare",
+    "returnType" : "java.util.function.Function<io.fluxzero.sdk.common.HasMessage,java.lang.Object>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "p",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methodAnnotation",
+      "type" : "java.lang.annotation.Annotation",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Prepare the binding once when selection is independent of the current user and message. "
   }, {
     "name" : "requiresStrictBody",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#requiresStrictBody",
@@ -300,23 +340,15 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "test",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#test",
+    "name" : "shouldIgnore",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#shouldIgnore",
     "returnType" : "boolean",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.Override",
-      "values" : {}
-    } ],
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "m",
-      "type" : "io.fluxzero.sdk.common.HasMessage",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "p",
-      "type" : "java.lang.reflect.Parameter",
+      "name" : "payload",
+      "type" : "java.lang.Object",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -327,26 +359,40 @@
     "name" : "test",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#test",
     "returnType" : "boolean",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "m",
+      "name" : "message",
       "type" : "io.fluxzero.sdk.common.HasMessage",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "p",
+      "name" : "parameter",
       "type" : "java.lang.reflect.Parameter",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "strict",
-      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "validateJsonBytes",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#validateJsonBytes",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "bytes",
+      "type" : "byte[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
     "varArgs" : false,
     "documentation" : null
   }, {

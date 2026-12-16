@@ -591,6 +591,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "fallbackFormat",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#fallbackFormat",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "protected", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the fallback decoder format of an untyped payload, or {@code null} if none is known. "
+  }, {
     "name" : "forEachInBatch",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#forEachInBatch",
     "returnType" : "void",
@@ -1233,7 +1249,7 @@
     "name" : "withSameContext",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#withSameContext",
     "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
-    "modifiers" : [ "private" ],
+    "modifiers" : [ ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {

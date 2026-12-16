@@ -1,0 +1,51 @@
+{
+  "name" : "UntypedPayload",
+  "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$UntypedPayload",
+  "packageName" : "io.fluxzero.sdk.common.serialization",
+  "kind" : "class",
+  "modifiers" : [ "final", "static" ],
+  "annotations" : [ ],
+  "documentation" : null,
+  "typeParameters" : [ "S" ],
+  "superClass" : "io.fluxzero.sdk.common.serialization.DeserializingObject<byte[],S>",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "format",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$UntypedPayload.format",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "UntypedPayload",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$UntypedPayload#UntypedPayload",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "object",
+      "type" : "S",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "decode",
+      "type" : "java.util.function.Function<java.lang.reflect.Type,java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "format",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

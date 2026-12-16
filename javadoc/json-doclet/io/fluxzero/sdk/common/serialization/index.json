@@ -30,6 +30,11 @@
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$TypeAliasResolver$PrefixNode",
     "kind" : "record"
   }, {
+    "file" : "AbstractSerializer.UntypedPayload.json",
+    "name" : "AbstractSerializer.UntypedPayload",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer$UntypedPayload",
+    "kind" : "class"
+  }, {
     "file" : "ChunkedDeserializingMessage.json",
     "name" : "ChunkedDeserializingMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage",

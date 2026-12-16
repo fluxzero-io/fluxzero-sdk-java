@@ -130,6 +130,11 @@
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession$PendingRequest",
     "kind" : "class"
   }, {
+    "file" : "DefaultSocketSession.RequestMessage.json",
+    "name" : "DefaultSocketSession.RequestMessage",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession$RequestMessage",
+    "kind" : "class"
+  }, {
     "file" : "DefaultWebRequestContext.json",
     "name" : "DefaultWebRequestContext",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext",

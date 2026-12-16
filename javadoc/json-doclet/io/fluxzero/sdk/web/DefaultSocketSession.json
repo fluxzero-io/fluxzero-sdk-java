@@ -362,5 +362,11 @@
       "annotationType" : "lombok.Value",
       "values" : {}
     } ]
+  }, {
+    "name" : "RequestMessage",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession$RequestMessage",
+    "kind" : "class",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
   } ]
 }
