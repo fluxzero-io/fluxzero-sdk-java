@@ -38,9 +38,11 @@ public final class DefaultMemoization implements Memoization {
     @Override
     @SuppressWarnings("unchecked")
     public <K, V> V compute(Object key, K suppliedKey, BiFunction<K, V, V> supplier, Duration lifespan) {
-        Entry entry = entries.compute(normalizeKey(key), (k, current) -> {
-            Entry active = getActiveEntry(k, current);
-            V value = supplier.apply(suppliedKey, active == null ? null : (V) active.value);
+        Entry entry = computeEntry(key, (k, current) -> {
+            if (isExpired(current)) {
+                return null;
+            }
+            V value = supplier.apply(suppliedKey, current == null ? null : (V) current.value);
             return createEntry(value, lifespan);
         });
         return (V) entry.value;
@@ -49,10 +51,9 @@ public final class DefaultMemoization implements Memoization {
     @Override
     @SuppressWarnings("unchecked")
     public <K, V> V computeIfAbsent(Object key, K suppliedKey, Function<K, V> supplier, Duration lifespan) {
-        Entry entry = entries.compute(normalizeKey(key), (k, current) -> {
-            Entry active = getActiveEntry(k, current);
-            if (active != null) {
-                return active;
+        Entry entry = computeEntry(key, (k, current) -> {
+            if (current != null) {
+                return isExpired(current) ? null : current;
             }
             return createEntry(supplier.apply(suppliedKey), lifespan);
         });
@@ -63,17 +64,19 @@ public final class DefaultMemoization implements Memoization {
     @SuppressWarnings("unchecked")
     public <V> V get(Object key) {
         Object normalizedKey = normalizeKey(key);
-        Entry entry = getActiveEntry(normalizedKey, entries.get(normalizedKey));
+        Entry entry = entries.get(normalizedKey);
+        if (isExpired(entry)) {
+            entries.remove(normalizedKey, entry);
+            return null;
+        }
         return entry == null ? null : (V) entry.value;
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public <V> V remove(Object key) {
-        Object normalizedKey = normalizeKey(key);
-        Entry entry = entries.remove(normalizedKey);
-        entry = getActiveEntry(normalizedKey, entry);
-        return entry == null ? null : (V) entry.value;
+        Entry entry = entries.remove(normalizeKey(key));
+        return entry == null || isExpired(entry) ? null : (V) entry.value;
     }
 
     @Override
@@ -81,15 +84,19 @@ public final class DefaultMemoization implements Memoization {
         entries.clear();
     }
 
-    private Entry getActiveEntry(Object key, Entry entry) {
-        if (entry == null) {
-            return null;
-        }
-        if (entry.expiry != null && !entry.expiry.isAfter(clock.instant())) {
-            entries.remove(key, entry);
-            return null;
-        }
+    private Entry computeEntry(Object key, BiFunction<Object, Entry, Entry> update) {
+        Object normalizedKey = normalizeKey(key);
+        // Returning null evicts an expired entry before the supplier runs, so reads during the
+        // computation cannot remove its mapping. Recheck atomically in case another caller filled it.
+        Entry entry;
+        do {
+            entry = entries.compute(normalizedKey, update);
+        } while (entry == null);
         return entry;
+    }
+
+    private boolean isExpired(Entry entry) {
+        return entry != null && entry.expiry != null && !entry.expiry.isAfter(clock.instant());
     }
 
     private Entry createEntry(Object value, Duration lifespan) {
