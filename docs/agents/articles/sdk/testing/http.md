@@ -74,6 +74,10 @@ SDK accepts `Type`, not `Class<R>`, so the class argument alone leaves the stati
 
 Use `whenGet`, `whenPost`, `whenPut`, `whenPatch`, and `whenDelete` for normal HTTP methods, with their `...ByUser` variants for caller-sensitive routes. Use `whenWebRequest` or `whenWebRequestByUser` when headers, cookies, content type, or a less common method is part of the contract. For successful transport conversion, prefer `expectWebResult(...)`; for a contractual failure, assert the exact exception and the mapped `WebResponse` status when both are significant.
 
+For `BodyBinding.STRICT` or `BodyBinding.EXACT`, pass `WebRequest.post("/changes").rawJson(json).build()`
+to `whenWebRequest` in either fixture mode. Pass a string for UTF-8 text or a byte array for exact bytes.
+A prebuilt DTO loses duplicate keys and the original numeric token. Check that rejected requests have no handler side effects.
+
 The fixture stores response cookies and sends them on subsequent requests. Use `withCookie(name, value)` to add a
 stored cookie, `withoutCookies("session", "preference")` to remove named cookies, or `withoutCookies()` to clear the
 store. These methods return the same fixture; removal does not change explicit `Cookie` headers or stop later

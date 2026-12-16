@@ -364,6 +364,8 @@ class WebPayloadParameterResolverTest {
         @HandleSocketMessage(strictBody = true) void message(Input input) {}
         @HandleSocketClose(strictBody = true) void close(Input input) {}
         @HandleSocketPong(strictBody = true) void pong(Input input) {}
+        @HandleSocketMessage(bodyBinding = BodyBinding.STRICT) void strictMessage(Input input) {}
+        @HandleWeb(bodyBinding = BodyBinding.STRICT, strictBody = true) void both(Input input) {}
         @StrictBodyRoute void composed(Input input) {}
         @ConfigurableBodyRoute(strictBody = true) void composedOverride(Input input) {}
         @ConfigurableBodyRoute void permissiveComposedOverride(Input input) {}

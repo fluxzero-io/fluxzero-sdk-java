@@ -16,6 +16,7 @@ package io.fluxzero.sdk.test;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.handling.HandlerInvoker;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.Tracker;
@@ -89,8 +90,7 @@ final class FixtureTrace {
         TraceNode previous = activeParent.get();
         TraceNode handlerNode;
         synchronized (this) {
-            TraceNode messageNode = messageNode(message.toMessage(), message.getMessageType(), message.getTopic(),
-                                                null);
+            TraceNode messageNode = messageNode(message, message.getMessageType(), message.getTopic(), null);
             if (messageNode == null || !canRecordCurrentPhase()) {
                 return HandlerScope.noop();
             }
@@ -194,7 +194,7 @@ final class FixtureTrace {
                 .append(MAX_RENDERED_NODES).append(" entries");
     }
 
-    private TraceNode messageNode(Message message, MessageType messageType, String topic, String namespace) {
+    private TraceNode messageNode(HasMessage message, MessageType messageType, String topic, String namespace) {
         TraceNode existing = messageNodes.get(message.getMessageId());
         if (existing != null) {
             return existing.withNamespace(namespace);
@@ -202,7 +202,7 @@ final class FixtureTrace {
         if (!canRecordCurrentPhase()) {
             return null;
         }
-        TraceNode node = TraceNode.message(phase, messageType, topic, namespace, message);
+        TraceNode node = TraceNode.message(phase, messageType, topic, namespace, message.toMessage());
         messageNodes.put(message.getMessageId(), node);
         recordNode(node);
         return node.withNamespace(namespace);

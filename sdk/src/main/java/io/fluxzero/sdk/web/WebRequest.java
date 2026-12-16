@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.web;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.serialization.JsonUtils;
@@ -47,6 +48,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 import static io.fluxzero.common.api.Data.JSON_FORMAT;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Represents a web request message within the Fluxzero Runtime.
@@ -160,17 +162,27 @@ public class WebRequest extends Message {
     @JsonIgnore
     List<HttpCookie> cookies = parseCookieHeaders(getHeaders("Cookie"));
 
+    @Getter(AccessLevel.NONE)
+    @JsonIgnore
+    boolean rawJson;
+
     private WebRequest(Builder builder) {
         super(builder.payload(), builder.metadata.with(urlKey, builder.url(), methodKey, builder.method(),
                                                        headersKey, builder.headers()));
         this.path = builder.url();
         this.method = builder.method();
         this.headers = builder.headers();
+        this.rawJson = builder.rawJson;
     }
 
     @ConstructorProperties({"payload", "metadata", "messageId", "timestamp"})
     WebRequest(Object payload, Metadata metadata, String messageId, Instant timestamp) {
+        this(payload, metadata, messageId, timestamp, false);
+    }
+
+    private WebRequest(Object payload, Metadata metadata, String messageId, Instant timestamp, boolean rawJson) {
         super(payload, metadata, messageId, timestamp);
+        this.rawJson = rawJson;
         this.path = getUrl(metadata);
         this.method = getMethod(metadata);
         this.headers = getHeaders(metadata);
@@ -182,7 +194,7 @@ public class WebRequest extends Message {
      * @param m the Message instance containing the payload, metadata, message ID, and timestamp
      */
     public WebRequest(Message m) {
-        this(m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp());
+        this(m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(), m instanceof WebRequest w && w.rawJson);
     }
 
     /**
@@ -190,6 +202,12 @@ public class WebRequest extends Message {
      */
     @Override
     public SerializedMessage serialize(Serializer serializer) {
+        if (rawJson) {
+            var data = new io.fluxzero.common.api.Data<>((byte[]) getPayload(), JsonNode.class.getName(), 0,
+                                                        getContentType());
+            return WebRequestRoute.update(new SerializedMessage(data, getMetadata(), getMessageId(),
+                                                                 getTimestamp().toEpochMilli()));
+        }
         return WebRequestRoute.update(Optional.ofNullable(getContentType()).map(
                         format -> new SerializedMessage(serializer.serialize(getPayload(), format), getMetadata(),
                                                         getMessageId(), getTimestamp().toEpochMilli()))
@@ -198,7 +216,7 @@ public class WebRequest extends Message {
 
     @Override
     public WebRequest withMetadata(Metadata metadata) {
-        return new WebRequest(super.withMetadata(metadata));
+        return new WebRequest(getPayload(), metadata, getMessageId(), getTimestamp(), rawJson);
     }
 
     @Override
@@ -236,12 +254,12 @@ public class WebRequest extends Message {
 
     @Override
     public WebRequest withMessageId(String messageId) {
-        return new WebRequest(super.withMessageId(messageId));
+        return new WebRequest(getPayload(), getMetadata(), messageId, getTimestamp(), rawJson);
     }
 
     @Override
     public WebRequest withTimestamp(Instant timestamp) {
-        return new WebRequest(super.withTimestamp(timestamp));
+        return new WebRequest(getPayload(), getMetadata(), getMessageId(), timestamp, rawJson);
     }
 
     /**
@@ -489,6 +507,10 @@ public class WebRequest extends Message {
 
         Object payload;
 
+        @Getter(AccessLevel.NONE)
+        @Setter(AccessLevel.NONE)
+        boolean rawJson;
+
         Metadata metadata = Metadata.empty();
 
         protected Builder(Metadata metadata) {
@@ -501,6 +523,7 @@ public class WebRequest extends Message {
             method(request.getMethod());
             url(request.getPath());
             payload(request.getPayload());
+            rawJson = request.rawJson;
             headers(request.getHeaders());
             metadata = request.getMetadata();
         }
@@ -579,6 +602,32 @@ public class WebRequest extends Message {
             return header("Content-Type", contentType);
         }
 
+        /** Sets a payload for normal serialization, replacing any previously supplied raw JSON. */
+        public Builder payload(Object payload) {
+            this.payload = payload;
+            rawJson = false;
+            return this;
+        }
+
+        /**
+         * Encodes JSON text as UTF-8 without parsing it or adding quotes.
+         * See {@link #rawJson(byte[])} for content type handling.
+         */
+        public Builder rawJson(@NonNull String json) {
+            return rawJson(json.getBytes(UTF_8));
+        }
+
+        /**
+         * Supplies the original UTF-8 bytes of a JSON request, including malformed input for tests.
+         * The bytes are sent unchanged without JSON encoding the array as Base64.
+         * Defaults to {@code application/json} unless a content type was explicitly supplied.
+         */
+        public Builder rawJson(@NonNull byte[] bytes) {
+            payload = bytes;
+            rawJson = true;
+            return this;
+        }
+
         /**
          * Sets the request body through the payload builder method and returns this builder.
          */
@@ -599,7 +648,7 @@ public class WebRequest extends Message {
                 if (payload instanceof String) {
                     result.put("Content-Type", List.of("text/plain"));
                 } else if (payload instanceof byte[]) {
-                    result.put("Content-Type", List.of("application/octet-stream"));
+                    result.put("Content-Type", List.of(rawJson ? JSON_FORMAT : "application/octet-stream"));
                 }
             }
             if (!cookies.isEmpty()) {

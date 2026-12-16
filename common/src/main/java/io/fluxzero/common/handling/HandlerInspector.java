@@ -452,10 +452,20 @@ public class HandlerInspector {
         private Function<? super M, Object> describe(ParameterResolver<? super M> resolver,
                 Function<? super M, Object> function,
                 Set<Parameter> context, Parameter parameter) {
-            if (context != null && function != null && resolver.isContextParameter(parameter)) {
+            if (context != null && function != null && isContextParameter(resolver, parameter)) {
                 context.add(parameter);
             }
             return function;
+        }
+
+        /** Classifies the selected resolver when the handler requested parameter roles. */
+        protected boolean isContextParameter(ParameterResolver<? super M> resolver, Parameter parameter) {
+            return resolver.isContextParameter(parameter);
+        }
+
+        /** Resolvers in lookup order, up to and including the first prepared binding for the parameter. */
+        protected Stream<ParameterResolver<? super M>> parameterResolversFor(int index) {
+            return parameterResolverPlans[index].stream().map(ParameterResolverPlan::resolver);
         }
 
         private record DescribedParameters<M>(Function<? super M, Object>[] functions,
