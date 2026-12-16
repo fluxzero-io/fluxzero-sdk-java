@@ -214,6 +214,23 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     }
 
     /**
+     * Waits for the final chunk and reports the total byte count without joining or consuming the chunks.
+     */
+    public long getPayloadSize() {
+        awaitCompletion();
+        synchronized (source) {
+            if (source.streamingOnly) {
+                throw new IllegalStateException("Chunked payload aggregation is disabled for this streaming-only message");
+            }
+            long total = 0;
+            for (byte[] chunk : chunks) {
+                total += chunk.length;
+            }
+            return total;
+        }
+    }
+
+    /**
      * Switches this message to streaming-only mode. Subsequent chunks are exposed through the input stream but are no
      * longer retained in heap for full-payload aggregation.
      */

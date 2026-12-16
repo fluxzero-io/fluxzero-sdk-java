@@ -26,6 +26,7 @@ import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.MessageDescription;
 import io.fluxzero.sdk.tracking.handling.HandlerFactory;
+import io.fluxzero.sdk.tracking.handling.MessageParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Trigger;
 import io.fluxzero.sdk.tracking.handling.authentication.SenderId;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
@@ -41,6 +42,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.reflection.ReflectionUtils.asClass;
@@ -120,6 +122,14 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         return new WebRouteRegistry();
     }
 
+    /**
+     * Creates a registry for a standalone WebSocket decorator that may not be a parameter resolver.
+     * The decorator uses the matched routes to enforce frame limits before decoding socket envelopes.
+     */
+    public static Object createRouteRegistry(WebsocketHandlerDecorator sockets) {
+        return new WebRouteRegistry(sockets);
+    }
+
     protected static WebHandlerMatcher create(Object handler, Class<?> type,
                                               List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
                                               HandlerConfiguration<DeserializingMessage> config) {
@@ -146,10 +156,22 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                                               WebRouteRegistry routeRegistry) {
         var matchers = concat(getAllMethods(type).stream(), stream(type.getDeclaredConstructors()))
                 .filter(m -> config.methodMatches(type, m))
-                .map(m -> BodyBinding.forHandler(m) == BodyBinding.EXACT
-                        ? new BodyMethodMatcher(m, type, parameterResolvers, config)
-                        : new MethodHandlerMatcher<>(m, type, parameterResolvers, config)).toList();
-        return new WebHandlerMatcher(handler, matchers, routeRegistry);
+                .map(m -> {
+                    var policy = WebBodyPolicy.forHandler(m);
+                    return policy.requiresInput() ? new BodyMethodMatcher(m, type, parameterResolvers, config, policy)
+                            : new MethodHandlerMatcher<>(m, type, parameterResolvers, config);
+                }).toList();
+        var result = new WebHandlerMatcher(handler, matchers, routeRegistry);
+        if (routeRegistry.sockets != null) {
+            routeRegistry.sockets.registerFrameLimits(type, result.routes);
+        } else {
+            for (var resolver : parameterResolvers) {
+                if (resolver instanceof WebsocketHandlerDecorator sockets) {
+                    sockets.registerFrameLimits(type, result.routes);
+                }
+            }
+        }
+        return result;
     }
 
     private static final class BodyMethodMatcher extends MethodHandlerMatcher<DeserializingMessage> {
@@ -157,11 +179,14 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         private static final Class<? extends Annotation> autowired = (Class<? extends Annotation>)
                 ReflectionUtils.classForName("org.springframework.beans.factory.annotation.Autowired", null);
         private final Set<Parameter> bodyCandidates = new HashSet<>();
+        private final Parameter request;
 
         BodyMethodMatcher(Executable method, Class<?> type,
                           List<ParameterResolver<? super DeserializingMessage>> resolvers,
-                          HandlerConfiguration<DeserializingMessage> config) {
-            super(method, type, resolvers, config.toBuilder().describeParameterRoles(ignored -> true).build());
+                          HandlerConfiguration<DeserializingMessage> config, WebBodyPolicy policy) {
+            super(method, type, withLimit(method, resolvers, policy),
+                  config.toBuilder().describeParameterRoles(ignored -> true).build());
+            Parameter request = null;
             int required = 0;
             for (int i = 0; i < getParameterCount(); i++) {
                 Parameter p = getParameters()[i];
@@ -173,6 +198,11 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 if (source != null || isInjected(p)) {
                     continue;
                 }
+                if (p.getType() == WebRequest.class && policy.binding() != BodyBinding.EXACT
+                    && parameterResolversFor(i).anyMatch(LimitedRequest.class::isInstance)) {
+                    request = p;
+                    continue;
+                }
                 int body = parameterResolversFor(i)
                         .filter(r -> r.getClass() != WebParamParameterResolver.class
                                      && r.getClass() != WebsocketHandlerDecorator.class
@@ -181,12 +211,46 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 if (body == 0) {
                     required++;
                 }
-                if (body >= 0 && !WebPayloadParameterResolver.isRaw(p.getType())) {
+                if (body >= 0 && (policy.binding() != BodyBinding.EXACT
+                                  || !WebPayloadParameterResolver.isRaw(p.getType()))) {
                     bodyCandidates.add(p);
                 }
             }
-            if (bodyCandidates.isEmpty() || required > 1) {
+            this.request = request;
+            if ((bodyCandidates.isEmpty() && request == null) || required > 1) {
                 throw new IllegalArgumentException("A body policy requires one whole body parameter on " + method);
+            }
+        }
+
+        private static List<ParameterResolver<? super DeserializingMessage>> withLimit(
+                Executable method, List<ParameterResolver<? super DeserializingMessage>> resolvers, WebBodyPolicy policy) {
+            if (policy.maxBytes() < 0 || stream(method.getParameterTypes()).noneMatch(t -> t == WebRequest.class)) {
+                return resolvers;
+            }
+            for (int i = 0; i < resolvers.size(); i++) {
+                if (resolvers.get(i).getClass() == MessageParameterResolver.class) {
+                    var result = new ArrayList<>(resolvers);
+                    result.add(i, new LimitedRequest(policy));
+                    return result;
+                }
+            }
+            return resolvers;
+        }
+
+        private record LimitedRequest(WebBodyPolicy policy) implements ParameterResolver<DeserializingMessage> {
+            @Override
+            public Function<DeserializingMessage, Object> prepare(Parameter p, Annotation annotation) {
+                return p.getType() == WebRequest.class ? policy::checkedRequest : null;
+            }
+
+            @Override
+            public Function<DeserializingMessage, Object> resolve(Parameter p, Annotation annotation) {
+                return prepare(p, annotation);
+            }
+
+            @Override
+            public boolean mayApply(Parameter p, Annotation annotation, Class<?> type) {
+                return p.getType() == WebRequest.class;
             }
         }
 
@@ -199,7 +263,8 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
 
         @Override
         protected boolean isContextParameter(ParameterResolver<? super DeserializingMessage> resolver, Parameter p) {
-            return resolver.getClass() != WebPayloadParameterResolver.class;
+            return resolver.getClass() != WebPayloadParameterResolver.class
+                   && !(resolver instanceof LimitedRequest && p.equals(request));
         }
 
         @Override
@@ -209,7 +274,9 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 return null;
             }
             var context = invoker.getContextParameters();
-            if (getParameterCount() - context.size() == 1 && !context.containsAll(bodyCandidates)) {
+            boolean checkedRequest = request != null && !context.contains(request);
+            int bodies = getParameterCount() - context.size() - (checkedRequest ? 1 : 0);
+            if ((bodies == 0 && checkedRequest) || (bodies == 1 && !context.containsAll(bodyCandidates))) {
                 return invoker;
             }
             return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {

@@ -43,6 +43,9 @@ public @interface HandleSocketMessage {
     /** Selects how a typed JSON request body is bound. Exact binding includes strict syntax checks. */
     BodyBinding bodyBinding() default BodyBinding.DEFAULT;
 
+    /** Maximum number of request body bytes, inclusive. The default of {@code -1} imposes no endpoint limit. */
+    int maxBodyBytes() default -1;
+
     /** Determines how the handler responds when referenced protected data is no longer available. */
     MissingProtectedDataPolicy onMissingProtectedData() default MissingProtectedDataPolicy.DEFAULT;
 

@@ -14,9 +14,6 @@
 
 package io.fluxzero.sdk.web;
 
-import io.fluxzero.common.reflection.ReflectionUtils;
-
-import java.lang.reflect.Executable;
 import java.util.Map;
 
 /**
@@ -57,31 +54,11 @@ public enum BodyBinding {
      *
      * @see WebRequest.Builder#rawJson(String)
      * @see WebRequest.Builder#rawJson(byte[])
+     * @see HandleWeb#maxBodyBytes()
      */
     EXACT;
 
-    static BodyBinding forHandler(Executable method) {
-        var binding = of(method);
-        var routes = WebUtils.bodyAnnotations(method);
-        if (routes.size() > 1) {
-            boolean explicit = false, conflict = false;
-            for (var route : routes) {
-                var options = ReflectionUtils.getAnnotationAs(route, HandleWeb.class, Map.class).orElseThrow();
-                explicit |= options.get("bodyBinding") instanceof BodyBinding mode && mode != DEFAULT;
-                conflict |= of(options) != binding;
-            }
-            if (explicit && conflict) {
-                throw new IllegalArgumentException("Use separate methods for different body bindings on " + method);
-            }
-        }
-        return binding;
-    }
-
-    static BodyBinding of(Executable method) {
-        return of(ReflectionUtils.getAnnotationAs(method, HandleWeb.class, Map.class).orElse(Map.of()));
-    }
-
-    private static BodyBinding of(Map<?, ?> options) {
+    static BodyBinding of(Map<?, ?> options) {
         if (options.get("bodyBinding") instanceof BodyBinding binding && binding != DEFAULT) {
             return binding;
         }

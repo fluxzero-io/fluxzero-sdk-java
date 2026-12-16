@@ -39,7 +39,8 @@ import java.util.concurrent.TimeoutException;
  *   <li>If the response is already a {@link WebResponse}, it is returned unchanged</li>
  *   <li>If the response is a known {@link Throwable}, a corresponding HTTP error code and message are assigned:
  *     <ul>
- *       <li>{@link ValidationException} or {@link DeserializationException} → 400 Bad Request</li>
+ *       <li>{@link WebBodyTooLargeException} → 413 Content Too Large</li>
+ *       <li>{@link ValidationException} or other {@link DeserializationException} → 400 Bad Request</li>
  *       <li>{@link UnauthenticatedException} → 401 Unauthorized</li>
  *       <li>{@link UnauthorizedException} → 401 Unauthorized, or 403 Forbidden when
  *       {@link ApplicationProperties#WEB_FORBIDDEN_STATUS_PROPERTY} is enabled, which
@@ -85,7 +86,9 @@ public class DefaultWebResponseMapper implements WebResponseMapper {
         boolean explicitContentType = WebResponse.getHeaders(metadata).containsKey("Content-Type");
         WebResponse.Builder builder = WebResponse.builder();
         if (response instanceof Throwable) {
-            if (response instanceof DeserializationException) {
+            if (response instanceof WebBodyTooLargeException) {
+                builder.status(413).payload("The request body is too large.");
+            } else if (response instanceof DeserializationException) {
                 builder.status(400).payload("The request could not be read. Please check its format.");
             } else if (response instanceof ValidationException) {
                 builder.status(400).payload(((Exception) response).getMessage());

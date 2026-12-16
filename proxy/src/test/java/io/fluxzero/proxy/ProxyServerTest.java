@@ -52,6 +52,7 @@ import io.fluxzero.sdk.web.HandleSocketOpen;
 import io.fluxzero.sdk.web.HandleSocketPong;
 import io.fluxzero.sdk.web.HttpRequestMethod;
 import io.fluxzero.sdk.web.Path;
+import io.fluxzero.sdk.web.PathParam;
 import io.fluxzero.sdk.web.SocketSession;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
@@ -157,7 +158,7 @@ class ProxyServerTest {
             enableRequestChunking(proxyRequestHandler, 64 * 1024);
             var calls = new AtomicInteger();
             testFixture.registerHandlers(new Object() {
-                @HandlePost(value = "/changes", bodyBinding = BodyBinding.EXACT)
+                @HandlePost(value = "/changes", bodyBinding = BodyBinding.EXACT, maxBodyBytes = 256 * 1024)
                 WebResponse change(Change body) {
                     calls.incrementAndGet();
                     return WebResponse.builder().status(body.expected.revision == 2 ? 200 : 409).build();
@@ -171,6 +172,7 @@ class ProxyServerTest {
             checkChange(valid + " {}", 400);
             checkChange(" ".repeat(64 * 1024) + valid.replace("2", "2e0"), 400);
             String chunked = valid + " ".repeat(256 * 1024 - valid.getBytes(StandardCharsets.UTF_8).length);
+            checkChange(chunked + " ", 413);
             assertEquals(0, calls.get());
             checkChange(chunked, 200);
             checkChange(valid.replace("2", "1"), 409);
@@ -178,14 +180,36 @@ class ProxyServerTest {
         }
 
         private void checkChange(String body, int expectedStatus) {
+            checkChunkedPost("/changes", "application/vnd.change+json; charset=UTF-8", body, expectedStatus);
+        }
+
+        private void checkChunkedPost(String path, String contentType, String body, int expectedStatus) {
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             testFixture.whenApplying(fc -> httpClient.send(
-                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/changes"))
-                                    .header("Content-Type", "application/vnd.change+json; charset=UTF-8")
+                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + path))
+                                    .header("Content-Type", contentType)
                                     .version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(5))
                                     .POST(BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)))
                                     .build(), BodyHandlers.ofString()))
                     .verifyResult(response -> assertEquals(expectedStatus, response.statusCode()));
+        }
+
+        @Test
+        void limitsChunkedWebRequestsWithoutATypedBody() {
+            enableRequestChunking(proxyRequestHandler, 9);
+            String text = "é" + " ".repeat(62);
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/raw/{id}", maxBodyBytes = 64)
+                void handle(WebRequest request, @PathParam("id") String id) {
+                    calls.incrementAndGet();
+                    assertEquals("7", id);
+                    assertEquals(text, request.getPayloadAs(String.class));
+                }
+            });
+            checkChunkedPost("/raw/7", "text/plain", text, 204);
+            checkChunkedPost("/raw/7", "text/plain", text + " ", 413);
+            assertEquals(1, calls.get());
         }
 
         @Test
@@ -1816,7 +1840,7 @@ class ProxyServerTest {
                     return "label=" + label;
                 }
 
-                @HandleSocketMessage(value = "/", bodyBinding = BodyBinding.EXACT)
+                @HandleSocketMessage(value = "/", bodyBinding = BodyBinding.EXACT, maxBodyBytes = 96)
                 String handle(Change input) {
                     calls.incrementAndGet();
                     return "revision=" + input.expected.revision;
@@ -1828,6 +1852,8 @@ class ProxyServerTest {
                     .expectResult("1000");
             testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped.replace(":2}", ":2.5}"), true)))
                     .expectResult("{\"requestId\":42,\"error\":\"Request failed\"}");
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped + " ".repeat(50), true)))
+                    .expectResult("1000");
             assertEquals(0, calls.get());
             testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(body, true))).expectResult("revision=2");
             testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped, true)))

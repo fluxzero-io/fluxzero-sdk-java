@@ -49,6 +49,7 @@ import io.fluxzero.sdk.web.SocketEndpoint;
 import io.fluxzero.sdk.web.SocketEndpointHandler;
 import io.fluxzero.sdk.web.StaticFileHandler;
 import io.fluxzero.sdk.web.WebHandlerMatcher;
+import io.fluxzero.sdk.web.WebsocketHandlerDecorator;
 import lombok.NonNull;
 
 import java.lang.annotation.Annotation;
@@ -141,7 +142,7 @@ public class DefaultHandlerFactory implements HandlerFactory {
     private final Set<StaticFileHandler> staticFileHandlers = ConcurrentHashMap.newKeySet();
     private final Set<OpenApiDocumentEndpoint> openApiDocumentEndpoints = ConcurrentHashMap.newKeySet();
     private final Set<ApiReferenceEndpoint> apiReferenceEndpoints = ConcurrentHashMap.newKeySet();
-    private final Object webRouteRegistry = WebHandlerMatcher.createRouteRegistry();
+    private final Object webRouteRegistry;
 
     public DefaultHandlerFactory(MessageType messageType, HandlerDecorator defaultDecorator,
                                  List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
@@ -152,6 +153,8 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                  Serializer serializer) {
         this.messageType = messageType;
         this.defaultDecorator = defaultDecorator;
+        this.webRouteRegistry = defaultDecorator instanceof WebsocketHandlerDecorator sockets
+                ? WebHandlerMatcher.createRouteRegistry(sockets) : WebHandlerMatcher.createRouteRegistry();
         this.parameterResolvers = parameterResolvers;
         this.methodInvocationValidator = methodInvocationValidator;
         this.handlerRepositorySupplier = handlerRepositorySupplier;
