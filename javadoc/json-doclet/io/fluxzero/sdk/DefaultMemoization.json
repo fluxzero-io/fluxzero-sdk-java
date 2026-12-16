@@ -102,6 +102,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "computeEntry",
+    "qualifiedName" : "io.fluxzero.sdk.DefaultMemoization#computeEntry",
+    "returnType" : "io.fluxzero.sdk.DefaultMemoization.Entry",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "key",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "update",
+      "type" : "java.util.function.BiFunction<java.lang.Object,io.fluxzero.sdk.DefaultMemoization.Entry,io.fluxzero.sdk.DefaultMemoization.Entry>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "computeIfAbsent",
     "qualifiedName" : "io.fluxzero.sdk.DefaultMemoization#computeIfAbsent",
     "returnType" : "V",
@@ -186,18 +207,13 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "getActiveEntry",
-    "qualifiedName" : "io.fluxzero.sdk.DefaultMemoization#getActiveEntry",
-    "returnType" : "io.fluxzero.sdk.DefaultMemoization.Entry",
+    "name" : "isExpired",
+    "qualifiedName" : "io.fluxzero.sdk.DefaultMemoization#isExpired",
+    "returnType" : "boolean",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "key",
-      "type" : "java.lang.Object",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
       "name" : "entry",
       "type" : "io.fluxzero.sdk.DefaultMemoization.Entry",
       "varArgs" : false,
