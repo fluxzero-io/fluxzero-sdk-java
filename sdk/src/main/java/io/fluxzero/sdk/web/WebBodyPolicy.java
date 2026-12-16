@@ -28,9 +28,12 @@ import java.io.InputStream;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 
 record WebBodyPolicy(BodyBinding binding, int maxBytes) {
+    private static final byte[] EMPTY = new byte[0];
+    private static final byte[] JSON_NULL = "null".getBytes(StandardCharsets.UTF_8);
     private static final WebBodyPolicy DEFAULT = new WebBodyPolicy(BodyBinding.DEFAULT, -1);
     private static final WebBodyPolicy STRICT = new WebBodyPolicy(BodyBinding.STRICT, -1);
     private static final WebBodyPolicy EXACT = new WebBodyPolicy(BodyBinding.EXACT, -1);
@@ -91,7 +94,8 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         } else if (message instanceof DefaultSocketSession.RequestMessage wrapped) {
             checkLength(wrapped.frame.length);
         } else if (message.getSerializedObjectIfPresent().isPresent()) {
-            if (tooLarge(message.getSerializedObject().getData(), maxBytes)) {
+            var data = message.getSerializedObject().getData();
+            if (!isAbsentBody(data) && tooLarge(data, maxBytes)) {
                 throw new WebBodyTooLargeException(maxBytes);
             }
         } else {
@@ -136,6 +140,9 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
                 checkLength(request.frame.length);
                 return new Input(message, exact ? request.frame : data.getValue(), true);
             }
+            if (maxBytes >= 0 && isAbsentBody(data)) {
+                return new Input(message, EMPTY, false);
+            }
             var view = data.byteArrayView();
             if (view != null) {
                 checkLength(view.length());
@@ -144,6 +151,9 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
             return checked(message, data.getValue());
         }
         Object body = message.getPayload();
+        if (body == null && !exact) {
+            return new Input(message, EMPTY, false);
+        }
         if (body instanceof InputStream stream) {
             var bytes = readStream(message, stream);
             if (!exact) {
@@ -207,6 +217,16 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         } catch (IOException e) {
             throw new DeserializationException("Could not read web request body", e);
         }
+    }
+
+    private static boolean isAbsentBody(Data<byte[]> data) {
+        // The SDK serializes an absent payload as Void. An explicit JSON null still counts as four bytes.
+        if (!Void.class.getName().equals(data.getType()) || !WebUtils.isJsonContentType(data.getFormat())) {
+            return false;
+        }
+        var view = data.byteArrayView();
+        return view == null ? Arrays.equals(data.getValue(), JSON_NULL)
+                : Arrays.equals(view.array(), view.offset(), view.offset() + view.length(), JSON_NULL, 0, JSON_NULL.length);
     }
 
     static boolean tooLarge(Data<byte[]> data, int maxBytes) {

@@ -557,7 +557,8 @@ Document the accepted input and the HTTP 400 response on the operation.
 
 Set `maxBodyBytes` to limit the request size in any binding mode. If you already read the body from
 `WebRequest`, you can keep that parameter and any path variables. The limit alone accepts an absent body
-and works with any content type. With `EXACT`, supply a typed body parameter as well.
+and works with any content type. An absent body counts as zero bytes. An explicit JSON `null` counts as
+four bytes. With `EXACT`, supply a typed body parameter as well.
 Routes on the same method must share the limit. Use separate methods for different limits.
 This example accepts up to 256 KiB with the configured serializer.
 

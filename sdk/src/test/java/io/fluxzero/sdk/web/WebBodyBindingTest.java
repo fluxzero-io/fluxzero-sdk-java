@@ -524,6 +524,38 @@ class WebBodyBindingTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void distinguishesAnAbsentBodyFromExplicitJsonNullAtTheZeroByteLimit(boolean async) {
+        var endpoint = new Object() {
+            @HandlePost(value = "/empty", maxBodyBytes = 0)
+            String empty(WebRequest request) {
+                return request.getPayload() == null ? "absent" : "present";
+            }
+
+            @HandlePost(value = "/typed", maxBodyBytes = 0)
+            String typed(Expected body) {
+                return body == null ? "absent" : "present";
+            }
+
+            @HandlePost(value = "/exact", maxBodyBytes = 0, bodyBinding = EXACT)
+            void exact(Expected body) {
+                throw new AssertionError("Exact binding requires a body");
+            }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        try (var ignored = fixture.getFluxzero()) {
+            for (String path : List.of("/empty", "/typed")) {
+                fixture.whenWebRequest(WebRequest.post(path).build())
+                        .expectWebResponse(r -> r.getStatus() == 200 && "absent".equals(r.getPayload())).andThen();
+                fixture.whenWebRequest(WebRequest.post(path).rawJson("null").build())
+                        .expectError(WebBodyTooLargeException.class).expectWebResponse(r -> r.getStatus() == 413).andThen();
+            }
+            fixture.whenWebRequest(WebRequest.post("/exact").contentType("application/json").build())
+                    .expectError(DeserializationException.class).expectWebResponse(r -> r.getStatus() == 400);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void limitsTheRequestWithoutRequiringATypedBody(boolean async) {
         var calls = new AtomicInteger();
         var endpoint = new Object() {

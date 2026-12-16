@@ -151,7 +151,7 @@ successfully bound DTOs.
 `maxBodyBytes` independently limits a whole body by actual bytes, including whitespace and socket envelopes.
 Use one limit per handler method. A handler can take just a `WebRequest` and injected parameters such as
 path variables. The limit alone does not require JSON or a non-empty body. `EXACT` still needs a typed body.
-The limit is checked before the media type.
+The limit is checked before the media type. An absent body counts as zero bytes and explicit JSON `null` as four.
 A JSON reply or explicitly typed binary `SocketResponse` with a pending request ID is exempt.
 The default proxy sends untyped frames, so unrecognized binary frames remain bounded. The default limit is `-1` (disabled).
 Keep proxy limits for transport buffering. The default mapper returns HTTP 413 for
