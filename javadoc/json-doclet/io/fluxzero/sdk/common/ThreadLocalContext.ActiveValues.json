@@ -131,6 +131,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "refresh",
+    "qualifiedName" : "io.fluxzero.sdk.common.ThreadLocalContext$ActiveValues#refresh",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "capture",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "remove",
     "qualifiedName" : "io.fluxzero.sdk.common.ThreadLocalContext$ActiveValues#remove",
     "returnType" : "void",

@@ -24,7 +24,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Optionally pause this consumer for a given amount of time. During this time the consumer will not fetch or\n consume any messages.\n <p>\n After the given pause duration, this method will be called again to determine if fetching should continue or be\n paused for longer – i.e., the consumer will not continue until this method returns an empty optional.\n"
+    "documentation" : " Decides whether the tracker should pause before its next fetch, including the first one.\n After each pause the SDK calls this method again until it returns an empty optional.\n <p>\n During this call, {@link Tracker#current()} identifies the worker and its {@code getMessageBatch()}\n returns {@code null}. This allows completed batches to be collected while the worker waits.\n Base the decision on current load. If it depends on an earlier batch, record only the value you need\n (for example, the batch size) per tracker during processing.\n\n @return the duration to pause, or an empty optional to proceed with the fetch\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

@@ -43,7 +43,7 @@
       "annotationType" : "lombok.ToString.Exclude",
       "values" : {}
     } ],
-    "documentation" : " The current batch being processed, including segment and position metadata.\n",
+    "documentation" : " The original fetched batch, including segment and position metadata, throughout batch processing and\n interceptor cleanup. This is null on the worker between batches, including during flow control and fetch.\n",
     "constantValue" : null
   }, {
     "name" : "messageType",
