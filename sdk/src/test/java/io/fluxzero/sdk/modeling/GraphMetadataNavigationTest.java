@@ -827,6 +827,26 @@ class GraphMetadataNavigationTest {
         }
 
         @Test
+        void lazyReadsStaySelectiveUntilAPathIsRevisited() {
+            commit(writer, new CreateSummary("first", "root"));
+            commit(writer, new CreateKnown("known", "root"));
+            commit(writer, new CreateSummary("second", "root"));
+            commit(writer, new CreateSummary("third", "root"));
+            var graph = coldGraph(Root.class, Summary.class, KnownChild.class);
+
+            var summaries = graph.selectPaths("summaries").children(Summary.class);
+            assertEquals(new Summary("first", "root"), summaries.getFirst().get());
+            assertEquals(List.of(List.of("first")), valueBatches(client));
+
+            var child = graph.selectPaths("children").children(KnownChild.class).getFirst();
+            assertEquals(new KnownChild("known", "root"), child.get());
+            assertEquals(List.of(List.of("first"), List.of("known")), valueBatches(client));
+
+            assertEquals(new Summary("second", "root"), summaries.get(1).get());
+            assertEquals(List.of(List.of("first"), List.of("known"), List.of("second", "third")), valueBatches(client));
+        }
+
+        @Test
         void lazyChildReadsBatchShortSiblingsWithoutFollowingALongHistory() {
             commit(writer, new CreateKnown("other", "root"));
             revise("history", 128);
