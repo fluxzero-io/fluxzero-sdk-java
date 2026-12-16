@@ -25,7 +25,7 @@ class KotlinExactJsonBindingTest {
     data class Change(val expected: Expected, val note: String? = null)
     data class Batch(val items: List<Expected>, val numbers: List<Long>, val optional: List<Long?>)
     data class Matrix(val optionalRows: List<List<Long>?>, val optionalValues: List<List<Long?>>)
-    data class Tree(val nodes: List<JsonNode>, val rows: List<List<JsonNode>?>)
+    data class Tree(val nodes: List<JsonNode>, val rows: List<List<JsonNode>?>, val required: List<List<JsonNode>>)
 
     class Endpoint {
         @HandlePost("/tree", bodyBinding = EXACT)
@@ -54,12 +54,15 @@ class KotlinExactJsonBindingTest {
     fun rejectsNullElementsEvenWhenJacksonCreatesNullNodes() {
         val fixture = TestFixture.create(Endpoint())
         fixture.fluxzero.use {
-            fun post(node: String, row: String) = fixture.whenWebRequest(
-                WebRequest.post("/tree").rawJson("""{"nodes":[$node],"rows":[$row]}""").build()
+            fun post(node: String, row: String, required: String = "1") = fixture.whenWebRequest(
+                WebRequest.post("/tree").rawJson(
+                    """{"nodes":[$node],"rows":[$row],"required":[[$required]]}"""
+                ).build()
             )
             post("1", "null").expectResult(2).andThen()
             post("null", "null").expectError(DeserializationException::class.java).andThen()
-            post("1", "[null]").expectError(DeserializationException::class.java)
+            post("1", "[null]").expectError(DeserializationException::class.java).andThen()
+            post("1", "null", "null").expectError(DeserializationException::class.java)
         }
     }
 

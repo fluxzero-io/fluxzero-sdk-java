@@ -86,11 +86,12 @@ final class ExactJsonBinding {
                     @Override
                     public JsonSetter.Value findSetterInfo(Annotated member) {
                         var settings = super.findSetterInfo(member);
-                        // Reject null tokens before a reader such as JsonNode can substitute a value.
+                        // Jackson can enforce a uniform rule while reading, before e.g. JsonNode substitutes a value.
                         if (settings.getContentNulls() == Nulls.DEFAULT && member instanceof AnnotatedParameter p
-                            && p.getType().isContainerType() && !p.getType().getContentType().isContainerType()) {
+                            && p.getType().isContainerType()) {
                             var nullable = elementNullability(p);
-                            if (!nullable.isEmpty() && !nullable.getFirst()) {
+                            if (!nullable.isEmpty() && !nullable.getFirst()
+                                && (!p.getType().getContentType().isContainerType() || !nullable.contains(true))) {
                                 return settings.withContentNulls(Nulls.FAIL);
                             }
                         }
@@ -255,7 +256,7 @@ final class ExactJsonBinding {
                 if (property.getType().isContainerType() && property.getType().getContentType().isContainerType()
                     && property.getMember() instanceof AnnotatedParameter p) {
                     var nullable = elementNullability(p);
-                    if (nullable.contains(false)) {
+                    if (nullable.contains(false) && nullable.contains(true)) {
                         checks.add(new ElementCheck(property, nullable));
                     }
                 }
