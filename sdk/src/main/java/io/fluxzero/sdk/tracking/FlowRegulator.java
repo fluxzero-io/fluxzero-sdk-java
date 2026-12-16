@@ -26,11 +26,15 @@ import java.util.Optional;
 public interface FlowRegulator {
 
     /**
-     * Optionally pause this consumer for a given amount of time. During this time the consumer will not fetch or
-     * consume any messages.
+     * Decides whether the tracker should pause before its next fetch, including the first one.
+     * After each pause the SDK calls this method again until it returns an empty optional.
      * <p>
-     * After the given pause duration, this method will be called again to determine if fetching should continue or be
-     * paused for longer – i.e., the consumer will not continue until this method returns an empty optional.
+     * During this call, {@link Tracker#current()} identifies the worker and its {@code getMessageBatch()}
+     * returns {@code null}. This allows completed batches to be collected while the worker waits.
+     * Base the decision on current load. If it depends on an earlier batch, record only the value you need
+     * (for example, the batch size) per tracker during processing.
+     *
+     * @return the duration to pause, or an empty optional to proceed with the fetch
      */
     Optional<Duration> pauseDuration();
 
