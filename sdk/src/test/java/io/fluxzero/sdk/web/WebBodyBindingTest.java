@@ -29,6 +29,11 @@ import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
+import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
+import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
+import io.fluxzero.sdk.tracking.handling.authentication.User;
 import jakarta.validation.constraints.AssertTrue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -266,6 +271,50 @@ class WebBodyBindingTest {
                 @HandlePost(value = "/mixed", bodyBinding = EXACT)
                 void mixed(Expected input) {}
             }));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void exactBindingErrorsRespectMethodAuthorizationAndRouteContext(boolean async) {
+        record Update(@JsonProperty(required = true) Boolean enabled) {}
+        var calls = new AtomicInteger();
+        var endpoint = new Object() {
+            @RequiresAnyRole("editor")
+            @HandlePost(value = {"/edit/{id}", "/review/{id}"}, bodyBinding = EXACT)
+            String update(WebRequest request, @PathParam("id") String id, User user, Update body) {
+                calls.incrementAndGet();
+                return user.id() + ":" + id + ":" + request.getHeader("X-Trace") + ":" + body.enabled;
+            }
+
+            @RequiresAnyRole("admin")
+            @HandlePost(value = "/admin", bodyBinding = EXACT)
+            void admin(WebRequest request, Update body) { calls.incrementAndGet(); }
+        };
+        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(new MockUser("editor")))
+                .replaceWebResponseMapper((result, metadata) -> {
+                    if (result instanceof DeserializationException) {
+                        var request = DefaultWebRequestContext.getCurrentWebRequestContext();
+                        String code = request.getRequestPath().startsWith("/edit/") ? "invalid-edit" : "invalid-review";
+                        return WebResponse.builder().status(400)
+                                .header("X-Trace", request.getHeaderParameter("X-Trace").as(String.class))
+                                .payload(code + "-" + request.getPathParameter("id").as(String.class)).build();
+                    }
+                    return new DefaultWebResponseMapper().map(result, metadata);
+                });
+        var fixture = async ? TestFixture.createAsync(builder, endpoint) : TestFixture.create(builder, endpoint);
+        try (var ignored = fixture.getFluxzero()) {
+            fixture.withHeader("X-Trace", "ok").whenWebRequest(WebRequest.post("/admin").rawJson("{").build())
+                    .expectError(UnauthorizedException.class).andThen();
+            for (String route : List.of("edit", "review")) {
+                String input = route.equals("edit") ? "{}" : "{";
+                fixture.whenWebRequest(WebRequest.post("/" + route + "/7").rawJson(input).build())
+                        .expectWebResponse(r -> r.getStatus() == 400 && "ok".equals(r.getHeader("X-Trace"))
+                                                && ("invalid-" + route + "-7").equals(r.getPayload())).andThen();
+            }
+            fixture.whenWebRequest(WebRequest.post("/edit/7").rawJson("{\"enabled\":null}").build())
+                    .expectWebResponse(r -> "mockUser:7:ok:null".equals(r.getPayload()));
+            assertEquals(1, calls.get());
         }
     }
 
