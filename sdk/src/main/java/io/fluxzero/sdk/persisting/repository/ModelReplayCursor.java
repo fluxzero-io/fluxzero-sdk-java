@@ -2051,32 +2051,35 @@ final class ModelReplayCursor {
                         .map(relationship -> relationship.asGraphEdge(id)).forEach(edges::add);
             }
         });
-        LinkedHashSet<String> selected = new LinkedHashSet<>(roots);
+        Map<String, ModelGraphEdge> selected = new LinkedHashMap<>();
+        roots.forEach(id -> selected.put(id, null));
         if (direction == ModelRelationshipRead.Direction.CHILDREN) {
             edges.removeIf(edge -> staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).get() == null);
             if (recursive && !edges.isEmpty()) {
                 Map<String, List<String>> children = new LinkedHashMap<>();
                 edges.forEach(edge -> children.computeIfAbsent(edge.getParentId(), ignored -> new ArrayList<>())
                         .add(edge.getChildId()));
-                selected.addAll(ModelRelationshipQueries.descendants(roots, frontier -> frontier.stream()
-                        .flatMap(parent -> children.getOrDefault(parent, List.of()).stream()).toList()));
+                ModelRelationshipQueries.descendants(roots, frontier -> frontier.stream()
+                        .flatMap(parent -> children.getOrDefault(parent, List.of()).stream()).toList())
+                        .forEach(id -> selected.put(id, null));
             }
-            edges.removeIf(edge -> !selected.contains(edge.getParentId()));
+            edges.removeIf(edge -> !selected.containsKey(edge.getParentId()));
+            if (!recursive) {
+                // A child has one lazy value even when several edges reach it. Its first edge guides read-ahead.
+                edges.forEach(edge -> selected.putIfAbsent(edge.getChildId(), edge));
+            }
         } else {
-            Graphs.ancestors(roots, edges, -1, -1).forEach(ancestor -> selected.add(ancestor.id()));
-            edges.removeIf(edge -> !selected.contains(edge.getChildId()));
+            Graphs.ancestors(roots, edges, -1, -1).forEach(ancestor -> selected.put(ancestor.id(), null));
+            edges.removeIf(edge -> !selected.containsKey(edge.getChildId()));
         }
-        edges.forEach(edge -> {
-            selected.add(edge.getParentId());
-            selected.add(edge.getChildId());
-        });
         LinkedHashMap<String, ModelHeadState> heads = new LinkedHashMap<>();
         response.getEvents().getStreams().forEach(stream -> {
             if (stream.getHead() != null && stream.getModelId().equals(stream.getHead().getModelId())) {
                 heads.put(stream.getModelId(), stream.getHead());
             }
         });
-        List<String> missing = selected.stream().filter(id -> !heads.containsKey(id) && !staged.containsKey(id)).toList();
+        List<String> missing = selected.keySet().stream()
+                .filter(id -> !heads.containsKey(id) && !staged.containsKey(id)).toList();
         if (!missing.isEmpty()) {
             LoadResult loaded = loadHeads(missing, pinned.forRequest());
             if (loaded.stateIndex() != stateIndex) {
@@ -2090,7 +2093,8 @@ final class ModelReplayCursor {
         }
         Map<String, ModelGraphResolver.ModelNode> nodes = new LinkedHashMap<>();
         GraphValues values = new GraphValues(stateIndex, historical, cacheTracker);
-        for (String id : selected) {
+        for (var entry : selected.entrySet()) {
+            String id = entry.getKey();
             Entity<?> overlay = staged.get(id);
             ModelHeadState head = heads.get(id);
             if (overlay != null) {
@@ -2106,9 +2110,9 @@ final class ModelReplayCursor {
                 if (resolved) {
                     EntityMetadata.validate(type);
                 }
-                int position = resolved && direction == ModelRelationshipRead.Direction.CHILDREN
-                               && !roots.contains(id) && !boundary.before()
-                        ? values.readAhead.addSibling(type, head) : -1;
+                ModelGraphEdge edge = entry.getValue();
+                int position = resolved && edge != null && !roots.contains(id) && !boundary.before()
+                        ? values.readAhead.addSibling(type, head, edge.getPath()) : -1;
                 nodes.put(id, new ModelGraphResolver.ModelNode(id, name, type,
                         new ModelGraphResolver.HeadValue() {
                             private ModelHeadState previousHead;
@@ -2164,7 +2168,7 @@ final class ModelReplayCursor {
             response.getEvents().getStreams().forEach(stream -> complete.add(stream.getModelId()));
             if (!recursive) { complete.addAll(staged.keySet()); }
             // Staged-only nodes and subtrees hidden by the overlay have not supplied complete collections.
-            complete.retainAll(selected);
+            complete.retainAll(selected.keySet());
         }
         return new ModelGraphResolver.Relations(pinned, nodes, edges, complete, historical);
     }
@@ -2172,10 +2176,12 @@ final class ModelReplayCursor {
     /**
      * Budget for a single relationship query, guarded by its GraphValues. Each requested child permits
      * one outstanding sibling. Only consumption restores that slot, even if an attempted batch failed.
+     * A first read on another path may be an independent lookup. Start batching on a path's second
+     * replay and keep sharing the budget across paths and types.
      * Memberships estimate direct replay from the pinned heads, excluding bytes and replay dependencies.
      */
     static final class GraphReadAhead {
-        private record Sibling(Class<?> type, ModelHeadState head) {
+        private record Sibling(Class<?> type, ModelHeadState head, String path) {
         }
 
         private static final int MAX_BATCH = 256;
@@ -2185,6 +2191,7 @@ final class ModelReplayCursor {
         private final List<Sibling> siblings = new ArrayList<>();
         private final BitSet unread = new BitSet();
         private final Set<Class<?>> requestedTypes = new LinkedHashSet<>();
+        private final Set<String> replayedPaths = new LinkedHashSet<>();
         /** A null value reserves the ID before replay starts. A concurrent caller can still read it directly. */
         private final Map<String, Entity<?>> ahead = new HashMap<>();
         private boolean mixedTypes;
@@ -2196,7 +2203,7 @@ final class ModelReplayCursor {
             this.membershipLimit = membershipLimit;
         }
 
-        private int addSibling(Class<?> type, ModelHeadState head) {
+        private int addSibling(Class<?> type, ModelHeadState head, String path) {
             // A stream that exhausts the whole budget cannot share a batch.
             if (!head.isHistoryComplete() || head.isDeleted() || head.getSequenceNumber() < 0
                 || head.getSequenceNumber() >= membershipLimit - 1) {
@@ -2206,7 +2213,7 @@ final class ModelReplayCursor {
             mixedTypes |= position > 0 && siblings.getFirst().type() != type;
             unread.set(position);
             remaining++;
-            siblings.add(new Sibling(type, head));
+            siblings.add(new Sibling(type, head, path));
             return position;
         }
 
@@ -2237,6 +2244,10 @@ final class ModelReplayCursor {
                 return step < 0 ? unread.previousSetBit(siblings.size() - 1) : unread.nextSetBit(0);
             }
             return next;
+        }
+
+        private int slotsForReplay(int position) {
+            return replayedPaths.add(siblings.get(position).path()) ? 0 : slotsForNextRead();
         }
 
         int slotsForNextRead() {
@@ -2319,7 +2330,7 @@ final class ModelReplayCursor {
                 targets.add(target);
                 heads.put(id, head);
                 if (firstRead && requiresReplay(target, historical, head)) {
-                    int extra = readAhead.slotsForNextRead();
+                    int extra = readAhead.slotsForReplay(position);
                     // Inspect at most one batch of unread siblings, even when none fit.
                     int limit = Math.min(readAhead.remaining, GraphReadAhead.MAX_BATCH);
                     int index = position;
