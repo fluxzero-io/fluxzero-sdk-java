@@ -314,6 +314,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "tryCompletePendingRequest",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession#tryCompletePendingRequest",
+    "returnType" : "java.util.Optional<io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "tryCompleteRequest",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession#tryCompleteRequest",
     "returnType" : "java.util.Optional<io.fluxzero.common.handling.HandlerInvoker>",
@@ -329,6 +345,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Prepares an invoker that completes the pending request correlated with a valid socket response. Returns\n empty for invalid responses; response errors and deserialization failures complete the pending future\n exceptionally.\n"
+  }, {
+    "name" : "tryCompleteRequest",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession#tryCompleteRequest",
+    "returnType" : "java.util.Optional<io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "pendingOnly",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "tryHandleRequest",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession#tryHandleRequest",

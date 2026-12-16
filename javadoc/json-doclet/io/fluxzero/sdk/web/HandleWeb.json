@@ -74,6 +74,17 @@
     "varArgs" : false,
     "documentation" : " If {@code true}, disables this handler during discovery.\n"
   }, {
+    "name" : "maxBodyBytes",
+    "qualifiedName" : "io.fluxzero.sdk.web.HandleWeb#maxBodyBytes",
+    "returnType" : "int",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Inclusive byte limit for a single whole request body, independent of the binding policy.\n A handler may take just a {@link WebRequest} and injected parameters such as path variables.\n Exact binding still requires a typed body. Use the same limit for every route on the method.\n The limit is checked before the media type.\n The default {@code -1} disables this check. Counts actual input including whitespace and a socket\n request envelope. A reply with a pending ID can exceed the limit when identified by its JSON envelope\n or an explicit binary {@link SocketResponse} type. Untyped binary frames remain bounded.\n A stream is buffered up to the limit before binding. This is separate from proxy\n transport limits. A violation produces {@link WebBodyTooLargeException} and HTTP 413 by default.\n"
+  }, {
     "name" : "method",
     "qualifiedName" : "io.fluxzero.sdk.web.HandleWeb#method",
     "returnType" : "java.lang.String[]",

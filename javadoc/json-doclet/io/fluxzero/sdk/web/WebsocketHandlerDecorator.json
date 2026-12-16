@@ -16,9 +16,33 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.handling.ParameterResolver<io.fluxzero.sdk.common.HasMessage>", "io.fluxzero.sdk.tracking.handling.HandlerDecorator" ],
   "fields" : [ {
+    "name" : "frameLimits",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator.frameLimits",
+    "type" : "java.util.Map<io.fluxzero.sdk.web.WebPattern,java.lang.Integer>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "limitedRoutes",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator.limitedRoutes",
+    "type" : "io.fluxzero.sdk.web.WebRouteMatcher<java.lang.Integer>",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "openSessions",
     "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator.openSessions",
     "type" : "java.util.Map<io.fluxzero.sdk.web.WebsocketHandlerDecorator.SessionKey,io.fluxzero.sdk.web.DefaultSocketSession>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "registeredRoutes",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator.registeredRoutes",
+    "type" : "java.util.Set<java.lang.Class<?>>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -287,6 +311,43 @@
     }, {
       "name" : "code",
       "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "registerFrameLimits",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator#registerFrameLimits",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routes",
+      "type" : "io.fluxzero.sdk.web.WebRouteMatcher<io.fluxzero.sdk.web.WebHandlerMatcher.WebMethodMatcher>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "registerFrameLimits",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator#registerFrameLimits",
+    "returnType" : "void",
+    "modifiers" : [ "private", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "patterns",
+      "type" : "java.util.List<io.fluxzero.sdk.web.WebsocketHandlerDecorator.SocketPattern>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

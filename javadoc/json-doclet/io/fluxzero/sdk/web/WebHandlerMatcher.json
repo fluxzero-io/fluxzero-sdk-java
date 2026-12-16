@@ -231,6 +231,22 @@
     "varArgs" : false,
     "documentation" : " Creates an opaque route registry that can be shared by matchers to coordinate route selection.\n"
   }, {
+    "name" : "createRouteRegistry",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#createRouteRegistry",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "sockets",
+      "type" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Creates a registry for a standalone WebSocket decorator that may not be a parameter resolver.\n The decorator uses the matched routes to enforce frame limits before decoding socket envelopes.\n"
+  }, {
     "name" : "describeWebRequest",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#describeWebRequest",
     "returnType" : "java.lang.String",

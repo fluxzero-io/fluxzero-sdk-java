@@ -540,6 +540,11 @@
     "qualifiedName" : "io.fluxzero.sdk.web.StaticFileHandler$StaticResource",
     "kind" : "record"
   }, {
+    "file" : "WebBodyTooLargeException.json",
+    "name" : "WebBodyTooLargeException",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebBodyTooLargeException",
+    "kind" : "class"
+  }, {
     "file" : "WebFormPart.json",
     "name" : "WebFormPart",
     "qualifiedName" : "io.fluxzero.sdk.web.WebFormPart",
@@ -559,6 +564,11 @@
     "name" : "WebHandlerMatcher.BodyMethodMatcher",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher",
     "kind" : "class"
+  }, {
+    "file" : "WebHandlerMatcher.BodyMethodMatcher.LimitedRequest.json",
+    "name" : "WebHandlerMatcher.BodyMethodMatcher.LimitedRequest",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher$LimitedRequest",
+    "kind" : "record"
   }, {
     "file" : "WebHandlerMatcher.WebMethodMatcher.json",
     "name" : "WebHandlerMatcher.WebMethodMatcher",

@@ -1,0 +1,44 @@
+{
+  "name" : "WebBodyTooLargeException",
+  "qualifiedName" : "io.fluxzero.sdk.web.WebBodyTooLargeException",
+  "packageName" : "io.fluxzero.sdk.web",
+  "kind" : "class",
+  "modifiers" : [ "public" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.Getter",
+    "values" : {}
+  } ],
+  "documentation" : " The request exceeded {@link HandleWeb#maxBodyBytes()}. Mapped to HTTP 413 by default.\n A custom web response mapper can distinguish this failure without inspecting the input.\n",
+  "typeParameters" : [ ],
+  "superClass" : "io.fluxzero.sdk.common.serialization.DeserializationException",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "maxBodyBytes",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebBodyTooLargeException.maxBodyBytes",
+    "type" : "int",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : "The inclusive endpoint limit, in bytes. ",
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "WebBodyTooLargeException",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebBodyTooLargeException#WebBodyTooLargeException",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "maxBodyBytes",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates a failure for the configured limit. "
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

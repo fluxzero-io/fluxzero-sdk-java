@@ -22,42 +22,10 @@
     "documentation" : null
   } ],
   "methods" : [ {
-    "name" : "forHandler",
-    "qualifiedName" : "io.fluxzero.sdk.web.BodyBinding#forHandler",
-    "returnType" : "io.fluxzero.sdk.web.BodyBinding",
-    "modifiers" : [ "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "method",
-      "type" : "java.lang.reflect.Executable",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
     "name" : "of",
     "qualifiedName" : "io.fluxzero.sdk.web.BodyBinding#of",
     "returnType" : "io.fluxzero.sdk.web.BodyBinding",
     "modifiers" : [ "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "method",
-      "type" : "java.lang.reflect.Executable",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "of",
-    "qualifiedName" : "io.fluxzero.sdk.web.BodyBinding#of",
-    "returnType" : "io.fluxzero.sdk.web.BodyBinding",
-    "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -106,7 +74,7 @@
     "name" : "EXACT",
     "qualifiedName" : "io.fluxzero.sdk.web.BodyBinding.EXACT",
     "annotations" : [ ],
-    "documentation" : " Require one non-null JSON body with unique keys, known properties and matching scalar types.\n Accept JSON and structured {@code +json} media types. Bind from the original input using an isolated\n Jackson reader. This includes the syntax checks of {@link #STRICT}.\n A {@code long} requires a JSON integer within range. Floating-point values may round to the nearest\n representable value, but overflow and underflow from a nonzero number to zero are rejected.\n A property may appear only once, whether by its primary name or a {@code @JsonAlias}.\n Numeric and UUID map keys must match the key type's {@code toString()} representation.\n Numeric keys must also be finite.\n Supply {@link java.time.Instant} as an ISO-8601 string and use strings for URI and UUID values.\n Other module-defined types follow their Jackson deserializers. Explicit property and content deserializers\n control the tokens they accept. DTO constructors can still normalize the values they receive.\n A JSON null cannot represent the whole body, even for an optional or tree type.\n Java references can be null unless the DTO forbids it, e.g. with {@code @JsonSetter(nulls = Nulls.FAIL)}.\n Use {@code @JsonProperty(required = true)} to require the presence of a creator property independently\n of whether that property permits null.\n Kotlin collection element nullability is checked for DTO properties with the Jackson Kotlin module\n and for whole body parameters with Kotlin reflection.\n\n @see WebRequest.Builder#rawJson(String)\n @see WebRequest.Builder#rawJson(byte[])\n"
+    "documentation" : " Require one non-null JSON body with unique keys, known properties and matching scalar types.\n Accept JSON and structured {@code +json} media types. Bind from the original input using an isolated\n Jackson reader. This includes the syntax checks of {@link #STRICT}.\n A {@code long} requires a JSON integer within range. Floating-point values may round to the nearest\n representable value, but overflow and underflow from a nonzero number to zero are rejected.\n A property may appear only once, whether by its primary name or a {@code @JsonAlias}.\n Numeric and UUID map keys must match the key type's {@code toString()} representation.\n Numeric keys must also be finite.\n Supply {@link java.time.Instant} as an ISO-8601 string and use strings for URI and UUID values.\n Other module-defined types follow their Jackson deserializers. Explicit property and content deserializers\n control the tokens they accept. DTO constructors can still normalize the values they receive.\n A JSON null cannot represent the whole body, even for an optional or tree type.\n Java references can be null unless the DTO forbids it, e.g. with {@code @JsonSetter(nulls = Nulls.FAIL)}.\n Use {@code @JsonProperty(required = true)} to require the presence of a creator property independently\n of whether that property permits null.\n Kotlin collection element nullability is checked for DTO properties with the Jackson Kotlin module\n and for whole body parameters with Kotlin reflection.\n\n @see WebRequest.Builder#rawJson(String)\n @see WebRequest.Builder#rawJson(byte[])\n @see HandleWeb#maxBodyBytes()\n"
   }, {
     "name" : "STRICT",
     "qualifiedName" : "io.fluxzero.sdk.web.BodyBinding.STRICT",

@@ -30,6 +30,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "request",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher.request",
+    "type" : "java.lang.reflect.Parameter",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "BodyMethodMatcher",
@@ -55,6 +63,11 @@
     }, {
       "name" : "config",
       "type" : "io.fluxzero.common.handling.HandlerConfiguration<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -126,8 +139,40 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "withLimit",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher#withLimit",
+    "returnType" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "LimitedRequest",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher$LimitedRequest",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  } ]
 }

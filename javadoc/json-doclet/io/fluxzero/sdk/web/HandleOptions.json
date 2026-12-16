@@ -53,6 +53,17 @@
     "varArgs" : false,
     "documentation" : " If {@code true}, disables this handler during discovery.\n"
   }, {
+    "name" : "maxBodyBytes",
+    "qualifiedName" : "io.fluxzero.sdk.web.HandleOptions#maxBodyBytes",
+    "returnType" : "int",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Maximum number of request body bytes, inclusive. The default of {@code -1} imposes no endpoint limit. "
+  }, {
     "name" : "onMissingProtectedData",
     "qualifiedName" : "io.fluxzero.sdk.web.HandleOptions#onMissingProtectedData",
     "returnType" : "io.fluxzero.sdk.publishing.dataprotection.MissingProtectedDataPolicy",

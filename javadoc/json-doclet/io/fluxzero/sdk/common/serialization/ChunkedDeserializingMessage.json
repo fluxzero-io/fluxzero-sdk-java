@@ -445,6 +445,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getPayloadSize",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#getPayloadSize",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Waits for the final chunk and reports the total byte count without joining or consuming the chunks.\n"
+  }, {
     "name" : "getSerializedObject",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#getSerializedObject",
     "returnType" : "io.fluxzero.common.api.SerializedMessage",
