@@ -71,6 +71,32 @@ class ThreadLocalContextTest {
     }
 
     @Test
+    void discardsOnlyStaleSnapshotsWithoutInvalidatingCapturedWork() {
+        first.set("outer");
+        try {
+            var outer = ThreadLocalContext.capture();
+            first.set("temporary");
+            first.set("outer");
+            ThreadLocalContext.discardStaleSnapshot();
+            assertSame(outer, ThreadLocalContext.capture());
+
+            first.set("inner");
+            var inner = ThreadLocalContext.capture();
+            first.set("outer");
+            ThreadLocalContext.discardStaleSnapshot();
+            assertEquals("outer", first.get());
+            var restored = ThreadLocalContext.capture();
+            assertNotSame(inner, restored);
+            inner.run(() -> assertEquals("inner", first.get()));
+            assertSame(restored, ThreadLocalContext.capture());
+            assertEquals("outer", first.get());
+        } finally {
+            first.remove();
+            ThreadLocalContext.discardStaleSnapshot();
+        }
+    }
+
+    @Test
     void equalValuesAndDifferentParticipantsDoNotReuseSnapshot() {
         ThreadLocal<String> replacement = ThreadLocalContext.create();
         String original = new String("same");

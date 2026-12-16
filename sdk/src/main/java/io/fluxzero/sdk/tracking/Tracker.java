@@ -77,7 +77,8 @@ public class Tracker {
     ConsumerConfiguration configuration;
 
     /**
-     * The current batch being processed, including segment and position metadata.
+     * The original fetched batch, including segment and position metadata, throughout batch processing and
+     * interceptor cleanup. This is null on the worker between batches, including during flow control and fetch.
      */
     @With
     @EqualsAndHashCode.Exclude

@@ -213,6 +213,11 @@ class ActivityLogger {
 
 Each thread runs a **tracker**. If you deploy the app multiple times, Fluxzero automatically load-balances messages across all available trackers.
 
+During processing, `Tracker.current()` exposes the original fetched batch, including its segment and position,
+until the outermost batch interceptor returns. A handler may receive only a filtered subset of that batch.
+Between batches, flow regulators and tracking clients can still read the tracker identity. Its `messageBatch`
+is then null. Work that explicitly captured the processing context keeps its own snapshot until it releases it.
+
 ## Changing consumer ownership
 
 Use [Split a consumer](/docs/guides/messaging/splitting-a-consumer) to give a handler its own progress, or

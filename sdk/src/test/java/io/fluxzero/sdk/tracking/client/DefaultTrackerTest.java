@@ -22,6 +22,7 @@ import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
+import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.tracking.BatchProcessingException;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.FlowRegulator;
@@ -51,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -66,6 +68,60 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DefaultTrackerTest {
+
+    @Test
+    void releasesCompletedBatchBeforeFlowControlAndFetchButPreservesCapturedWork() throws Exception {
+        TrackingClient client = trackingClient();
+        when(client.getMessageType()).thenReturn(MessageType.EVENT);
+        SerializedMessage message = mock(SerializedMessage.class);
+        when(message.getIndex()).thenReturn(1L);
+        MessageBatch batch = new MessageBatch(new int[]{0, 64}, List.of(message), 1L, Position.newPosition(), true);
+        AtomicReference<Tracker> flow = new AtomicReference<>();
+        AtomicReference<Tracker> handler = new AtomicReference<>();
+        AtomicReference<Tracker> afterProcessing = new AtomicReference<>();
+        AtomicReference<ThreadLocalContext.Snapshot> captured = new AtomicReference<>();
+        CompletableFuture<Tracker> fetching = new CompletableFuture<>();
+        CountDownLatch release = new CountDownLatch(1);
+        ConsumerConfiguration config = ConsumerConfiguration.builder().name("consumer").threads(1)
+                .flowRegulator(() -> {
+                    flow.set(Tracker.current.get());
+                    return Optional.empty();
+                }).batchInterceptor((next, tracker) -> input -> {
+                    next.accept(input);
+                    afterProcessing.set(Tracker.current.get());
+                    captured.set(ThreadLocalContext.capture());
+                }).build();
+        when(client.storePosition(eq("consumer"), any(), eq(1L))).thenReturn(CompletableFuture.completedFuture(null));
+        when(client.readAndWait(anyString(), any(), same(config))).thenReturn(batch).thenAnswer(invocation -> {
+            Tracker idle = Tracker.current.get();
+            // Reinstall the same value without an intervening capture. A stale cached snapshot would be reused.
+            Tracker.current.set(handler.get());
+            boolean stale = ThreadLocalContext.capture() == captured.get();
+            Tracker.current.set(idle);
+            ThreadLocalContext.discardStaleSnapshot();
+            if (stale) {
+                fetching.completeExceptionally(new AssertionError("Worker retained its batch snapshot"));
+            } else {
+                fetching.complete(idle);
+            }
+            release.await();
+            return null;
+        });
+        Registration registration = DefaultTracker.start(messages -> handler.set(Tracker.current.get()), config, client);
+        try {
+            Tracker idle = fetching.get(2, TimeUnit.SECONDS);
+            assertSame(handler.get(), afterProcessing.get());
+            assertSame(batch, handler.get().getMessageBatch());
+            assertSame(idle, flow.get());
+            assertEquals(handler.get().getTrackerId(), idle.getTrackerId());
+            assertNull(idle.getMessageBatch());
+            captured.get().run(() -> assertSame(handler.get(), Tracker.current.get()));
+            verify(client).storePosition(eq("consumer"), any(), eq(1L));
+        } finally {
+            registration.cancel();
+            release.countDown();
+        }
+    }
 
     @Test
     void pauseFetchContinuesWhenPauseDurationHasAlreadyElapsed() throws Exception {

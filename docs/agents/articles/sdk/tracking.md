@@ -58,6 +58,10 @@ For document rebuilding after search or upcaster changes, increment `@Revision` 
 
 For monotonic identifiers, model the sequence as a query backed by persisted counter state. Use `@Consumer(singleTracker = true)` only for a global sequence; omit it when routing keys partition independent counters naturally.
 
+Use `Tracker.current()` for the original fetched batch during processing, including batch interceptor cleanup.
+Between batches, a flow regulator or tracking client sees the tracker identity with a null `messageBatch`.
+A snapshot captured during processing keeps its own batch reference for as long as that snapshot is held.
+
 Canceling a tracking registration stops fetching new batches and waits at most one second for its tracker threads,
 sharing that budget across parallel trackers. Active batches are not interrupted. Closing the Fluxzero instance
 instead gives all consumers together the budget of `fluxzero.shutdown.trackingTimeoutMillis` (default 10000). When handler tracking is stopped,

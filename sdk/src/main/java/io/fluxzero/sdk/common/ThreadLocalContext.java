@@ -50,6 +50,17 @@ public final class ThreadLocalContext {
         return new ParticipatingThreadLocal<>();
     }
 
+    /**
+     * Drops a cached snapshot that no longer matches the current thread's values. Call this at the end of a
+     * processing scope before a long idle wait. Active values and snapshots held by other work are unaffected.
+     */
+    public static void discardStaleSnapshot() {
+        ActiveValues values = activeValues.get();
+        if (values.dirty && !values.snapshot.isEmpty()) {
+            values.refresh(false);
+        }
+    }
+
     /** Returns an immutable snapshot of every context value active on the current thread. */
     public static Snapshot capture() {
         return activeValues.get().capture();
@@ -251,9 +262,13 @@ public final class ThreadLocalContext {
         private boolean dirty;
 
         private Snapshot capture() {
-            if (!dirty) {
-                return snapshot;
+            if (dirty) {
+                refresh(true);
             }
+            return snapshot;
+        }
+
+        private void refresh(boolean capture) {
             int active = 0;
             boolean unchanged = true;
             for (int i = 0; i < size; i++) {
@@ -268,7 +283,12 @@ public final class ThreadLocalContext {
                 // Entering and restoring an event context often marks the values dirty without changing
                 // their final identities. Keep that common round trip allocation-free.
                 dirty = false;
-                return snapshot;
+                return;
+            }
+            if (!capture) {
+                // Leave the values dirty so the next capture can rebuild the snapshot on demand.
+                snapshot = Snapshot.empty();
+                return;
             }
             if (active == 0) {
                 snapshot = Snapshot.empty();
@@ -287,7 +307,6 @@ public final class ThreadLocalContext {
                         activeParticipants, activeValues);
             }
             dirty = false;
-            return snapshot;
         }
 
         private void put(
