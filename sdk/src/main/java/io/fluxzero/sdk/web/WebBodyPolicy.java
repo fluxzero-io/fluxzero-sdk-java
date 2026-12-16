@@ -15,12 +15,14 @@
 package io.fluxzero.sdk.web;
 
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.internal.BinaryWire;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Executable;
@@ -83,25 +85,49 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         }
     }
 
-    Input read(HasMessage message) {
-        if (binding != BodyBinding.EXACT) {
-            return readInput(message);
+    Object checkedRequest(DeserializingMessage message) {
+        if (message instanceof ChunkedDeserializingMessage chunks) {
+            checkLength(chunks.getPayloadSize());
+        } else if (message instanceof DefaultSocketSession.RequestMessage wrapped) {
+            checkLength(wrapped.frame.length);
+        } else if (message.getSerializedObjectIfPresent().isPresent()) {
+            if (tooLarge(message.getSerializedObject().getData(), maxBytes)) {
+                throw new WebBodyTooLargeException(maxBytes);
+            }
+        } else {
+            Object body = message.getPayload();
+            if (body instanceof InputStream stream) {
+                return new WebRequest(new ByteArrayInputStream(readStream(message, stream)), message.getMetadata(),
+                                      message.getMessageId(), message.getTimestamp());
+            }
+            if (body instanceof String text) {
+                checkLength(text.length());
+                checkLength(BinaryWire.utf8Length(text));
+            } else if (body != null) {
+                checked(message, body instanceof byte[] bytes ? bytes : null);
+            }
         }
-        if (maxBytes < 0) {
+        return message.toMessage();
+    }
+
+    Input read(HasMessage message) {
+        if (binding == BodyBinding.EXACT && maxBytes < 0) {
             ExactJsonBinding.requireJson(message);
-            return readInput(message);
         }
         var input = readInput(message);
-        ExactJsonBinding.requireJson(message);
+        if (binding == BodyBinding.EXACT && maxBytes >= 0) {
+            ExactJsonBinding.requireJson(message);
+        }
         return input;
     }
 
     private Input readInput(HasMessage message) {
         boolean exact = binding == BodyBinding.EXACT;
         if (message instanceof ChunkedDeserializingMessage chunks) {
-            byte[] bytes = maxBytes < 0 ? chunks.getAggregatedPayloadBytes()
-                    : chunks.getAggregatedPayloadBytes(maxBytes).orElseThrow(() -> new WebBodyTooLargeException(maxBytes));
-            return new Input(message, bytes, false);
+            if (maxBytes >= 0) {
+                checkLength(chunks.getPayloadSize());
+            }
+            return new Input(message, chunks.getAggregatedPayloadBytes(), false);
         }
         if (message instanceof DeserializingMessage wire && wire.getSerializedObjectIfPresent().isPresent()) {
             var request = wire instanceof DefaultSocketSession.RequestMessage wrapped ? wrapped : null;
@@ -119,7 +145,7 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         }
         Object body = message.getPayload();
         if (body instanceof InputStream stream) {
-            var bytes = readStream(stream);
+            var bytes = readStream(message, stream);
             if (!exact) {
                 message = message instanceof DeserializingMessage wire
                         ? wire.withPayload(bytes) : message.toMessage().withPayload(bytes);
@@ -139,6 +165,36 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         }
         checkLength(bytes.length);
         return new Input(message, bytes, false);
+    }
+
+    private byte[] readStream(HasMessage message, InputStream stream) {
+        if (maxBytes < 0 || !(message instanceof DeserializingMessage wire)) {
+            return readStream(stream);
+        }
+        return wire.computeContextIfAbsent(BufferedStream.class, ignored -> new BufferedStream()).read(stream, this);
+    }
+
+    private static final class BufferedStream {
+        private InputStream source;
+        private byte[] bytes;
+        private RuntimeException failure;
+
+        synchronized byte[] read(InputStream stream, WebBodyPolicy policy) {
+            if (source != stream) {
+                source = stream;
+                try {
+                    bytes = policy.readStream(stream);
+                    failure = null;
+                } catch (RuntimeException e) {
+                    failure = e;
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            policy.checkLength(bytes.length);
+            return bytes;
+        }
     }
 
     private byte[] readStream(InputStream stream) {
@@ -162,7 +218,7 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         return value != null && value.length > maxBytes;
     }
 
-    private void checkLength(int length) {
+    private void checkLength(long length) {
         if (maxBytes >= 0 && length > maxBytes) {
             throw new WebBodyTooLargeException(maxBytes);
         }

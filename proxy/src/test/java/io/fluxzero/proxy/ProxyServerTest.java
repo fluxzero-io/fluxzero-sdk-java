@@ -52,6 +52,7 @@ import io.fluxzero.sdk.web.HandleSocketOpen;
 import io.fluxzero.sdk.web.HandleSocketPong;
 import io.fluxzero.sdk.web.HttpRequestMethod;
 import io.fluxzero.sdk.web.Path;
+import io.fluxzero.sdk.web.PathParam;
 import io.fluxzero.sdk.web.SocketSession;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
@@ -179,14 +180,36 @@ class ProxyServerTest {
         }
 
         private void checkChange(String body, int expectedStatus) {
+            checkChunkedPost("/changes", "application/vnd.change+json; charset=UTF-8", body, expectedStatus);
+        }
+
+        private void checkChunkedPost(String path, String contentType, String body, int expectedStatus) {
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             testFixture.whenApplying(fc -> httpClient.send(
-                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/changes"))
-                                    .header("Content-Type", "application/vnd.change+json; charset=UTF-8")
+                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + path))
+                                    .header("Content-Type", contentType)
                                     .version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(5))
                                     .POST(BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)))
                                     .build(), BodyHandlers.ofString()))
                     .verifyResult(response -> assertEquals(expectedStatus, response.statusCode()));
+        }
+
+        @Test
+        void limitsChunkedWebRequestsWithoutATypedBody() {
+            enableRequestChunking(proxyRequestHandler, 9);
+            String text = "é" + " ".repeat(62);
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/raw/{id}", maxBodyBytes = 64)
+                void handle(WebRequest request, @PathParam("id") String id) {
+                    calls.incrementAndGet();
+                    assertEquals("7", id);
+                    assertEquals(text, request.getPayloadAs(String.class));
+                }
+            });
+            checkChunkedPost("/raw/7", "text/plain", text, 204);
+            checkChunkedPost("/raw/7", "text/plain", text + " ", 413);
+            assertEquals(1, calls.get());
         }
 
         @Test

@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.Proxy;
@@ -158,10 +159,14 @@ class WebBodyBindingTest {
     void onlyTheBodyResolverCanSatisfyThePolicy(boolean async) {
         var endpoint = new Object() {
             @HandlePost(value = "/last", bodyBinding = EXACT, maxBodyBytes = 16)
-            long last(Expected body, @Autowired Service service) { return body.revision + service.value; }
+            long last(Expected body, @Autowired Service service, WebRequest request) {
+                return body.revision + service.value;
+            }
 
             @HandlePost(value = "/first", bodyBinding = EXACT, maxBodyBytes = 16)
-            long first(@Autowired Service service, Expected body) { return body.revision + service.value; }
+            long first(WebRequest request, @Autowired Service service, Expected body) {
+                return body.revision + service.value;
+            }
         };
         var fixture = (async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint))
                 .withBean(new Service(3));
@@ -173,6 +178,8 @@ class WebBodyBindingTest {
                         .expectError(DeserializationException.class).andThen();
                 fixture.whenWebRequest(WebRequest.post(path).rawJson("{\"revision\":2}   ").build())
                         .expectError(WebBodyTooLargeException.class).andThen();
+                fixture.whenWebRequest(WebRequest.post(path).rawJson("{".repeat(17)).build())
+                        .expectError(WebBodyTooLargeException.class).expectWebResponse(r -> r.getStatus() == 413).andThen();
             }
             assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
                 @HandlePost(value = "/bean", bodyBinding = EXACT, maxBodyBytes = 2)
@@ -218,6 +225,9 @@ class WebBodyBindingTest {
                 return body.revision + service.value;
             }
 
+            @HandlePost(value = "/tenant", maxBodyBytes = 2)
+            String tenant(WebRequest request, String tenant) { return tenant; }
+
             @HandlePost(value = "/dynamic", maxBodyBytes = 16)
             long dynamic(Expected body, String tenant) {
                 assertEquals("tenant", tenant);
@@ -233,6 +243,10 @@ class WebBodyBindingTest {
             assertEquals(0, calls.get());
             fixture.whenWebRequest(request).expectWebResponse(r -> r.getStatus() == 200).andThen();
             assertEquals(1, calls.get());
+            fixture.whenWebRequest(WebRequest.post("/tenant").body("ab").build())
+                    .expectWebResponse(r -> "tenant".equals(r.getPayload())).andThen();
+            fixture.whenWebRequest(WebRequest.post("/tenant").body("abc").build())
+                    .expectError(WebBodyTooLargeException.class).andThen();
             fixture.whenWebRequest(WebRequest.post("/dynamic").rawJson("{\"revision\":2}").build())
                     .expectWebResponse(r -> r.getStatus() == 200 && "2".equals(r.getPayload().toString()));
             assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
@@ -249,6 +263,10 @@ class WebBodyBindingTest {
             assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
                 @HandlePost(bodyBinding = EXACT)
                 void raw(byte[] body) {}
+            }));
+            assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
+                @HandlePost(bodyBinding = EXACT, maxBodyBytes = 64)
+                void missingDto(WebRequest request) {}
             }));
             assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
                 @HandlePost("/different")
@@ -502,6 +520,66 @@ class WebBodyBindingTest {
                                             && "Limit 262144".equals(r.getPayload()));
             assertEquals(1, invocations.get());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void limitsTheRequestWithoutRequiringATypedBody(boolean async) {
+        var calls = new AtomicInteger();
+        var endpoint = new Object() {
+            @HandlePost(value = "/raw", maxBodyBytes = 64)
+            String raw(WebRequest request) {
+                calls.incrementAndGet();
+                return request.getPayload() == null ? "absent" : request.getPayloadAs(String.class);
+            }
+
+            @HandlePost(value = "/raw/{id}", maxBodyBytes = 64)
+            String byId(@PathParam("id") String id, WebRequest request) {
+                return id + ":" + raw(request);
+            }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        try (var ignored = fixture.getFluxzero()) {
+            String text = "é" + " ".repeat(62);
+            fixture.whenWebRequest(WebRequest.post("/raw").build())
+                    .expectWebResponse(r -> "absent".equals(r.getPayload())).andThen();
+            fixture.whenWebRequest(WebRequest.post("/raw/7").body(text).build())
+                    .expectWebResponse(r -> ("7:" + text).equals(r.getPayload())).andThen();
+            for (String path : List.of("/raw", "/raw/7")) {
+                fixture.whenWebRequest(WebRequest.post(path).body(text + " ").build())
+                        .expectError(WebBodyTooLargeException.class).expectWebResponse(r -> r.getStatus() == 413).andThen();
+            }
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
+    void sharesTheBoundedStreamWithTheTypedBody() {
+        var fixture = TestFixture.create(new Object() {
+            @HandlePost(value = "/stream", bodyBinding = EXACT, maxBodyBytes = 14)
+            String stream(WebRequest request, Expected body) throws Exception {
+                var bytes = ((InputStream) request.getPayload()).readAllBytes();
+                return request.getMessageId() + ":" + body.revision + ":" + new String(bytes, UTF_8);
+            }
+        });
+        try (var ignored = fixture.getFluxzero()) {
+            String json = "{\"revision\":2}";
+            var request = WebRequest.post("/stream").contentType("application/json")
+                    .body(new ByteArrayInputStream(json.getBytes(UTF_8))).build();
+            fixture.whenWebRequest(request)
+                    .expectWebResponse(r -> (request.getMessageId() + ":2:" + json).equals(r.getPayload()));
+        }
+    }
+
+    @Test
+    void aFailedStreamReadCannotExposeTheRemainderOnRetry() {
+        var stream = new ByteArrayInputStream("abc{}".getBytes(UTF_8));
+        var request = WebRequest.post("/stream").contentType("application/json").body(stream).build();
+        var message = new DeserializingMessage(request, MessageType.WEBREQUEST, new JacksonSerializer());
+        var policy = new WebBodyPolicy(BodyBinding.DEFAULT, 2);
+        assertThrows(WebBodyTooLargeException.class, () -> policy.checkedRequest(message));
+        assertThrows(WebBodyTooLargeException.class, () -> policy.read(message));
+        assertEquals(2, stream.available());
     }
 
     @Test

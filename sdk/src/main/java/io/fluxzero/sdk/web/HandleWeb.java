@@ -70,7 +70,9 @@ public @interface HandleWeb {
 
     /**
      * Inclusive byte limit for a single whole request body, independent of the binding policy.
-     * Use the same limit for every route on the method. The limit is checked before the media type.
+     * A handler may take just a {@link WebRequest} and injected parameters such as path variables.
+     * Exact binding still requires a typed body. Use the same limit for every route on the method.
+     * The limit is checked before the media type.
      * The default {@code -1} disables this check. Counts actual input including whitespace and a socket
      * request envelope. A reply with a pending ID can exceed the limit when identified by its JSON envelope
      * or an explicit binary {@link SocketResponse} type. Untyped binary frames remain bounded.

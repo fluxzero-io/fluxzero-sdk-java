@@ -214,20 +214,19 @@ public class ChunkedDeserializingMessage extends DeserializingMessage {
     }
 
     /**
-     * Waits for the final chunk and checks the combined size before allocating the aggregate.
-     * Returns empty when the payload exceeds the inclusive byte limit.
+     * Waits for the final chunk and reports the total byte count without joining or consuming the chunks.
      */
-    public Optional<byte[]> getAggregatedPayloadBytes(int maxBytes) {
+    public long getPayloadSize() {
         awaitCompletion();
         synchronized (source) {
+            if (source.streamingOnly) {
+                throw new IllegalStateException("Chunked payload aggregation is disabled for this streaming-only message");
+            }
             long total = 0;
             for (byte[] chunk : chunks) {
                 total += chunk.length;
-                if (total > maxBytes) {
-                    return Optional.empty();
-                }
             }
-            return Optional.of(getAggregatedPayloadBytes());
+            return total;
         }
     }
 
