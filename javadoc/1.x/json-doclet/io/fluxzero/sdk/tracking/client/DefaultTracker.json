@@ -507,6 +507,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "processFetchedBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#processFetchedBatch",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "batch",
+      "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "requestCancellation",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#requestCancellation",
     "returnType" : "void",
