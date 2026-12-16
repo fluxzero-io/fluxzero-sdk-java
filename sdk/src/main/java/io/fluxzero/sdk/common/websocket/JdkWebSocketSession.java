@@ -15,12 +15,12 @@
 
 package io.fluxzero.sdk.common.websocket;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -89,8 +89,7 @@ class JdkWebSocketSession implements WebsocketSession {
     private final Object sendInitiationLock = new Object();
     private CompletableFuture<Void> sendTail = CompletableFuture.completedFuture(null);
     private volatile CompletableFuture<Void> closeSendFuture;
-    private volatile ByteArrayOutputStream binaryMessage = new ByteArrayOutputStream();
-    private boolean binaryMessageFragmented;
+    private BinaryMessage binaryMessage; // guarded by binaryMessageLock
     private DeferredBinaryFrame deferredBinaryFrame;
     private volatile WebSocket webSocket;
     private volatile long lastInboundNanos;
@@ -486,7 +485,7 @@ class JdkWebSocketSession implements WebsocketSession {
             return true;
         }
         synchronized (binaryMessageLock) {
-            return binaryMessageFragmented || runtimeDataDispatcher.canBeginMessage();
+            return binaryMessage != null || runtimeDataDispatcher.canBeginMessage();
         }
     }
 
@@ -560,7 +559,7 @@ class JdkWebSocketSession implements WebsocketSession {
             if (deferredBinaryFrame != null) {
                 throw new IllegalStateException("A runtime WebSocket frame is already deferred");
             }
-            status = binaryMessageFragmented
+            status = binaryMessage != null
                     ? runtimeDataDispatcher.retainMessageFragmentBytes(WEBSOCKET_ASSEMBLY_KEY, message.remaining())
                     : runtimeDataDispatcher.beginMessage(WEBSOCKET_ASSEMBLY_KEY, message.remaining());
             if (status == RuntimeIngressController.Admission.BACKPRESSURED) {
@@ -600,7 +599,7 @@ class JdkWebSocketSession implements WebsocketSession {
             if (deferred == null) {
                 return false;
             }
-            status = binaryMessageFragmented
+            status = binaryMessage != null
                     ? runtimeDataDispatcher.retainMessageFragmentBytes(
                             WEBSOCKET_ASSEMBLY_KEY, deferred.data.remaining())
                     : runtimeDataDispatcher.beginMessage(WEBSOCKET_ASSEMBLY_KEY, deferred.data.remaining());
@@ -681,8 +680,7 @@ class JdkWebSocketSession implements WebsocketSession {
         }
         runtimeDataStopping.set(true);
         synchronized (binaryMessageLock) {
-            binaryMessage = new ByteArrayOutputStream();
-            binaryMessageFragmented = false;
+            binaryMessage = null;
             if (deferredBinaryFrame != null) {
                 deferredBinaryFrame.completion.completeExceptionally(new ClosedChannelException());
                 deferredBinaryFrame = null;
@@ -729,8 +727,7 @@ class JdkWebSocketSession implements WebsocketSession {
 
     private void discardIncompleteRuntimeMessage() {
         synchronized (binaryMessageLock) {
-            binaryMessage = new ByteArrayOutputStream();
-            binaryMessageFragmented = false;
+            binaryMessage = null;
             if (deferredBinaryFrame != null) {
                 deferredBinaryFrame.completion.completeExceptionally(new ClosedChannelException());
                 deferredBinaryFrame = null;
@@ -746,23 +743,62 @@ class JdkWebSocketSession implements WebsocketSession {
     }
 
     private byte[] appendBinaryLocked(ByteBuffer message, boolean last) {
-        if (last && !binaryMessageFragmented) {
-            return copyBytes(message);
+        if (last) {
+            if (binaryMessage == null) {
+                return copyBytes(message);
+            }
+            BinaryMessage pending = binaryMessage;
+            binaryMessage = null;
+            return pending.finish(message);
         }
-        byte[] fragment = copyBytes(message);
-        binaryMessageFragmented = true;
-        try {
-            binaryMessage.write(fragment);
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to buffer websocket binary message", e);
+        if (binaryMessage == null) {
+            binaryMessage = new BinaryMessage();
         }
-        if (!last) {
-            return null;
+        binaryMessage.append(message);
+        return null;
+    }
+
+    /** Own each accepted prefix before the callback returns. Only the last chunk may have unused space. */
+    private static final class BinaryMessage {
+        private final List<byte[]> chunks = new ArrayList<>();
+        private int size;
+        private int usedInLast;
+
+        void append(ByteBuffer frame) {
+            int length = frame.remaining();
+            int newSize = Math.addExact(size, length);
+            int position = frame.position();
+            while (length > 0) {
+                if (chunks.isEmpty() || usedInLast == chunks.getLast().length) {
+                    // Coalesce tiny fragments without retaining a large spare buffer for the next message.
+                    int minimum = Math.clamp(size, 32, 8192);
+                    chunks.add(new byte[Math.max(minimum, length)]);
+                    usedInLast = 0;
+                }
+                byte[] chunk = chunks.getLast();
+                int count = Math.min(length, chunk.length - usedInLast);
+                frame.get(position, chunk, usedInLast, count);
+                usedInLast += count;
+                position += count;
+                length -= count;
+            }
+            size = newSize;
         }
-        byte[] bytes = binaryMessage.toByteArray();
-        binaryMessage = new ByteArrayOutputStream();
-        binaryMessageFragmented = false;
-        return bytes;
+
+        byte[] finish(ByteBuffer last) {
+            if (!last.hasRemaining() && chunks.size() == 1 && size == chunks.getFirst().length) {
+                return chunks.getFirst();
+            }
+            byte[] result = new byte[Math.addExact(size, last.remaining())];
+            int offset = 0;
+            for (byte[] chunk : chunks) {
+                int count = Math.min(chunk.length, size - offset);
+                System.arraycopy(chunk, 0, result, offset, count);
+                offset += count;
+            }
+            last.get(last.position(), result, size, last.remaining());
+            return result;
+        }
     }
 
     private static ByteBuffer copyBuffer(ByteBuffer buffer) {
