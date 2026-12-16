@@ -15,8 +15,17 @@
 
 package io.fluxzero.proxy;
 
+import org.eclipse.jetty.http2.HTTP2Connection;
+import org.eclipse.jetty.http2.HTTP2Session;
+import org.eclipse.jetty.http2.api.Session;
+import org.eclipse.jetty.http2.frames.Frame;
+import org.eclipse.jetty.http2.frames.GoAwayFrame;
+import org.eclipse.jetty.http2.frames.PingFrame;
+import org.eclipse.jetty.io.RetainableByteBuffer;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.util.BufferUtil;
+import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,10 +34,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static io.fluxzero.proxy.ProxyHeaderBufferTest.*;
 import static io.fluxzero.proxy.ProxyServer.HTTP2_MAX_RESPONSE_HEADER_SIZE_PROPERTY;
@@ -134,12 +147,12 @@ class ProxyHttp2HeaderLimitTest {
                 assertEquals(0, pool.http2HeadersAbove(16384));
                 assertTrue(pool.distinctHttp2Buffers() < 8, "Sequential responses must reuse actual pooled buffers");
 
-                var responses = new ArrayList<java.util.concurrent.CompletableFuture<HttpResponse<byte[]>>>();
+                var responses = new ArrayList<CompletableFuture<HttpResponse<byte[]>>>();
                 for (int i = 0; i < 12; i++) {
                     responses.add(h2.sendAsync(request(support, 9000, false), HttpResponse.BodyHandlers.ofByteArray()));
                 }
                 for (var future : responses) {
-                    var response = future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                    var response = future.get(10, TimeUnit.SECONDS);
                     assertEquals(HttpClient.Version.HTTP_2, response.version());
                     assertEquals(200, response.statusCode());
                     assertEquals(9000, response.headers().firstValue("X-Padding").orElseThrow().length());
@@ -148,11 +161,14 @@ class ProxyHttp2HeaderLimitTest {
                 var connector = (ServerConnector) support.server.getConnectors()[0];
                 var connections = List.copyOf(connector.getConnectedEndPoints());
                 assertEquals(1, connections.size());
-                var rejected = assertThrows(IOException.class, () -> send(h2, support, 17000, false));
-                assertTrue(rejected.getMessage().contains("RST_STREAM"), rejected.toString());
-                // Jetty reports an HPACK SessionException after encoding an oversized header list.
-                // It sends GOAWAY as well as RST_STREAM: the client must recover on a fresh connection.
-                var recovered = send(h2, support, 100, false);
+                var session = ((HTTP2Connection) connections.getFirst().getConnection()).getSession();
+                HttpResponse<byte[]> recovered;
+                try (var probe = new GoAwayProbe(session)) {
+                    var rejected = assertThrows(IOException.class, () -> send(h2, support, 17000, false));
+                    assertTrue(rejected.getMessage().contains("RST_STREAM"), rejected.toString());
+                    recovered = h2.send(probe.afterGoAway(request(support, 100, false)),
+                                        HttpResponse.BodyHandlers.ofByteArray());
+                }
                 assertEquals(HttpClient.Version.HTTP_2, recovered.version());
                 assertEquals(200, recovered.statusCode());
                 assertArrayEquals(new byte[]{'o', 'k'}, recovered.body());
@@ -160,7 +176,7 @@ class ProxyHttp2HeaderLimitTest {
                            "The client must recover after Jetty closes the oversized response's HTTP/2 session");
                 assertEquals(0, pool.http2HeadersAbove(16384));
                 assertEquals(200, send(h1, support, 65000, false).statusCode());
-                assertEquals(200, h2.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(support.url("/buffer")))
+                assertEquals(200, h2.send(HttpRequest.newBuilder(java.net.URI.create(support.url("/buffer")))
                         .header("X-Header-Bytes", "100").header("X-Request-Padding", "r".repeat(20000)).build(),
                         HttpResponse.BodyHandlers.discarding()).statusCode(), "Request header limits must not shrink");
                 System.out.printf("HTTP2 headers direct=%s acquisitions=%d distinctBuffers=%d oversizedAcquisitions=%d%n",
@@ -172,6 +188,64 @@ class ProxyHttp2HeaderLimitTest {
                 if (value == null) { System.clearProperty(key); }
                 else { System.setProperty(key, value); }
             });
+        }
+    }
+
+    // RST_STREAM can wake the caller before the JDK retires the connection. An ACK for a PING sent
+    // after GOAWAY proves that this client processed both frames, even if they arrived in separate reads.
+    private static final class GoAwayProbe implements HTTP2Session.FrameListener, AutoCloseable {
+        private final HTTP2Session session;
+        private final PingFrame ping = new PingFrame(System.nanoTime(), false);
+        private final CompletableFuture<Long> goAway = new CompletableFuture<>();
+        private final CompletableFuture<Void> acknowledged = new CompletableFuture<>();
+
+        GoAwayProbe(HTTP2Session session) {
+            this.session = session;
+            session.addEventListener(this);
+        }
+
+        @Override
+        public void onOutgoingFrame(Session source, Frame frame) {
+            if (frame instanceof GoAwayFrame) {
+                goAway.complete(session.getBytesWritten());
+            }
+        }
+
+        @Override
+        public void onIncomingFrame(Session source, Frame frame) {
+            if (frame instanceof PingFrame reply && reply.isReply()
+                && reply.getPayloadAsLong() == ping.getPayloadAsLong()) {
+                acknowledged.complete(null);
+            }
+        }
+
+        HttpRequest afterGoAway(HttpRequest request) throws Exception {
+            long deadline = System.nanoTime() + request.timeout().orElseThrow().toNanos();
+            // Jetty announces a batch of frames just before writing it. Wait for that write to finish.
+            long before = goAway.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            while (session.getBytesWritten() == before) {
+                if (System.nanoTime() >= deadline) {
+                    fail("Jetty did not flush GOAWAY");
+                }
+                Thread.onSpinWait();
+            }
+
+            // After HPACK failure Jetty's flusher rejects Session.ping(). Write only this control frame
+            // on the original endpoint, without opening a stream or sending another HTTP request.
+            var bytes = RetainableByteBuffer.wrap(BufferUtil.allocate(Frame.HEADER_LENGTH + PingFrame.PING_LENGTH));
+            session.getGenerator().control(bytes, ping);
+            session.getEndPoint().write(Callback.from(() -> {}, acknowledged::completeExceptionally),
+                                        bytes.getByteBuffer());
+            acknowledged.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+
+            // Include the exchange above in the original recovery timeout.
+            return HttpRequest.newBuilder(request, (name, value) -> true)
+                    .timeout(Duration.ofNanos(deadline - System.nanoTime())).build();
+        }
+
+        @Override
+        public void close() {
+            session.removeEventListener(this);
         }
     }
 }
