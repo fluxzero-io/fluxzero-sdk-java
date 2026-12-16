@@ -46,10 +46,12 @@ public enum BodyBinding {
      * Numeric and UUID map keys must match the key type's {@code toString()} representation.
      * Numeric keys must also be finite.
      * Supply {@link java.time.Instant} as an ISO-8601 string and use strings for URI and UUID values.
-     * Other module-defined types follow their Jackson deserializers. A JSON null cannot represent the whole
-     * body, even for an optional or tree type.
+     * Other module-defined types follow their Jackson deserializers. Explicit property and content deserializers
+     * control the tokens they accept. DTO constructors can still normalize the values they receive.
+     * A JSON null cannot represent the whole body, even for an optional or tree type.
      * Java references can be null unless the DTO forbids it, e.g. with {@code @JsonSetter(nulls = Nulls.FAIL)}.
-     * Use {@code @JsonProperty(required = true)} to require the presence of a creator property.
+     * Use {@code @JsonProperty(required = true)} to require the presence of a creator property independently
+     * of whether that property permits null.
      * Kotlin collection element nullability is checked for DTO properties with the Jackson Kotlin module
      * and for whole body parameters with Kotlin reflection.
      *

@@ -59,6 +59,22 @@ class ExactJsonBindingTest {
     }
 
     @Test
+    void explicitPropertyReadersAndConstructorsControlTheirOwnConversions() {
+        record Label(@JsonDeserialize(using = TextReader.class) String name, String code) {
+            Label { code = code.strip(); }
+        }
+        byte[] json = "{\"name\":123,\"code\":\"  abc  \"}".getBytes(UTF_8);
+        assertEquals(new Label("123", "abc"), ExactJsonBinding.bind(json, Label.class, false));
+    }
+
+    static class TextReader extends JsonDeserializer<String> {
+        @Override
+        public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            return parser.getValueAsString();
+        }
+    }
+
+    @Test
     void exactEnvelopePreservesNumericTokensAndChecksTheEntireFrame() {
         record Revision(long revision) {}
         var valid = "{\"requestId\":1,\"request\":{\"revision\":2}}";

@@ -530,10 +530,12 @@ A property with `@JsonAlias("rev")` can appear as `revision` or `rev`. Sending b
 Send `URI` and `UUID` values as JSON strings. Use the lowercase form from `UUID.toString()` for UUID map keys.
 Numeric keys must be finite and match their Java string representation. This prevents `"-1"` and `"255"`
 from overwriting one another in a `Map<Byte, String>`.
-Other types provided by Jackson modules follow their own deserializers.
+An explicit Jackson deserializer controls which tokens it accepts, including for collection elements.
+Check the token before converting it in a custom reader. DTO constructors can still normalize values.
 
-A Java reference allows `null` by default. On a record component, Jackson's `@JsonSetter(nulls = Nulls.FAIL)`
-rejects explicit `null` and still allows omission. Add `@JsonProperty(required = true)` to require its presence.
+On a Java record, `@JsonProperty(required = true)` requires a field to be present. A reference such as
+`Boolean` still accepts `null`. Use `@JsonSetter(nulls = Nulls.FAIL)` to reject explicit `null` while allowing
+omission, or combine both annotations to require a non-null value.
 The whole body must be non-null, including for `Optional` and `JsonNode`. For Kotlin, use the Jackson Kotlin
 module for DTO properties. With Kotlin reflection, a whole body parameter of type `List<Long>` also
 rejects `[null]`, while `List<Long?>` accepts it.
@@ -542,7 +544,8 @@ nested validation. A binding failure reaches neither validation nor the handler.
 can still produce an application response such as HTTP 409.
 
 Use one whole DTO. Named `@BodyParam` or `@FormParam` fields cannot be combined with exact binding.
-You can inject a service alongside the DTO. Two ordinary body parameters fail registration.
+You can inject a service, `WebRequest`, path variables and the current user alongside the DTO.
+Two ordinary body parameters fail registration.
 If a custom resolver supplies the only body argument, the SDK rejects the request.
 In tests, [send the original JSON bytes](/docs/guides/messaging/testing-web-endpoints/#testing-the-original-json)
 to exercise the same checks.

@@ -138,7 +138,9 @@ For Java record components use `@JsonSetter(nulls = Nulls.FAIL)` to reject expli
 `@JsonProperty(required = true)` to require presence. Kotlin constructor nullability needs the Jackson Kotlin
 module. Kotlin reflection checks element nullability for a whole collection parameter, such as `List<Long>`.
 A root JSON null is invalid even for `Optional` or `JsonNode`. Exactly one argument must use
-the web payload resolver. Injected services may accompany it.
+the web payload resolver. Injected parameters such as `WebRequest`, `@PathParam` and `User` may accompany it.
+A required Java reference may still be null. Explicit `@JsonDeserialize(using = ...)` and
+`contentUsing` readers control token acceptance and conversion. Constructors may normalize values.
 Use either a property's primary name or one of its Jackson aliases, at most once per object.
 Send URI and UUID values as strings. Use lowercase canonical UUID map keys and finite numeric keys
 that round-trip to their original string.
