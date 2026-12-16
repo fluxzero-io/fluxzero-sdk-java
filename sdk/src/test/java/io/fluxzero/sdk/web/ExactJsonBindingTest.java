@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.web;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonParser;
@@ -40,6 +41,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ExactJsonBindingTest {
+    @Test
+    void rejectsUnknownFieldsEvenWhenThePropertyOrClassIgnoresThem() {
+        record Expected(long revision) {}
+        record Change(@JsonIgnoreProperties(ignoreUnknown = true) Expected expected) {}
+        @JsonIgnoreProperties(ignoreUnknown = true) record Lenient(long revision) {}
+        record OtherChange(Lenient expected) {}
+        String valid = "{\"expected\":{\"revision\":2}}";
+        assertEquals(new Change(new Expected(2)), ExactJsonBinding.bind(valid.getBytes(UTF_8), Change.class, false));
+        String unknown = "{\"expected\":{\"revision\":2,\"extra\":1}}";
+        reject(unknown, Change.class);
+        reject(unknown, OtherChange.class);
+    }
+
     @JsonDeserialize(using = IndexReader.class)
     record Index(int value) {}
 
