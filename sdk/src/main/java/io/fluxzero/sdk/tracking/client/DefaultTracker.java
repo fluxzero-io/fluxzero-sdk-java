@@ -24,6 +24,7 @@ import io.fluxzero.common.jfr.FluxzeroJfr;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.SegmentRange;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.configuration.client.Client;
@@ -375,11 +376,7 @@ public class DefaultTracker implements Runnable, Registration {
                 while (running.get()) {
                     pauseFetchIfNeeded();
                     if (running.get()) {
-                        MessageBatch batch = fetch(lastProcessedIndex);
-                        if (batch != null) {
-                            Tracker.current.set(tracker.withMessageBatch(batch));
-                            processor.accept(batch);
-                        }
+                        processFetchedBatch(fetch(lastProcessedIndex));
                     }
                 }
             } catch (Throwable e) {
@@ -401,6 +398,20 @@ public class DefaultTracker implements Runnable, Registration {
                     termination.complete(null);
                 }
             }
+        }
+    }
+
+    private void processFetchedBatch(MessageBatch batch) {
+        if (batch == null) {
+            return;
+        }
+        Tracker.current.set(tracker.withMessageBatch(batch));
+        try {
+            processor.accept(batch);
+        } finally {
+            // Keep the original batch through interceptor unwind, but not during flow control or the next long poll.
+            Tracker.current.set(tracker);
+            ThreadLocalContext.discardStaleSnapshot();
         }
     }
 
