@@ -22,6 +22,7 @@ import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
+import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
@@ -70,6 +71,13 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     private final boolean validatePayload;
     private final boolean authoriseUser;
 
+    /** Prepare the binding once when selection is independent of the current user and message. */
+    @Override
+    public Function<HasMessage, Object> prepare(Parameter p, Annotation methodAnnotation) {
+        return getClass() == WebPayloadParameterResolver.class && !authoriseUser
+               && ReflectionUtils.isOrHas(methodAnnotation, HandleWeb.class) ? resolve(p, methodAnnotation) : null;
+    }
+
     /**
      * Resolves the value for the given method parameter by converting the message payload to the expected parameter
      * type. If configured, it also validates and authorizes the payload.
@@ -85,18 +93,19 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     private Function<HasMessage, Object> resolve(Parameter p, boolean strict) {
         Type type = p.getParameterizedType();
-        return m -> {
-            Object payload = resolvePayload(m, p, type, strict);
-            if (payload != null) {
-                if (validatePayload) {
-                    assertValid(payload);
-                }
-                if (authoriseUser) {
-                    assertAuthorized(payload.getClass(), User.getCurrent());
-                }
+        return m -> checkPayload(resolvePayload(m, p, type, strict));
+    }
+
+    private Object checkPayload(Object payload) {
+        if (payload != null) {
+            if (validatePayload) {
+                assertValid(payload);
             }
-            return payload;
-        };
+            if (authoriseUser) {
+                assertAuthorized(payload.getClass(), User.getCurrent());
+            }
+        }
+        return payload;
     }
 
     @Override
@@ -106,7 +115,21 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             return null;
         }
         try {
-            return test(message, parameter) ? resolve(parameter, methodAnnotation) : null;
+            if (getClass() != WebPayloadParameterResolver.class) {
+                return test(message, parameter) ? resolve(parameter, methodAnnotation) : null;
+            }
+            var strict = requiresStrictBody(parameter);
+            if (authoriseUser && !hasStreamingPayload(message)) {
+                Type type = parameter.getParameterizedType();
+                Object payload = resolvePayload(message, parameter, type, strict);
+                if (shouldIgnore(payload)) {
+                    return null;
+                }
+                if (strict) {
+                    return m -> checkPayload(m == message ? payload : resolvePayload(m, parameter, type, strict));
+                }
+            }
+            return resolve(parameter, strict);
         } catch (DeserializationException failure) {
             // The route still applies. Report this exact binding failure during invocation, inside the normal
             // error handling and response mapping, without attempting to deserialize the same body again.
@@ -115,18 +138,14 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     @Override
-    public boolean test(HasMessage m, Parameter p) {
-        return test(m, p, requiresStrictBody(p));
+    public boolean test(HasMessage message, Parameter parameter) {
+        var strict = requiresStrictBody(parameter);
+        return !authoriseUser || hasStreamingPayload(message)
+               || !shouldIgnore(resolvePayload(message, parameter, parameter.getParameterizedType(), strict));
     }
 
-    private boolean test(HasMessage m, Parameter p, boolean strict) {
-        if (authoriseUser && !hasStreamingPayload(m)) {
-            Object payload = resolvePayload(m, p, p.getParameterizedType(), strict);
-            if (payload != null && ignoreSilently(payload.getClass(), User.getCurrent())) {
-                return false;
-            }
-        }
-        return PreparedParameterResolver.super.test(m, p);
+    private static boolean shouldIgnore(Object payload) {
+        return payload != null && ignoreSilently(payload.getClass(), User.getCurrent());
     }
 
     private boolean hasStreamingPayload(HasMessage message) {
@@ -182,41 +201,55 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     private static Object resolveStrictJson(HasMessage message, Type type) throws IOException {
-        // Inspect existing wire bytes before a permissive tree conversion can discard duplicate keys.
-        // Do not materialize a wire envelope for local objects or consume a local stream during selection.
-        var wire = message instanceof DeserializingMessage serialized
-                ? serialized.getSerializedObjectIfPresent().orElse(null) : null;
-        if (wire != null) {
-            if (WebUtils.isJsonContentType(wire.getData().getFormat()) && wire.getData().getValue() != null) {
-                try (JsonParser parser = strictJson.createParser(wire.getData().getValue())) {
-                    validateSingleValue(parser);
-                }
+        if (message instanceof ChunkedDeserializingMessage chunks) {
+            if (WebUtils.isJsonContentType(DefaultWebRequestContext.contentType(message))
+                || WebUtils.isJsonContentType(chunks.getSerializedObject().getData().getFormat())) {
+                validateJsonBytes(chunks.getAggregatedPayloadBytes());
             }
-            // A wire payload is already bound by its configured serializer, including non-JSON formats.
             return message.getPayloadAs(type);
         }
-        String contentType = WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null);
+        // Inspect existing wire bytes before a permissive tree conversion can discard duplicate keys.
+        // Do not materialize a wire envelope for local objects or consume a local stream during selection.
+        if (message instanceof DefaultSocketSession.RequestMessage request) {
+            validateJsonBytes(request.frame);
+            return request.getPayloadAs(type);
+        }
+        if (message instanceof DeserializingMessage wire && wire.getSerializedObjectIfPresent().isPresent()) {
+            var data = wire.getSerializedObject().getData();
+            if (WebUtils.isJsonContentType(data.getFormat())
+                || "unknown".equals(data.getFormat())
+                   && HttpRequestMethod.WS_MESSAGE.equals(wire.getMetadataValue(WebRequest.methodKey))
+                   && DefaultSocketSession.RequestMessage.usesJsonDecoder(wire)) {
+                validateJsonBytes(data.getValue());
+            }
+            return wire.getPayloadAs(type);
+        }
+        String contentType = DefaultWebRequestContext.contentType(message);
         if (contentType != null && !WebUtils.isJsonContentType(contentType)) {
             return message.getPayloadAs(type);
         }
         Object payload = message.getPayload();
         if (payload instanceof InputStream stream) {
             byte[] bytes = stream.readAllBytes();
-            try (JsonParser parser = strictJson.createParser(bytes)) {
-                validateSingleValue(parser);
-            }
+            validateJsonBytes(bytes);
             return message.toMessage().withPayload(bytes).getPayloadAs(type);
         }
         if (payload instanceof byte[] bytes) {
-            try (JsonParser parser = strictJson.createParser(bytes)) {
-                validateSingleValue(parser);
-            }
+            validateJsonBytes(bytes);
         } else if (payload instanceof String text) {
             try (JsonParser parser = strictJson.createParser(text)) {
                 validateSingleValue(parser);
             }
         }
         return message.getPayloadAs(type);
+    }
+
+    private static void validateJsonBytes(byte[] bytes) throws IOException {
+        if (bytes != null) {
+            try (JsonParser parser = strictJson.createParser(bytes)) {
+                validateSingleValue(parser);
+            }
+        }
     }
 
     private static void validateSingleValue(JsonParser parser) throws IOException {
@@ -230,7 +263,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     boolean shouldBindFormPayload(DeserializingMessage message, Parameter parameter) {
-        String contentType = WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null);
+        String contentType = DefaultWebRequestContext.contentType(message);
         Class<?> type = parameter.getType();
         return isFormContentType(contentType)
                && !type.isPrimitive()

@@ -21,12 +21,15 @@ import ch.qos.logback.core.read.ListAppender;
 import ch.qos.logback.core.filter.Filter;
 import ch.qos.logback.core.spi.FilterReply;
 import io.fluxzero.common.TaskScheduler;
+import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.exception.TechnicalException;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.publishing.ResultGateway;
@@ -46,10 +49,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 import static io.fluxzero.common.MessageType.WEBREQUEST;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -57,6 +62,60 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DefaultSocketSessionTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"requestId\":42,\"request\":{\"x\":1,\"x\":2}}",
+                            "{\"requestId\":42,\"request\":{}} {}"})
+    void strictSocketRequestPreservesCorrelationAndChecksOriginalFrame(String json) throws Exception {
+        var message = socketMessage(json, "unknown");
+        var method = StrictHandler.class.getDeclaredMethod("handle", Map.class);
+        var resolver = new WebPayloadParameterResolver(true, false);
+        @SuppressWarnings("unchecked")
+        Handler<DeserializingMessage> handler = mock(Handler.class);
+        when(handler.getInvoker(any())).thenAnswer(invocation -> {
+            DeserializingMessage inner = invocation.getArgument(0);
+            var input = inner.withMetadata(inner.getMetadata().with("trace", "id"));
+            var argument = resolver.resolveIfPossible(method.getParameters()[0],
+                                                      method.getAnnotation(HandleSocketMessage.class), input);
+            return Optional.of(HandlerInvoker.call(() -> argument.apply(input)));
+        });
+        assertEquals(SocketResponse.error(42, "Request failed"),
+                     session.tryHandleRequest(message, handler).orElseThrow().invoke());
+        assertEquals(DeserializationException.class.getName(), logs.list.getFirst().getThrowableProxy().getClassName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unknown", "application/json"})
+    void unmatchedSocketRequestDoesNotValidateAnotherPayload(String format) throws Exception {
+        var message = socketMessage("{\"requestId\":42,\"request\":{\"x\":1}}", format)
+                .putContext(String.class, "trace");
+        var method = StrictHandler.class.getDeclaredMethod("handle", Map.class);
+        var bind = new WebPayloadParameterResolver(false, false).resolve(
+                method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class));
+        var replacement = new Data<>("{\"x\":7} {}".getBytes(UTF_8), Map.class.getName(), 0);
+        @SuppressWarnings("unchecked")
+        Handler<DeserializingMessage> handler = mock(Handler.class);
+        when(handler.getInvoker(any())).thenAnswer(invocation -> {
+            DeserializingMessage inner = invocation.getArgument(0);
+            assertEquals("trace", inner.getContext(String.class).orElseThrow());
+            assertEquals(Map.of("x", 1), bind.apply(inner));
+            assertThrows(DeserializationException.class, () -> bind.apply(inner.withData(replacement)));
+            return Optional.empty();
+        });
+        assertTrue(session.tryHandleRequest(message, handler).isEmpty());
+        assertThrows(DeserializationException.class, () -> bind.apply(message.withData(replacement)));
+    }
+
+    private DeserializingMessage socketMessage(String json, String format) {
+        var metadata = WebRequest.builder().method(HttpRequestMethod.WS_MESSAGE).url("/socket").build().getMetadata();
+        var wire = new SerializedMessage(new Data<>(json.getBytes(UTF_8), null, 0, format), metadata, "id", 0L);
+        return new JacksonSerializer().deserializeMessage(wire, WEBREQUEST);
+    }
+
+    static class StrictHandler {
+        @HandleSocketMessage(strictBody = true)
+        void handle(Map<String, Integer> input) {}
+    }
+
     private final Logger logger = (Logger) LoggerFactory.getLogger(DefaultSocketSession.class);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final ResultGateway gateway = mock(ResultGateway.class);

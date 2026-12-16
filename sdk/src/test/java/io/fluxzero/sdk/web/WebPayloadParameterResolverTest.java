@@ -15,10 +15,21 @@
 
 package io.fluxzero.sdk.web;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.HasMetadata;
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.AbstractSerializer;
+import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresUser;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import org.junit.jupiter.api.Test;
@@ -33,18 +44,158 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WebPayloadParameterResolverTest {
+    @Test
+    void bodyBindingUsesTheCurrentHeadersWhenAnInterceptorReplacesMetadata() throws Exception {
+        var request = WebRequest.post("/typed").contentType("application/json").build();
+        var wire = new DeserializingMessage(request, MessageType.WEBREQUEST, new JacksonSerializer());
+        DefaultWebRequestContext.getWebRequestContext(wire);
+        var form = WebRequest.post("/typed").contentType("application/x-www-form-urlencoded").build();
+        var parameter = Endpoint.class.getDeclaredMethod("strict", Input.class).getParameters()[0];
+        var resolver = new WebPayloadParameterResolver(false, false);
+        assertFalse(resolver.shouldBindFormPayload(wire, parameter));
+        assertTrue(resolver.shouldBindFormPayload(wire.withMetadata(form.getMetadata()), parameter));
+        assertFalse(resolver.shouldBindFormPayload(wire, parameter));
+    }
+
+    @Test
+    void preparedBindingUsesEachRequestsOwnBodyAndPreservesDynamicSelection() throws Exception {
+        var method = Endpoint.class.getDeclaredMethod("strict", Input.class);
+        var parameter = method.getParameters()[0];
+        var annotation = method.getAnnotation(HandlePost.class);
+        var bind = new WebPayloadParameterResolver(true, false).prepare(parameter, annotation);
+        assertNotNull(bind);
+        var first = new Input(LocalDate.of(2026, 1, 20));
+        assertEquals(first, bind.apply(new Message(first)));
+        assertThrows(DeserializationException.class, () -> bind.apply(new Message("{} {}")));
+        var next = new Input(LocalDate.of(2026, 1, 21));
+        assertEquals(next, bind.apply(new Message(next)));
+        assertNull(new WebPayloadParameterResolver(true, true).prepare(parameter, annotation));
+        assertNull(new WebPayloadParameterResolver(true, false) {}.prepare(parameter, annotation));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"x\":1,\"x\":2}", "{\"x\":1} {}"})
+    void strictSocketBindingChecksUntypedProxyFrames(String json) throws Exception {
+        var method = BodyPolicies.class.getDeclaredMethod("message", Input.class);
+        var wire = new SerializedMessage(
+                new Data<>(json.getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0, "unknown"),
+                Metadata.of(WebRequest.methodKey, HttpRequestMethod.WS_MESSAGE),
+                "frame", 0L);
+        var message = new JacksonSerializer().deserializeMessage(wire, MessageType.WEBREQUEST);
+        var prepared = new WebPayloadParameterResolver(true, false).resolveIfPossible(
+                method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class), message);
+        assertThrows(DeserializationException.class, () -> prepared.apply(message));
+        var original = new JacksonSerializer().deserializeMessage(
+                wire.withData(new Data<>("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0,
+                                         "application/json")), MessageType.WEBREQUEST);
+        var replaced = original.putContext(String.class, "trace").withData(wire.getData());
+        assertTrue(original.getContext(AbstractSerializer.class).isEmpty());
+        assertSame("trace", replaced.getContext(String.class).orElseThrow());
+        replaced.putContext(String.class, "updated");
+        assertEquals("updated", original.getContext(String.class).orElseThrow());
+        var resolver = new WebPayloadParameterResolver(false, false);
+        var bind = resolver.resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class));
+        assertThrows(DeserializationException.class, () -> bind.apply(replaced));
+        var other = mock(AbstractSerializer.class);
+        var copy = replaced.putContext(AbstractSerializer.class, other).withMetadata(wire.getMetadata());
+        assertSame(other, copy.getContext(AbstractSerializer.class).orElseThrow());
+        assertThrows(DeserializationException.class, () -> bind.apply(copy));
+        copy.withoutContext(AbstractSerializer.class);
+        assertTrue(copy.getContext(AbstractSerializer.class).isEmpty());
+        assertSame(other, original.getContext(AbstractSerializer.class).orElseThrow());
+        assertThrows(DeserializationException.class, () -> bind.apply(copy));
+    }
+
+    @Test
+    void strictBindingReadsAllChunksAfterMetadataChanges() throws Exception {
+        var method = Endpoint.class.getDeclaredMethod("strict", Input.class);
+        var bind = new WebPayloadParameterResolver(false, false)
+                .resolve(method.getParameters()[0], method.getAnnotation(HandlePost.class));
+        var metadata = WebRequest.post("/typed").contentType("application/json").build().getMetadata();
+        for (String tail : new String[]{" ", " {}"}) {
+            var first = new SerializedMessage(new Data<>("{}".getBytes(UTF_8), null, 0),
+                    metadata.with(HasMetadata.FIRST_CHUNK, "true", HasMetadata.CHUNK_INDEX, "0"), "id", 0L);
+            var serializer = new JacksonSerializer() {
+                @Override
+                public Stream<DeserializingMessage> deserializeMessages(
+                        Stream<SerializedMessage> messages, MessageType type, String topic) {
+                    return super.deserializeMessages(messages.peek(m -> assertEquals("id", m.getMetadata().get("trace"))),
+                                                     type, topic);
+                }
+            };
+            var chunks = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, serializer);
+            var copy = chunks.withMetadata(metadata.with("old", "value"));
+            var updated = copy.withMetadata(metadata.with("trace", "id"));
+            assertEquals("id", updated.getMetadataValue("trace"));
+            assertTrue(updated.containsMetadata("trace"));
+            assertFalse(updated.containsMetadata("old"));
+            assertFalse(chunks.containsMetadata("trace"));
+            assertSame(updated.getSerializedObject(), updated.getSerializedObject(serializer));
+            assertSame(updated.getSerializedObject(), updated.getSerializedObjectIfPresent().orElseThrow());
+            chunks.appendChunk(new SerializedMessage(new Data<>(tail.getBytes(UTF_8), null, 0),
+                    Metadata.of(HasMetadata.FINAL_CHUNK, "true", HasMetadata.CHUNK_INDEX, "1"), "id", 0L));
+            if (tail.isBlank()) {
+                assertEquals(new Input(null), bind.apply(updated));
+            } else {
+                assertThrows(DeserializationException.class, () -> bind.apply(updated));
+            }
+        }
+    }
+
+    @Test
+    void strictSelectionReadsTheBodyOnceAndChecksReplacementData() throws Exception {
+        var method = BodyPolicies.class.getDeclaredMethod("message", Input.class);
+        var reads = new AtomicInteger();
+        var data = new Data<byte[]>(() -> {
+            reads.incrementAndGet();
+            return "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }, null, 0, "application/json");
+        var metadata = WebRequest.builder().url("/socket").method(HttpRequestMethod.WS_MESSAGE).build().getMetadata();
+        var wire = new SerializedMessage(data, metadata, "id", 0L);
+        var input = new Input(null);
+        var message = new DeserializingMessage(wire, type -> input, MessageType.WEBREQUEST, null,
+                                               new JacksonSerializer());
+        var bind = new WebPayloadParameterResolver(true, true).resolveIfPossible(
+                method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class), message);
+
+        assertSame(input, bind.apply(message));
+        assertEquals(1, reads.get());
+        var replacement = new Data<>("{} {}".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, 0);
+        assertThrows(DeserializationException.class, () -> bind.apply(message.withData(replacement)));
+    }
+
+    @Test
+    void strictSocketBindingPreservesBinarySerializer() throws Exception {
+        var method = BodyPolicies.class.getDeclaredMethod("message", Input.class);
+        var input = new Input(LocalDate.of(2026, 1, 20));
+        var wire = new SerializedMessage(new Data<>(new byte[]{1, 2}, null, 0, "unknown"),
+                Metadata.of(WebRequest.methodKey, HttpRequestMethod.WS_MESSAGE, WebRequest.sessionIdKey, "session"),
+                "frame", 0L);
+        var serializer = mock(Serializer.class);
+        var message = new DeserializingMessage(wire, type -> input, MessageType.WEBREQUEST, null, serializer);
+        var decorator = new WebsocketHandlerDecorator(null, serializer, null);
+        decorator.handleRequest(mock(Handler.class)).getInvoker(message);
+        assertSame(input, new WebPayloadParameterResolver(false, false)
+                .resolve(method.getParameters()[0], method.getAnnotation(HandleSocketMessage.class)).apply(message));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void reportsOriginalFailureOnceDuringInvocation(boolean authorize) throws Exception {

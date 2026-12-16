@@ -176,6 +176,24 @@ class ChunkedMessageTest {
     }
 
     @Test
+    void streamingFromAMetadataCopyPreventsPartialAggregation() {
+        TestFixture.create().whenExecuting(fc -> {
+            var first = chunk(fc, "hello ", null, true, false, 0);
+            var request = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, fc.serializer());
+            var copy = request.withMetadata(Metadata.of("trace", "id"));
+            try (var reader = new TestTask(
+                    () -> assertThrows(IllegalStateException.class, request::getAggregatedPayloadBytes),
+                    () -> request.fail(new IllegalStateException("test cleanup")))) {
+                reader.awaitBlockedIn(ChunkedDeserializingMessage.class, "awaitCompletion", Duration.ofSeconds(5));
+                InputStream stream = copy.getPayloadAs(InputStream.class);
+                request.appendObservedContinuation(chunk(fc, "world", first.getMessageId(), false, true, 1));
+                reader.awaitCompletion(Duration.ofSeconds(5));
+                assertEquals("hello world", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }).expectSuccessfulResult();
+    }
+
+    @Test
     void buffersOutOfSequenceObservedContinuationUntilMissingChunkArrives() {
         TestFixture.create().whenApplying(fc -> {
             SerializedMessage firstChunk = chunk(fc, "hello ", null, true, false, 0);

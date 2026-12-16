@@ -20,6 +20,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.Getter;
@@ -68,10 +69,22 @@ public class DefaultWebRequestContext implements WebRequestContext {
         return message.computeContextIfAbsent(DefaultWebRequestContext.class, DefaultWebRequestContext::new);
     }
 
+    static String contentType(HasMessage message) {
+        var metadata = message.getMetadata();
+        if (message instanceof DeserializingMessage wire) {
+            var context = wire.getContext(DefaultWebRequestContext.class).orElse(null);
+            if (context != null && context.metadata == metadata) {
+                return context.contentType;
+            }
+        }
+        return WebRequest.getHeader(metadata, "Content-Type").orElse(null);
+    }
+
     private static final Pattern IP_PATTERN = Pattern.compile("[0-9a-fA-F.:]+");
 
     private final Supplier<byte[]> bodySupplier;
     private final Metadata metadata;
+    private final String contentType;
     private final URI uri;
     @Getter
     private final String method;
@@ -106,6 +119,8 @@ public class DefaultWebRequestContext implements WebRequestContext {
         origin = routeOrigin.isEmpty() ? null : routeOrigin;
         queryParameters = parseParameters(uri.getRawQuery());
         Map<String, List<String>> headers = WebRequest.getHeaders(metadata);
+        var types = headers.get("Content-Type");
+        contentType = types == null || types.isEmpty() ? null : types.getFirst();
         cookieMap = WebRequest.parseCookieHeaders(headers.getOrDefault("Cookie", List.of()))
                 .stream().collect(toMap(HttpCookie::getName, HttpCookie::getValue, (first, ignored) -> first,
                                         LinkedHashMap::new));
@@ -274,7 +289,7 @@ public class DefaultWebRequestContext implements WebRequestContext {
     }
 
     ParsedForm parseForm(byte[] body) {
-        String contentType = WebRequest.getHeader(metadata, "Content-Type").orElse("");
+        String contentType = this.contentType == null ? "" : this.contentType;
         if (body == null || body.length == 0) {
             return ParsedForm.empty();
         }

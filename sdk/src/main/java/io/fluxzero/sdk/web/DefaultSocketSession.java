@@ -18,6 +18,7 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.serialization.JsonUtils;
@@ -136,6 +137,24 @@ public class DefaultSocketSession implements SocketSession {
         return response;
     }
 
+    static final class RequestMessage extends DeserializingMessage {
+        final byte[] frame;
+
+        RequestMessage(DeserializingMessage payload, byte[] frame) {
+            super(payload);
+            this.frame = frame;
+        }
+
+        @Override
+        public DeserializingMessage withMetadata(Metadata metadata) {
+            return new RequestMessage(super.withMetadata(metadata), frame);
+        }
+
+        static boolean usesJsonDecoder(DeserializingMessage message) {
+            return WebUtils.isJsonContentType(fallbackFormat(message));
+        }
+    }
+
     /**
      * Prepares an invoker for a valid socket request, wrapping synchronous or asynchronous results and failures in
      * correlated socket responses. Functional exception messages are preserved; other failures receive
@@ -145,15 +164,18 @@ public class DefaultSocketSession implements SocketSession {
     public Optional<HandlerInvoker> tryHandleRequest(DeserializingMessage message,
                                                      Handler<DeserializingMessage> handler) {
         SocketRequest request;
+        byte[] frame;
         try {
-            request = JsonUtils.fromJson(message.getSerializedObject().getData().getValue(), SocketRequest.class);
+            frame = message.getSerializedObject().getData().getValue();
+            request = JsonUtils.fromJson(frame, SocketRequest.class);
         } catch (Throwable ignored) {
             return Optional.empty();
         }
         if (request == null || !request.isValid()) {
             return Optional.empty();
         }
-        return message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0))
+        var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
+        return new RequestMessage(payload, frame)
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
                             @Override
