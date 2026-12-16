@@ -10,6 +10,14 @@
   "superClass" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "format",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession$RequestMessage.format",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "frame",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultSocketSession$RequestMessage.frame",
     "type" : "byte[]",
@@ -32,6 +40,11 @@
     }, {
       "name" : "frame",
       "type" : "byte[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "format",
+      "type" : "java.lang.String",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

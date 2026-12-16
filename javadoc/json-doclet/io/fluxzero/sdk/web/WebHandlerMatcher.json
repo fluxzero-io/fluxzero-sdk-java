@@ -352,6 +352,12 @@
     "modifiers" : [ "final", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "BodyMethodMatcher",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "WebMethodMatcher",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher",
     "kind" : "record",

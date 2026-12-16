@@ -891,6 +891,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isContextParameter",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#isContextParameter",
+    "returnType" : "boolean",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "resolver",
+      "type" : "io.fluxzero.common.handling.ParameterResolver<? super M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Classifies the selected resolver when the handler requested parameter roles. "
+  }, {
     "name" : "isPassive",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#isPassive",
     "returnType" : "boolean",
@@ -965,6 +986,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "parameterResolversFor",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#parameterResolversFor",
+    "returnType" : "java.util.stream.Stream<io.fluxzero.common.handling.ParameterResolver<? super M>>",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Resolvers in lookup order, up to and including the first prepared binding for the parameter. "
   }, {
     "name" : "payloadTargetCanBeInvoked",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#payloadTargetCanBeInvoked",

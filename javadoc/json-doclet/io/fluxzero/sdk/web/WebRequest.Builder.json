@@ -85,6 +85,24 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "rawJson",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder.rawJson",
+    "type" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    }, {
+      "annotationType" : "lombok.Setter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "url",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder.url",
     "type" : "java.lang.String",
@@ -305,6 +323,60 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Replaces values for the supplied header keys with copied lists, retains other headers, and returns this\n builder.\n"
+  }, {
+    "name" : "payload",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder#payload",
+    "returnType" : "io.fluxzero.sdk.web.WebRequest.Builder",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payload",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Sets a payload for normal serialization, replacing any previously supplied raw JSON. "
+  }, {
+    "name" : "rawJson",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder#rawJson",
+    "returnType" : "io.fluxzero.sdk.web.WebRequest.Builder",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "bytes",
+      "type" : "@lombok.NonNull byte[]",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Supplies the original UTF-8 bytes of a JSON request, including malformed input for tests.\n The bytes are sent unchanged without JSON encoding the array as Base64.\n Defaults to {@code application/json} unless a content type was explicitly supplied.\n"
+  }, {
+    "name" : "rawJson",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder#rawJson",
+    "returnType" : "io.fluxzero.sdk.web.WebRequest.Builder",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "json",
+      "type" : "java.lang.@lombok.NonNull String",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Encodes JSON text as UTF-8 without parsing it or adding quotes.\n See {@link #rawJson(byte[])} for content type handling.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

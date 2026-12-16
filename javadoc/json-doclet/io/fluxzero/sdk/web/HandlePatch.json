@@ -42,6 +42,17 @@
     "varArgs" : false,
     "documentation" : " If {@code true}, this route may contribute to automatically generated {@code OPTIONS} responses.\n"
   }, {
+    "name" : "bodyBinding",
+    "qualifiedName" : "io.fluxzero.sdk.web.HandlePatch#bodyBinding",
+    "returnType" : "io.fluxzero.sdk.web.BodyBinding",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Selects how a typed JSON request body is bound. Exact binding includes strict syntax checks. "
+  }, {
     "name" : "disabled",
     "qualifiedName" : "io.fluxzero.sdk.web.HandlePatch#disabled",
     "returnType" : "boolean",

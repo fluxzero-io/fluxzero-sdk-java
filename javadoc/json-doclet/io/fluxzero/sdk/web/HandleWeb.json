@@ -52,6 +52,17 @@
     "varArgs" : false,
     "documentation" : " If {@code true}, matching routes may contribute to automatically generated {@code OPTIONS} responses when no\n explicit {@code OPTIONS} handler is present.\n"
   }, {
+    "name" : "bodyBinding",
+    "qualifiedName" : "io.fluxzero.sdk.web.HandleWeb#bodyBinding",
+    "returnType" : "io.fluxzero.sdk.web.BodyBinding",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Selects how to bind a typed request body. {@link BodyBinding#DEFAULT} honors {@link #strictBody()}.\n {@link BodyBinding#STRICT} checks JSON syntax before normal binding. Programmatically supplied\n typed objects have no JSON syntax to validate. Invalid input maps to HTTP 400 by default.\n <p>\n {@link BodyBinding#EXACT} also checks token types and accepts only UTF-8 JSON. Supply the original\n input, for example with {@link WebRequest.Builder#rawJson(String)}. Exact binding requires\n one whole typed body. Injected parameters may accompany it. Raw, named body and form parameters\n cannot be combined with exact binding.\n"
+  }, {
     "name" : "disabled",
     "qualifiedName" : "io.fluxzero.sdk.web.HandleWeb#disabled",
     "returnType" : "boolean",
@@ -116,7 +127,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Enables strict body syntax checks. Currently, typed JSON bodies must contain exactly one value without duplicate keys,\n including in nested objects. Invalid input fails before handler invocation and the default response mapper\n returns HTTP 400. The default is {@code false}, retaining the configured binding behavior.\n <p>\n Raw String, byte array, InputStream, form and non-JSON bindings retain their existing behavior.\n Programmatically supplied typed objects have no JSON syntax to validate. The configured serializer\n still performs typed binding after the syntax check.\n"
+    "documentation" : " Enables {@link BodyBinding#STRICT} when {@link #bodyBinding()} is {@link BodyBinding#DEFAULT}.\n An explicit {@code STRICT} or {@code EXACT} applies whether this flag is true or false.\n"
   }, {
     "name" : "value",
     "qualifiedName" : "io.fluxzero.sdk.web.HandleWeb#value",

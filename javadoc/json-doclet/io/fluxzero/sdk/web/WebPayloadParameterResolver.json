@@ -21,6 +21,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "elementNullability",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver.elementNullability",
+    "type" : "java.util.function.Function<java.lang.reflect.Parameter,java.util.List<java.lang.Boolean>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "strictJson",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver.strictJson",
     "type" : "com.fasterxml.jackson.core.JsonFactory",
@@ -76,6 +84,11 @@
       "type" : "io.fluxzero.sdk.common.HasMessage",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.BodyBinding",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -90,6 +103,22 @@
     "parameters" : [ {
       "name" : "contentType",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isRaw",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#isRaw",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.reflect.Type",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -174,22 +203,6 @@
     "varArgs" : false,
     "documentation" : "Prepare the binding once when selection is independent of the current user and message. "
   }, {
-    "name" : "requiresStrictBody",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#requiresStrictBody",
-    "returnType" : "boolean",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "parameter",
-      "type" : "java.lang.reflect.Parameter",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
     "name" : "resolve",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#resolve",
     "returnType" : "java.util.function.Function<io.fluxzero.sdk.common.HasMessage,java.lang.Object>",
@@ -202,8 +215,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "strict",
-      "type" : "boolean",
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.BodyBinding",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -234,6 +247,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Resolves the value for the given method parameter by converting the message payload to the expected parameter\n type. If configured, it also validates and authorizes the payload.\n\n @param p                the method parameter to resolve\n @param methodAnnotation the annotation on the handler method (typically {@code @HandleWeb})\n @return a function that resolves the parameter from a {@link HasMessage} instance\n"
+  }, {
+    "name" : "resolveExactJson",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#resolveExactJson",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.HasMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "resolveIfPossible",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#resolveIfPossible",
@@ -289,8 +323,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "strict",
-      "type" : "boolean",
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.BodyBinding",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

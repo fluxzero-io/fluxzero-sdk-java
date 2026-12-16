@@ -100,6 +100,11 @@
     "qualifiedName" : "io.fluxzero.sdk.web.ApiReferenceRenderer",
     "kind" : "enum"
   }, {
+    "file" : "BodyBinding.json",
+    "name" : "BodyBinding",
+    "qualifiedName" : "io.fluxzero.sdk.web.BodyBinding",
+    "kind" : "enum"
+  }, {
     "file" : "BodyParam.json",
     "name" : "BodyParam",
     "qualifiedName" : "io.fluxzero.sdk.web.BodyParam",
@@ -549,6 +554,11 @@
     "name" : "WebHandlerMatcher.AutomaticOptionsMatcher",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$AutomaticOptionsMatcher",
     "kind" : "record"
+  }, {
+    "file" : "WebHandlerMatcher.BodyMethodMatcher.json",
+    "name" : "WebHandlerMatcher.BodyMethodMatcher",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher",
+    "kind" : "class"
   }, {
     "file" : "WebHandlerMatcher.WebMethodMatcher.json",
     "name" : "WebHandlerMatcher.WebMethodMatcher",

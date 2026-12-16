@@ -54,6 +54,22 @@
     "varArgs" : false,
     "documentation" : " Converts the input map into a case-insensitive header map.\n <p>\n Keys in the result will be case-insensitive, with the contents copied from the input map.\n\n @param input the input map\n @return a case-insensitive map containing the same entries\n"
   }, {
+    "name" : "bodyAnnotations",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#bodyAnnotations",
+    "returnType" : "java.util.List<java.lang.annotation.Annotation>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "concatenateUrlParts",
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#concatenateUrlParts",
     "returnType" : "java.lang.String",

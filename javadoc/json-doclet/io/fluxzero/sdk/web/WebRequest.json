@@ -104,6 +104,22 @@
     "documentation" : " Metadata key containing the original raw query, without a leading {@code ?}, on outbound WebRequest metrics.\n The value remains encoded and ordered exactly as supplied in the request URI.\n",
     "constantValue" : "$webRequestQuery"
   }, {
+    "name" : "rawJson",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest.rawJson",
+    "type" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonIgnore",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "sessionIdKey",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequest.sessionIdKey",
     "type" : "java.lang.String",
@@ -179,6 +195,41 @@
     }, {
       "name" : "timestamp",
       "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "WebRequest",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest#WebRequest",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payload",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "timestamp",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "rawJson",
+      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
