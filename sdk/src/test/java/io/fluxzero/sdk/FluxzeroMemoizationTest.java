@@ -18,10 +18,16 @@ import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class FluxzeroMemoizationTest {
     TestFixture fixture = TestFixture.create();
@@ -65,17 +71,75 @@ class FluxzeroMemoizationTest {
     @Test
     void memoizeIfAbsentRecomputesAfterExpiry() {
         AtomicInteger counter = new AtomicInteger();
+        Supplier<Integer> lookup = () -> Fluxzero.memoizeIfAbsent(
+                "key", k -> counter.incrementAndGet(), Duration.ofSeconds(10));
 
-        fixture.whenExecuting(fz -> assertEquals(1,
-                                                 Fluxzero.<String, Integer>memoizeIfAbsent("key",
-                                                                                           k -> counter.incrementAndGet(),
-                                                                                           Duration.ofSeconds(10))))
-               .andThen()
-               .givenElapsedTime(Duration.ofSeconds(11))
-               .whenExecuting(fz -> assertEquals(2,
-                                                 Fluxzero.<String, Integer>memoizeIfAbsent("key",
-                                                                                           k -> counter.incrementAndGet(),
-                                                                                           Duration.ofSeconds(10))));
+        assertEquals(1, lookup.get());
+        fixture.givenElapsedTime(Duration.ofSeconds(11));
+        assertEquals(2, lookup.get());
+        assertEquals(2, lookup.get());
+        fixture.givenElapsedTime(Duration.ofSeconds(9));
+        assertEquals(2, lookup.get());
+        fixture.givenElapsedTime(Duration.ofSeconds(1));
+        assertEquals(3, lookup.get());
+        assertEquals(3, lookup.get());
+    }
+
+    @Test
+    void concurrentLookupsShareOneReplacementAfterExpiry() throws Exception {
+        Fluxzero fluxzero = fixture.getFluxzero();
+        Fluxzero.memoizeGlobally("key", 0, Duration.ZERO);
+        AtomicInteger counter = new AtomicInteger();
+        var start = new CyclicBarrier(2);
+        Callable<Integer> lookup = () -> {
+            start.await(5, TimeUnit.SECONDS);
+            return fluxzero.apply(fz -> Fluxzero.memoizeGloballyIfAbsent("key", k -> {
+                assertNull(Fluxzero.getGloballyMemoized(k));
+                return counter.incrementAndGet();
+            }, Duration.ofSeconds(10)));
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(lookup);
+            var second = executor.submit(lookup);
+            assertEquals(1, first.get(5, TimeUnit.SECONDS));
+            assertEquals(1, second.get(5, TimeUnit.SECONDS));
+        }
+        assertEquals(1, counter.get());
+        assertEquals(1, Fluxzero.<String, Integer>getGloballyMemoized("key"));
+    }
+
+    @Test
+    void memoizeReplacesExpiredValue() {
+        Fluxzero.memoize("key", "expired", Duration.ZERO);
+        String result = Fluxzero.memoize("key", (key, current) -> {
+            assertNull(current);
+            assertNull(Fluxzero.getMemoized(key));
+            return "replacement";
+        }, Duration.ofSeconds(10));
+
+        assertEquals("replacement", result);
+        assertEquals("replacement", Fluxzero.getMemoized("key"));
+    }
+
+    @Test
+    void readingAnExpiredValueEvictsItEvenIfTheClockMovesBack() {
+        Fluxzero.memoize("key", "expired", Duration.ZERO);
+        assertNull(Fluxzero.getMemoized("key"));
+        fixture.atFixedTime(Fluxzero.currentTime().minusSeconds(1));
+        assertNull(Fluxzero.getMemoized("key"));
+    }
+
+    @Test
+    void failedRefreshEvictsExpiredValueAndAllowsCachingNull() {
+        Fluxzero.memoize("key", "expired", Duration.ZERO);
+        assertThrows(IllegalStateException.class, () -> Fluxzero.memoizeIfAbsent("key", k -> {
+            throw new IllegalStateException();
+        }));
+        fixture.atFixedTime(Fluxzero.currentTime().minusSeconds(1));
+        assertNull(Fluxzero.getMemoized("key"));
+        assertNull(Fluxzero.memoizeIfAbsent("key", k -> null));
+        assertNull(Fluxzero.memoizeIfAbsent("key", k -> "unexpected"));
     }
 
     @Test
