@@ -40,6 +40,8 @@ import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.web.ApiDoc;
 import io.fluxzero.sdk.web.ApiDocInfo;
+import io.fluxzero.sdk.web.BodyBinding;
+import io.fluxzero.sdk.web.BodyParam;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.HandleOptions;
 import io.fluxzero.sdk.web.HandlePost;
@@ -50,6 +52,7 @@ import io.fluxzero.sdk.web.HandleSocketOpen;
 import io.fluxzero.sdk.web.HandleSocketPong;
 import io.fluxzero.sdk.web.HttpRequestMethod;
 import io.fluxzero.sdk.web.Path;
+import io.fluxzero.sdk.web.PathParam;
 import io.fluxzero.sdk.web.SocketSession;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
@@ -145,8 +148,100 @@ class ProxyServerTest {
 
     record TypedWebInput(java.time.LocalDate date, int count) {}
 
+    record Expected(long revision) {}
+    record Change(Expected expected, String label) {}
+
     @Nested
     class Basic {
+        @Test
+        void exactBindingChecksOriginalHttpBytesAndChunkedBodiesWithoutContentLength() {
+            enableRequestChunking(proxyRequestHandler, 64 * 1024);
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/changes", bodyBinding = BodyBinding.EXACT, maxBodyBytes = 256 * 1024)
+                WebResponse change(Change body) {
+                    calls.incrementAndGet();
+                    return WebResponse.builder().status(body.expected.revision == 2 ? 200 : 409).build();
+                }
+            });
+            String valid = "{\"expected\":{\"revision\":2},\"label\":\"é\"}";
+            for (String token : List.of("2.5", "\"2\"", "2.0", "2e0", "null", "3,\"revision\":2",
+                                        "2,\"extra\":false")) {
+                checkChange(valid.replace("2", token), 400);
+            }
+            checkChange(valid + " {}", 400);
+            checkChange(" ".repeat(64 * 1024) + valid.replace("2", "2e0"), 400);
+            String chunked = valid + " ".repeat(256 * 1024 - valid.getBytes(StandardCharsets.UTF_8).length);
+            checkChange(chunked + " ", 413);
+            assertEquals(0, calls.get());
+            checkChange(chunked, 200);
+            checkChange(valid.replace("2", "1"), 409);
+            assertEquals(2, calls.get());
+        }
+
+        private void checkChange(String body, int expectedStatus) {
+            checkChunkedPost("/changes", "application/vnd.change+json; charset=UTF-8", body, expectedStatus);
+        }
+
+        private void checkChunkedPost(String path, String contentType, String body, int expectedStatus) {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            testFixture.whenApplying(fc -> httpClient.send(
+                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + path))
+                                    .header("Content-Type", contentType)
+                                    .version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(5))
+                                    .POST(BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)))
+                                    .build(), BodyHandlers.ofString()))
+                    .verifyResult(response -> assertEquals(expectedStatus, response.statusCode()));
+        }
+
+        @Test
+        void limitsChunkedWebRequestsWithoutATypedBody() {
+            enableRequestChunking(proxyRequestHandler, 9);
+            String text = "é" + " ".repeat(62);
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/raw/{id}", maxBodyBytes = 64)
+                void handle(WebRequest request, @PathParam("id") String id) {
+                    calls.incrementAndGet();
+                    assertEquals("7", id);
+                    assertEquals(text, request.getPayloadAs(String.class));
+                }
+            });
+            checkChunkedPost("/raw/7", "text/plain", text, 204);
+            checkChunkedPost("/raw/7", "text/plain", text + " ", 413);
+            assertEquals(1, calls.get());
+        }
+
+        @Test
+        void strictBodyChecksTheEntireChunkedJsonRequest() {
+            enableRequestChunking(proxyRequestHandler, 9);
+            var invocations = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/strict-chunks", strictBody = true)
+                String handle(TypedWebInput input) {
+                    invocations.incrementAndGet();
+                    return "count=" + input.count();
+                }
+            });
+            String validBody = "{\"count\":2.5}";
+            for (String json : List.of("{\"count\":2} {}", "{\"count\":2,\"extra\":{\"x\":1,\"x\":2}}", validBody)) {
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                boolean valid = json.equals(validBody);
+                testFixture.whenApplying(fc -> httpClient.send(
+                                newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/strict-chunks"))
+                                        .header("Content-Type", "application/problem+json; charset=UTF-8")
+                                        .version(HttpClient.Version.HTTP_1_1).timeout(Duration.ofSeconds(5))
+                                        .POST(BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)))
+                                        .build(), BodyHandlers.ofString()))
+                        .verifyResult(response -> {
+                            assertEquals(valid ? 200 : 400, response.statusCode());
+                            if (valid) {
+                                assertEquals("count=2", response.body());
+                            }
+                        });
+                assertEquals(valid ? 1 : 0, invocations.get());
+            }
+        }
 
         @Test
         void strictBodyEndpointRejectsDuplicateKeysAndTrailingValuesOverHttp() {
@@ -1733,6 +1828,61 @@ class ProxyServerTest {
     @Nested
     @Isolated
     class Websocket {
+        @Test
+        void exactSocketBindingUsesTheOriginalFrameIncludingTheEnvelope() {
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandleSocketOpen({"/", "/fields"})
+                void open(SocketSession session) {}
+
+                @HandleSocketMessage("/fields")
+                String field(@BodyParam("label") String label) {
+                    return "label=" + label;
+                }
+
+                @HandleSocketMessage(value = "/", bodyBinding = BodyBinding.EXACT, maxBodyBytes = 96)
+                String handle(Change input) {
+                    calls.incrementAndGet();
+                    return "revision=" + input.expected.revision;
+                }
+            });
+            String body = "{\"expected\":{\"revision\":2}}";
+            String wrapped = "{\"requestId\":42,\"request\":" + body + "}";
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(body.replace("2", "2e0"), true)))
+                    .expectResult("1000");
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped.replace(":2}", ":2.5}"), true)))
+                    .expectResult("{\"requestId\":42,\"error\":\"Request failed\"}");
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped + " ".repeat(50), true)))
+                    .expectResult("1000");
+            assertEquals(0, calls.get());
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(body, true))).expectResult("revision=2");
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(wrapped, true)))
+                    .expectResult("{\"requestId\":42,\"result\":\"revision=2\"}");
+            testFixture.whenApplying(openSocketAnd(baseUri("/fields"), builder -> {},
+                    ws -> ws.sendText("{\"requestId\":43,\"request\":{\"label\":\"ok\"}}", true)))
+                    .expectResult("{\"requestId\":43,\"result\":\"label=ok\"}");
+            assertEquals(2, calls.get());
+        }
+
+        @Test
+        void strictTypedSocketRejectsAmbiguousFrames() {
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandleSocketMessage(value = "/", strictBody = true)
+                String handle(TypedWebInput input) {
+                    calls.incrementAndGet();
+                    return "count=" + input.count();
+                }
+            });
+            for (String json : List.of("{\"x\":1,\"x\":2}", "{\"count\":2} {}")) {
+                testFixture.whenApplying(openSocketAnd(ws -> ws.sendText(json, true))).expectResult("1000");
+                assertEquals(0, calls.get());
+            }
+            testFixture.whenApplying(openSocketAnd(ws -> ws.sendText("{\"count\":2}", true)))
+                    .expectResult("count=2");
+            assertEquals(1, calls.get());
+        }
+
         @Test
         void websocketRoundTripSurvivesConfiguredHeaderGrowth() {
             String previous = System.getProperty(ProxyServer.RESPONSE_HEADER_BUFFER_SIZE_PROPERTY);

@@ -3842,7 +3842,14 @@
         "leading slash",
         "Kotlin handler binding",
         "@field:NotBlank",
-        "strictBody"
+        "strictBody",
+        "BodyBinding.DEFAULT",
+        "BodyBinding.STRICT",
+        "BodyBinding.EXACT",
+        "bodyBinding",
+        "maxBodyBytes",
+        "WebBodyTooLargeException",
+        "WebRequest.Builder.rawJson"
       ],
       "links": [
         {
@@ -4655,6 +4662,7 @@
         "whenGetByUser",
         "whenPostByUser",
         "whenWebRequestByUser",
+        "WebRequest.Builder.rawJson",
         "expectWebResult",
         "expectWebResponse",
         "expectExceptionalResult",

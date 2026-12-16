@@ -19,6 +19,7 @@ import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.Handler.DelegatingHandler;
+import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
@@ -35,6 +36,8 @@ import lombok.extern.slf4j.Slf4j;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
+import java.net.URI;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -102,6 +105,9 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
     private final Set<String> websocketPaths = new CopyOnWriteArraySet<>();
     private final Map<SessionKey, DefaultSocketSession> openSessions = new ConcurrentHashMap<>();
     private final Set<Handler<DeserializingMessage>> websocketHandlers = new CopyOnWriteArraySet<>();
+    private final Set<Class<?>> registeredRoutes = ConcurrentHashMap.newKeySet();
+    private final Map<WebPattern, Integer> frameLimits = new LinkedHashMap<>();
+    private volatile WebRouteMatcher<Integer> limitedRoutes;
 
     /**
      * Resolves a {@link SocketSession} parameter from the current {@link HasMessage} context.
@@ -212,8 +218,14 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
      */
     public HandlerDecorator lifecycleDecorator() {
         return handler -> {
-            if (socketPatterns(handler).isEmpty()) {
+            var patterns = socketPatterns(handler);
+            if (patterns.isEmpty()) {
                 return handler;
+            }
+            if (!registeredRoutes.contains(handler.getTargetClass())) {
+                var config = HandlerConfiguration.builder().methodAnnotation(HandleWeb.class).build();
+                registerFrameLimits(patterns.stream()
+                        .filter(p -> config.methodMatches(p.executable().getDeclaringClass(), p.executable())).toList());
             }
             handler = useSessionUser(handler);
             handler = handleRequest(handler);
@@ -366,6 +378,33 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
         };
     }
 
+    void registerFrameLimits(Class<?> type, WebRouteMatcher<WebHandlerMatcher.WebMethodMatcher> routes) {
+        registeredRoutes.add(type);
+        registerFrameLimits(routes.values().filter(route -> WS_MESSAGE.equals(route.pattern().getMethod()))
+                .map(route -> new SocketPattern(route.matcher().getExecutable(), route.pattern())).toList());
+    }
+
+    // Sessions are shared. Every controller can see a frame before its endpoint is selected.
+    private synchronized void registerFrameLimits(List<SocketPattern> patterns) {
+        if (patterns.isEmpty()) {
+            return;
+        }
+        boolean limited = limitedRoutes != null;
+        for (var route : patterns) {
+            if (WS_MESSAGE.equals(route.pattern().getMethod())) {
+                int limit = WebBodyPolicy.of(route.executable()).maxBytes();
+                frameLimits.put(route.pattern(), limit);
+                limited |= limit >= 0;
+            }
+        }
+        if (limited) {
+            // Include unlimited routes so a more specific route can override a limited wildcard.
+            var routes = new WebRouteMatcher<Integer>();
+            frameLimits.forEach(routes::add);
+            limitedRoutes = routes;
+        }
+    }
+
     protected Handler<DeserializingMessage> handleRequest(Handler<DeserializingMessage> handler) {
         return new DelegatingHandler<DeserializingMessage>(handler) {
             @Override
@@ -378,6 +417,20 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
                 if (!matches(message)) {
                     return delegate.getInvoker(message);
+                }
+                var limits = limitedRoutes;
+                if (limits != null) {
+                    // A cached request context here would retain the envelope as the body of the inner request.
+                    URI uri = URI.create(ofNullable(WebRequest.getUrl(message.getMetadata())).orElse(""));
+                    String origin = WebRequestRoute.origin(uri);
+                    int limit = limits.match(WS_MESSAGE, origin.isEmpty() ? null : origin, uri.getRawPath())
+                            .map(WebRouteMatcher.Match::value).orElse(-1);
+                    // This is a request limit. A reply to an outstanding call belongs to the session.
+                    if (limit >= 0 && WebBodyPolicy.tooLarge(message.getSerializedObject().getData(), limit)) {
+                        return ofNullable(openSessions.get(sessionKey(message)))
+                                .flatMap(session -> session.tryCompletePendingRequest(message))
+                                .or(() -> delegate.getInvoker(message));
+                    }
                 }
                 return ofNullable(openSessions.get(sessionKey(message)))
                         .flatMap(session -> session.tryHandleRequest(message, delegate)

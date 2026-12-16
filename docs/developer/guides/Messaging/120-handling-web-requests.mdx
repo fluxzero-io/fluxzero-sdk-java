@@ -443,9 +443,9 @@ to HTTP/1; request-header limits are unchanged.
 
 ## Strict JSON input
 
-Set `strictBody = true` on a web handler annotation when duplicate object keys or trailing JSON values should
-reject a typed request. Rejected bodies return HTTP 400 without invoking the handler; a valid body follows normal binding.
-The check includes nested objects. Other endpoints retain their existing parsing behavior.
+Use `BodyBinding.STRICT` to reject duplicate object keys (including nested keys) and trailing JSON values
+before a typed handler runs. The default response mapper returns HTTP 400 for these requests. Valid JSON
+still uses the configured serializer and its normal type conversions.
 
 <Tabs>
 <TabItem label="Java">
@@ -453,7 +453,7 @@ The check includes nested objects. Other endpoints retain their existing parsing
 ```java
 record Submission(String title) {}
 
-@HandlePost(value = "/submissions", strictBody = true)
+@HandlePost(value = "/submissions", bodyBinding = BodyBinding.STRICT)
 String submit(Submission input) {
     return input.title();
 }
@@ -465,7 +465,7 @@ String submit(Submission input) {
 ```kotlin
 data class Submission(val title: String)
 
-@HandlePost("/submissions", strictBody = true)
+@HandlePost("/submissions", bodyBinding = BodyBinding.STRICT)
 fun submit(input: Submission): String = input.title
 ```
 
@@ -473,9 +473,129 @@ fun submit(input: Submission): String = input.title
 </Tabs>
 
 For example, `{"title":"first","title":"second"}` and `{"title":"first"} {"title":"second"}` are rejected.
-The `strictBody` option defaults to `false` and is available on all HTTP and WebSocket handler annotations.
-Its current syntax checks apply to typed JSON bodies; other formats retain their configured serializer behavior.
-Raw `String`, `byte[]`, `InputStream` and form parameters keep their existing behavior. Programmatically supplied typed objects have no JSON syntax to check.
+All HTTP and WebSocket handler annotations support `bodyBinding`. Existing handlers can keep `strictBody = true`.
+The flag only affects `DEFAULT`. When you set `bodyBinding`, all routes on one method must use the same
+effective binding. Use separate methods for different modes.
+
+| `bodyBinding` | `strictBody = false` (default) | `strictBody = true` |
+| --- | --- | --- |
+| `DEFAULT` (default) | Configured serializer | `STRICT` |
+| `STRICT` | Syntax checks, then configured serializer | Same as `STRICT` alone |
+| `EXACT` | Syntax checks and exact binding | Same as `EXACT` alone |
+
+`STRICT` leaves raw `String`, `byte[]`, `InputStream`, form and non-JSON bindings unchanged.
+Programmatically supplied typed objects have no JSON syntax to check.
+
+### Exact JSON binding
+
+A revision of `2.5` can become `2` when the configured serializer binds a JSON number to a `long`.
+Choose `BodyBinding.EXACT` to check the original input before a handler compares revisions.
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+record Expected(long revision) {}
+record Change(@JsonProperty(required = true) @JsonSetter(nulls = Nulls.FAIL) Expected expected,
+              String note) {}
+
+@HandlePost(value = "/changes", bodyBinding = BodyBinding.EXACT)
+long change(Change body) {
+    return body.expected().revision();
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+data class Expected(val revision: Long)
+data class Change(val expected: Expected, val note: String? = null)
+
+@HandlePost("/changes", bodyBinding = BodyBinding.EXACT)
+fun change(body: Change): Long = body.expected.revision
+```
+
+</TabItem>
+</Tabs>
+
+The handler receives `2` for `{"expected":{"revision":2}}`. A string, `2.5`, `2.0`, `2e0` or an integer outside
+the range of a `long` fails binding. Exact binding includes the syntax checks and rejects unknown properties
+at any depth, even when a class or property declares `@JsonIgnoreProperties(ignoreUnknown = true)`.
+It preserves whitespace in strings. Send UTF-8 `application/json` or a
+media type ending in `+json`. The isolated Jackson reader uses DTO annotations and discovered modules.
+
+For `float` and `double`, normal rounding still applies. Overflow and rounding a nonzero number such as
+`1e-999` to zero fail binding. Send an `Instant` as an ISO-8601 string such as `"2026-01-01T00:00:00Z"`.
+A property with `@JsonAlias("rev")` can appear as `revision` or `rev`. Sending both fails binding.
+Send `URI` and `UUID` values as JSON strings. Use the lowercase form from `UUID.toString()` for UUID map keys.
+Numeric keys must be finite and match their Java string representation. This prevents `"-1"` and `"255"`
+from overwriting one another in a `Map<Byte, String>`.
+An explicit Jackson deserializer controls which tokens it accepts, including for collection elements.
+Check the token before converting it in a custom reader. DTO constructors can still normalize values.
+
+On a Java record, `@JsonProperty(required = true)` requires a field to be present. A reference such as
+`Boolean` still accepts `null`. Use `@JsonSetter(nulls = Nulls.FAIL)` to reject explicit `null` while allowing
+omission, or combine both annotations to require a non-null value.
+The whole body must be non-null, including for `Optional` and `JsonNode`. For Kotlin, use the Jackson Kotlin
+module for DTO properties. Kotlin reflection checks element nullability at each collection level for
+constructor parameters and whole bodies. For example, `List<List<Long>?>` allows a null row but requires
+numbers within each row. `List<List<Long?>>` requires each row but allows null entries within it.
+Use Jakarta Validation for constraints on the bound DTO, such as a positive revision, and `@Valid` for
+nested validation. A binding failure reaches neither validation nor the handler. A well-formed stale revision
+can still produce an application response such as HTTP 409.
+
+Use one whole DTO. Named `@BodyParam` or `@FormParam` fields cannot be combined with exact binding.
+You can inject a service, `WebRequest`, path variables and the current user alongside the DTO.
+Two ordinary body parameters fail registration.
+If a custom resolver supplies the only body argument, the SDK rejects the request.
+In tests, [send the original JSON bytes](/docs/guides/messaging/testing-web-endpoints/#testing-the-original-json)
+to exercise the same checks.
+
+A generated OpenAPI integer schema cannot distinguish `2` from `2.0`.
+Document the accepted input and the HTTP 400 response on the operation.
+
+### Limit the request body size
+
+Set `maxBodyBytes` to limit the request size in any binding mode. If you already read the body from
+`WebRequest`, you can keep that parameter and any path variables. The limit alone accepts an absent body
+and works with any content type. An absent body counts as zero bytes. An explicit JSON `null` counts as
+four bytes. With `EXACT`, supply a typed body parameter as well.
+Routes on the same method must share the limit. Use separate methods for different limits.
+This example accepts up to 256 KiB with the configured serializer.
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+@HandlePost(value = "/changes", maxBodyBytes = 256 * 1024)
+long change(Change body) {
+    return body.expected().revision();
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+@HandlePost("/changes", maxBodyBytes = 256 * 1024)
+fun change(body: Change): Long = body.expected.revision
+```
+
+</TabItem>
+</Tabs>
+
+The default of `-1` disables the limit. The SDK counts actual bytes, including whitespace and multibyte
+characters, even without `Content-Length`. It buffers limited streams before invocation.
+Keep proxy limits for network and chunk buffering. An oversized body raises
+`WebBodyTooLargeException`, a `DeserializationException` mapped to HTTP 413 by default.
+The byte limit is checked before the media type, so an oversized request with the wrong content type also
+returns 413. A custom response mapper can change this. Document the byte limit and possible response in OpenAPI.
+
+For WebSocket requests the entire frame counts, including the `SocketRequest` envelope.
+A reply to an outstanding `SocketSession.sendRequest` call can exceed the limit when its JSON envelope
+or explicit binary `SocketResponse` type identifies it. The default proxy forwards frames without a type,
+so unrecognized binary frames remain bounded.
 
 ## Error responses and diagnostics
 
@@ -484,7 +604,7 @@ validation and authorization feedback. Treat these messages as public. SDK-gener
 messages omit the user ID and handler name. The same rule applies to automatic WebSocket handshakes.
 
 If a request matches a route but its JSON body is malformed or contains an unreadable value, such as an invalid
-date, the endpoint is not invoked. Deserialization failures return HTTP 400 with a fixed request-format message,
+date, the endpoint is not invoked. Malformed input returns HTTP 400 with a fixed request-format message,
 including when a `UserProvider` is configured. Unexpected technical failures return HTTP 500 with a fixed message. The original exceptions and causes remain available internally for diagnosis.
 Explicit `WebResponse` objects and custom response mappers remain under application control. These rules apply to
 both Java and Kotlin handlers.
@@ -497,6 +617,7 @@ The mapper derives the status from the exception type:
 | `UnauthenticatedException` | 401 |
 | `UnauthorizedException` | 401, or 403 with `fluxzero.web.forbiddenStatus = true` |
 | `NotFoundException` | 404 |
+| `WebBodyTooLargeException` | 413 |
 | other `FunctionalException` | 403 |
 | timeout | 503 |
 | anything else | 500 |

@@ -40,6 +40,16 @@ class WebRouteRegistry {
 
     private final WebRouteMatcher<Entry> routes = new WebRouteMatcher<>();
 
+    final WebsocketHandlerDecorator sockets;
+
+    WebRouteRegistry() {
+        this(null);
+    }
+
+    WebRouteRegistry(WebsocketHandlerDecorator sockets) {
+        this.sockets = sockets;
+    }
+
     synchronized void register(Object owner, List<WebPattern> patterns) {
         patterns.forEach(pattern -> routes.add(pattern, new Entry(owner)));
     }

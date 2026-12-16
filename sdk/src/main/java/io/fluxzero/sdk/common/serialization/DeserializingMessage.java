@@ -335,12 +335,11 @@ public class DeserializingMessage implements HasMessage {
      */
     public DeserializingMessage withMetadata(Metadata metadata) {
         if (delegate != null) {
-            return withSameContext(new DeserializingMessage(
-                    delegate.getSerializedObject().withMetadata(metadata),
-                    delegate.getObjectFunction(),
-                    messageType,
-                    topic,
-                    serializer));
+            var updated = delegate.getSerializedObject().withMetadata(metadata);
+            var view = delegate instanceof AbstractSerializer.UntypedPayload<?> payload
+                    ? new AbstractSerializer.UntypedPayload<>(updated, delegate.getObjectFunction(), payload.format)
+                    : new DeserializingObject<>(updated, delegate.getObjectFunction());
+            return withSameContext(new DeserializingMessage(view, messageType, topic, serializer));
         }
         DeserializingMessage result = withSameContext(new DeserializingMessage(
                 message.withMetadata(metadata), messageType, topic, serializer));
@@ -486,6 +485,11 @@ public class DeserializingMessage implements HasMessage {
         return message == null ? null : message.getPayloadClass().getName();
     }
 
+    /** Returns the fallback decoder format of an untyped payload, or {@code null} if none is known. */
+    protected static String fallbackFormat(DeserializingMessage message) {
+        return message.delegate instanceof AbstractSerializer.UntypedPayload<?> payload ? payload.format : null;
+    }
+
     /**
      * Returns an already available serialized envelope without serializing a local message or consuming its payload.
      * This is useful for checking wire syntax before typed binding. An empty result means no serialized envelope
@@ -531,7 +535,7 @@ public class DeserializingMessage implements HasMessage {
         return withSameContext(serializer.deserializeMessage(serializedMessage, messageType));
     }
 
-    private DeserializingMessage withSameContext(DeserializingMessage result) {
+    DeserializingMessage withSameContext(DeserializingMessage result) {
         result.context = context;
         return result;
     }

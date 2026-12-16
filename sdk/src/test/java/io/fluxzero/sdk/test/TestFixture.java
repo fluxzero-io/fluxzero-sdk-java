@@ -424,6 +424,9 @@ public class TestFixture implements Given<TestFixture>, When {
     private FixtureResult fixtureResult = new FixtureResult();
     private MessageType tracedMessageType;
     private String tracedMessageTopic;
+    private WebFailure webFailure;
+
+    private record WebFailure(Throwable error, DeserializingMessage request) {}
 
     private final SynchronousConsumers synchronousConsumers = new SynchronousConsumers();
     private final ThreadLocal<Boolean> describingSynchronousConsumers = new ThreadLocal<>();
@@ -1670,11 +1673,15 @@ public class TestFixture implements Given<TestFixture>, When {
             } catch (Throwable e) {
                 try {
                     if (synchronous && !isWebsocket(message.getMethod())) {
-                        registerWebResponse(fluxzero.configuration().webResponseMapper().map(e));
+                        var mapper = fluxzero.configuration().webResponseMapper();
+                        registerWebResponse(webFailure != null && webFailure.error() == e
+                                ? webFailure.request().captureContext().supply(() -> mapper.map(e)) : mapper.map(e));
                     }
                 } catch (Throwable ignored) {
                 }
                 throw e;
+            } finally {
+                webFailure = null;
             }
         });
     }
@@ -2996,6 +3003,10 @@ public class TestFixture implements Given<TestFixture>, When {
                         return result;
                     } catch (Throwable e) {
                         error = e;
+                        if (testFixture.synchronous && testFixture.tracedMessageType == MessageType.WEBREQUEST
+                            && m.getMessageType() == MessageType.WEBREQUEST) {
+                            testFixture.webFailure = new WebFailure(e, m);
+                        }
                         testFixture.registerError(e);
                         throw e;
                     } finally {
