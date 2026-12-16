@@ -1439,6 +1439,7 @@ class JdkWebsocketConnectorTest {
         byte[] expected = new byte[128 * chunk + 1];
         new java.util.Random(42).nextBytes(expected);
         ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        assertTrue(bean.isThreadAllocatedMemorySupported());
         if (!bean.isThreadAllocatedMemoryEnabled()) {
             bean.setThreadAllocatedMemoryEnabled(true);
         }
@@ -1458,7 +1459,7 @@ class JdkWebsocketConnectorTest {
             listener.onBinary(webSocket, ByteBuffer.allocate(0), true).toCompletableFuture().join();
             long allocated = bean.getCurrentThreadAllocatedBytes() - start;
             assertArrayEquals(expected, endpoint.binaryMessage.get());
-            assertTrue(allocated < 3L * expected.length, () -> "Allocated " + allocated + " bytes");
+            assertTrue(allocated > 0 && allocated < 3L * expected.length, () -> "Allocated " + allocated + " bytes");
             assertEquals(0, session.runtimeDataState().retainedBytes());
         }
     }
@@ -1494,6 +1495,47 @@ class JdkWebsocketConnectorTest {
         listener.onBinary(webSocket, ByteBuffer.allocate(0), true).toCompletableFuture().join();
         assertArrayEquals(new byte[0], endpoint.binaryMessage.get());
         assertArrayEquals(expected, first);
+    }
+
+    @Test
+    void deferredFinalFragmentPreservesBytesUntilDeliveryAndReleasesCreditAfterwards() {
+        ManuallyTriggeredExecutor executor = new ManuallyTriggeredExecutor();
+        RecordingEndpoint endpoint = new RecordingEndpoint();
+        JdkWebSocketSession session = new JdkWebSocketSession(
+                new JdkWebsocketConnector(), endpoint, sdkRuntimeOptions(1, 2, 4L),
+                URI.create("ws://localhost/test"), new JdkWebsocketConnector.CapturedHandshakeResponse(),
+                Runnable::run, executor);
+        WebSocket webSocket = mock(WebSocket.class);
+        WebSocket.Listener listener = session.createListener();
+        listener.onOpen(webSocket);
+
+        listener.onBinary(webSocket, ByteBuffer.wrap(new byte[]{1, 2}), true);
+        byte[] prefix = {3, 4};
+        var accepted = listener.onBinary(webSocket, ByteBuffer.wrap(prefix), false).toCompletableFuture();
+        assertTrue(accepted.isDone());
+        accepted.join();
+        prefix[0] = 0;
+        var full = session.runtimeDataState();
+        assertEquals(4L, full.retainedBytes());
+        byte[] tail = {0, 5, 6, 0};
+        var deferred = listener.onBinary(webSocket, ByteBuffer.wrap(tail, 1, 2), true).toCompletableFuture();
+        assertFalse(deferred.isDone());
+        assertRetainedStateUnchanged(full, session.runtimeDataState(), 2L);
+        assertNull(endpoint.binaryMessage.get());
+
+        executor.runNext();
+        assertArrayEquals(new byte[]{1, 2}, endpoint.binaryMessage.getAndSet(null));
+        assertTrue(deferred.isDone());
+        deferred.join();
+        tail[1] = 0;
+        assertEquals(0L, session.runtimeDataState().deferredFrameBytes());
+        assertEquals(1, session.runtimeDataState().retainedMessages());
+        assertEquals(4L, session.runtimeDataState().retainedBytes());
+
+        executor.runAll();
+        assertArrayEquals(new byte[]{3, 4, 5, 6}, endpoint.binaryMessage.get());
+        assertEquals(0, session.runtimeDataState().retainedMessages());
+        assertEquals(0L, session.runtimeDataState().retainedBytes());
     }
 
     @Test
