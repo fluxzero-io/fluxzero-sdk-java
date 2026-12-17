@@ -22,10 +22,13 @@ import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.caching.CacheEviction;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.Namespaced;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
+import lombok.experimental.Delegate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,8 +61,8 @@ class ModelAncestorEdgeTest {
 
     @BeforeEach
     void setUp() {
-        app = application();
-        otherInstance = application();
+        app = application(client);
+        otherInstance = application(client.new Peer());
         commit(new CreateRoot("root"));
         commit(new CreateRoot("other"));
         commit(new CreateChild("c1", "root"));
@@ -74,7 +77,7 @@ class ModelAncestorEdgeTest {
         app.close();
     }
 
-    private Fluxzero application() {
+    private Fluxzero application(Client client) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().disableTrackingMetrics()
                 .build(client);
     }
@@ -152,12 +155,14 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
-    void firstAncestorCommandTakesResidentValuesFromTheRelationshipRead() {
+    void firstAncestorCommandTakesResidentValuesFromTheRelationshipRead() throws Exception {
         client.currentGraphRequests.set(0);
         client.eventRequests.set(0);
         commit(new RefreshChild("c1"));
         assertEquals(1, child().observed());
         assertEquals(1, client.currentGraphRequests.get());
+        client.awaitTrackersAtHead();
+        assertEquals(1, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()).observed());
         assertEquals(0, client.eventRequests.get(),
                      "The relationship read already proves that the resident values are current");
     }
@@ -256,6 +261,8 @@ class ModelAncestorEdgeTest {
     void graphNavigationRetainsTheRelationshipsItRead() throws Exception {
         client.awaitTrackersAtHead();
         client.navigationRequests.set(0);
+        assertEquals(1, graphAncestorValue(otherInstance, "c1", Child.class));
+        assertEquals(0, client.navigationRequests.get(), "The other instance navigates independently");
         assertEquals(1, graphAncestorValue());
         assertEquals(1, client.navigationRequests.get());
         client.valueRequests.set(0);
@@ -296,11 +303,11 @@ class ModelAncestorEdgeTest {
         seedLeaf();
         client.awaitTrackersAtHead();
         client.navigationRequests.set(0);
-        assertEquals(2, graphAncestorValue("leaf", Leaf.class));
+        assertEquals(2, graphAncestorValue(app, "leaf", Leaf.class));
         assertEquals(0, client.navigationRequests.get(), "Unchanged relationships must not be read again");
         commit(new MoveChild("c1", "other"));
         client.awaitTrackersAtHead();
-        assertEquals(1, graphAncestorValue("leaf", Leaf.class));
+        assertEquals(1, graphAncestorValue(app, "leaf", Leaf.class));
     }
 
     @Test
@@ -368,7 +375,7 @@ class ModelAncestorEdgeTest {
     }
 
     private Integer graphAncestorValue() {
-        return graphAncestorValue("c1", Child.class);
+        return graphAncestorValue(app, "c1", Child.class);
     }
 
     @Test
@@ -490,9 +497,10 @@ class ModelAncestorEdgeTest {
         commit(new TouchChild("c1"));
         commit(new TouchChild("c1"));
         Child expected = child();
+        emptyOtherInstanceCache();
         FragileRootChange.replayFails = true;
         try {
-            assertEquals(expected, replayed("c1", Child.class),
+            assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()),
                          "A later parent event that no replayed event needs must not fail the child");
         } finally {
             FragileRootChange.replayFails = false;
@@ -553,6 +561,12 @@ class ModelAncestorEdgeTest {
 
     private void emptyOtherInstanceCache() throws Exception {
         client.awaitTrackersAtHead();
+        // Tracking schedules refreshes asynchronously. Join the refreshes of both entries loaded in setUp
+        // before clearing them, so an outstanding batch cannot overlap the measured cold replay.
+        otherInstance.execute(fc -> {
+            Fluxzero.loadModel("root", Root.class).get();
+            Fluxzero.loadModel("c1", Child.class).get();
+        });
         var cleared = new CompletableFuture<Void>();
         var registration = otherInstance.cache().registerEvictionListener(event -> {
             if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
@@ -571,26 +585,12 @@ class ModelAncestorEdgeTest {
 
     /** Loads a Model in the instance that changed nothing, after emptying its cache: every stored event is replayed. */
     private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
-        client.awaitTrackersAtHead();
-        var cleared = new CompletableFuture<Void>();
-        var registration = otherInstance.cache().registerEvictionListener(event -> {
-            if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
-                cleared.complete(null);
-            }
-        });
-        try {
-            otherInstance.cache().clear();
-            cleared.get(5, TimeUnit.SECONDS);
-        } finally {
-            registration.cancel();
-        }
-        client.valueRequests.set(0);
-        client.replayGraphRequests.set(0);
+        emptyOtherInstanceCache();
         return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
     }
 
-    private Integer graphAncestorValue(String modelId, Class<?> modelType) {
-        return app.apply(fc -> Fluxzero.loadCurrentGraph(modelId, modelType).ancestor(Root.class)
+    private static Integer graphAncestorValue(Fluxzero instance, String modelId, Class<?> modelType) {
+        return instance.apply(fc -> Fluxzero.loadCurrentGraph(modelId, modelType).ancestor(Root.class)
                 .map(root -> root.get().value()).orElse(null));
     }
 
@@ -638,7 +638,7 @@ class ModelAncestorEdgeTest {
         final AtomicInteger navigationRequests = new AtomicInteger();
         /** Event reads that return a Model value, as opposed to the reads that only pin a state boundary. */
         final AtomicInteger valueRequests = new AtomicInteger();
-        /** Every event read, including the ones that only prove that a resident value is current. */
+        /** Every event read by the first instance, including the ones that only prove that a resident value is current. */
         final AtomicInteger eventRequests = new AtomicInteger();
         /** Relationship reads at the read boundary of a stored event that is being replayed. */
         final AtomicInteger replayGraphRequests = new AtomicInteger();
@@ -657,6 +657,29 @@ class ModelAncestorEdgeTest {
         @Override
         protected EventStoreClient createEventStoreClient() {
             storage = super.createEventStoreClient();
+            return observedStore(true);
+        }
+
+        // A refresh can delegate its reads to a batcher. Attribute calls at the client boundary, before
+        // either instance reaches the shared store, regardless of the thread that executes a read.
+        private final class Peer implements Client {
+            @Delegate(excludes = Namespaced.class)
+            private final Client delegate = CountingClient.this;
+            private final EventStoreClient events = observedStore(false);
+
+            @Override
+            public Client forNamespace(String namespace) {
+                Client target = delegate.forNamespace(namespace);
+                return target == delegate ? this : target;
+            }
+
+            @Override
+            public EventStoreClient getEventStoreClient() {
+                return events;
+            }
+        }
+
+        private EventStoreClient observedStore(boolean firstInstance) {
             return (EventStoreClient) Proxy.newProxyInstance(
                     EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
                     (proxy, method, arguments) -> {
@@ -666,7 +689,7 @@ class ModelAncestorEdgeTest {
                         if (method.getName().equals("getModelGraph")
                             && ((GetModelGraph) arguments[0]).getMaxDepth() < 0) {
                             // Only Graph navigation traverses without a depth limit, at its pinned boundary.
-                            if (!refresh) {
+                            if (firstInstance && !refresh) {
                                 navigationRequests.incrementAndGet();
                             }
                         } else if (method.getName().equals("getModelGraph")
@@ -681,7 +704,7 @@ class ModelAncestorEdgeTest {
                                 arguments[0] = ((GetModelGraph) arguments[0]).withSinceStateIndex(null);
                             }
                         }
-                        if (method.getName().equals("getModelEvents")) {
+                        if (firstInstance && method.getName().equals("getModelEvents")) {
                             eventRequests.incrementAndGet();
                         }
                         if (method.getName().equals("getModelEvents") && !refresh
