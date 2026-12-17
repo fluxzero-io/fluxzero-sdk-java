@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.tracking;
 
 import io.fluxzero.sdk.common.exception.FunctionalException;
+import io.fluxzero.sdk.web.WebBodyTooLargeException;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -31,8 +32,9 @@ import java.util.concurrent.Callable;
  *
  * <p><strong>Logging Behavior:</strong>
  * <ul>
- *     <li>Technical exceptions (i.e., not {@link FunctionalException}) are always logged at {@code ERROR} level.</li>
- *     <li>{@link FunctionalException}s are logged at {@code WARN} level if {@code logFunctionalErrors} is {@code true}.</li>
+ *     <li>{@link FunctionalException} and {@link WebBodyTooLargeException} are logged at {@code WARN} when
+ *     {@code logFunctionalErrors} is enabled.</li>
+ *     <li>All other failures are logged at {@code ERROR}.</li>
  *     <li>The error message and full exception are included in logs to aid observability.</li>
  * </ul>
  *
@@ -65,8 +67,7 @@ import java.util.concurrent.Callable;
 public class LoggingErrorHandler implements ErrorHandler {
 
     /**
-     * Whether to log {@link FunctionalException}s at {@code WARN} level. Technical errors are always logged at
-     * {@code ERROR}.
+     * Whether to log functional failures and request body limit rejections at {@code WARN}.
      */
     private final boolean logFunctionalErrors;
 
@@ -87,7 +88,7 @@ public class LoggingErrorHandler implements ErrorHandler {
      */
     @Override
     public Object handleError(Throwable error, String errorMessage, Callable<?> retryFunction) {
-        if (!(error instanceof FunctionalException)) {
+        if (!(error instanceof FunctionalException || error instanceof WebBodyTooLargeException)) {
             log.error("{}. Continuing...", errorMessage, error);
         } else if (logFunctionalErrors) {
             log.warn("{}. Continuing...", errorMessage, error);
