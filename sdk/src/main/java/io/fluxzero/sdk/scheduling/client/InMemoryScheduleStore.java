@@ -76,8 +76,7 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     private final AtomicLong minScheduleIndex = new AtomicLong();
     private final DelegatingClock clock = new DelegatingClock();
     private Registration clockChangeRegistration = Registration.noOp();
-    private TaskScheduler scheduler;
-    private Runnable wakeTrackers;
+    private boolean closed;
     private WakeUp wakeUp;
     private InMemoryEventStore modelStore;
     private Consumer<ScheduleAutoCancelled> cancellationMetrics = ignored -> {};
@@ -342,8 +341,28 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     @Override
     public synchronized MessageStoreBatch scanBatch(Long minIndex, int maxSize, boolean inclusive, long maxBytes,
                                                     Predicate<? super SerializedMessage> filter) {
-        long now = scanTime();
-        long maximumIndex = maxIndexFromMillis(now);
+        return scan(minIndex, maxSize, inclusive, maxBytes, filter, clock.millis(), null);
+    }
+
+    record TrackerTimer(TaskScheduler scheduler, Runnable signal) {}
+
+    synchronized MessageStoreBatch scanForTracker(Long minIndex, int maxSize, long maxBytes,
+                                                  Predicate<? super SerializedMessage> filter, TrackerTimer timer) {
+        long now;
+        try {
+            now = clock.millis();
+        } catch (RuntimeException e) {
+            // A transient clock failure must not strand a waiting reader. Never retry a filter or a direct read.
+            now = clock.millis();
+        }
+        if (wakeUp != null && wakeUp.fired && now != wakeUp.observed) {
+            cancelWakeUp();
+        }
+        return scan(minIndex, maxSize, false, maxBytes, filter, now, timer);
+    }
+
+    private MessageStoreBatch scan(Long minIndex, int maxSize, boolean inclusive, long maxBytes,
+                                   Predicate<? super SerializedMessage> filter, long now, TrackerTimer timer) {
         Iterable<SerializedMessage> messages = () -> new Iterator<>() {
             private final Iterator<Long> indices = scheduleIdsByIndex
                     .tailMap(Optional.ofNullable(minIndex).orElse(-1L), inclusive).keySet().iterator();
@@ -351,11 +370,12 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
 
             @Override
             public boolean hasNext() {
+                long maximumIndex = maxIndexFromMillis(now);
                 if (next == null && indices.hasNext()) {
                     next = indices.next();
-                    if (next > maximumIndex) {
+                    if (next > maximumIndex && timer != null) {
                         // The first hidden entry covers all offsets in its millisecond.
-                        wakeAt(next, now);
+                        wakeAt(next, now, timer);
                     }
                 }
                 return next != null && next <= maximumIndex;
@@ -374,34 +394,15 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
         return MessageStoreBatch.scan(messages, maxSize, maxBytes, filter);
     }
 
-    synchronized void configureWakeUp(TaskScheduler scheduler, Runnable wakeTrackers) {
-        this.scheduler = scheduler;
-        this.wakeTrackers = wakeTrackers;
-    }
-
-    private long scanTime() {
-        long now;
-        try {
-            now = clock.millis();
-        } catch (RuntimeException e) {
-            if (scheduler == null) {
-                throw e;
-            }
-            // Each reader gets the same chance to recover. An earlier reader may have cleared the alarm.
-            // Only retry the clock read, never the scan, its filter or delivery.
-            now = clock.millis();
+    private void wakeAt(long index, long now, TrackerTimer timer) {
+        if (closed) {
+            return;
         }
-        // An independent read must not cancel an undelivered signal for other waiting trackers.
-        if (wakeUp != null && wakeUp.fired && now != wakeUp.observed) {
+        if (wakeUp == null || index < wakeUp.index) {
             cancelWakeUp();
-        }
-        return now;
-    }
-
-    private void wakeAt(long index, long now) {
-        if (scheduler != null && (wakeUp == null || index < wakeUp.index)) {
-            cancelWakeUp();
-            wakeUp = new WakeUp(index, now, scheduler.clock().millis() - now);
+            wakeUp = new WakeUp(index, now, timer.scheduler().clock().millis() - now, timer);
+        } else if (wakeUp.fired) {
+            wakeUp.checkNextTick();
         }
     }
 
@@ -420,29 +421,47 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
             // clock nor wake a tracker in the middle of a replacement batch.
             Long next = scheduleIdsByIndex.higherKey(previous.index);
             if (next != null && !previous.fired) {
-                wakeUp = new WakeUp(next, previous.observed, previous.offset);
+                wakeUp = new WakeUp(next, previous.observed, previous.offset, previous.timer);
             }
         }
     }
 
     private final class WakeUp {
+        private static final long MAX_TICK_MILLIS = 60_000;
         private final long index, observed, offset;
-        private final Registration task;
+        private final TrackerTimer timer;
+        private long delay;
+        private Registration task;
         private boolean fired;
 
-        WakeUp(long index, long observed, long offset) {
+        WakeUp(long index, long observed, long offset, TrackerTimer timer) {
             this.index = index;
             this.observed = observed;
             this.offset = offset;
-            task = scheduler.schedule(millisFromIndex(index) + offset, this::run);
+            this.timer = timer;
+            schedule(millisFromIndex(index) - observed);
+        }
+
+        private void schedule(long delay) {
+            this.delay = delay;
+            fired = false;
+            task = timer.scheduler().schedule(observed + offset + delay, this::run);
+        }
+
+        private void checkNextTick() {
+            // A paused clock and a coarse tick look alike. Advance from the check that actually fired:
+            // sampling wall time again could skip a tick that occurred just after the application clock read.
+            if (delay < MAX_TICK_MILLIS) {
+                schedule(delay < 1_000 ? 1_000 : Math.min(2 * delay, MAX_TICK_MILLIS));
+            }
         }
 
         private void run() {
             synchronized (InMemoryScheduleStore.this) {
                 if (wakeUp == this) {
-                    // The worker rescan checks the application clock. Never poll a stationary clock.
+                    // Only trackers rescan. Store monitors must not see a second dispatch.
                     fired = true;
-                    wakeTrackers.run();
+                    timer.signal().run();
                 }
             }
         }
@@ -558,8 +577,7 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
         synchronized (monitorNotificationLock()) {
             synchronized (this) {
                 cancelWakeUp();
-                scheduler = null;
-                wakeTrackers = null;
+                closed = true;
                 clockChangeRegistration.cancel();
                 super.close();
             }
