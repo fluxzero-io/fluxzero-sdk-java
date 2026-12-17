@@ -54,10 +54,16 @@ import java.lang.annotation.Target;
  * </ul>
  *
  * <p>
+ * The metadata of the handled message, whether read from a {@link io.fluxzero.common.api.Metadata} parameter or from
+ * the message itself, is the metadata stored with the document, completed with the entries of the tracking envelope
+ * such as {@code $start} and {@code $end}. The envelope takes precedence for a key that both contain.
+ *
+ * <p>
  * Ordinary document replacements preserve all metadata embedded in the handled stored version, including when
  * the payload was upcast. Derived search indexes/exclusions are regenerated from the replacement. Tracking-envelope metadata is not copied into the document. Return a
  * {@link io.fluxzero.sdk.common.Message} to replace the complete document metadata explicitly; empty metadata removes
- * it. Only the returned Message's payload and metadata participate in document replacement; its message ID,
+ * it. The handled metadata can be passed on for this: envelope entries that it still contains unchanged are not
+ * written to the document. Only the returned Message's payload and metadata participate in document replacement; its message ID,
  * message timestamp, routing key and any subclass-specific envelope fields are not used for that write. The
  * payload must still have a higher revision. The handled document's ID and collection remain unchanged;
  * indexed start/end times retain the existing values unless the payload declares timestamp/end paths.

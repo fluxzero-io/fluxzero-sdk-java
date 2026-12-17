@@ -303,6 +303,66 @@ public class HandleDocumentTest {
     }
 
     @Test
+    void handlerReceivesStoredMetadataThroughEveryMessageView() {
+        Map<String, Metadata> seen = new java.util.concurrent.ConcurrentHashMap<>();
+        testFixture.registerHandlers(new Object() {
+            @HandleDocument
+            void handle(MyDocument value, Metadata metadata, DeserializingMessage message, Message logical) {
+                seen.put("parameter", metadata);
+                seen.put("message", message.getMetadata());
+                seen.put("logical", logical.getMetadata());
+                seen.put("current", DeserializingMessage.getCurrent().getMetadata());
+                seen.put("value", Metadata.of("owner", message.getMetadataValue("owner"),
+                                              "has", message.containsMetadata("owner")));
+            }
+        }).whenExecuting(fc -> Fluxzero.prepareIndex(new MyDocument("new")).id("metadata")
+                        .addMetadata("owner", "source").addMetadata("nested", Map.of("a", List.of(1, 2)))
+                        .indexAndWait())
+                .expectNoErrors().expectThat(fc -> {
+                    assertEquals(java.util.Set.of("parameter", "message", "logical", "current", "value"),
+                                 seen.keySet());
+                    for (String view : List.of("parameter", "message", "logical", "current")) {
+                        assertEquals("source", seen.get(view).get("owner"), view);
+                        assertEquals(Map.of("a", List.of(1, 2)), seen.get(view).get("nested", Map.class), view);
+                        assertEquals(seen.get("parameter"), seen.get(view), view);
+                    }
+                    assertEquals(Metadata.of("owner", "source", "has", true), seen.get("value"));
+                });
+    }
+
+    @Test
+    void handlerOfDocumentWithoutMetadataReceivesTheEnvelopeMetadata() {
+        List<Metadata> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+        testFixture.registerHandlers(new Object() {
+            @HandleDocument
+            void handle(MyDocument value, Metadata metadata) {
+                seen.add(metadata);
+            }
+        }).whenExecuting(fc -> Fluxzero.prepareIndex(new MyDocument("new")).id("metadata").indexAndWait())
+                .expectNoErrors().expectThat(fc -> {
+                    assertEquals(1, seen.size());
+                    assertEquals(null, seen.getFirst().get("owner"));
+                });
+    }
+
+    @Test
+    void messageResultWithTheHandledMetadataKeepsTheStoredMetadata() {
+        testFixture.registerHandlers(new Object() {
+            @HandleDocument
+            Message migrate(MyDocument value, Metadata metadata) {
+                return new Message(new MyDocument("replaced"), metadata.with("migrated", "yes").without("remove"));
+            }
+        }).whenExecuting(fc -> indexMetadataDocument(fc, new MyDocument("old"), MyDocument.class))
+                .expectNoErrors().expectThat(fc -> {
+                    var stored = storedMetadataDocument(fc);
+                    assertEquals(SOURCE_METADATA.with("migrated", "yes").without("remove"), stored.getMetadata());
+                    assertEquals(SOURCE_START.toEpochMilli(), stored.getTimestamp());
+                    assertEquals(SOURCE_END.toEpochMilli(), stored.getEnd());
+                    assertEquals(1, stored.getDocument().getRevision());
+                });
+    }
+
+    @Test
     void annotatedTimesKeepTheirExistingPrecedenceWhileMetadataSurvives() {
         testFixture.registerHandlers(new Object() {
             @HandleDocument
