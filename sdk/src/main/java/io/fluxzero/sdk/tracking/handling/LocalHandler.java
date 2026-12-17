@@ -59,6 +59,19 @@ import java.lang.annotation.Target;
  * {@link io.fluxzero.sdk.publishing.LocalOnly @LocalOnly} sparingly when external publication would cross a security
  * boundary.</p>
  *
+ * <h2>Schedules</h2>
+ * A schedule with a local handler stays in the application that scheduled it: it is kept in memory, not stored in the
+ * Fluxzero Runtime, and ends when that application stops. That also holds with {@link #logMessage()}: the schedule
+ * is published to the schedule log once it has been handled locally, marked with
+ * {@link io.fluxzero.sdk.scheduling.Schedule#loggedLocallyMetadataKey} so that a handler that receives this record
+ * does not schedule a periodic payload again. A schedule that no local handler handles when it is
+ * due, for example because a Model it requires does not exist, falls back to the Runtime like other local messages.
+ *
+ * <h2>Self-handling payloads</h2>
+ * A request or schedule payload whose own class declares its handler method is a local handler as well, unless it is
+ * marked with {@link io.fluxzero.sdk.tracking.TrackSelf}. Registering that class as a handler does not change this:
+ * it does not receive such payloads published by other applications unless it allows external messages.
+ *
  * @see io.fluxzero.common.MessageType
  * @see io.fluxzero.sdk.publishing.LocalOnly
  */
@@ -110,7 +123,9 @@ public @interface LocalHandler {
      *
      * <p>
      * Normally, a {@code @LocalHandler} is used for messages published and handled within the same instance only. Set
-     * this to {@code true} if the handler should also participate in regular (remote) message tracking.
+     * this to {@code true} if the handler should also participate in regular (remote) message tracking. The same
+     * applies to a registered payload class that handles itself: annotate it to also receive such payloads, including
+     * stored schedules, from other applications.
      *
      * <p>
      * Ignored if {@link #value()} is {@code false}.

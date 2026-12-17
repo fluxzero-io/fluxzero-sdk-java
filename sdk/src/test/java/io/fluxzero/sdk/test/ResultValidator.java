@@ -314,7 +314,7 @@ public class ResultValidator<R> implements Then<R> {
         return fluxzero.apply(fc -> {
             Object expected = testFixture.parseObject(expectedResult, callerClass);
             if (result instanceof Throwable e) {
-                throw new GivenWhenThenAssertionError("An unexpected exception occurred during handling",
+                throw new GivenWhenThenAssertionError(unexpectedException(e),
                                                       expected, describeException(e), e);
             }
             if (!matches(expected, result)) {
@@ -333,7 +333,7 @@ public class ResultValidator<R> implements Then<R> {
     @Override
     public <M extends Message> Then<R> expectResultMessage(ThrowingPredicate<M> messagePredicate, String description) {
         if (result instanceof Throwable e) {
-            throw new GivenWhenThenAssertionError("An unexpected exception occurred during handling",
+            throw new GivenWhenThenAssertionError(unexpectedException(e),
                                                   description, describeException(e), e);
         }
         if (result instanceof Message) {
@@ -357,7 +357,7 @@ public class ResultValidator<R> implements Then<R> {
     public <R2 extends R> Then<R2> expectResult(ThrowingPredicate<R2> predicate, String description) {
         return fluxzero.apply(fc -> {
             if (result instanceof Throwable e) {
-                throw new GivenWhenThenAssertionError("An unexpected exception occurred during handling", e);
+                throw new GivenWhenThenAssertionError(unexpectedException(e), e);
             }
             if (!matches(predicate.asPredicate(), result)) {
                 if (!errors.isEmpty()) {
@@ -379,7 +379,7 @@ public class ResultValidator<R> implements Then<R> {
         return fluxzero.apply(fc -> {
             Object notExpected = testFixture.parseObject(value, callerClass);
             if (result instanceof Throwable) {
-                throw new GivenWhenThenAssertionError("An unexpected exception occurred during handling",
+                throw new GivenWhenThenAssertionError(unexpectedException((Throwable) result),
                                                       (Throwable) result);
             }
             if (matches(notExpected, result)) {
@@ -470,7 +470,7 @@ public class ResultValidator<R> implements Then<R> {
     public Then<R> expectNoErrors() {
         testFixture.showTraceMessageType(ERROR);
         if (!errors.isEmpty()) {
-            throw new GivenWhenThenAssertionError("An unexpected exception occurred during handling",
+            throw new GivenWhenThenAssertionError(unexpectedException(errors.getFirst()),
                                                   errors.getFirst());
         }
         return this;
@@ -639,9 +639,12 @@ public class ResultValidator<R> implements Then<R> {
     @SuppressWarnings("SuspiciousMethodCalls")
     protected void reportMismatch(Collection<?> expected, Collection<?> actual) {
         fluxzero.apply(fc -> {
-            if (!errors.isEmpty() && (actual.isEmpty() || !errors.containsAll(actual))) {
+            // An exception explains a message that is missing, not one that was published unexpectedly
+            if (!errors.isEmpty() && (actual.isEmpty() || !errors.containsAll(actual))
+                && !containsAll(expected, actual)) {
                 throw new GivenWhenThenAssertionError(
-                        "Published messages did not match. Probable cause is an exception that occurred during handling",
+                        "Published messages did not match. Probable cause is an exception that occurred during handling: "
+                        + GivenWhenThenAssertionError.describeCause(errors.getFirst()),
                         expected, actual, errors.getFirst());
             }
             throw new GivenWhenThenAssertionError("Published messages did not match", expected, actual);
@@ -652,7 +655,7 @@ public class ResultValidator<R> implements Then<R> {
     protected void reportUnwantedMatch(Collection<?> expected, Collection<?> actual) {
         fluxzero.apply(fc -> {
             if (!errors.isEmpty() && (actual.isEmpty() || !errors.containsAll(actual))) {
-                throw new GivenWhenThenAssertionError("An unexpected exception occurred during handling",
+                throw new GivenWhenThenAssertionError(unexpectedException(errors.getFirst()),
                                                       (errors.getFirst()));
             }
             throw new GivenWhenThenAssertionError(
@@ -884,6 +887,10 @@ public class ResultValidator<R> implements Then<R> {
         int maxLength = Math.max(a.length(), b.length());
 
         return 1.0f - ((double) distance / maxLength);
+    }
+
+    private static String unexpectedException(Throwable e) {
+        return "An unexpected exception occurred during handling: " + GivenWhenThenAssertionError.describeCause(e);
     }
 
     protected String describeException(Throwable e) {

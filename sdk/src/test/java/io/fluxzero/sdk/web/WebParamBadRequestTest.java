@@ -18,6 +18,7 @@ package io.fluxzero.sdk.web;
 
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
+import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.Test;
 import io.fluxzero.common.ThrowingPredicate;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -52,6 +53,16 @@ class WebParamBadRequestTest {
                 .andThen().whenGet("/orders/7").expectWebResponse(ok("7"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void constraintOnAParameterIsReportedUnderItsRequestName(boolean sync) {
+        fixture(sync).whenGet("/constrained?term=a")
+                .expectWebResponse(badRequest("X-Request-Id must not be blank"));
+        fixture(sync).withHeader("X-Request-Id", "1").whenGet("/constrained?term=")
+                .expectWebResponse(badRequest("term must not be blank"));
+        fixture(sync).withHeader("X-Request-Id", "1").whenGet("/constrained?term=a").expectWebResponse(ok("a/1"));
+    }
+
     @Test
     void theRejectionIsAValidationException() {
         TestFixture.create(new Handler()).whenGet("/orders?term=a")
@@ -80,6 +91,12 @@ class WebParamBadRequestTest {
         String find(@QueryParam("term") String term, @QueryParam("status") Status status,
                     @QueryParam("page") int page) {
             return term + "/" + status + "/" + page;
+        }
+
+        @HandleGet("/constrained")
+        String constrained(@QueryParam("term") @NotBlank String term,
+                           @HeaderParam("X-Request-Id") @NotBlank String requestId) {
+            return term + "/" + requestId;
         }
 
         @HandleGet("/boxed")

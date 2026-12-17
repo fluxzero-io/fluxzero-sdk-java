@@ -81,7 +81,11 @@ A plain returned document retains all metadata from the exact stored version bei
 upcasting. Derived search indexes/exclusions are regenerated from the replacement. Tracking metadata such as the envelope's `$start` and `$end` is not persisted as document metadata.
 Existing document timestamps remain in effect unless the returned type declares timestamp/end paths.
 
-For an ordinary document, return a `Message` to explicitly replace the complete metadata map. Its payload still
+A `Metadata` parameter, like the metadata of the handled message itself, holds the metadata stored with the
+document, completed with the envelope's entries such as `$start` and `$end`.
+
+For an ordinary document, return a `Message` to explicitly replace the complete metadata map. You can start from the
+handled metadata: envelope entries it still contains unchanged are not written to the document. Its payload still
 needs a higher revision; its message ID and timestamp do not override the document's identity or indexed times.
 Use `Metadata.empty()` to remove all document metadata. Returning `null` directly retains the deletion behavior.
 Only payload and metadata participate in this write; other Message envelope fields are ignored.

@@ -243,6 +243,55 @@ For example, `@Periodic(delay = 60_000)` first runs after 60 seconds, while
 `@Periodic(cron = "*/5 * * * *")` first runs at the next five-minute boundary. Set `initialDelay = 0` when the first
 run should be immediate.
 
+### Payloads that handle their own schedule
+
+A periodic payload can handle its own schedule. Register the payload class as a handler, as you would register a
+separate handler, and its schedule starts:
+
+<Tabs>
+<TabItem value="Java" label="Java">
+
+```java
+@Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
+public class PurgeExpiredSessions {
+    @HandleSchedule
+    void handle() {
+        // remove expired sessions
+    }
+}
+```
+
+</TabItem>
+<TabItem value="Kotlin" label="Kotlin">
+
+```kotlin
+@Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
+class PurgeExpiredSessions {
+    @HandleSchedule
+    fun handle() {
+        // remove expired sessions
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+Spring applications also register such classes found by component scanning. A
+shared library class therefore only runs in the applications that scan or register it.
+
+The class is a local handler: each schedule runs once, in the application that started it. Fluxzero keeps the
+schedule in that application's memory rather than in the Fluxzero Runtime, so it stops with the application and starts
+again when the application registers the class. A class that is not registered only runs after the application starts
+its schedule, for example with `Fluxzero.schedulePeriodic(...)`. See [Local handling](/docs/guides/messaging/local-handling)
+for schedules that should also be stored.
+
+A handler method without a parameter handles only the `@Periodic` type that declares it. If your application already
+starts such a schedule by hand, use the automatically started schedule instead, or set `autoStart = false`, so that
+two schedules do not run side by side. Set `fluxzero.scheduling.autoStartSelfHandling=false`
+(`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`) to turn off both the Spring scan and the automatic start of such
+parameterless handlers.
+
 ---
 
 ## Behavior and advanced options

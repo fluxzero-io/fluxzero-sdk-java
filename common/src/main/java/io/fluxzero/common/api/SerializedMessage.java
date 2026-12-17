@@ -20,6 +20,7 @@ import lombok.NonNull;
 import lombok.With;
 
 import java.beans.Transient;
+import java.util.function.UnaryOperator;
 
 /**
  * A serialized message value. Transport codecs own its binary representation; this class owns only message data.
@@ -91,6 +92,17 @@ public class SerializedMessage implements SerializedObject<byte[]>, HasMetadata 
     @Transient
     public long getBytes() {
         return BinaryWire.envelopeSize(this);
+    }
+
+    /**
+     * Returns this message with its metadata passed through the given function, or this message when it has no
+     * metadata. A message that materializes its metadata lazily may apply the function once the metadata is read.
+     *
+     * @param mapper a function that returns the metadata to use and has no other effects
+     */
+    public SerializedMessage mapMetadata(@NonNull UnaryOperator<Metadata> mapper) {
+        Metadata value = getMetadata();
+        return value == null ? this : withMetadata(mapper.apply(value));
     }
 
     /** Checks a metadata key without forcing callers to handle absent metadata. */

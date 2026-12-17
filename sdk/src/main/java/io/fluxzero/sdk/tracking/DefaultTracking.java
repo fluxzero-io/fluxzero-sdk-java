@@ -51,7 +51,7 @@ import io.fluxzero.sdk.tracking.handling.HandleDocument;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import io.fluxzero.sdk.tracking.handling.Invocation;
-import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.tracking.handling.TrackedHandlerFilter;
 import io.fluxzero.sdk.web.WebRequest;
 import lombok.Synchronized;
 import lombok.extern.slf4j.Slf4j;
@@ -93,7 +93,6 @@ import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.newWorkerPool;
 import static io.fluxzero.common.ObjectUtils.unwrapException;
-import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
 import static io.fluxzero.sdk.common.ClientUtils.waitForResults;
 import static io.fluxzero.sdk.tracking.ConsumerHandlingMode.ASYNC;
 import static io.fluxzero.sdk.tracking.ConsumerHandlingMode.DEFAULT;
@@ -159,8 +158,7 @@ public class DefaultTracking implements Tracking {
     private static final LocalDate PER_PACKAGE_DEFAULTS_VERSION = LocalDate.of(2026, 7, 27);
     private static final CompletionStage<Void> completedReport = CompletableFuture.completedFuture(null);
 
-    private final HandlerFilter handlerFilter = (t, m) -> getLocalHandlerAnnotation(t, m)
-            .map(LocalHandler::allowExternalMessages).orElse(true);
+    private final HandlerFilter handlerFilter;
     private final MessageType messageType;
     private final ResultGateway resultGateway;
     private final List<ConsumerConfiguration> customConfigurations;
@@ -221,6 +219,7 @@ public class DefaultTracking implements Tracking {
         }
         this.shutdownTimeout = shutdownTimeout;
         this.messageType = messageType;
+        this.handlerFilter = new TrackedHandlerFilter(messageType);
         this.resultGateway = resultGateway;
         this.customConfigurations = customConfigurations;
         this.defaultConfigurations = defaultConfigurations;

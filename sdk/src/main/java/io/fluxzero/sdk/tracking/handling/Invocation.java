@@ -239,6 +239,21 @@ public class Invocation {
     }
 
     /**
+     * Returns the deferred result that an automatic handler transferred to the active tracking invocation of the
+     * current message, see {@link #observeDeferredResult(CompletableFuture, Runnable)}. A handler interceptor can use
+     * it after its handler returned to learn how the handling ends, for example to report a Model change that was
+     * rejected when it was committed.
+     *
+     * @return the deferred result, or {@code null} when the current handler completed with the value it returned
+     */
+    public static CompletableFuture<Object> deferredResult() {
+        Invocation invocation = getCurrent();
+        ResultObservation observation = invocation == null ? null : invocation.resultObservation;
+        return observation == null || observation.message != DeserializingMessage.getCurrent()
+                ? null : observation.deferred;
+    }
+
+    /**
      * Tracking's invocation-local ownership of a deferred result. Installing an observation does not change ordinary
      * handler results. Only explicitly attached deferred results replace the handler's immediate placeholder result.
      */

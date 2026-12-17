@@ -201,7 +201,8 @@ public class DocumentHandlerDecorator implements HandlerDecorator {
                 } else {
                     Object value = result instanceof Message replacement ? replacement.getPayload() : result;
                     if (ClientUtils.getRevisionNumber(value) > message.getSerializedObject().getOriginalRevision()) {
-                        var metadata = result instanceof Message replacement ? replacement.getMetadata()
+                        var metadata = result instanceof Message replacement
+                                ? DocumentMessageReader.replacementMetadata(message, replacement.getMetadata())
                                 : DocumentMessageReader.sourceMetadata(message);
                         if (getSearchParameters(value.getClass()) instanceof SearchParameters searchParams
                             && (searchParams.getTimestampPath() != null || searchParams.getEndPath() != null)) {

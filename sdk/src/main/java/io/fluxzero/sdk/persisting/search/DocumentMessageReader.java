@@ -53,6 +53,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 
@@ -175,7 +176,7 @@ public final class DocumentMessageReader {
         List<SerializedMessage> resolved = hydrate(messages, topic, client);
         return resolved.stream().flatMap(message -> {
             Stream<DeserializingMessage> decoded = serializer.deserializeMessages(
-                    Stream.of(message), MessageType.DOCUMENT, topic)
+                    Stream.<SerializedMessage>of(new SourceDocumentMessage(message)), MessageType.DOCUMENT, topic)
                     .map(decodedMessage -> retainSource(decodedMessage, message));
             if (!source && !message.metadataContainsKey(ModelGraphDocumentManifest.METADATA_KEY)) {
                 return decoded;
@@ -265,7 +266,32 @@ public final class DocumentMessageReader {
      * @see #sourceMetadata(DeserializingMessage)
      */
     public static DeserializingMessage retainSource(DeserializingMessage message, SerializedMessage source) {
-        return message.putContext(DocumentSource.class, new DocumentSource(source.getData()));
+        return message.putContext(DocumentSource.class, source instanceof SourceDocumentMessage document
+                ? document.original : new DocumentSource(source.getData(), source.getMetadata()));
+    }
+
+    /**
+     * Returns the metadata to store for a document that a handler explicitly replaces with a message. Entries that
+     * the tracking envelope added to the handled message, such as its time fields, are not part of the document:
+     * unless the handler changed them, they are left out, or stored with the value the document already had.
+     */
+    public static Metadata replacementMetadata(DeserializingMessage message, Metadata replacement) {
+        Metadata envelope = message.getContext(DocumentSource.class).map(DocumentSource::envelope).orElse(null);
+        if (replacement == null || envelope == null || envelope.getEntries().isEmpty()
+            || envelope.getEntries().entrySet().stream().noneMatch(
+                    e -> replacement.containsKey(e.getKey())
+                         && java.util.Objects.equals(e.getValue(), replacement.get(e.getKey())))) {
+            return replacement;
+        }
+        java.util.Set<String> unchanged = new HashSet<>();
+        envelope.getEntries().forEach((key, value) -> {
+            if (replacement.containsKey(key) && java.util.Objects.equals(value, replacement.get(key))) {
+                unchanged.add(key);
+            }
+        });
+        Metadata stored = sourceMetadata(message).withoutIf(key -> !unchanged.contains(key));
+        Metadata result = replacement.withoutIf(unchanged::contains);
+        return stored.getEntries().isEmpty() ? result : result.with(stored);
     }
 
     /**
@@ -274,58 +300,131 @@ public final class DocumentMessageReader {
      * Decoding is deferred until a replacement is actually needed. Non-document inputs have no stored metadata.
      */
     public static Metadata sourceMetadata(DeserializingMessage message) {
-        Metadata metadata = storedMetadata(message);
-        if (metadata.containsKey(SearchExclusions.METADATA_KEY)) {
-            metadata = metadata.without(SearchExclusions.METADATA_KEY);
-        }
-        if (metadata.containsKey(ModelSearchDocument.SUMMARY)) {
-            metadata = metadata.without(ModelSearchDocument.SUMMARY);
-        }
-        return metadata;
+        return userMetadata(storedMetadata(message));
     }
 
     private static Metadata storedMetadata(DeserializingMessage message) {
-        Data<byte[]> data = message.getContext(DocumentSource.class).map(DocumentSource::data)
-                .orElseGet(() -> message.getSerializedObject().getData());
+        return storedMetadata(message.getContext(DocumentSource.class).map(DocumentSource::data)
+                .orElseGet(() -> message.getSerializedObject().getData()));
+    }
+
+    private static Metadata storedMetadata(Data<byte[]> data) {
         return DefaultDocumentSerializer.INSTANCE.canDeserialize(data)
                 ? DefaultDocumentSerializer.INSTANCE.deserializeMetadata(data) : Metadata.empty();
     }
 
-    private record DocumentSource(Data<byte[]> data) { }
+    private static Metadata userMetadata(Metadata stored) {
+        if (stored.containsKey(SearchExclusions.METADATA_KEY)) {
+            stored = stored.without(SearchExclusions.METADATA_KEY);
+        }
+        if (stored.containsKey(ModelSearchDocument.SUMMARY)) {
+            stored = stored.without(ModelSearchDocument.SUMMARY);
+        }
+        return stored;
+    }
 
-    // Carry source attribution through serializer buffering, reordering, split/drop and metadata upcasts without
-    // changing the serializer's batch boundary. The handling context then retains it across interceptor replacements.
+    private record DocumentSource(Data<byte[]> data, Metadata envelope) { }
+
+    /*
+        Carries source attribution through serializer buffering, reordering, split/drop and metadata upcasts without
+        changing the serializer's batch boundary. The handling context then retains it across interceptor replacements.
+
+        The metadata of this message is that of the stored document, completed with the entries of the tracking
+        envelope. A document keeps its metadata in its data, so it is decoded only once something asks for metadata
+        that the envelope does not have. Metadata that is set explicitly replaces both.
+     */
     private static final class SourceDocumentMessage extends SerializedMessage {
         private final transient DocumentSource original;
+        private final transient boolean combine;
+        private final transient UnaryOperator<Metadata> mapper;
+        private transient volatile Metadata combined;
 
         private SourceDocumentMessage(SerializedMessage source) {
             this(source, source.getData(), source.getMetadata(), source.getSegment(),
-                 new DocumentSource(source.getData()));
+                 new DocumentSource(source.getData(), source.getMetadata()), true, null, null);
+        }
+
+        private SourceDocumentMessage(SourceDocumentMessage source, Data<byte[]> data, Integer segment) {
+            this(source, data, source.envelope(), segment, source.original, source.combine, source.combined,
+                 source.mapper);
         }
 
         private SourceDocumentMessage(SerializedMessage source, Data<byte[]> data, Metadata metadata, Integer segment,
-                                      DocumentSource original) {
+                                      DocumentSource original, boolean combine, Metadata combined,
+                                      UnaryOperator<Metadata> mapper) {
             super(data, metadata, segment, source.getIndex(), source.getSource(),
                   source.getTarget(), source.getRequestId(), source.getTimestamp(), source.getMessageId(),
                   source.getOriginalRevision(), source.getRoute());
             this.original = original;
+            this.combine = combine;
+            this.combined = combined;
+            this.mapper = mapper;
+        }
+
+        private Metadata envelope() {
+            return super.getMetadata();
+        }
+
+        @Override
+        public Metadata getMetadata() {
+            if (!combine) {
+                return envelope();
+            }
+            Metadata result = combined;
+            if (result == null) {
+                Metadata envelope = envelope();
+                Metadata stored = userMetadata(storedMetadata(original.data()));
+                if (!stored.getEntries().isEmpty() && mapper != null) {
+                    stored = mapper.apply(stored);
+                }
+                combined = result = envelope == null ? stored
+                        : stored.getEntries().isEmpty() ? envelope : stored.with(envelope);
+            }
+            return result;
+        }
+
+        @Override
+        public boolean metadataContainsKey(String key) {
+            Metadata envelope = envelope();
+            return envelope != null && envelope.containsKey(key) || combine && getMetadata().containsKey(key);
+        }
+
+        @Override
+        public String getMetadataValue(String key) {
+            Metadata envelope = envelope();
+            return envelope != null && envelope.containsKey(key) || !combine ? envelope == null ? null
+                    : envelope.get(key) : getMetadata().get(key);
         }
 
         @Override
         public SerializedMessage withData(Data<byte[]> data) {
-            return data == getData() ? this : new SourceDocumentMessage(this, data, getMetadata(), getSegment(), original);
+            return data == getData() ? this : new SourceDocumentMessage(this, data, getSegment());
         }
 
         @Override
         public SerializedMessage withMetadata(Metadata metadata) {
-            return metadata == getMetadata() ? this
-                    : new SourceDocumentMessage(this, getData(), metadata, getSegment(), original);
+            return (combine ? combined != null && metadata == combined : metadata == envelope()) ? this
+                    : new SourceDocumentMessage(this, getData(), metadata, getSegment(), original, false, null,
+                                                null);
+        }
+
+        @Override
+        public SerializedMessage mapMetadata(UnaryOperator<Metadata> mapper) {
+            if (!combine || combined != null) {
+                return super.mapMetadata(mapper);
+            }
+            // Keeps the stored metadata undecoded: the function is applied to it once it is read
+            Metadata envelope = envelope();
+            UnaryOperator<Metadata> previous = this.mapper;
+            return new SourceDocumentMessage(this, getData(), envelope == null ? null : mapper.apply(envelope),
+                                             getSegment(), original, true, null,
+                                             previous == null ? mapper : m -> mapper.apply(previous.apply(m)));
         }
 
         @Override
         public SerializedMessage withSegment(Integer segment) {
             return java.util.Objects.equals(segment, getSegment()) ? this
-                    : new SourceDocumentMessage(this, getData(), getMetadata(), segment, original);
+                    : new SourceDocumentMessage(this, getData(), segment);
         }
     }
 

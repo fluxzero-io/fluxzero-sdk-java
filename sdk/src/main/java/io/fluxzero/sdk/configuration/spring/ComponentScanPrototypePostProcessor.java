@@ -72,13 +72,14 @@ abstract class ComponentScanPrototypePostProcessor implements BeanDefinitionRegi
         Stream.concat(removeDirectBeanDefinitions(beanFactory, registry).stream(),
                       findCandidateTypes(beanFactory, registry, resourceLoader))
                 .distinct()
-                .map(FluxzeroPrototype::new)
-                .forEach(prototype -> {
-                    String beanName = prototype.getType().getName() + getBeanNameSuffix();
+                .forEach(type -> {
+                    String beanName = type.getName() + getBeanNameSuffix();
                     if (!registry.containsBeanDefinition(beanName)) {
+                        Object prototype = createPrototype(type);
+                        @SuppressWarnings("unchecked")
+                        Class<Object> prototypeType = (Class<Object>) prototype.getClass();
                         registry.registerBeanDefinition(
-                                beanName,
-                                genericBeanDefinition(FluxzeroPrototype.class, () -> prototype).getBeanDefinition());
+                                beanName, genericBeanDefinition(prototypeType, () -> prototype).getBeanDefinition());
                     }
                 });
     }
@@ -96,6 +97,13 @@ abstract class ComponentScanPrototypePostProcessor implements BeanDefinitionRegi
     protected abstract Class<? extends Annotation> getTargetAnnotation();
 
     protected abstract String getBeanNameSuffix();
+
+    /**
+     * Returns the bean that represents a discovered type until Fluxzero registers its handlers.
+     */
+    protected Object createPrototype(Class<?> type) {
+        return new FluxzeroPrototype(type);
+    }
 
     protected TypeFilter getTargetTypeFilter() {
         return new AnnotationTypeFilter(getTargetAnnotation());

@@ -642,11 +642,7 @@ public abstract class AbstractSerializer<I> implements Serializer {
         if (resolver.isEmpty() || !(input instanceof SerializedMessage message)) {
             return input;
         }
-        Metadata metadata = message.getMetadata();
-        if (metadata == null) {
-            return input;
-        }
-        return message.withMetadata(metadata.withClassNameMapper(this::resolveTypeName));
+        return message.mapMetadata(metadata -> metadata.withClassNameMapper(this::resolveTypeName));
     }
 
     private Registration registerAlias(Map<String, String> aliases, String source, String target) {

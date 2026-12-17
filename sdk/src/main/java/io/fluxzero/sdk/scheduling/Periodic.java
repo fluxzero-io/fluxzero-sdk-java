@@ -55,7 +55,26 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * <p>
  * When the matching {@link HandleSchedule} method is local (for example through
  * {@link io.fluxzero.sdk.tracking.handling.LocalHandler}, or because it is declared on a non-{@code @TrackSelf}
- * payload type), periodic execution is triggered through Fluxzero's task scheduler.
+ * payload type), periodic execution is triggered through Fluxzero's task scheduler. Such a schedule is kept in memory
+ * by the application that started it: it is not stored in the Fluxzero Runtime, ends when that application stops, and
+ * starts again when the application registers the handler again.
+ *
+ * <h2>Payloads that handle their own schedule</h2>
+ * A periodic payload type may declare its own {@link HandleSchedule} method. Registering that type as a handler
+ * starts its schedule, just as registering a separate handler of the payload does. Without registration, the
+ * schedule only runs after the application starts it, for example with
+ * {@link MessageScheduler#schedulePeriodic(Object)}, and it then runs locally in the application that scheduled it.
+ * <p>
+ * The payload's handler is a local handler, also when its type is registered: each schedule runs once, in the
+ * application that started it. Stored schedules of that type, for example from other applications, only reach it when
+ * it is annotated with {@code @LocalHandler(allowExternalMessages = true)} or {@code @TrackSelf}.
+ * <p>
+ * A handler method without a parameter in a {@code @Periodic} payload type handles schedules of that type only, not
+ * other schedules. Registration starts its schedule, and Spring applications register such payload types found by
+ * component scanning, unless {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code false}. An
+ * application that already starts such a
+ * schedule by hand with a different schedule ID should use the automatically started schedule instead, or set
+ * {@link #autoStart()} to {@code false}, so that it does not run two schedules.
  *
  * <h2>Error Handling</h2>
  * If the schedule handler throws an exception:
@@ -84,6 +103,17 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * @Value
  * @Periodic(delay = 5, timeUnit = TimeUnit.MINUTES)
  * public class RefreshData { ... }
+ * }</pre>
+ *
+ * <h3>Example: A Payload That Handles Its Own Schedule</h3>
+ * <pre>{@code
+ * @Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
+ * public class PurgeExpiredSessions {
+ *     @HandleSchedule
+ *     void handle() {
+ *         ...
+ *     }
+ * }
  * }</pre>
  *
  * <h3>Example: Weekly Schedule via Cron</h3>

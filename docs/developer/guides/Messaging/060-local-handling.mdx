@@ -52,6 +52,23 @@ Local event handlers also receive the events that a Model or aggregate stores, i
 the store has accepted them. Those events are already in the event log, so `logMessage = true` does not append them
 again. An event that a dispatch interceptor suppresses is not stored and does not reach local handlers.
 
+## Local schedules
+
+A schedule whose handler is local stays in the application that scheduled it. Fluxzero keeps it in memory instead of
+storing it in the Fluxzero Runtime, so it ends when the application stops. With `@LocalHandler(logMessage = true)`
+the schedule stays in memory as well; once the local handler has run, the schedule is published to the schedule log,
+like other logged local messages. That record shows that the schedule ran. A tracked handler that receives it does
+not start a periodic schedule again.
+
+Use a local schedule for work that belongs to one running instance, such as checking its own resources. Each
+instance keeps its own schedules: another instance cannot look one up or cancel it, and a periodic local schedule runs
+in every instance. For a schedule that must survive a restart or run once for the whole application, such as a
+reminder, use a tracked handler, or `@TrackSelf` on a payload that handles itself.
+
+A local handler does not receive messages that other applications publish, including stored schedules. That also
+holds for a self-handling payload class that you register as a handler. Set
+`@LocalHandler(allowExternalMessages = true)` to receive those as well, or use `@TrackSelf` for tracked delivery.
+
 ## Require local handling
 
 Use `@LocalOnly` sparingly on a payload or package when external publication would cross a security boundary. Fluxzero

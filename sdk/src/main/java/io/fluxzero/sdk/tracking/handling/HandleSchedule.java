@@ -36,7 +36,10 @@ import java.lang.annotation.Target;
  * <p>
  * Schedule handlers can also run locally. Mark a handler with {@link LocalHandler}, or place the
  * {@code @HandleSchedule} method on the scheduled payload type itself without {@code @TrackSelf}. Local schedule
- * handlers are triggered by Fluxzero's task scheduler and can be used for in-process recurring work.
+ * handlers are triggered by Fluxzero's task scheduler and can be used for in-process recurring work. Their schedules
+ * are kept in memory by the application that scheduled them and are not stored in the Fluxzero Runtime. A local
+ * handler that {@link LocalHandler#logMessage() logs} its messages has each handled schedule published to the
+ * schedule log.
  *
  * <h2>Return behavior</h2>
  * A {@code @HandleSchedule} method may return a value to control rescheduling behavior:

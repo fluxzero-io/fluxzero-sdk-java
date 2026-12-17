@@ -302,7 +302,14 @@ public interface Graph<T> {
     @Nullable
     String relationshipPath();
 
-    /** Returns the pinned namespace-wide model-state boundary. */
+    /**
+     * Returns the pinned namespace-wide model-state boundary.
+     * <p>
+     * A Graph that an event or notification handler receives or loads is bound to the state its message produced
+     * and returns that index from the start; asking for it resolves that boundary when no read has done so yet.
+     * Outside such a handler, a Graph that was loaded lazily by ID and type pins its boundary on its first read
+     * and returns {@code -1} until then.
+     */
     long stateIndex();
 
     /**

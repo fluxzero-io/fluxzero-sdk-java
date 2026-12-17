@@ -30,6 +30,9 @@ Synchronous fixtures also apply the `handlerInterceptors` and `dispatchIntercept
 dispatch interceptors of the handler that published its input; local handlers run as part of their caller and get no
 consumer interceptors of their own. `batchInterceptors` do not run, because there are no batches; a handler assigned to
 several consumers runs once without consumer interceptors.
+Both fixtures deliver a locally handled message to tracked handlers only when production would publish it: when no
+local handler handles it, or when a matching `@LocalHandler(logMessage = true)` logs it (once). Every matching local
+event handler gets the event; passive tracked handlers do not see a locally handled request.
 The fixture retains synchronous execution: custom `DispatchInterceptor.modifySerializedMessage` transformations,
 batching, batch interceptors, retries and delivery timing require async coverage; transport negotiation needs a
 connected server test.

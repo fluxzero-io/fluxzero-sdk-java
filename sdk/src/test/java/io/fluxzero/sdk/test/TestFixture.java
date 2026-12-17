@@ -16,6 +16,7 @@
 package io.fluxzero.sdk.test;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.fluxzero.common.LazyInputStream;
 import io.fluxzero.common.DelegatingClock;
 import io.fluxzero.common.DirectExecutorService;
 import io.fluxzero.common.Guarantee;
@@ -88,6 +89,7 @@ import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
+import io.fluxzero.sdk.tracking.handling.Invocation;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.LocalDispatchFilter;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
@@ -103,6 +105,9 @@ import lombok.SneakyThrows;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
@@ -174,7 +179,7 @@ import static java.util.stream.Stream.empty;
  * <p>
  * The fixture operates in one of two modes:
  * <ul>
- *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection and the handler and dispatch interceptors of their consumer, but not its batch interceptors, as there are no batches</li>
+ *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection and the handler and dispatch interceptors of their consumer, but not its batch interceptors, as there are no batches. As in production, they only get a message that a local handler handled when it is published, i.e. logged by the local handler</li>
  *   <li>{@link #createAsync(Object...)} — asynchronous mode: messages are dispatched and consumed across threads, closely simulating production runtime behavior</li>
  * </ul>
  * In async mode, handlers behave as they would in real deployments. This means:
@@ -420,6 +425,8 @@ public class TestFixture implements Given<TestFixture>, When {
     private final ThreadLocal<Deque<Handling>> asyncHandlings = new ThreadLocal<>();
     private final List<Handler<DeserializingMessage>> asyncHandlers = new CopyOnWriteArrayList<>();
     private final Queue<Object> unassignedAsyncHandlers = new ConcurrentLinkedQueue<>();
+    private final Map<String, ByteArrayOutputStream> streamedWebResponses = new ConcurrentHashMap<>();
+    private final Set<String> streamedWebResponsesSeen = ConcurrentHashMap.newKeySet();
 
     private FixtureResult fixtureResult = new FixtureResult();
     private MessageType tracedMessageType;
@@ -1349,8 +1356,8 @@ public class TestFixture implements Given<TestFixture>, When {
         var classes = Arrays.stream(schedules).filter(ReflectionUtils::isClass).map(ReflectionUtils::asClass).collect(
                 toSet());
         for (Class<?> c : classes) {
-            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local) {
-                var match = local.getFutureSchedules(getFluxzero().serializer())
+            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient) {
+                var match = getFutureSchedules()
                         .stream().filter(s -> c.isAssignableFrom(s.getPayloadClass()))
                         .min(Comparator.comparing(Schedule::getDeadline))
                         .orElseThrow(() -> new IllegalStateException("No future schedule of type " + c + " found"));
@@ -1689,8 +1696,8 @@ public class TestFixture implements Given<TestFixture>, When {
     @Override
     public Then<?> whenScheduleExpires(Object schedule) {
         if (ReflectionUtils.ifClass(schedule) instanceof Class<?> c) {
-            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local) {
-                var match = local.getFutureSchedules(getFluxzero().serializer())
+            if (getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient) {
+                var match = getFutureSchedules()
                         .stream().filter(s -> c.isAssignableFrom(s.getPayloadClass()))
                         .min(Comparator.comparing(Schedule::getDeadline))
                         .orElseThrow(() -> new IllegalStateException("No future schedule of type " + c + " found"));
@@ -1855,8 +1862,17 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     protected List<Schedule> getFutureSchedules() {
-        return getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local ?
+        List<Schedule> stored = getFluxzero().client().getSchedulingClient() instanceof LocalSchedulingClient local ?
                 local.getFutureSchedules(getFluxzero().serializer()) : emptyList();
+        if (!(getFluxzero().messageScheduler() instanceof DefaultMessageScheduler scheduler)
+            || scheduler.getInMemorySchedules().isEmpty()) {
+            return stored;
+        }
+        // schedules that local handlers keep within the application are not stored
+        Instant now = getCurrentTime();
+        return Stream.concat(stored.stream(), scheduler.getInMemorySchedules().stream()
+                        .filter(schedule -> schedule.getDeadline().isAfter(now)))
+                .sorted(Comparator.comparing(Schedule::getDeadline)).toList();
     }
 
     protected SerializedSchedule getSchedule(String scheduleId) {
@@ -2132,8 +2148,32 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     protected void registerWebResponse(WebResponse response) {
-        if (!response.getMetadata().contains("function", "ack")) {
+        if (response.getMetadata().contains("function", "ack")) {
+            return;
+        }
+        ByteArrayOutputStream body = streamedWebResponses.get(response.getMessageId());
+        if (body == null) {
             fixtureResult.getWebResponses().add(response);
+        } else if (streamedWebResponsesSeen.add(response.getMessageId())) {
+            /*
+                Publishing a streamed response reads and closes its stream. Let the test read the published body
+                instead, once, as it reads the stream of a response that was not published.
+             */
+            fixtureResult.getWebResponses().add(response.withPayload(new LazyInputStream(() -> {
+                synchronized (body) {
+                    return new ByteArrayInputStream(body.toByteArray());
+                }
+            })));
+        }
+    }
+
+    private void captureStreamedWebResponse(SerializedMessage chunk, Message response) {
+        if (response.getPayload() instanceof InputStream && chunk.getData().getValue() != null) {
+            ByteArrayOutputStream body = streamedWebResponses.computeIfAbsent(
+                    response.getMessageId(), ignored -> new ByteArrayOutputStream());
+            synchronized (body) {
+                body.writeBytes(chunk.getData().getValue());
+            }
         }
     }
 
@@ -2513,7 +2553,7 @@ public class TestFixture implements Given<TestFixture>, When {
                                      && !handler.targetModelTypes().isEmpty());
     }
 
-    private static boolean hasAutomaticModelHandler(Class<?> payloadClass) {
+    static boolean hasAutomaticModelHandler(Class<?> payloadClass) {
         return EntityMetadata.of(payloadClass).handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
@@ -2601,6 +2641,14 @@ public class TestFixture implements Given<TestFixture>, When {
         return Optional.empty();
     }
 
+    /*
+        The record of a schedule that a logging local handler handled is published right away, under an ID of its
+        own. It is awaited like any published message, not like a schedule that may still be cancelled or replaced.
+     */
+    private static boolean isLoggedLocally(Schedule schedule) {
+        return schedule.getMetadata().containsKey(Schedule.loggedLocallyMetadataKey);
+    }
+
     protected boolean checkConsumers() {
         if (synchronous) {
             return true;
@@ -2609,7 +2657,7 @@ public class TestFixture implements Given<TestFixture>, When {
             //either all consumer messages have been processed (aka removed), or they're schedules firing in the future
             if (consumers.values().stream().allMatch(c -> c.messages().allMatch(
                     m -> {
-                        if (m instanceof Schedule s) {
+                        if (m instanceof Schedule s && !isLoggedLocally(s)) {
                             //ensure schedule isn't canceled or expired
                             var currentSchedule = getSchedule(s.getScheduleId());
                             return currentSchedule == null || Instant.ofEpochMilli(currentSchedule.getTimestamp())
@@ -2634,6 +2682,19 @@ public class TestFixture implements Given<TestFixture>, When {
         private record ScheduleInputKey(String namespace, String scheduleId) {}
         private final Map<LocalSchedulingClient, Registration> schedulingMonitors = new ConcurrentHashMap<>();
         private final Map<InterceptedMessage, DispatchOrigin> dispatchOrigins = new ConcurrentHashMap<>();
+        /*
+            A message that local handling kept local is never published, so no consumer will handle it. Stop waiting
+            for it rather than until the consumer timeout.
+         */
+        private void completeLocalDispatch(Message message, boolean published) {
+            if (published || testFixture.synchronous || message == null) {
+                return;
+            }
+            synchronized (testFixture.consumers) {
+                testFixture.consumers.values().forEach(consumer -> consumer.removeMessage(message.getMessageId()));
+                testFixture.checkConsumers();
+            }
+        }
 
         protected void interceptClientDispatch(MessageType messageType, String topic,
                                                String namespace, List<SerializedMessage> messages) {
@@ -3011,6 +3072,12 @@ public class TestFixture implements Given<TestFixture>, When {
                         throw e;
                     } finally {
                         traceScope.close(result, error);
+                        if (error == null) {
+                            // A Model change may still be rejected when it is committed, after the handler returned
+                            var deferred = Invocation.deferredResult();
+                            (deferred == null ? Invocation.resultPublicationBarrier(m) : deferred).whenComplete(
+                                    (outcome, failure) -> traceScope.failAfterwards(failure));
+                        }
                         if (
                                 m.getMessageType().isRequest()
                                 && Tracker.current().map(Tracker::getMessageBatch)
@@ -3090,6 +3157,15 @@ public class TestFixture implements Given<TestFixture>, When {
          * still serialized with them at this point.
          */
         @Override
+        public SerializedMessage modifySerializedMessage(SerializedMessage serialized, Message message,
+                                                         MessageType messageType, String topic) {
+            if (messageType == MessageType.WEBRESPONSE && serialized != null && message != null) {
+                testFixture.captureStreamedWebResponse(serialized, message);
+            }
+            return serialized;
+        }
+
+        @Override
         public SerializedMessage modifySerializedMessage(SerializedMessage serialized, DeserializingMessage source,
                                                          MessageType messageType, String topic, String namespace) {
             if (messageType == MessageType.EVENT && source != null) {
@@ -3129,6 +3205,11 @@ public class TestFixture implements Given<TestFixture>, When {
         public void monitorLocalOnlyDispatch(Message message, MessageType messageType, String topic, String namespace,
                                              boolean request) {
             delegate.monitorDispatch(message, messageType, topic, namespace, request, true);
+        }
+
+        @Override
+        public void completeLocalDispatch(Message message, boolean published) {
+            delegate.completeLocalDispatch(message, published);
         }
 
     }
@@ -3314,8 +3395,9 @@ public class TestFixture implements Given<TestFixture>, When {
             if (isCompleted(segment, index)) {
                 return;
             }
-            if (message instanceof Schedule schedule) {
+            if (message instanceof Schedule schedule && !isLoggedLocally(schedule)) {
                 messages.removeIf(pending -> pending.message() instanceof Schedule existing
+                                                     && !isLoggedLocally(existing)
                                                      && existing.getScheduleId().equals(schedule.getScheduleId()));
             }
             messages.add(new PendingMessage(message, segment, index));

@@ -44,7 +44,10 @@ upcaster does not backfill existing documents by itself.
 Ordinary higher-revision replacements retain the handled stored version's metadata, including through upcasting. Derived search indexes/exclusions are regenerated from the replacement.
 To explicitly replace it, return `new Message(document, Metadata.of("source", "migration"))` in Java or
 `Message(document, Metadata.of("source", "migration"))` in Kotlin. `Metadata.empty()` removes all metadata.
-This is a complete metadata replacement, not a merge with the tracking envelope. The payload's revision gate,
+This is a complete metadata replacement, not a merge with the tracking envelope. A `Metadata` parameter and the
+handled message's own metadata hold the stored document metadata completed with envelope entries such as `$start`
+and `$end` (the envelope wins on a shared key); passing that metadata on in the returned Message keeps the stored
+entries and does not write unchanged envelope entries. The payload's revision gate,
 document ID, timestamp-path precedence and direct-null deletion remain unchanged. Only payload and metadata
 participate in this write; a Message's ID/time and other envelope fields do not
 change the indexed document identity/times. Stored Graph rematerialization also preserves custom projection

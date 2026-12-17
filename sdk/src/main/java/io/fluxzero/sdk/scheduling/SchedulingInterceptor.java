@@ -17,6 +17,7 @@ package io.fluxzero.sdk.scheduling;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInvoker;
@@ -99,6 +100,7 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
     public void initializePeriodicSchedules(Object target, String namespace) {
         Class<?> targetClass = target instanceof Handler<?> handler ? handler.getTargetClass() : asClass(target);
         List<Method> methods = getAnnotatedMethods(targetClass, HandleSchedule.class);
+        Periodic selfPeriodic = null;
         for (Method method : methods) {
             Periodic periodic = method.getAnnotation(Periodic.class);
             if (method.getParameterCount() > 0) {
@@ -109,8 +111,40 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
                 } catch (Exception e) {
                     log.error("Failed to initialize periodic schedule on method {}. Continuing...", method, e);
                 }
+            } else if (selfPeriodic == null) {
+                // Without a payload parameter, the method handles the @Periodic class that declares it.
+                Periodic typePeriodic = getTypeAnnotation(targetClass, Periodic.class);
+                selfPeriodic = typePeriodic == null ? null : periodic == null ? typePeriodic : periodic;
             }
         }
+        if (selfPeriodic != null && autoStartsSelfHandlingPayloads(Fluxzero.get().propertySource())) {
+            try {
+                initializePeriodicSchedule(targetClass, selfPeriodic, namespace);
+            } catch (Exception e) {
+                log.error("Failed to initialize periodic schedule of {}. Continuing...", targetClass, e);
+            }
+        }
+    }
+
+    /**
+     * Property that decides whether registering a {@link Periodic} payload class whose {@link HandleSchedule} method
+     * has no payload parameter starts its schedule, and whether Spring applications discover such classes through
+     * component scanning. Environment variable {@code FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING}.
+     * <p>
+     * Enabled when absent; set it to {@code false} to leave such payloads to the application.
+     */
+    public static final String AUTO_START_SELF_HANDLING_PROPERTY = "fluxzero.scheduling.autoStartSelfHandling";
+
+    /**
+     * Returns whether {@link Periodic} payloads that handle their own schedules start by themselves, as configured
+     * by {@link #AUTO_START_SELF_HANDLING_PROPERTY}. They do unless the property is {@code false}.
+     *
+     * @param propertySource the application's property source
+     * @return {@code true} when such payloads start by themselves
+     */
+    public static boolean autoStartsSelfHandlingPayloads(PropertySource propertySource) {
+        String configured = propertySource.get(AUTO_START_SELF_HANDLING_PROPERTY);
+        return configured == null || configured.isBlank() || Boolean.parseBoolean(configured.trim());
     }
 
     protected void initializePeriodicSchedule(Class<?> payloadType, Periodic periodic) {
@@ -151,7 +185,9 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
 
     protected void initializePeriodicSchedule(MessageScheduler messageScheduler, Schedule schedule, Periodic periodic) {
         Optional<Schedule> currentSchedule = messageScheduler.getSchedule(schedule.getScheduleId());
-        if (currentSchedule.isEmpty()) {
+        // A locally handled schedule lives in memory: a stored copy, e.g. from an earlier SDK version, is replaced
+        if (currentSchedule.isEmpty() || messageScheduler instanceof DefaultMessageScheduler defaultScheduler
+                                         && defaultScheduler.replaceStoredLocalSchedule(currentSchedule.get())) {
             AsyncCompletionScope.await(() -> messageScheduler.schedule(schedule, true, Guarantee.STORED));
         } else if (shouldReplacePeriodicSchedule(currentSchedule.get(), periodic)) {
             AsyncCompletionScope.await(() -> messageScheduler.schedule(schedule, false, Guarantee.STORED));
@@ -194,7 +230,8 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
         Periodic methodPeriodic = ofNullable(handler.getMethod())
                 .map(method -> method.getAnnotation(Periodic.class)).orElse(null);
         return (schedule, descriptor, combiner, next) -> {
-            if (schedule.getMessageType() == MessageType.SCHEDULE) {
+            if (schedule.getMessageType() == MessageType.SCHEDULE
+                && !schedule.getMetadata().containsKey(Schedule.loggedLocallyMetadataKey)) {
                 long deadline = millisFromIndex(schedule.getIndex());
                 Periodic periodic = methodPeriodic == null
                         ? getTypeAnnotation(schedule.getPayloadClass(), Periodic.class) : methodPeriodic;

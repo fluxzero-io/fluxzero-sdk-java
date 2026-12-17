@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectWriter;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.exception.TechnicalException;
 import lombok.SneakyThrows;
 import lombok.Value;
 import org.hamcrest.Description;
@@ -30,6 +31,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
 
 import static java.util.stream.Collectors.toList;
@@ -60,6 +63,41 @@ public class GivenWhenThenAssertionError extends AssertionFailedError {
      * Uses {@link JsonUtils} with default pretty printer enabled.
      */
     public static ObjectWriter formatter = JsonUtils.reader.writerWithDefaultPrettyPrinter();
+
+    private static final int MAX_CAUSE_LENGTH = 200;
+
+    /**
+     * Describes the exception behind a failure in one line: the type and the first line of the message of the
+     * exception that a handler threw, without the wrappers that Fluxzero or the JDK placed around it.
+     */
+    static String describeCause(Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause
+               && (cause instanceof TechnicalException || cause instanceof CompletionException
+                   || cause instanceof ExecutionException)) {
+            cause = cause.getCause();
+        }
+        if (cause instanceof TechnicalException && cause.getMessage() != null) {
+            // An error that crossed the message log has no cause; its message names the exception the handler threw
+            var reported = cause.getMessage().lines().map(String::strip).filter(line -> line.startsWith("Cause:"))
+                    .map(line -> line.substring("Cause:".length()).strip()).filter(line -> !line.isEmpty()).findFirst();
+            if (reported.isPresent()) {
+                return abbreviate(reported.get().replaceFirst("^(?:[\\w$]+\\.)+(?=[\\w$]+(?::|$))", ""));
+            }
+        }
+        String type = cause.getClass().getSimpleName().isBlank()
+                ? cause.getClass().getName() : cause.getClass().getSimpleName();
+        String message = cause.getMessage() == null ? "" : cause.getMessage().strip().lines().findFirst().orElse("");
+        if (message.isBlank()) {
+            return type;
+        }
+        return abbreviate("%s: %s".formatted(type, message));
+    }
+
+    private static String abbreviate(String description) {
+        return description.length() <= MAX_CAUSE_LENGTH
+                ? description : description.substring(0, MAX_CAUSE_LENGTH) + "...";
+    }
 
     /**
      * Constructs an assertion error with only a message.

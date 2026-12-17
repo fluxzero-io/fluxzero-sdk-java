@@ -95,7 +95,7 @@ final class FixtureTrace {
                 return HandlerScope.noop();
             }
             attach(previous, messageNode);
-            handlerNode = TraceNode.handler(phase, describeHandler(invoker), message.getMessageId(),
+            handlerNode = TraceNode.handler(phase, describeHandler(invoker, message), message.getMessageId(),
                                             Tracker.current().map(Tracker::getName).orElse(null));
             recordNode(handlerNode);
             attach(messageNode, handlerNode);
@@ -288,8 +288,11 @@ final class FixtureTrace {
         }
     }
 
-    private static String describeHandler(HandlerInvoker invoker) {
-        return simpleTypeName(invoker.getTargetClass());
+    private static String describeHandler(HandlerInvoker invoker, DeserializingMessage message) {
+        // A payload that changes its Model by itself has no handler class; name the payload that does the work
+        return HandlerInvoker.SimpleInvoker.class.equals(invoker.getTargetClass())
+               && TestFixture.hasAutomaticModelHandler(message.getPayloadClass())
+                ? simpleTypeName(message.getPayloadClass()) : simpleTypeName(invoker.getTargetClass());
     }
 
     private static String connector(TraceNode node) {
@@ -304,7 +307,7 @@ final class FixtureTrace {
     }
 
     private static String describeError(Throwable error) {
-        return simpleTypeName(error.getClass());
+        return GivenWhenThenAssertionError.describeCause(error);
     }
 
     private List<TraceNode> visibleRoots() {
@@ -320,7 +323,9 @@ final class FixtureTrace {
             return true;
         }
         return switch (node.messageType) {
-            case METRICS, ERROR, RESULT -> visibleInfrastructureTypes.contains(node.messageType);
+            case METRICS, RESULT -> visibleInfrastructureTypes.contains(node.messageType);
+            // An error that a handler of the test handled explains the messages that handler published
+            case ERROR -> visibleInfrastructureTypes.contains(node.messageType) || !node.children.isEmpty();
             default -> true;
         };
     }
@@ -432,6 +437,16 @@ final class FixtureTrace {
             }
             trace.finishHandling(handlerNode, result, error);
             trace.restoreActiveHandler(previous);
+        }
+
+        /**
+         * Records that the handling failed after its handler method had returned, for example when the change of a
+         * Model is rejected while it is committed.
+         */
+        void failAfterwards(Throwable error) {
+            if (trace != null && error != null) {
+                trace.finishHandling(handlerNode, null, error);
+            }
         }
     }
 

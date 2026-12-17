@@ -19,6 +19,7 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerFilter;
@@ -33,24 +34,30 @@ import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
+import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.TrackSelf;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
+import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedMethods;
 import static io.fluxzero.sdk.common.ClientUtils.getConsumerNamespace;
 import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
 import static io.fluxzero.sdk.common.ClientUtils.runInLocalHandlerNamespace;
@@ -106,6 +113,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     @Getter
     private final List<Handler<DeserializingMessage>> localHandlers = new CopyOnWriteArrayList<>();
     private final List<Class<?>> registeredClassHandlers = new CopyOnWriteArrayList<>();
+    // Types of handler instances that stand in for tracked handlers, as in a synchronous TestFixture
+    private final List<Class<?>> standInHandlerTypes = new CopyOnWriteArrayList<>();
+    private volatile boolean trackingStandIns;
 
     @Getter
     @NonNull
@@ -113,6 +123,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     private final AtomicLong handlerVersion = new AtomicLong();
     private final ConcurrentHashMap<Object, PreparedLocalPlan> preparedPlans = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Class<?>, RawPlanCache> rawPlans = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Class<?>, ScheduleHandling> scheduleHandling = new ConcurrentHashMap<>();
     private volatile CachedPlan lastPreparedPlan;
     private volatile RawPlanCache rawPlanCache;
 
@@ -156,12 +167,24 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 invalidatePlans();
             };
         }
+        if (handlerFilter instanceof LocalDispatchFilter) {
+            trackingStandIns = true;
+        }
         Optional<Handler<DeserializingMessage>> handler = handlerFactory.createHandler(
                 target, handlerFilter, emptyList());
+        /*
+            A stand-in instance of a payload class handles that payload as its own local self-handler, so the payload's
+            self-handler is not added a second time.
+         */
+        Class<?> standInType = handlerFilter instanceof LocalDispatchFilter && !(target instanceof Class<?>)
+                ? target.getClass() : null;
         handler.ifPresent(h -> {
             localHandlers.add(h);
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.add(targetClass);
+            }
+            if (standInType != null) {
+                standInHandlerTypes.add(standInType);
             }
             invalidatePlans();
         });
@@ -169,6 +192,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             localHandlers.remove(h);
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.remove(targetClass);
+            }
+            if (standInType != null) {
+                standInHandlerTypes.remove(standInType);
             }
             invalidatePlans();
         });
@@ -179,6 +205,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
      */
     public void setSelfHandlerFilter(@NonNull HandlerFilter selfHandlerFilter) {
         this.selfHandlerFilter = selfHandlerFilter;
+        if (selfHandlerFilter instanceof LocalDispatchFilter) {
+            trackingStandIns = true;
+        }
         selfHandlers = selfHandlers(selfHandlerFilter);
         invalidatePlans();
     }
@@ -187,6 +216,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         handlerVersion.incrementAndGet();
         preparedPlans.clear();
         rawPlans.clear();
+        scheduleHandling.clear();
         lastPreparedPlan = null;
         rawPlanCache = null;
     }
@@ -396,7 +426,6 @@ public class LocalHandlerRegistry implements HandlerRegistry {
 
     private enum StoredMessage { INSTANCE }
 
-    @SuppressWarnings("unchecked")
     private Optional<CompletableFuture<Object>> handleInConsumerNamespace(
             DeserializingMessage message, boolean allowExternalPublication) {
         List<Handler<DeserializingMessage>> localHandlers = getLocalHandlers(message);
@@ -405,68 +434,161 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         }
         boolean mayLogMessage = allowExternalPublication && message.getContext(StoredMessage.class).isEmpty();
         return message.apply(m -> {
-            boolean handled = false;
-            boolean logMessage = false;
-            boolean request = m.getMessageType().isRequest();
-            Fluxzero fluxzero = null;
-            CompletableFuture<Object> future = new CompletableFuture<>();
-            List<DeferredCompletion> deferredCompletions = null;
-            for (Handler<DeserializingMessage> handler : localHandlers) {
-                var optionalInvoker = handler.getInvoker(m);
-                if (optionalInvoker.isPresent()) {
-                    var invoker = optionalInvoker.get();
-                    boolean passive = invoker.isPassive();
-                    if (!handled || !request || passive) {
-                        boolean invokerLogsMessage = logMessage(invoker);
-                        if (invokerLogsMessage && !logMessage && mayLogMessage) {
-                            fluxzero = Fluxzero.getOptionally().orElse(null);
-                            if (fluxzero != null) {
-                                dispatchInterceptor.beforeExternalDispatch(
-                                        m.toMessage(), m.getMessageType(), m.getTopic());
-                            }
+            LocalRun run = new LocalRun(m, mayLogMessage);
+            if (allowExternalPublication && trackingStandIns) {
+                /*
+                    A synchronous test fixture registers tracked handlers here as stand-ins. Like in production,
+                    they only get the message when it would be published: when no local handler handled it, or
+                    when a local handler logs it.
+                 */
+                List<HandlerInvoker> standIns = run.invokeLocalHandlers(localHandlers);
+                if (!standIns.isEmpty() && (!run.handled || run.logMessage)) {
+                    run.afterLocalHandling = run.handled;
+                    standIns.forEach(run::process);
+                }
+                Optional<CompletableFuture<Object>> result = run.finish();
+                CompletableFuture<Boolean> deferredPublication = standIns.isEmpty() || !run.handled || run.logMessage
+                        ? null : getLocalPublication(m);
+                if (deferredPublication != null && !deferredPublication.isDone()) {
+                    // A local handler decides later whether it logs the message; the stand-ins follow that decision.
+                    Runnable deliver = m.captureContext().wrap(() -> {
+                        run.afterLocalHandling = true;
+                        standIns.forEach(run::process);
+                    });
+                    deferredPublication.thenAccept(published -> {
+                        if (published) {
+                            deliver.run();
                         }
-                        boolean deferredLog = false;
-                        try {
-                            Object result = Invocation.performInvocation(invoker, invoker::invoke);
-                            if (invoker.wasSkipped()) {
-                                continue;
-                            }
-                            if (result instanceof Optional<?> optional) {
-                                result = optional.orElse(null);
-                            }
-                            if (result instanceof CompletableFuture<?> asynchronous && invoker.maySkip()) {
-                                CompletableFuture<Object> response = responseFuture(asynchronous);
-                                if (deferredCompletions == null) {
-                                    deferredCompletions = new ArrayList<>();
-                                }
-                                deferredLog = invoker.isSkipPending();
-                                deferredCompletions.add(new DeferredCompletion(asynchronous, response, invoker,
-                                                                                invokerLogsMessage && deferredLog));
-                                result = response;
-                            }
-                            if (!passive && !future.isDone()) {
-                                if (result instanceof CompletableFuture<?>) {
-                                    future = ((CompletableFuture<Object>) result);
-                                } else {
-                                    future.complete(result);
-                                }
-                            }
-                        } catch (Throwable e) {
-                            if (passive) {
-                                log.error("Passive handler {} failed to handle a {}", invoker, m.getPayloadClass(),
-                                          e);
-                            } else {
-                                future.completeExceptionally(e);
-                            }
-                        } finally {
-                            if (!passive && !invoker.wasSkipped()) {
-                                handled = true;
-                            }
-                            logMessage = logMessage || invokerLogsMessage && !deferredLog && !invoker.wasSkipped();
-                        }
-                    }
+                    });
+                }
+                return result;
+            }
+            run.invoke(localHandlers);
+            return run.finish();
+        });
+    }
+
+    private final class LocalRun {
+        private final DeserializingMessage m;
+        private final boolean mayLogMessage;
+        private final boolean request;
+        private boolean handled;
+        private boolean logMessage;
+        private Fluxzero fluxzero;
+        private CompletableFuture<Object> future = new CompletableFuture<>();
+        private List<DeferredCompletion> deferredCompletions;
+        private boolean afterLocalHandling;
+
+        private LocalRun(DeserializingMessage m, boolean mayLogMessage) {
+            this.m = m;
+            this.mayLogMessage = mayLogMessage;
+            this.request = m.getMessageType().isRequest();
+        }
+
+        private void invoke(List<Handler<DeserializingMessage>> handlers) {
+            for (Handler<DeserializingMessage> handler : handlers) {
+                var invoker = handler.getInvoker(m);
+                if (invoker.isPresent()) {
+                    process(invoker.get());
                 }
             }
+        }
+
+        /*
+            Invokes the local handlers and returns the matching invokers of tracking stand-ins.
+         */
+        private List<HandlerInvoker> invokeLocalHandlers(List<Handler<DeserializingMessage>> handlers) {
+            List<HandlerInvoker> standIns = new ArrayList<>();
+            for (Handler<DeserializingMessage> handler : handlers) {
+                handler.getInvoker(m).ifPresent(invoker -> {
+                    if (ClientUtils.isLocalHandler(invoker, m)) {
+                        process(invoker);
+                    } else {
+                        standIns.add(invoker);
+                    }
+                });
+            }
+            return standIns;
+        }
+
+        @SuppressWarnings("unchecked")
+        private void process(HandlerInvoker invoker) {
+            if (afterLocalHandling) {
+                invokeAfterLocalHandling(invoker);
+                return;
+            }
+            boolean passive = invoker.isPassive();
+            if (!handled || !request || passive) {
+                boolean invokerLogsMessage = logMessage(invoker);
+                if (invokerLogsMessage && !logMessage && mayLogMessage) {
+                    fluxzero = Fluxzero.getOptionally().orElse(null);
+                    if (fluxzero != null) {
+                        dispatchInterceptor.beforeExternalDispatch(
+                                m.toMessage(), m.getMessageType(), m.getTopic());
+                    }
+                }
+                boolean deferredLog = false;
+                try {
+                    Object result = Invocation.performInvocation(invoker, invoker::invoke);
+                    if (invoker.wasSkipped()) {
+                        return;
+                    }
+                    if (result instanceof Optional<?> optional) {
+                        result = optional.orElse(null);
+                    }
+                    if (result instanceof CompletableFuture<?> asynchronous && invoker.maySkip()) {
+                        CompletableFuture<Object> response = responseFuture(asynchronous);
+                        if (deferredCompletions == null) {
+                            deferredCompletions = new ArrayList<>();
+                        }
+                        deferredLog = invoker.isSkipPending();
+                        deferredCompletions.add(new DeferredCompletion(asynchronous, response, invoker,
+                                                                        invokerLogsMessage && deferredLog));
+                        result = response;
+                    }
+                    if (!passive && !future.isDone()) {
+                        if (result instanceof CompletableFuture<?>) {
+                            future = ((CompletableFuture<Object>) result);
+                        } else {
+                            future.complete(result);
+                        }
+                    }
+                } catch (Throwable e) {
+                    if (passive) {
+                        log.error("Passive handler {} failed to handle a {}", invoker, m.getPayloadClass(),
+                                  e);
+                    } else {
+                        future.completeExceptionally(e);
+                    }
+                } finally {
+                    if (!passive && !invoker.wasSkipped()) {
+                        handled = true;
+                    }
+                    logMessage = logMessage || invokerLogsMessage && !deferredLog && !invoker.wasSkipped();
+                }
+            }
+        }
+
+        /*
+            Tracking stand-ins of a synchronous test fixture that get a message a local handler already handled and
+            logged. As tracked handlers, they cannot change the result of local handling.
+         */
+        private void invokeAfterLocalHandling(HandlerInvoker invoker) {
+            try {
+                Object result = Invocation.performInvocation(invoker, invoker::invoke);
+                if (result instanceof CompletableFuture<?> asynchronous) {
+                    asynchronous.whenComplete((ignored, e) -> {
+                        if (e != null) {
+                            log.error("Handler {} failed to handle a {}", invoker, m.getPayloadClass(), e);
+                        }
+                    });
+                }
+            } catch (Throwable e) {
+                log.error("Handler {} failed to handle a {}", invoker, m.getPayloadClass(), e);
+            }
+        }
+
+        private Optional<CompletableFuture<Object>> finish() {
             try {
                 return handled ? Optional.of(future) : Optional.empty();
             } finally {
@@ -474,18 +596,45 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     Fluxzero publishingFluxzero = fluxzero == null ? Fluxzero.getOptionally().orElse(null) : fluxzero;
                     boolean allowMirror = handled && !logMessage && mayLogMessage;
                     AtomicBoolean mirrored = new AtomicBoolean();
+                    AtomicBoolean published = new AtomicBoolean();
+                    int mirrors = 0;
+                    if (allowMirror) {
+                        for (DeferredCompletion completion : deferredCompletions) {
+                            if (completion.logMessage()) {
+                                mirrors++;
+                            }
+                        }
+                    }
+                    CompletableFuture<Boolean> publication = mirrors == 0 ? null : new CompletableFuture<>();
+                    AtomicInteger undecided = new AtomicInteger(mirrors);
+                    if (publication != null) {
+                        recordPublication(m, publication);
+                    }
                     var context = m.captureContext();
                     for (DeferredCompletion completion : deferredCompletions) {
-                        if (allowMirror && completion.logMessage()) {
+                        boolean mirror = allowMirror && completion.logMessage();
+                        // A handler that fails before its skip decision is never mirrored; its completion decides.
+                        AtomicBoolean decided = new AtomicBoolean(!mirror);
+                        Runnable decide = () -> {
+                            if (decided.compareAndSet(false, true) && undecided.decrementAndGet() == 0) {
+                                publication.complete(published.get());
+                            }
+                        };
+                        if (mirror) {
                             completion.invoker().onSkipDecision(context.wrap(() -> {
-                                if (!completion.invoker().wasSkipped() && mirrored.compareAndSet(false, true)) {
-                                    try {
-                                        logMessage(m, publishingFluxzero);
-                                    } catch (Throwable e) {
-                                        completion.response().completeExceptionally(e);
+                                try {
+                                    if (!completion.invoker().wasSkipped() && mirrored.compareAndSet(false, true)) {
+                                        try {
+                                            published.set(logMessage(m, publishingFluxzero));
+                                        } catch (Throwable e) {
+                                            completion.response().completeExceptionally(e);
+                                        }
                                     }
+                                } finally {
+                                    decide.run();
                                 }
                             }));
+                            completion.source().whenComplete((ignoredResult, ignoredError) -> decide.run());
                         }
                         completion.source().whenComplete(context.wrap((result, error) -> {
                             if (!completion.invoker().wasSkipped()) {
@@ -505,10 +654,10 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 if (handled && logMessage && mayLogMessage) {
                     Fluxzero publishingFluxzero = fluxzero == null
                             ? Fluxzero.getOptionally().orElse(null) : fluxzero;
-                    logMessage(m, publishingFluxzero);
+                    recordPublication(m, logMessage(m, publishingFluxzero) ? PUBLISHED : NOT_PUBLISHED);
                 }
             }
-        });
+        }
     }
 
     private CompletableFuture<Object> responseFuture(CompletableFuture<?> source) {
@@ -524,16 +673,62 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         };
     }
 
-    private void logMessage(DeserializingMessage message, Fluxzero fluxzero) {
+    private boolean logMessage(DeserializingMessage message, Fluxzero fluxzero) {
         if (fluxzero != null) {
             dispatchInterceptor.beforeExternalDispatch(message.toMessage(), message.getMessageType(), message.getTopic());
             SerializedMessage serialized = dispatchInterceptor.modifySerializedMessage(
                     message.getSerializedObject(), message.toMessage(), message.getMessageType(), message.getTopic());
+            if (serialized != null && message.getMessageType() == MessageType.SCHEDULE) {
+                /*
+                    Schedules cannot be appended to the schedule log. A schedule that is due, stored under an ID of its
+                    own, is published to that log by the Fluxzero Runtime right away. The ID keeps this copy apart from
+                    the schedule itself, which a periodic handler may already have scheduled again. The copy is marked
+                    as a record, so that a handler that receives it does not schedule a periodic payload once more.
+                 */
+                fluxzero.client().forNamespace(getConsumerNamespace(message)).getSchedulingClient().schedule(
+                        Guarantee.NONE, new SerializedSchedule(
+                                "%s@%s".formatted(message.getMessageId(), fluxzero.identityProvider().nextTechnicalId()),
+                                IndexUtils.millisFromIndex(message.getIndex()),
+                                serialized.withMetadata(serialized.getMetadata().with(
+                                        Schedule.loggedLocallyMetadataKey, "true")), false));
+                return true;
+            }
             if (serialized != null && AutomaticMetrics.allowsLocalAppend(message, fluxzero)) {
                 fluxzero.client().forNamespace(getConsumerNamespace(message))
                         .getGatewayClient(message.getMessageType(), message.getTopic()).append(Guarantee.NONE, serialized);
+                return true;
             }
         }
+        return false;
+    }
+
+    private static final CompletableFuture<Boolean> PUBLISHED = CompletableFuture.completedFuture(true);
+    private static final CompletableFuture<Boolean> NOT_PUBLISHED = CompletableFuture.completedFuture(false);
+
+    private record LocalPublication(CompletableFuture<Boolean> outcome) {
+    }
+
+    /**
+     * Returns whether a {@link LocalHandler#logMessage() logging} local handler publishes the given message.
+     * <p>
+     * The result is {@code null} when no local handler handled the message with logging, and an incomplete future when
+     * a handler defers that decision, for example until an asynchronous authorization check has completed.
+     *
+     * @param message the message offered to local handlers
+     * @return the publication outcome, or {@code null}
+     */
+    public static CompletableFuture<Boolean> getLocalPublication(DeserializingMessage message) {
+        return message.getContext(LocalPublication.class).map(LocalPublication::outcome).orElse(null);
+    }
+
+    /*
+        Several registries may handle the same message, for instance in different consumer namespaces; the message is
+        published when any of them logs it.
+     */
+    private static void recordPublication(DeserializingMessage message, CompletableFuture<Boolean> outcome) {
+        CompletableFuture<Boolean> previous = getLocalPublication(message);
+        message.putContext(LocalPublication.class, new LocalPublication(
+                previous == null ? outcome : previous.thenCombine(outcome, Boolean::logicalOr)));
     }
 
     @Override
@@ -560,7 +755,77 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         return selfHandlers.apply(payloadClass)
                 .filter(ignored -> registeredClassHandlers.stream()
                         .noneMatch(handlerClass -> handlerClass.isAssignableFrom(payloadClass)))
+                .filter(ignored -> standInHandlerTypes.isEmpty() || !standInHandlerTypes.contains(payloadClass))
                 .map(h -> Stream.concat(localHandlers.stream(), Stream.of(h)).toList()).orElse(localHandlers);
+    }
+
+    /**
+     * Describes how the local handlers of a message treat it.
+     */
+    public enum LocalHandling {
+        /** No local handler handles the message. */
+        NONE,
+        /** Local handlers handle the message and keep it within this application. */
+        LOCAL_ONLY,
+        /** Local handlers handle the message and at least one of them {@link LocalHandler#logMessage() logs} it. */
+        LOGGED
+    }
+
+    /**
+     * Returns how local handlers would treat a schedule with the given payload type. The answer is derived from the
+     * handler methods that may accept the payload, without resolving their parameters, so it neither loads state nor
+     * depends on it: a local handler that turns out not to handle a schedule when it is due is still counted. Handlers
+     * that stand in for tracked handlers, as in a synchronous TestFixture, are not local handlers.
+     *
+     * @param payloadType the payload type of the schedule
+     * @return whether local handlers may handle such a schedule, and whether one of them logs it
+     */
+    public LocalHandling getScheduleHandling(Class<?> payloadType) {
+        long version = handlerVersion.get();
+        ScheduleHandling cached = scheduleHandling.get(payloadType);
+        if (cached != null && cached.version() == version) {
+            return cached.handling();
+        }
+        LocalHandling result = LocalHandling.NONE;
+        for (Handler<DeserializingMessage> handler : getLocalHandlers(MessageType.SCHEDULE, payloadType)) {
+            Class<?> target = handler.getTargetClass();
+            if (target == null) {
+                continue;
+            }
+            for (Method method : getAnnotatedMethods(target, HandleSchedule.class)) {
+                if (!mayAcceptSchedule(method, payloadType)) {
+                    continue;
+                }
+                // the same rule as ClientUtils.isLocalHandler, for a schedule of the given type
+                Optional<LocalHandler> annotation = getLocalHandlerAnnotation(target, method);
+                if (annotation.isEmpty() && !(target.equals(payloadType) && !ClientUtils.isSelfTracking(target, method))) {
+                    continue;
+                }
+                if (annotation.map(LocalHandler::logMessage).orElse(false)) {
+                    result = LocalHandling.LOGGED;
+                    break;
+                }
+                result = LocalHandling.LOCAL_ONLY;
+            }
+            if (result == LocalHandling.LOGGED) {
+                break;
+            }
+        }
+        if (scheduleHandling.size() < maxPlanCacheSize) {
+            scheduleHandling.put(payloadType, new ScheduleHandling(version, result));
+        }
+        return result;
+    }
+
+    private record ScheduleHandling(long version, LocalHandling handling) {}
+
+    private static boolean mayAcceptSchedule(Method method, Class<?> payloadType) {
+        HandleSchedule annotation = method.getAnnotation(HandleSchedule.class);
+        if (annotation != null && annotation.allowedClasses().length > 0
+            && Arrays.stream(annotation.allowedClasses()).noneMatch(c -> c.isAssignableFrom(payloadType))) {
+            return false;
+        }
+        return method.getParameterCount() == 0 || method.getParameterTypes()[0].isAssignableFrom(payloadType);
     }
 
     /**

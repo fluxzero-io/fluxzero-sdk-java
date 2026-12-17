@@ -12,6 +12,18 @@ application action must call `Fluxzero.schedulePeriodic(...)` explicitly. `initi
 subsequent runs use `delay` or cron. Avoid depending on an implicit initial-delay default: set the intended value and
 test whether the first run is immediate or delayed.
 
+A payload type may declare its own `@HandleSchedule` method. Register that type as a handler to start its schedule
+and to make it run once per schedule. Its handler stays a local handler: the schedule is kept in memory in the
+application that started it (not stored in the Runtime), stops with that application and restarts on registration.
+Tracking does not deliver stored schedules of that type to it unless it has `@LocalHandler(allowExternalMessages =
+true)` or `@TrackSelf`; with `@LocalHandler(logMessage = true)` the schedule also stays in memory, and each handled
+run is published to the schedule log as a record that does not start the schedule elsewhere. An unregistered payload type only runs after the application starts the schedule (for example
+with `schedulePeriodic(...)`), locally in that application. A handler method without a parameter in a `@Periodic` payload type handles only that type; registration starts its schedule, and Spring registers such types found by component
+scanning, so a shared library type only runs in applications whose scan includes it. Set
+`fluxzero.scheduling.autoStartSelfHandling=false` (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`) to turn off both. When an application
+already starts such a schedule by hand under another ID, keep one of the two (or set `autoStart = false`) to avoid two
+schedules.
+
 Cron values may reference an application property. Use `Periodic.DISABLED` (`"-"`) or a property default such as
 `${maintenanceCron:-}` when absence should disable the schedule rather than make application startup fail.
 

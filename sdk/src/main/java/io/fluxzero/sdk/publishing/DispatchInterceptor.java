@@ -129,13 +129,6 @@ public interface DispatchInterceptor {
     }
 
     /**
-     * Returns whether this interceptor may attach transient state during {@link #interceptLocalDispatch}.
-     */
-    default boolean storesLocalDispatchState() {
-        return false;
-    }
-
-    /**
      * Completes side effects that were deferred while a message was still eligible for local handling.
      *
      * <p>This hook may be called before a local handler whose message will subsequently be published. Implementations
@@ -151,12 +144,35 @@ public interface DispatchInterceptor {
     }
 
     /**
-     * Releases transient state retained for a completed local dispatch candidate.
+     * Releases transient state retained for a local dispatch candidate.
+     *
+     * <p>{@link #completeLocalDispatch(Message, boolean)} calls this by default. Fluxzero may also call it earlier,
+     * once the message's data no longer depends on that state, for example after a Model commit has made it durable.
+     * Implementations should therefore be idempotent.</p>
      *
      * @param message the final intercepted message
      */
     default void completeLocalDispatch(Message message) {
         // No-op by default
+    }
+
+    /**
+     * Completes the dispatch of a message that was eligible for local handling, as soon as it is final whether the
+     * message is published.
+     *
+     * <p>Fluxzero calls this once for every such message: after the message has been handed over for publication,
+     * or once it is certain that the message stays local. A local handler that
+     * {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage() logs} the message publishes it as well. When
+     * local handling defers that decision, for example until an asynchronous authorization check has completed, this
+     * is called after the decision, possibly on another thread.</p>
+     *
+     * <p>The default releases transient state through {@link #completeLocalDispatch(Message)}.</p>
+     *
+     * @param message   the final intercepted message
+     * @param published whether this dispatch publishes the message
+     */
+    default void completeLocalDispatch(Message message, boolean published) {
+        completeLocalDispatch(message);
     }
 
     /**
@@ -192,11 +208,6 @@ public interface DispatchInterceptor {
             }
 
             @Override
-            public boolean storesLocalDispatchState() {
-                return delegate.storesLocalDispatchState();
-            }
-
-            @Override
             public void beforeExternalDispatch(Message message, MessageType messageType, String topic) {
                 delegate.beforeExternalDispatch(message, messageType, topic);
             }
@@ -204,6 +215,11 @@ public interface DispatchInterceptor {
             @Override
             public void completeLocalDispatch(Message message) {
                 delegate.completeLocalDispatch(message);
+            }
+
+            @Override
+            public void completeLocalDispatch(Message message, boolean published) {
+                delegate.completeLocalDispatch(message, published);
             }
 
             @Override
