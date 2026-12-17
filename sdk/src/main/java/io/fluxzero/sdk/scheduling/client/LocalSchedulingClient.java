@@ -17,8 +17,11 @@ package io.fluxzero.sdk.scheduling.client;
 import io.fluxzero.common.DelegatingClock;
 import io.fluxzero.common.InMemoryTaskScheduler;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.common.tracking.DefaultTrackingStrategy;
 import io.fluxzero.common.tracking.MessageStore;
+import io.fluxzero.common.tracking.MessageStoreBatch;
 import io.fluxzero.common.tracking.PositionStore;
 import io.fluxzero.common.tracking.TrackingStrategy;
 import io.fluxzero.sdk.tracking.client.LocalTrackingClient;
@@ -27,6 +30,7 @@ import lombok.experimental.Delegate;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Predicate;
 
 import static io.fluxzero.common.ObjectUtils.newWorkerPool;
 
@@ -68,9 +72,10 @@ public class LocalSchedulingClient extends LocalTrackingClient implements Schedu
     }
 
     /**
-     * Replaces the schedule clock and wakes waiting readers. For manually advanced time, call this method
-     * on each change or supply a {@link DelegatingClock} and change its delegate. Readers do not poll a
-     * stationary clock for changes.
+     * Replaces the schedule clock and wakes waiting readers. If a deadline passes between ticks, the
+     * tracker rechecks at increasing intervals for up to one minute from its initial clock reading.
+     * With a coarse clock, delivery can lag the first visible tick. For manually advanced time or ticks
+     * longer than a minute, call this method on each change or update a {@link DelegatingClock} delegate.
      */
     public void setClock(Clock clock) {
         getMessageStore().setClock(clock);
@@ -79,14 +84,20 @@ public class LocalSchedulingClient extends LocalTrackingClient implements Schedu
     @Override
     protected TrackingStrategy createTrackingStrategy(MessageStore store, PositionStore positions, Duration lag) {
         var scheduler = createScheduler(store);
-        var strategy = new DefaultTrackingStrategy(store, positions, scheduler, lag) {
-            void wakeTrackers() {
-                onUpdate(List.of());
+        var schedules = (InMemoryScheduleStore) store;
+        return new DefaultTrackingStrategy(store, positions, scheduler, lag) {
+            // Keep initialization independent of the store lock. A store callback can itself start a read.
+            private final InMemoryScheduleStore.TrackerTimer timer =
+                    new InMemoryScheduleStore.TrackerTimer(scheduler, () -> onUpdate(List.of()));
+
+            @Override
+            protected MessageStoreBatch scanBatch(int[] segment, Position position, int batchSize, long maxBytes,
+                                                  Predicate<? super SerializedMessage> filter,
+                                                  boolean includeDocumentTombstones) {
+                return schedules.scanForTracker(position.lowestIndexForSegment(segment).orElse(null),
+                                                batchSize, maxBytes, filter, timer);
             }
         };
-        // A deadline changes visibility for trackers only. It is not a second dispatch to store monitors.
-        ((InMemoryScheduleStore) store).configureWakeUp(scheduler, strategy::wakeTrackers);
-        return strategy;
     }
 
     InMemoryTaskScheduler createScheduler(MessageStore store) {
