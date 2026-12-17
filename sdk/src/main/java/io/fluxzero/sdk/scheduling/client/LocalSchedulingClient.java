@@ -14,12 +14,21 @@
 
 package io.fluxzero.sdk.scheduling.client;
 
+import io.fluxzero.common.DelegatingClock;
+import io.fluxzero.common.InMemoryTaskScheduler;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.tracking.DefaultTrackingStrategy;
+import io.fluxzero.common.tracking.MessageStore;
+import io.fluxzero.common.tracking.PositionStore;
+import io.fluxzero.common.tracking.TrackingStrategy;
 import io.fluxzero.sdk.tracking.client.LocalTrackingClient;
 import lombok.experimental.Delegate;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
+
+import static io.fluxzero.common.ObjectUtils.newWorkerPool;
 
 /**
  * A client implementation for managing scheduling operations using an in-memory schedule store.
@@ -59,10 +68,30 @@ public class LocalSchedulingClient extends LocalTrackingClient implements Schedu
     }
 
     /**
-     * Replaces the clock used by the underlying in-memory schedule store.
+     * Replaces the schedule clock and wakes waiting readers. For manually advanced time, call this method
+     * on each change or supply a {@link DelegatingClock} and change its delegate. Readers do not poll a
+     * stationary clock for changes.
      */
     public void setClock(Clock clock) {
         getMessageStore().setClock(clock);
+    }
+
+    @Override
+    protected TrackingStrategy createTrackingStrategy(MessageStore store, PositionStore positions, Duration lag) {
+        var scheduler = createScheduler(store);
+        var strategy = new DefaultTrackingStrategy(store, positions, scheduler, lag) {
+            void wakeTrackers() {
+                onUpdate(List.of());
+            }
+        };
+        // A deadline changes visibility for trackers only. It is not a second dispatch to store monitors.
+        ((InMemoryScheduleStore) store).configureWakeUp(scheduler, strategy::wakeTrackers);
+        return strategy;
+    }
+
+    InMemoryTaskScheduler createScheduler(MessageStore store) {
+        return new InMemoryTaskScheduler(
+                "tracking-scheduler-%s".formatted(store), newWorkerPool("tracking-worker-%s".formatted(store), 8));
     }
 
     @Override
