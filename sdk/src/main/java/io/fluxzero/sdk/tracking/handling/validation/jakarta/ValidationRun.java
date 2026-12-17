@@ -143,6 +143,11 @@ final class ValidationRun {
         return settings.valueExtractors();
     }
 
+    /** Whether parameter names come from the validation metadata rather than from a configured provider. */
+    boolean usesDefaultParameterNames() {
+        return settings.parameterNameProvider() instanceof ValidationSettings.DefaultParameterNameProvider;
+    }
+
     List<String> parameterNames(Executable executable) {
         return switch (executable) {
             case Constructor<?> constructor -> settings.parameterNameProvider().getParameterNames(constructor);

@@ -16,6 +16,7 @@
 package io.fluxzero.sdk.tracking.handling.validation.jakarta;
 
 import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.web.WebParamParameterResolver;
 import jakarta.validation.ElementKind;
 import jakarta.validation.Valid;
 
@@ -45,7 +46,7 @@ record ExecutableValidationMetadata(List<ConstraintMeta> crossParameterConstrain
     void validate(ValidationRun run, Object target, Executable executable, Object[] arguments,
                   Class<?>[] groups) {
         ValidationPath executablePath = ValidationPath.root().appendExecutable(name, kind);
-        List<String> parameterNames = run.parameterNames(executable);
+        List<String> parameterNames = run.usesDefaultParameterNames() ? List.of() : run.parameterNames(executable);
         for (Class<?> group : groups) {
             for (ConstraintMeta constraint : crossParameterConstraints) {
                 run.validateValue(target == null ? executable : target, constraint, arguments, group,
@@ -163,7 +164,7 @@ record ParameterMetadata(String name, int index, List<ConstraintMeta> constraint
         List<ValidationAnnotationUtils.GroupConversion> conversions = parameters.stream()
                 .flatMap(p -> ValidationAnnotationUtils.groupConversions(p).stream())
                 .toList();
-        return new ParameterMetadata(parameter.isNamePresent() ? parameter.getName() : "arg" + index, index,
+        return new ParameterMetadata(defaultName(parameter, index), index,
                                      constraints, TypeUseValidationMetadata.of(parameter.getAnnotatedType(), constraints,
                                                                     cascaded, conversions),
                                      cascaded,
@@ -179,6 +180,20 @@ record ParameterMetadata(String name, int index, List<ConstraintMeta> constraint
         typeUse.validate(run, owner, value, group, path);
         if (cascaded) {
             typeUse.cascade(run, value, ValidationAnnotationUtils.convertGroup(group, conversions), path);
+        }
+    }
+
+    /**
+     * A parameter that a web request supplies is named as in that request, so that a violation names what the caller
+     * sent. Other parameters have their Java name, or {@code argN} when the class was compiled without names.
+     */
+    private static String defaultName(Parameter parameter, int index) {
+        String fallback = parameter.isNamePresent() ? parameter.getName() : "arg" + index;
+        try {
+            return WebParamParameterResolver.webParameterName(parameter).orElse(fallback);
+        } catch (RuntimeException e) {
+            // No name is known for the web parameter; resolving it reports that when a request arrives
+            return fallback;
         }
     }
 }

@@ -87,18 +87,7 @@ public class WebParamParameterResolver implements ParameterResolver<HasMessage> 
                 return null;
             }
             ParamField f = field.get();
-            String value = f.getValue();
-            String name;
-            if (isBlank(value)) {
-                if (p.isNamePresent()) {
-                    name = p.getName();
-                } else {
-                    var registry = ParameterRegistry.of(p.getDeclaringExecutable().getDeclaringClass());
-                    name = registry.getParameterName(p);
-                }
-            } else {
-                name = value;
-            }
+            String name = parameterName(p, f);
             ParameterValue parameterValue = context.getParameter(name, f.getType());
             Object result;
             try {
@@ -113,6 +102,26 @@ public class WebParamParameterResolver implements ParameterResolver<HasMessage> 
             }
             return result;
         };
+    }
+
+    /**
+     * Returns the name under which a web request supplies the given handler parameter: the name in its
+     * {@link WebParam} annotation such as {@link QueryParam}, or else the name of the Java parameter.
+     *
+     * @param parameter a handler method parameter
+     * @return the name of the web parameter, or empty if the parameter has no {@link WebParam} annotation
+     */
+    public static Optional<String> webParameterName(Parameter parameter) {
+        return ReflectionUtils.getAnnotationAs(parameter, WebParam.class, ParamField.class)
+                .map(field -> parameterName(parameter, field));
+    }
+
+    private static String parameterName(Parameter p, ParamField field) {
+        if (!isBlank(field.getValue())) {
+            return field.getValue();
+        }
+        return p.isNamePresent() ? p.getName()
+                : ParameterRegistry.of(p.getDeclaringExecutable().getDeclaringClass()).getParameterName(p);
     }
 
     private static ValidationException invalidParameter(WebParameterSource source, String name, String problem) {

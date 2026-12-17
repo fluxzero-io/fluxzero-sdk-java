@@ -55,11 +55,12 @@ class WebParamBadRequestTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void constraintOnAParameterIsReportedWithoutTheHandlerMethod(boolean sync) throws Exception {
-        // The compiled parameter name, which is arg0 unless the code is compiled with -parameters
-        String parameter = Handler.class.getDeclaredMethod("constrained", String.class).getParameters()[0].getName();
-        fixture(sync).whenGet("/constrained?term=")
-                .expectWebResponse(badRequest(parameter + " must not be blank"));
+    void constraintOnAParameterIsReportedUnderItsRequestName(boolean sync) {
+        fixture(sync).whenGet("/constrained?term=a")
+                .expectWebResponse(badRequest("X-Request-Id must not be blank"));
+        fixture(sync).withHeader("X-Request-Id", "1").whenGet("/constrained?term=")
+                .expectWebResponse(badRequest("term must not be blank"));
+        fixture(sync).withHeader("X-Request-Id", "1").whenGet("/constrained?term=a").expectWebResponse(ok("a/1"));
     }
 
     @Test
@@ -93,8 +94,9 @@ class WebParamBadRequestTest {
         }
 
         @HandleGet("/constrained")
-        String constrained(@QueryParam("term") @NotBlank String term) {
-            return term;
+        String constrained(@QueryParam("term") @NotBlank String term,
+                           @HeaderParam("X-Request-Id") @NotBlank String requestId) {
+            return term + "/" + requestId;
         }
 
         @HandleGet("/boxed")
