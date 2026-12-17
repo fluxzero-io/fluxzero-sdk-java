@@ -10,6 +10,16 @@
     "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore",
     "kind" : "class"
   }, {
+    "file" : "InMemoryScheduleStore.TrackerTimer.json",
+    "name" : "InMemoryScheduleStore.TrackerTimer",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$TrackerTimer",
+    "kind" : "record"
+  }, {
+    "file" : "InMemoryScheduleStore.WakeUp.json",
+    "name" : "InMemoryScheduleStore.WakeUp",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp",
+    "kind" : "class"
+  }, {
     "file" : "LocalSchedulingClient.json",
     "name" : "LocalSchedulingClient",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.client.LocalSchedulingClient",

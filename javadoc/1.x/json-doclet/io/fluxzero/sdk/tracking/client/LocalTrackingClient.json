@@ -365,6 +365,32 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "createTrackingStrategy",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.LocalTrackingClient#createTrackingStrategy",
+    "returnType" : "io.fluxzero.common.tracking.TrackingStrategy",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "store",
+      "type" : "io.fluxzero.common.tracking.MessageStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "positions",
+      "type" : "io.fluxzero.common.tracking.PositionStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "lag",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates the strategy owned by this client when tracking is first used. "
+  }, {
     "name" : "disconnectTracker",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.LocalTrackingClient#disconnectTracker",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
