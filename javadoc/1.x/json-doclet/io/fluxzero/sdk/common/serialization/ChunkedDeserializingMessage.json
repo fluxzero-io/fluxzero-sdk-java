@@ -29,7 +29,7 @@
     "name" : "aggregatedSerializedMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage.aggregatedSerializedMessage",
     "type" : "io.fluxzero.common.api.SerializedMessage",
-    "modifiers" : [ "private", "volatile" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -90,6 +90,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "source",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage.source",
+    "type" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "streamingMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage.streamingMessage",
     "type" : "io.fluxzero.sdk.common.Message",
@@ -144,6 +152,26 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Creates a chunked message view starting at the first observed chunk.\n\n @param firstChunk  the first chunk of the message\n @param messageType the type of message being reconstructed\n @param topic       the topic associated with the message, if any\n @param serializer  the serializer used for typed payload access\n"
+  }, {
+    "name" : "ChunkedDeserializingMessage",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#ChunkedDeserializingMessage",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "methods" : [ {
     "name" : "aggregatedMessage",
@@ -171,7 +199,7 @@
     "name" : "appendChunk",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#appendChunk",
     "returnType" : "void",
-    "modifiers" : [ "public", "synchronized" ],
+    "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -219,7 +247,7 @@
     "name" : "appendObservedContinuation",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#appendObservedContinuation",
     "returnType" : "void",
-    "modifiers" : [ "public", "synchronized" ],
+    "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -234,6 +262,17 @@
   }, {
     "name" : "awaitCompletion",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#awaitCompletion",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "checkAggregationEnabled",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#checkAggregationEnabled",
     "returnType" : "void",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
@@ -305,7 +344,7 @@
     "name" : "enableStreamingOnlyMode",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#enableStreamingOnlyMode",
     "returnType" : "void",
-    "modifiers" : [ "public", "synchronized" ],
+    "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
@@ -563,6 +602,25 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "withMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage#withMetadata",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Retain the live stream and the complete request body when an interceptor replaces web request headers. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

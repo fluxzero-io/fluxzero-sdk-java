@@ -914,7 +914,7 @@
     "name" : "withSameContext",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#withSameContext",
     "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
-    "modifiers" : [ "private" ],
+    "modifiers" : [ ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
