@@ -124,6 +124,8 @@ class InMemoryMessageStoreTest {
         assertEquals(List.of(), batch.messages());
         assertEquals(3L, batch.lastScannedIndex());
         assertEquals(3, batch.scannedSize());
+        batch.messages().add(message(4L));
+        assertTrue(store.scanBatch(null, 3, true, 0L, message -> false).messages().isEmpty());
     }
 
     @Test
