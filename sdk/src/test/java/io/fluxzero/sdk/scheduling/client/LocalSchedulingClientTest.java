@@ -41,6 +41,9 @@ import static io.fluxzero.common.Guarantee.STORED;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LocalSchedulingClientTest {
     private static final Instant START = Instant.parse("2030-01-01T00:00:00Z");
@@ -69,6 +72,116 @@ class LocalSchedulingClientTest {
     private void advance(long millis) {
         time.setDelegate(Clock.fixed(START.plusMillis(millis), ZoneOffset.UTC));
         timer.setDelegate(Clock.fixed(Instant.ofEpochMilli(millis), ZoneOffset.UTC));
+    }
+
+    @Test
+    void firstTrackerCanInitializeWhileAScanHoldsTheStoreLock() {
+        try (var client = client(); var worker = Executors.newSingleThreadExecutor()) {
+            var due = schedule("one", "one", START);
+            client.schedule(STORED, due).join();
+            var store = client.getMessageStore();
+            var batch = store.scanBatch(-1L, 1, false, 0, message -> {
+                // A concurrent first read must release the lazy initialization lock before it needs the store.
+                assertTrue(Thread.holdsLock(store));
+                var initialized = worker.submit(client::getTrackingStrategy);
+                try {
+                    assertSame(initialized.get(2, SECONDS), client.getTrackingStrategy());
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                return client.read("nested", -1L, consumer).resultNow().getMessages().contains(message);
+            });
+            assertEquals(List.of(due.getMessage()), batch.messages());
+        }
+    }
+
+    @Test
+    void directReadsKeepTheirClockFailuresAndDoNotArmTrackerWakeUps() {
+        try (var client = client()) {
+            client.schedule(STORED, schedule("one", "one", START.plusSeconds(5))).join();
+            var failure = new DateTimeException("failed to read the schedule clock");
+            var calls = new AtomicInteger();
+            onClockRead(() -> {
+                if (calls.getAndIncrement() == 0) {
+                    throw failure;
+                }
+            });
+            for (int i = 0; i < 2; i++) {
+                calls.set(0);
+                assertSame(failure, assertThrows(DateTimeException.class,
+                        () -> client.readRange(0, Long.MAX_VALUE, 10)));
+                assertEquals(1, calls.get());
+                assertEquals(List.of(), client.readRange(0, Long.MAX_VALUE, 10));
+                assertEquals(List.of(), wakeUps());
+                client.getTrackingStrategy();
+            }
+        }
+    }
+
+    @Test
+    void tickingClockDeliversOnTheFirstVisibleSecondWithoutAnotherWrite() throws Exception {
+        try (var client = client()) {
+            client.setClock(Clock.tick(time, Duration.ofSeconds(1)));
+            var due = schedule("one", "one", START.plusMillis(50));
+            client.schedule(STORED, due).join();
+            var first = client.read("first", -1L, consumer);
+            var second = client.read("second", -1L, consumer.toBuilder().name("other").build());
+            advance(100);
+            advance(999);
+            assertFalse(first.isDone());
+            assertFalse(second.isDone());
+            advance(1000);
+            assertEquals(List.of(due.getMessage()), first.get(2, SECONDS).getMessages());
+            assertEquals(List.of(due.getMessage()), second.get(2, SECONDS).getMessages());
+            assertEquals(List.of(), wakeUps());
+        }
+    }
+
+    @Test
+    void tickBetweenApplicationClockReadAndRearmingCannotSkipTheNextCheck() throws Exception {
+        try (var client = client()) {
+            var due = schedule("one", "one", START.plusMillis(950));
+            client.schedule(STORED, due).join();
+            var read = client.read("tracker", -1L, consumer);
+            time.setDelegate(new DelegatingClock() {
+                @Override
+                public long millis() {
+                    // Return the previous tick, but let both clocks advance before the tracker can rearm.
+                    advance(1_000);
+                    return START.toEpochMilli();
+                }
+
+                @Override
+                public Instant instant() {
+                    return Instant.ofEpochMilli(millis());
+                }
+            });
+            timer.setDelegate(Clock.fixed(Instant.ofEpochMilli(999), ZoneOffset.UTC));
+            assertEquals(List.of(due.getMessage()), read.get(2, SECONDS).getMessages());
+            assertEquals(List.of(), wakeUps());
+        }
+    }
+
+    @Test
+    void cancellationDuringATickCheckRetainsTheNextDeadline() throws Exception {
+        try (var client = client()) {
+            client.setClock(Clock.tick(time, Duration.ofMinutes(1)));
+            var first = schedule("one", "one", START.plusMillis(50));
+            var second = schedule("two", "two", START.plusSeconds(2));
+            client.schedule(STORED, first, second).join();
+            var read = client.read("tracker", -1L, consumer);
+            advance(100);
+            client.cancelSchedule("one", STORED).join();
+            advance(2_000);
+            assertFalse(read.isDone());
+            assertEquals(List.of(Instant.ofEpochSecond(4)), wakeUps());
+            advance(59_999);
+            assertFalse(read.isDone());
+            assertEquals(List.of(Instant.ofEpochSecond(60)), wakeUps());
+            advance(60_000);
+            assertEquals(List.of(second.getMessage()), read.get(2, SECONDS).getMessages());
+            assertEquals(List.of(), wakeUps());
+        }
     }
 
     @Test
@@ -238,13 +351,18 @@ class LocalSchedulingClientTest {
     }
 
     @Test
-    void stationaryClockDoesNotCauseRepeatedWakeUps() throws Exception {
+    void stationaryClockStopsRecheckingAfterOneMinute() throws Exception {
         try (var client = client()) {
             var due = schedule("one", "one", START.plusMillis(1));
             client.schedule(STORED, due).join();
             var read = client.read("tracker", -1L, consumer);
             timer.setDelegate(Clock.fixed(Instant.ofEpochMilli(1), ZoneOffset.UTC));
             assertFalse(read.isDone());
+            for (long second : new long[]{1, 2, 4, 8, 16, 32, 60}) {
+                assertEquals(List.of(Instant.ofEpochSecond(second)), wakeUps());
+                timer.setDelegate(Clock.fixed(Instant.ofEpochSecond(second), ZoneOffset.UTC));
+                assertFalse(read.isDone());
+            }
             assertEquals(List.of(), wakeUps());
             client.setClock(Clock.fixed(START.plusMillis(1), ZoneOffset.UTC));
             assertEquals(List.of(due.getMessage()), read.get(2, SECONDS).getMessages());
@@ -260,6 +378,9 @@ class LocalSchedulingClientTest {
             var read = client.read("tracker", -1L, consumer);
             timer.setDelegate(Clock.fixed(Instant.ofEpochMilli(1), ZoneOffset.UTC));
             assertFalse(read.isDone());
+            assertEquals(List.of(Instant.ofEpochSecond(1)), wakeUps());
+            timer.setDelegate(Clock.fixed(Instant.ofEpochSecond(60), ZoneOffset.UTC));
+            assertFalse(read.isDone());
             assertEquals(List.of(), wakeUps());
 
             time.setDelegate(Clock.fixed(START.plusMillis(1), ZoneOffset.UTC));
@@ -269,7 +390,7 @@ class LocalSchedulingClientTest {
 
     private List<Instant> wakeUps() {
         // Read timeouts and tracker maintenance use absolute wall time, well beyond this timer's epoch.
-        return scheduler.getScheduledDeadlines().stream().filter(t -> t.isBefore(Instant.EPOCH.plusSeconds(60))).toList();
+        return scheduler.getScheduledDeadlines().stream().filter(t -> t.isBefore(Instant.EPOCH.plusSeconds(120))).toList();
     }
 
     private static SerializedSchedule schedule(String id, String messageId, Instant deadline) {
