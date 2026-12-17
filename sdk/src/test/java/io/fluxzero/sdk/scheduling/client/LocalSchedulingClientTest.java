@@ -22,6 +22,7 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.common.tracking.MessageStore;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import org.junit.jupiter.api.Test;
@@ -109,6 +110,8 @@ class LocalSchedulingClientTest {
             // Consume the write notification before advancing time. Only the earlier deadline can wake this read.
             var batch = read.get(2, SECONDS);
             assertEquals(List.of(marker.getMessage()), batch.getMessages());
+            assertFalse(client.hasSchedule("cancel"));
+            assertEquals(replacement.getMessage(), client.getSchedule("change").getMessage());
             var next = client.read("tracker", batch.getLastIndex(), consumer);
             assertFalse(next.isDone());
             advance(10);
@@ -195,6 +198,27 @@ class LocalSchedulingClientTest {
             timer.setDelegate(Clock.fixed(Instant.ofEpochMilli(2), ZoneOffset.UTC));
             assertEquals(0, reads.get());
             assertFalse(read.isDone());
+        }
+    }
+
+    @Test
+    void expiringTheFirstScheduleMovesTheWakeUpToTheNextActiveId() throws Exception {
+        try (var client = client()) {
+            var serializer = new JacksonSerializer();
+            var message = new SerializedMessage(
+                    serializer.serialize("first"), Metadata.empty(), "old", START.toEpochMilli());
+            var first = new SerializedSchedule("one", START.plusMillis(1).toEpochMilli(), message, false);
+            var second = schedule("two", "next", START.plusMillis(2));
+            client.schedule(STORED, first, second).join();
+            var read = client.read("tracker", -1L, consumer);
+            assertEquals(List.of(Instant.ofEpochMilli(1)), wakeUps());
+
+            time.setDelegate(Clock.fixed(START.plusMillis(1), ZoneOffset.UTC));
+            client.getMessageStore().removeExpiredSchedules(serializer);
+            assertFalse(client.hasSchedule("one"));
+            assertEquals(List.of(Instant.ofEpochMilli(2)), wakeUps());
+            advance(2);
+            assertEquals(List.of(second.getMessage()), read.get(2, SECONDS).getMessages());
         }
     }
 

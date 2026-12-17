@@ -20,17 +20,20 @@ import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.scheduling.SerializedSchedule;
+import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore;
+import io.fluxzero.sdk.scheduling.Schedule;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.Map;
-import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.fluxzero.common.Guarantee.STORED;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -102,10 +105,98 @@ class InMemoryScheduleStoreTest {
         assertNull(store.getSchedule("schedule"));
     }
 
+    @Test
+    void replacementAndExpiryKeepIdsAtTheSameMillisecondIndependent() {
+        var clock = Clock.fixed(Instant.now(), ZoneOffset.UTC);
+        try (var store = new InMemoryScheduleStore(null, clock)) {
+            Instant due = clock.instant().plusSeconds(60);
+            var first = schedule("a", "first", true, due);
+            var second = schedule("b", "second", true, due);
+            var replacement = schedule("a", "replacement", false, due);
+            store.schedule(STORED, first, second, replacement).join();
+            store.schedule(STORED, first).join();
+            assertEquals("replacement", store.getSchedule("a").getMessage().getMessageId());
+            assertEquals(List.of("replacement", "second"), store.getBatch(null, 10, true, true).stream()
+                    .map(SerializedMessage::getMessageId).toList());
+
+            store.setClock(Clock.offset(clock, Duration.ofMinutes(2)));
+            store.setRetentionTime(Duration.ofMinutes(1));
+            store.schedule(STORED, schedule("c", "later", false, due.plusSeconds(60))).join();
+            store.setRetentionTime(null);
+            assertFalse(store.hasSchedule("a"));
+            assertFalse(store.hasSchedule("b"));
+            assertEquals("later", store.getSchedule("c").getMessage().getMessageId());
+
+            store.schedule(STORED, schedule("a", "again", true, due)).join();
+            assertEquals("again", store.getSchedule("a").getMessage().getMessageId());
+            store.setRetentionTime(Duration.ZERO);
+            store.schedule(STORED).join();
+            assertFalse(store.hasSchedule("a"));
+            assertFalse(store.hasSchedule("c"));
+
+            store.setRetentionTime(null);
+            store.schedule(STORED, first).join();
+            assertTrue(store.hasSchedule("a"));
+            store.truncate();
+            assertNull(store.getSchedule("a"));
+        }
+    }
+
+    @Test
+    void staleParentCannotCancelAnOrdinaryReplacementDuringIndexAssignment() {
+        try (var store = new InMemoryScheduleStore(null, Clock.fixed(NOW, ZoneOffset.UTC));
+             var models = new InMemoryEventStore() {
+                 @Override
+                 public boolean validScheduleParentBindings(Map<String, Long> bindings) {
+                     return true;
+                 }
+
+                 @Override
+                 public long scheduleParentEpoch(String id) {
+                     return 1L;
+                 }
+             }) {
+            store.configureParents(models, ignored -> {});
+            var message = new SerializedMessage(new Data<>(new byte[0], "test", 0), Metadata.empty(),
+                                                "original", NOW.toEpochMilli()) {
+                @Override
+                public void setIndex(Long index) {
+                    super.setIndex(index);
+                    store.schedule(STORED, schedule("a", "replacement", false)).join();
+                }
+            };
+            var original = new SerializedSchedule("a", NOW.plusSeconds(30).toEpochMilli(), message, false);
+            store.scheduleBoundToParents(STORED, Map.of("parent", 0L), original).join();
+            assertEquals("replacement", store.getSchedule("a").getMessage().getMessageId());
+            assertEquals(1, store.getBatch(null, 10, true, true).size());
+        }
+    }
+
+    @Test
+    void lookupReflectsChangesToTheLiveViewInASubclass() {
+        try (var store = new InMemoryScheduleStore(null, Clock.fixed(NOW, ZoneOffset.UTC)) {
+            @Override
+            protected List<Schedule> asList(Map<Long, String> schedules, Serializer serializer) {
+                schedules.clear();
+                return List.of();
+            }
+        }) {
+            store.schedule(STORED, schedule("a", "first", false)).join();
+            store.getFutureSchedules(null);
+            assertFalse(store.hasSchedule("a"));
+            store.schedule(STORED, schedule("a", "again", true)).join();
+            assertEquals("again", store.getSchedule("a").getMessage().getMessageId());
+        }
+    }
+
     private static SerializedSchedule schedule(String scheduleId, String messageId, boolean ifAbsent) {
+        return schedule(scheduleId, messageId, ifAbsent, NOW.plusSeconds(60));
+    }
+
+    private static SerializedSchedule schedule(String scheduleId, String messageId, boolean ifAbsent, Instant due) {
         SerializedMessage message = new SerializedMessage(
                 new Data<>(messageId.getBytes(UTF_8), String.class.getName(), 0, "text/plain"),
                 Metadata.empty(), messageId, NOW.toEpochMilli());
-        return new SerializedSchedule(scheduleId, NOW.plusSeconds(60).toEpochMilli(), message, ifAbsent);
+        return new SerializedSchedule(scheduleId, due.toEpochMilli(), message, ifAbsent);
     }
 }
