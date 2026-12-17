@@ -23,15 +23,107 @@ import org.junit.jupiter.api.Test;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BinaryWireTest {
+
+    @Test
+    void tracksOnlyRetainedCopiesAndReleasesEachOnce() throws Exception {
+        var source = new SerializedMessage(new Data<>(new byte[128], "type", 1), Metadata.empty(), "id", 1L);
+        byte[] frame = BinaryWire.encodeEnvelopes(List.of(source, source, source));
+        var messages = BinaryWire.decodeEnvelopes(frame, frame.length);
+        var bytes = new AtomicInteger();
+        var counter = new BinaryWire.PayloadCopies(bytes::addAndGet);
+        var other = new BinaryWire.PayloadCopies(ignored -> {});
+        for (var message : messages) {
+            assertEquals(128, counter.track(message));
+            assertEquals(0, other.track(message));
+        }
+        assertEquals(0, counter.track(source));
+        assertEquals(0, counter.track(BinaryWire.prepareEnvelope(source)));
+        assertArrayEquals(frame, BinaryWire.encodeEnvelopes(messages));
+        var data = messages.getFirst().getData();
+        assertSame(frame, data.byteArrayView().array());
+        assertEquals(0, bytes.get());
+        assertSame(data.getValue(), data.getValue());
+        assertEquals(128, bytes.get());
+        other.release(messages.getFirst());
+        assertEquals(128, bytes.get());
+        messages.get(1).getData();
+        for (var message : messages) {
+            counter.release(message);
+            assertEquals(128, message.getData().getValue().length);
+            assertEquals(0, counter.track(message));
+        }
+        assertEquals(0, bytes.get());
+    }
+
+    @Test
+    void balancesReleaseDuringTheFirstNotification() throws Exception {
+        var source = new SerializedMessage(new Data<>(new byte[32], "type", 1), Metadata.empty(), "id", 1L);
+        byte[] frame = BinaryWire.encodeEnvelope(source);
+        var message = BinaryWire.decodeEnvelope(frame, frame.length);
+        var deltas = new ArrayList<Integer>();
+        var tracker = new AtomicReference<BinaryWire.PayloadCopies>();
+        tracker.set(new BinaryWire.PayloadCopies(size -> {
+            deltas.add(size);
+            if (size > 0) {
+                tracker.get().release(message);
+            }
+        }));
+        assertEquals(32, tracker.get().track(message));
+        assertEquals(32, message.getData().getValue().length);
+        assertEquals(List.of(32, -32), deltas);
+    }
+
+    @Test
+    void reportsBackingArraysByIdentityWithoutDecodingTheEnvelope() throws Exception {
+        var source = new SerializedMessage(new Data<>(new byte[]{1, 2}, "type", 1),
+                                           Metadata.of("key", "value"), "message", 1L);
+        byte[] frame = BinaryWire.encodeEnvelopes(List.of(source, source));
+        var messages = BinaryWire.decodeEnvelopes(frame, frame.length);
+        var buffers = new HashMap<Object, Integer>();
+        assertTrue(BinaryWire.visitBackingBuffers(source, null, buffers::put));
+        assertTrue(buffers.isEmpty());
+        var prepared = BinaryWire.prepareEnvelope(source);
+        assertTrue(BinaryWire.visitBackingBuffers(prepared, null, buffers::put));
+        assertEquals(prepared.getBytes(), buffers.remove(null).longValue());
+        var keys = new ArrayList<Object>();
+        for (var message : messages) {
+            Object previous = keys.isEmpty() ? null : keys.getLast();
+            assertTrue(BinaryWire.visitBackingBuffers(message, previous, (key, size) -> {
+                keys.add(key);
+                buffers.put(key, size);
+            }));
+            for (String name : List.of("decodedData", "decodedMetadata")) {
+                var field = message.getClass().getDeclaredField(name);
+                field.setAccessible(true);
+                assertNull(field.get(message));
+            }
+        }
+        assertEquals(2, keys.size());
+        assertSame(keys.getFirst(), keys.getLast());
+        assertEquals(List.of(frame.length), List.copyOf(buffers.values()));
+        var copy = BinaryWire.decodeEnvelopes(frame.clone(), frame.length).getFirst();
+        assertTrue(BinaryWire.visitBackingBuffers(copy, keys.getLast(), buffers::put));
+        assertEquals(2, buffers.size());
+        copy.setData(source.getData());
+        buffers.clear();
+        assertFalse(BinaryWire.visitBackingBuffers(copy, keys.getLast(), buffers::put));
+        assertTrue(buffers.isEmpty());
+    }
 
     @Test
     void roundTripsPrimitivesStringsArraysAndEnvelopeWithoutCopyingTheEnvelope() throws Exception {
