@@ -79,7 +79,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | An event for every Model change | Nothing; the payload of an applied command is published as event, and only when it changed a Model. No second event type that describes the new state | `/docs/sdk/manuals/apply` |
 | The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/entities/graph-events` |
 | Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/manuals/graph` |
-| An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/handlers/specialized` |
+| An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/manuals/websocket` |
 
 ## Stateful handlers
 
@@ -191,7 +191,7 @@ does ask for one.
 | **Sending and handling messages** | | |
 | Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |
 | Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/manuals/routing-key` |
-| A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/handlers` |
+| A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/manuals/handlers` |
 | Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/manuals/handlers` |
 | A message that may only be handled inside this application | `@LocalOnly` on the payload | `/docs/sdk/manuals/local-handling` |
 | Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class, method or package | `/docs/sdk/manuals/local-handling` |

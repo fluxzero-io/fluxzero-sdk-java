@@ -9208,7 +9208,8 @@
         "LocalHandler",
         "Fluxzero.sendCommandAndWait",
         "Fluxzero.sendAndForgetCommand",
-        "Fluxzero.publishEvent"
+        "Fluxzero.publishEvent",
+        "CompletableFuture"
       ],
       "links": [
         {

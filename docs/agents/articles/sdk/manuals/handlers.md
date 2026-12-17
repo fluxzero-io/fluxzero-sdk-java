@@ -90,6 +90,7 @@ class; see `/docs/sdk/manuals/queries`.
 | A handler class with its own position in the log, its own threads or its own error handling | `@Consumer(name = "notifications")` on the class; see `/docs/sdk/tracking` |
 | A handler that is called where the message is sent, in the same thread | `@LocalHandler` on the class or method |
 | A command handler whose result nobody waits for | `@HandleCommand(passive = true)` |
+| A result that comes later, such as from a call that is still running | Return a `CompletableFuture`; the sender gets its value, or its error |
 
 ## Edge cases
 
@@ -102,6 +103,9 @@ class; see `/docs/sdk/manuals/queries`.
 - **A passive command handler in a test.** `whenCommand` waits for a result, and a passive handler gives none, so
   the test fails with a timeout. Send the command with `whenExecuting(fluxzero ->
   Fluxzero.sendAndForgetCommand(command))`.
+- **A handler that returns a `CompletableFuture`, in a test.** `TestFixture.create()` does not wait for a future
+  that is completed later by another thread: the test fails with `did not receive a dispatch result in time`. Test
+  such a handler with `TestFixture.createAsync()`.
 - **A handler that fails.** A failing event handler does not undo the command that led to the event; the command
   has succeeded and the event stays. What happens to the failed message is set by the error handling of the
   consumer; see `/docs/sdk/tracking`.
