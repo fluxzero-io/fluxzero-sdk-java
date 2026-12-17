@@ -53,6 +53,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 
@@ -335,25 +336,29 @@ public final class DocumentMessageReader {
     private static final class SourceDocumentMessage extends SerializedMessage {
         private final transient DocumentSource original;
         private final transient boolean combine;
+        private final transient UnaryOperator<Metadata> mapper;
         private transient volatile Metadata combined;
 
         private SourceDocumentMessage(SerializedMessage source) {
             this(source, source.getData(), source.getMetadata(), source.getSegment(),
-                 new DocumentSource(source.getData(), source.getMetadata()), true, null);
+                 new DocumentSource(source.getData(), source.getMetadata()), true, null, null);
         }
 
         private SourceDocumentMessage(SourceDocumentMessage source, Data<byte[]> data, Integer segment) {
-            this(source, data, source.envelope(), segment, source.original, source.combine, source.combined);
+            this(source, data, source.envelope(), segment, source.original, source.combine, source.combined,
+                 source.mapper);
         }
 
         private SourceDocumentMessage(SerializedMessage source, Data<byte[]> data, Metadata metadata, Integer segment,
-                                      DocumentSource original, boolean combine, Metadata combined) {
+                                      DocumentSource original, boolean combine, Metadata combined,
+                                      UnaryOperator<Metadata> mapper) {
             super(data, metadata, segment, source.getIndex(), source.getSource(),
                   source.getTarget(), source.getRequestId(), source.getTimestamp(), source.getMessageId(),
                   source.getOriginalRevision(), source.getRoute());
             this.original = original;
             this.combine = combine;
             this.combined = combined;
+            this.mapper = mapper;
         }
 
         private Metadata envelope() {
@@ -369,6 +374,9 @@ public final class DocumentMessageReader {
             if (result == null) {
                 Metadata envelope = envelope();
                 Metadata stored = userMetadata(storedMetadata(original.data()));
+                if (!stored.getEntries().isEmpty() && mapper != null) {
+                    stored = mapper.apply(stored);
+                }
                 combined = result = envelope == null ? stored
                         : stored.getEntries().isEmpty() ? envelope : stored.with(envelope);
             }
@@ -396,7 +404,21 @@ public final class DocumentMessageReader {
         @Override
         public SerializedMessage withMetadata(Metadata metadata) {
             return (combine ? combined != null && metadata == combined : metadata == envelope()) ? this
-                    : new SourceDocumentMessage(this, getData(), metadata, getSegment(), original, false, null);
+                    : new SourceDocumentMessage(this, getData(), metadata, getSegment(), original, false, null,
+                                                null);
+        }
+
+        @Override
+        public SerializedMessage mapMetadata(UnaryOperator<Metadata> mapper) {
+            if (!combine || combined != null) {
+                return super.mapMetadata(mapper);
+            }
+            // Keeps the stored metadata undecoded: the function is applied to it once it is read
+            Metadata envelope = envelope();
+            UnaryOperator<Metadata> previous = this.mapper;
+            return new SourceDocumentMessage(this, getData(), envelope == null ? null : mapper.apply(envelope),
+                                             getSegment(), original, true, null,
+                                             previous == null ? mapper : m -> mapper.apply(previous.apply(m)));
         }
 
         @Override
