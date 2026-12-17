@@ -54,11 +54,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class TestFixtureLocalHandlingTest {
     private static final List<String> SEEN = new CopyOnWriteArrayList<>();
-    private static final java.util.concurrent.atomic.AtomicLong START = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicBoolean IDLE = new java.util.concurrent.atomic.AtomicBoolean();
 
     @BeforeEach
     void reset() {
         SEEN.clear();
+        IDLE.set(false);
     }
 
     @ParameterizedTest
@@ -110,17 +111,16 @@ class TestFixtureLocalHandlingTest {
     @ValueSource(booleans = {false, true})
     void anAsynchronousFixtureDoesNotWaitForAnEventThatStaysLocal(boolean async) {
         // Without local handling the fixture waits for the tracked handler; here nothing will ever consume the event.
-        fixture(async, new LocalEventHandler(), new TrackedHandler())
-                .consumerTimeout(java.time.Duration.ofMinutes(1))
-                .whenExecuting(fc -> {
-                    long start = System.nanoTime();
+        // The timeout only bounds a failing run: the evidence is that no consumer has work left after the dispatch
+        TestFixture fixture = fixture(async, new LocalEventHandler(), new TrackedHandler())
+                .consumerTimeout(java.time.Duration.ofSeconds(1));
+        fixture.whenExecuting(fc -> {
                     Fluxzero.publishEvent(new LocalEvent());
-                    START.set(start);
+                    IDLE.set(fixture.checkConsumers());
                 })
                 .expectThat(fc -> assertEquals(List.of("local"), SEEN))
                 .expectThat(fc -> org.junit.jupiter.api.Assertions.assertTrue(
-                        java.time.Duration.ofNanos(System.nanoTime() - START.get()).toSeconds() < 30,
-                        "The fixture waited for an event that was never published"));
+                        IDLE.get(), "The fixture waits for an event that was never published"));
     }
 
     @ParameterizedTest
@@ -155,18 +155,17 @@ class TestFixtureLocalHandlingTest {
         CompletableFuture<Void> ready = new CompletableFuture<>();
         AtomicReference<String> role = new AtomicReference<>("admin");
         // The command is dispatched for an admin; the role is revoked before the deferred handler is authorized.
-        securedFixture(async, ready, role)
-                .consumerTimeout(java.time.Duration.ofMinutes(1))
-                .whenExecuting(fc -> {
-                    START.set(System.nanoTime());
+        // The timeout only bounds a failing run: the evidence is that no consumer has work left after the dispatch
+        TestFixture fixture = securedFixture(async, ready, role).consumerTimeout(java.time.Duration.ofSeconds(1));
+        fixture.whenExecuting(fc -> {
                     Fluxzero.sendAndForgetCommand(new Message(new SecuredCommand("s3cr3t")).addMetadata("$user", "a"));
                     role.set("member");
                     ready.complete(null);
+                    IDLE.set(fixture.checkConsumers());
                 })
                 .expectThat(fc -> assertEquals(List.of(), SEEN))
                 .expectThat(fc -> org.junit.jupiter.api.Assertions.assertTrue(
-                        java.time.Duration.ofNanos(System.nanoTime() - START.get()).toSeconds() < 30,
-                        "The fixture waited for a command that was never published"));
+                        IDLE.get(), "The fixture waits for a command that was never published"));
     }
 
     private static TestFixture securedFixture(boolean async, CompletableFuture<Void> ready,
