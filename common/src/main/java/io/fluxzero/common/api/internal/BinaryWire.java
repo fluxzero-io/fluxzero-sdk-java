@@ -172,12 +172,16 @@ public final class BinaryWire {
     }
 
     /**
-     * Visits the backing arrays of native envelopes and byte ranges without reading their values. A private
-     * envelope has a null key. For shared arrays the opaque key retains the array and compares by array
-     * identity. Sizes include unused capacity but exclude ordinary values and copies made by reading a range.
+     * Reports the full capacity of native envelopes and borrowed byte ranges. Inspecting a decoded
+     * envelope leaves its payload and metadata lazy. For ordinary and prepared messages, inspecting
+     * metadata may encode it via {@link Metadata#toData()}. Ordinary values and copies made from ranges
+     * need separate accounting.
      *
+     * @param message the message to inspect
      * @param previousKey an opaque key from the previous visit, or null. Consecutive envelopes in a
      *                    shared frame can reuse this key without allocating a wrapper per message.
+     * @param visitor receives the key and byte count of each buffer. A private envelope has a null key.
+     *                Shared keys retain their arrays and compare equal for the same array identity.
      * @return false without visiting if replaced content can still retain hidden original values
      */
     public static boolean visitBackingBuffers(SerializedMessage message, Object previousKey,
@@ -207,8 +211,12 @@ public final class BinaryWire {
     }
 
     /**
-     * Shares one copy notification sink across native envelopes. The sink must be non-blocking and must
-     * not throw. It receives the payload length on first copy and the opposite delta on release.
+     * Tracks retained payload copies across native envelopes for one owner. Concurrent readers may make
+     * temporary copies. The sink receives the payload length once on first copy and the opposite
+     * delta on release. Releasing before the first copy cancels the notification.
+     * <p>
+     * The sink can run concurrently on reader and owner threads. It must be thread-safe, non-blocking
+     * and must not throw. A message may retain the sink until it is copied or released.
      */
     public static final class PayloadCopies {
         private final IntConsumer sink;
@@ -222,7 +230,12 @@ public final class BinaryWire {
             this.sink = Objects.requireNonNull(sink);
         }
 
-        /** Registers an unexposed payload and returns its length, or zero when it cannot be tracked. */
+        /**
+         * Registers a payload before its first {@code getData()} call. Only one owner at a time
+         * can register a payload. Pair each successful registration with one {@link #release}.
+         *
+         * @return the payload length in bytes, or zero if the caller must account for copies itself
+         */
         public int track(SerializedMessage message) {
             return message instanceof EncodedMessage e && e.payloadLength > 0 && e.hasDeferredContent()
                    && !e.dataChanged && EncodedMessage.PAYLOAD.compareAndSet(e, null, this) ? e.payloadLength : 0;

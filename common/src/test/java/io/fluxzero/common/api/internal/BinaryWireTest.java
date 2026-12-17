@@ -26,6 +26,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -86,6 +92,46 @@ class BinaryWireTest {
         assertEquals(32, tracker.get().track(message));
         assertEquals(32, message.getData().getValue().length);
         assertEquals(List.of(32, -32), deltas);
+    }
+
+    @Test
+    void concurrentFirstReadersBalanceOneCopyWhenReleasedDuringNotification() throws Exception {
+        byte[] payload = {1, 2, 3};
+        var source = new SerializedMessage(new Data<>(payload, "type", 1), Metadata.empty(), "id", 1L);
+        byte[] frame = BinaryWire.encodeEnvelope(source);
+        var message = BinaryWire.decodeEnvelope(frame, frame.length);
+        var deltas = new CopyOnWriteArrayList<Integer>();
+        var notifying = new CompletableFuture<Void>();
+        var resume = new CompletableFuture<Void>();
+        var owner = new BinaryWire.PayloadCopies(delta -> {
+            deltas.add(delta);
+            if (delta > 0 && notifying.complete(null)) {
+                // Simulate preemption after reporting the copy and before publishing the array.
+                resume.join();
+            }
+        });
+        assertEquals(payload.length, owner.track(message));
+        var start = new CyclicBarrier(2);
+        Callable<byte[]> read = () -> {
+            start.await(5, TimeUnit.SECONDS);
+            var data = message.getData();
+            start.await(5, TimeUnit.SECONDS);
+            return data.getValue();
+        };
+        try (var readers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = readers.submit(read);
+            var second = readers.submit(read);
+            try {
+                notifying.get(5, TimeUnit.SECONDS);
+                readers.submit(() -> owner.release(message)).get(5, TimeUnit.SECONDS);
+            } finally {
+                resume.complete(null);
+            }
+            assertArrayEquals(payload, first.get(5, TimeUnit.SECONDS));
+            assertArrayEquals(payload, second.get(5, TimeUnit.SECONDS));
+        }
+        assertArrayEquals(payload, message.getData().getValue());
+        assertEquals(List.of(payload.length, -payload.length), deltas);
     }
 
     @Test
