@@ -261,9 +261,9 @@ Fluxzero provides conservative defaults to ensure safe and sequential processing
 
 ### Start with the default
 
-**Start with `LoggingErrorHandler`, the consumer default.** It logs technical failures at error level and functional
-failures at warning level, returns the error, and lets tracking continue without retrying. No explicit `errorHandler`
-setting is needed. A normally completed batch can advance its position past a failed effect: monitor failures and
+**Start with `LoggingErrorHandler`, the consumer default.** It logs functional failures and `maxBodyBytes` rejections
+at `WARN` and other failures at `ERROR`. It returns the error and continues without retrying. No explicit `errorHandler`
+setting is needed. A normally completed batch can advance its position past a failed effect. Monitor failures and
 provide reconciliation or replay where needed. Select another policy when those recovery requirements demand it.
 
 ```java

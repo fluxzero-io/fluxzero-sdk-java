@@ -14,11 +14,16 @@
 
 package io.fluxzero.sdk.tracking;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.Fluxzero;
@@ -29,23 +34,49 @@ import io.fluxzero.sdk.common.logging.FluxzeroLogbackAppender;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.web.WebBodyTooLargeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 
 class LoggingErrorHandlerTest {
 
-    private final ThrowingHandler handler = new ThrowingHandler();
-    private final TestFixture testFixture = TestFixture.createAsync(handler).spy();
+    @Test
+    void logsOnlyBodyLimitRejectionsAsWarningsAmongDeserializationErrors() {
+        var rejection = new WebBodyTooLargeException(64);
+        var failure = new DeserializationException("Unknown payload type");
+        var logger = (Logger) LoggerFactory.getLogger(LoggingErrorHandler.class);
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            var handler = new LoggingErrorHandler();
+            assertSame(rejection, handler.handleError(rejection, "Request rejected", () -> null));
+            var quiet = new LoggingErrorHandler(false);
+            quiet.handleError(failure, "Deserialization failed", () -> null);
+            quiet.handleError(rejection, "Request rejected", () -> null);
+        } finally {
+            logger.detachAppender(logs);
+            logs.stop();
+        }
+        assertEquals(List.of(Level.WARN, Level.ERROR), logs.list.stream()
+                .filter(event -> event.getThrowableProxy() instanceof ThrowableProxy proxy
+                                 && (proxy.getThrowable() == rejection || proxy.getThrowable() == failure))
+                .map(ILoggingEvent::getLevel).toList());
+    }
 
     @Test
     void loggedHandlerErrorHasTraceId() {
-        testFixture.whenCommand("error")
+        TestFixture.createAsync(new ThrowingHandler()).spy().whenCommand("error")
                 .expectThat(fc -> verify(fc.client().getGatewayClient(MessageType.ERROR)).append(
                         any(), ArgumentMatchers.<SerializedMessage>argThat(
                                 message -> message.getMetadata().containsKey("$consumer")
