@@ -18,6 +18,7 @@ package io.fluxzero.sdk.scheduling.client;
 import io.fluxzero.common.DelegatingClock;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.Registration;
+import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.common.tracking.MessageStoreBatch;
@@ -32,8 +33,10 @@ import lombok.extern.slf4j.Slf4j;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -62,6 +65,9 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     private final AtomicLong minScheduleIndex = new AtomicLong();
     private final DelegatingClock clock = new DelegatingClock();
     private Registration clockChangeRegistration = Registration.noOp();
+    private TaskScheduler scheduler;
+    private Runnable wakeTrackers;
+    private WakeUp wakeUp;
 
     public InMemoryScheduleStore() {
         super(SCHEDULE);
@@ -90,7 +96,12 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
                 .filter(s -> !s.isIfAbsent() || !scheduleIdsByIndex.containsValue(s.getScheduleId())).toList();
         long now = clock.millis();
         for (SerializedSchedule schedule : filtered) {
-            cancelSchedule(schedule.getScheduleId());
+            if (scheduler == null) {
+                cancelSchedule(schedule.getScheduleId());
+            } else {
+                // A local replacement is one write. Move the timer only after the whole batch is indexed.
+                scheduleIdsByIndex.values().removeIf(id -> id.equals(schedule.getScheduleId()));
+            }
 
             long index = schedule.getTimestamp() > now ? indexFromMillis(schedule.getTimestamp())
                     : minScheduleIndex.updateAndGet(i -> Math.max(indexFromMillis(now), i + 1));
@@ -99,12 +110,15 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
             }
             schedule.getMessage().setIndex(index);
         }
+        scheduleRemoved();
         return super.append(filtered.stream().map(SerializedSchedule::getMessage).toList());
     }
 
     @Override
     public synchronized CompletableFuture<Void> cancelSchedule(String scheduleId, Guarantee guarantee) {
-        scheduleIdsByIndex.values().removeIf(s -> s.equals(scheduleId));
+        if (scheduleIdsByIndex.values().removeIf(s -> s.equals(scheduleId))) {
+            scheduleRemoved();
+        }
         return CompletableFuture.completedFuture(null);
     }
 
@@ -156,14 +170,110 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     @Override
     public synchronized MessageStoreBatch scanBatch(Long minIndex, int maxSize, boolean inclusive, long maxBytes,
                                                     Predicate<? super SerializedMessage> filter) {
-        long maximumIndex = maxIndexFromMillis(clock.millis());
-        Iterable<SerializedMessage> messages = () -> scheduleIdsByIndex
-                .tailMap(Optional.ofNullable(minIndex).orElse(-1L), inclusive)
-                .keySet().stream()
-                .filter(index -> index <= maximumIndex)
-                .map(this::getMessage)
-                .iterator();
+        long now = scanTime();
+        long maximumIndex = maxIndexFromMillis(now);
+        Iterable<SerializedMessage> messages = () -> new Iterator<>() {
+            private final Iterator<Long> indices = scheduleIdsByIndex
+                    .tailMap(Optional.ofNullable(minIndex).orElse(-1L), inclusive).keySet().iterator();
+            private Long next;
+
+            @Override
+            public boolean hasNext() {
+                if (next == null && indices.hasNext()) {
+                    next = indices.next();
+                    if (next > maximumIndex) {
+                        // The first hidden entry covers all offsets in its millisecond.
+                        wakeAt(next, now);
+                    }
+                }
+                return next != null && next <= maximumIndex;
+            }
+
+            @Override
+            public SerializedMessage next() {
+                if (!hasNext()) {
+                    throw new NoSuchElementException();
+                }
+                SerializedMessage message = getMessage(next);
+                next = null;
+                return message;
+            }
+        };
         return MessageStoreBatch.scan(messages, maxSize, maxBytes, filter);
+    }
+
+    synchronized void configureWakeUp(TaskScheduler scheduler, Runnable wakeTrackers) {
+        this.scheduler = scheduler;
+        this.wakeTrackers = wakeTrackers;
+    }
+
+    private long scanTime() {
+        long now;
+        try {
+            now = clock.millis();
+        } catch (RuntimeException e) {
+            if (scheduler == null) {
+                throw e;
+            }
+            // Each reader gets the same chance to recover. An earlier reader may have cleared the alarm.
+            // Only retry the clock read, never the scan, its filter or delivery.
+            now = clock.millis();
+        }
+        // An independent read must not cancel an undelivered signal for other waiting trackers.
+        if (wakeUp != null && wakeUp.fired && now != wakeUp.observed) {
+            cancelWakeUp();
+        }
+        return now;
+    }
+
+    private void wakeAt(long index, long now) {
+        if (scheduler != null && (wakeUp == null || index < wakeUp.index)) {
+            cancelWakeUp();
+            wakeUp = new WakeUp(index, now, scheduler.clock().millis() - now);
+        }
+    }
+
+    private void cancelWakeUp() {
+        if (wakeUp != null) {
+            wakeUp.task.cancel();
+            wakeUp = null;
+        }
+    }
+
+    private void scheduleRemoved() {
+        var previous = wakeUp;
+        if (previous != null && !scheduleIdsByIndex.containsKey(previous.index)) {
+            cancelWakeUp();
+            // Reuse the original mapping to wall time. A cancellation must neither read the application
+            // clock nor wake a tracker in the middle of a replacement batch.
+            Long next = scheduleIdsByIndex.higherKey(previous.index);
+            if (next != null && !previous.fired) {
+                wakeUp = new WakeUp(next, previous.observed, previous.offset);
+            }
+        }
+    }
+
+    private final class WakeUp {
+        private final long index, observed, offset;
+        private final Registration task;
+        private boolean fired;
+
+        WakeUp(long index, long observed, long offset) {
+            this.index = index;
+            this.observed = observed;
+            this.offset = offset;
+            task = scheduler.schedule(millisFromIndex(index) + offset, this::run);
+        }
+
+        private void run() {
+            synchronized (InMemoryScheduleStore.this) {
+                if (wakeUp == this) {
+                    // The worker rescan checks the application clock. Never poll a stationary clock.
+                    fired = true;
+                    wakeTrackers.run();
+                }
+            }
+        }
     }
 
     public synchronized void setClock(@NonNull Clock clock) {
@@ -175,12 +285,14 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     }
 
     protected synchronized void clockChanged() {
+        cancelWakeUp();
         this.minScheduleIndex.set(0L);
         notifyMonitors();
     }
 
     @Override
     public synchronized void truncate() {
+        cancelWakeUp();
         scheduleIdsByIndex.clear();
         minScheduleIndex.set(0L);
         super.truncate();
@@ -195,6 +307,7 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
         Map<Long, String> expiredEntries = scheduleIdsByIndex.headMap(maxIndexFromMillis(clock.millis()), true);
         List<Schedule> result = asList(expiredEntries, serializer);
         expiredEntries.clear();
+        scheduleRemoved();
         return result;
     }
 
@@ -214,6 +327,7 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     protected void purgeExpiredMessages(Duration messageExpiration) {
         scheduleIdsByIndex.headMap(maxIndexFromMillis(
                 clock.millis() - messageExpiration.toMillis()), true).clear();
+        scheduleRemoved();
         super.purgeExpiredMessages(messageExpiration);
     }
 
@@ -224,6 +338,9 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
 
     @Override
     public synchronized void close() {
+        cancelWakeUp();
+        scheduler = null;
+        wakeTrackers = null;
         clockChangeRegistration.cancel();
         super.close();
     }
