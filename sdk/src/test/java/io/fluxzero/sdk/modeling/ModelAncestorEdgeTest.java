@@ -223,8 +223,10 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
-    void changedAncestorValueRejectsTheCommit() {
+    void changedAncestorValueRejectsTheCommit() throws Exception {
         seedLeaf();
+        // The intervening increment must see the seeded root so only the leaf commit has to retry.
+        client.awaitTrackersAtHead();
         client.beforeNextCommit.set(() -> commit(otherInstance, new IncrementRoot("root")));
         client.commits.set(0);
         commit(new RefreshLeaf("leaf"));
