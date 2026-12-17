@@ -1,0 +1,150 @@
+{
+  "name" : "WakeUp",
+  "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp",
+  "packageName" : "io.fluxzero.sdk.scheduling.client",
+  "kind" : "class",
+  "modifiers" : [ "final", "private" ],
+  "annotations" : [ ],
+  "documentation" : null,
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "MAX_TICK_MILLIS",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.MAX_TICK_MILLIS",
+    "type" : "long",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 60000
+  }, {
+    "name" : "delay",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.delay",
+    "type" : "long",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "fired",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.fired",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "index",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.index",
+    "type" : "long",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "observed",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.observed",
+    "type" : "long",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "offset",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.offset",
+    "type" : "long",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "task",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.task",
+    "type" : "io.fluxzero.common.Registration",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "timer",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp.timer",
+    "type" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore.TrackerTimer",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "WakeUp",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp#WakeUp",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "observed",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "offset",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "timer",
+      "type" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore.TrackerTimer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "checkNextTick",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp#checkNextTick",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "run",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp#run",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "schedule",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore$WakeUp#schedule",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "delay",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

@@ -106,6 +106,51 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "createScheduler",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.LocalSchedulingClient#createScheduler",
+    "returnType" : "io.fluxzero.common.InMemoryTaskScheduler",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "store",
+      "type" : "io.fluxzero.common.tracking.MessageStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "createTrackingStrategy",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.client.LocalSchedulingClient#createTrackingStrategy",
+    "returnType" : "io.fluxzero.common.tracking.TrackingStrategy",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "store",
+      "type" : "io.fluxzero.common.tracking.MessageStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "positions",
+      "type" : "io.fluxzero.common.tracking.PositionStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "lag",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "getMessageStore",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.client.LocalSchedulingClient#getMessageStore",
     "returnType" : "io.fluxzero.sdk.scheduling.client.InMemoryScheduleStore",
@@ -137,7 +182,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Replaces the clock used by the underlying in-memory schedule store.\n"
+    "documentation" : " Replaces the schedule clock and wakes waiting readers. If a deadline passes between ticks, the\n tracker rechecks at increasing intervals for up to one minute from its initial clock reading.\n With a coarse clock, delivery can lag the first visible tick. For manually advanced time or ticks\n longer than a minute, call this method on each change or update a {@link DelegatingClock} delegate.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
