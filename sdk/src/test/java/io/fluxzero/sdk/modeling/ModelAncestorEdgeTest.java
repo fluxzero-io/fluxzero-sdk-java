@@ -31,6 +31,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import lombok.experimental.Delegate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationTargetException;
@@ -78,7 +79,7 @@ class ModelAncestorEdgeTest {
 
     private Fluxzero application(Client client) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().disableTrackingMetrics()
-                .build(client);
+                .disableScheduledCommandHandler().build(client);
     }
 
     @Test
@@ -259,13 +260,24 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
-    void graphNavigationRetainsTheRelationshipsItRead() throws Exception {
+    void countsGraphNavigationSeparatelyForEachInstance() throws Exception {
         client.awaitTrackersAtHead();
         client.primary.navigationRequests.set(0);
         client.peer.navigationRequests.set(0);
+
         assertEquals(1, graphAncestorValue(otherInstance, "c1", Child.class));
         assertEquals(1, client.peer.navigationRequests.get());
         assertEquals(0, client.primary.navigationRequests.get(), "The other instance navigates independently");
+
+        assertEquals(1, graphAncestorValue());
+        assertEquals(1, client.primary.navigationRequests.get());
+        assertEquals(1, client.peer.navigationRequests.get());
+    }
+
+    @Test
+    void graphNavigationRetainsTheRelationshipsItRead() throws Exception {
+        client.awaitTrackersAtHead();
+        client.primary.navigationRequests.set(0);
         assertEquals(1, graphAncestorValue());
         assertEquals(1, client.primary.navigationRequests.get());
         client.primary.valueRequests.set(0);
@@ -381,215 +393,220 @@ class ModelAncestorEdgeTest {
         return graphAncestorValue(app, "c1", Child.class);
     }
 
-    @Test
-    void replayObservesTheParentAsEachEventObservedIt() throws Exception {
-        for (int i = 0; i < 5; i++) {
-            commit(new IncrementRoot("root"));
-            commit(new AppendParentValue("c1"));
-        }
-        assertEquals(23456, child().observed());
-        assertEquals(child(), replayed("c1", Child.class));
-        assertEquals(3, client.peer.valueRequests.get(),
-                     "A parent that is needed again must be read once for the remaining events");
-        assertEquals(1, client.peer.replayGraphRequests.get(),
-                     "The relationships at every remaining read boundary must be read once");
-    }
+    @Nested
+    class Replay {
+        private final Observations reads = client.peer;
 
-    @Test
-    void replayAgainstAStoreWithoutRelationshipPeriodsReadsEachBoundary() throws Exception {
-        client.ignoreRelationshipPeriods = true;
-        for (int i = 0; i < 5; i++) {
-            commit(new IncrementRoot("root"));
-            commit(new AppendParentValue("c1"));
-        }
-        commit(new MoveChild("c1", "other"));
-        commit(new AppendParentValue("c1"));
-        assertEquals(234561, child().observed());
-        assertEquals(child(), replayed("c1", Child.class));
-        assertEquals(6, client.peer.replayGraphRequests.get(), "Each read boundary must be read once");
-        assertEquals(child(), replayed("c1", Child.class));
-        assertEquals(6, client.peer.replayGraphRequests.get(), "A period must not be requested again");
-    }
-
-    @Test
-    void replayObservesACachedParentAsEachEventObservedIt() throws Exception {
-        for (int i = 0; i < 5; i++) {
-            commit(new IncrementRoot("root"));
-            commit(new AppendParentValue("c1"));
-        }
-        commit(new IncrementRoot("root"));
-        // Only the parent is cached, at a later state than any of the child's events observed.
-        assertEquals(7, replayed("root", Root.class).value());
-        client.peer.valueRequests.set(0);
-        assertEquals(child(), otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()));
-        assertEquals(2, client.peer.valueRequests.get(), "A cached parent must be read on from its first known view");
-    }
-
-    @Test
-    void replayObservesEachParentOfAMovedChild() throws Exception {
-        commit(new IncrementRoot("other"));
-        commit(new IncrementRoot("other"));
-        commit(new AppendParentValue("c1"));
-        commit(new MoveChild("c1", "other"));
-        commit(new AppendParentValue("c1"));
-        commit(new IncrementRoot("root"));
-        commit(new IncrementRoot("other"));
-        commit(new AppendParentValue("c1"));
-        commit(new MoveChild("c1", "root"));
-        commit(new AppendParentValue("c1"));
-        commit(new IncrementRoot("root"));
-        commit(new AppendParentValue("c1"));
-        assertEquals(13423, child().observed());
-        assertEquals(child(), replayed("c1", Child.class));
-    }
-
-    @Test
-    void replayObservesAParentThatWasLaterDeleted() throws Exception {
-        for (int i = 0; i < 3; i++) {
-            commit(new IncrementRoot("root"));
-            commit(new AppendParentValue("c1"));
-        }
-        commit(new DeleteRoot("root"));
-        commit(new TouchChild("c1"));
-        assertEquals(235, child().observed());
-        assertEquals(child(), replayed("c1", Child.class));
-    }
-
-    @Test
-    void replayObservesAParentChangedBetweenUnrelatedEvents() throws Exception {
-        commit(new AppendParentValue("c1"));
-        commit(new TouchChild("c1"));
-        commit(new IncrementRoot("root"));
-        commit(new TouchChild("c1"));
-        commit(new AppendParentValue("c1"));
-        commit(new IncrementRoot("root"));
-        commit(new IncrementRoot("root"));
-        commit(new AppendParentValue("c1"));
-        assertEquals(324, child().observed());
-        assertEquals(child(), replayed("c1", Child.class));
-    }
-
-    @Test
-    void replayObservesAGrandparentAsEachEventObservedIt() throws Exception {
-        commit(new CreateLeaf("leaf", "c1"));
-        for (int i = 0; i < 3; i++) {
-            commit(new IncrementRoot("root"));
-            commit(new TouchChild("c1"));
-            commit(new AppendGrandparentValue("leaf"));
-        }
-        assertEquals(234, leaf().observed());
-        assertEquals(leaf(), replayed("leaf", Leaf.class));
-    }
-
-    @Test
-    void replayReadsAParentThatIsNeededOnceOnlyThroughThatEvent() throws Exception {
-        commit(new AppendParentValue("c1"));
-        for (int i = 0; i < 3; i++) {
-            commit(new IncrementRoot("root"));
-            commit(new TouchChild("c1"));
-        }
-        assertEquals(child(), replayed("c1", Child.class));
-        assertEquals(2, client.peer.valueRequests.get(), "A parent that is needed once must not be read ahead");
-    }
-
-    @Test
-    void replayDoesNotReadAParentBeyondTheEventsThatNeedItWhenThatFails() throws Exception {
-        commit(new AppendParentValue("c1"));
-        commit(new AppendParentValue("c1"));
-        commit(new FragileRootChange("root"));
-        commit(new TouchChild("c1"));
-        commit(new TouchChild("c1"));
-        Child expected = child();
-        emptyOtherInstanceCache();
-        FragileRootChange.replayFails = true;
-        try {
-            assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()),
-                         "A later parent event that no replayed event needs must not fail the child");
-        } finally {
-            FragileRootChange.replayFails = false;
-        }
-    }
-
-    @Test
-    void childValuesAreReadTogetherOnceMoreThanOneIsAskedFor() throws Exception {
-        for (int i = 2; i <= 8; i++) {
-            commit(new CreateChild("c" + i, "root"));
-        }
-        List<Child> expected = app.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
-                .children(Child.class).stream().map(Graph::get).toList());
-        assertEquals(8, expected.size());
-        emptyOtherInstanceCache();
-        assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
-                .children(Child.class).stream().map(Graph::get).toList()));
-        assertEquals(4, client.peer.valueRequests.get(), "1, 2, 4 and then 1 children must be read together");
-    }
-
-    @Test
-    void oneChildValueIsReadAlone() throws Exception {
-        for (int i = 2; i <= 8; i++) {
-            commit(new CreateChild("c" + i, "root"));
-        }
-        emptyOtherInstanceCache();
-        List<Graph<Child>> children = otherInstance.apply(
-                fc -> Fluxzero.loadCurrentGraph("root", Root.class).children(Child.class));
-        client.peer.valueRequests.set(0);
-        otherInstance.apply(fc -> children.getFirst().get());
-        assertEquals(1, client.peer.valueRequests.get());
-        // A value that was read along with another one is not read again.
-        otherInstance.apply(fc -> children.get(1).get());
-        assertEquals(2, client.peer.valueRequests.get());
-        otherInstance.apply(fc -> children.get(2).get());
-        assertEquals(2, client.peer.valueRequests.get());
-    }
-
-    @Test
-    void childThatCannotBeReplayedOnlyFailsItsOwnRead() throws Exception {
-        commit(new CreateChild("c2", "root"));
-        commit(new CreateFragileChild("fragile", "root"));
-        commit(new CreateChild("c3", "root"));
-        emptyOtherInstanceCache();
-        FragileChild.replayFails = true;
-        try {
-            otherInstance.execute(fc -> {
-                Graph<Root> root = Fluxzero.loadCurrentGraph("root", Root.class);
-                assertEquals(List.of("c1", "c2", "c3"), root.children(Child.class).stream()
-                        .map(child -> child.get().childId()).toList());
-                assertThrows(RuntimeException.class,
-                             () -> root.children(FragileChild.class).getFirst().get());
-            });
-        } finally {
-            FragileChild.replayFails = false;
-        }
-    }
-
-    private void emptyOtherInstanceCache() throws Exception {
-        client.awaitTrackersAtHead();
-        // Tracking schedules refreshes asynchronously. Join the refreshes of both entries loaded in setUp
-        // before clearing them, so an outstanding batch cannot overlap the measured cold replay.
-        otherInstance.execute(fc -> {
-            Fluxzero.loadModel("root", Root.class).get();
-            Fluxzero.loadModel("c1", Child.class).get();
-        });
-        var cleared = new CompletableFuture<Void>();
-        var registration = otherInstance.cache().registerEvictionListener(event -> {
-            if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
-                cleared.complete(null);
+        @Test
+        void replayObservesTheParentAsEachEventObservedIt() throws Exception {
+            for (int i = 0; i < 5; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new AppendParentValue("c1"));
             }
-        });
-        try {
-            otherInstance.cache().clear();
-            cleared.get(5, TimeUnit.SECONDS);
-        } finally {
-            registration.cancel();
+            assertEquals(23456, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(3, reads.valueRequests.get(),
+                         "A parent that is needed again must be read once for the remaining events");
+            assertEquals(1, reads.replayGraphRequests.get(),
+                         "The relationships at every remaining read boundary must be read once");
         }
-        client.peer.valueRequests.set(0);
-        client.peer.replayGraphRequests.set(0);
-    }
 
-    /** Loads a Model in the instance that changed nothing, after emptying its cache: every stored event is replayed. */
-    private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
-        emptyOtherInstanceCache();
-        return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
+        @Test
+        void replayAgainstAStoreWithoutRelationshipPeriodsReadsEachBoundary() throws Exception {
+            client.ignoreRelationshipPeriods = true;
+            for (int i = 0; i < 5; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new AppendParentValue("c1"));
+            }
+            commit(new MoveChild("c1", "other"));
+            commit(new AppendParentValue("c1"));
+            assertEquals(234561, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(6, reads.replayGraphRequests.get(), "Each read boundary must be read once");
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(6, reads.replayGraphRequests.get(), "A period must not be requested again");
+        }
+
+        @Test
+        void replayObservesACachedParentAsEachEventObservedIt() throws Exception {
+            for (int i = 0; i < 5; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new AppendParentValue("c1"));
+            }
+            commit(new IncrementRoot("root"));
+            // Only the parent is cached, at a later state than any of the child's events observed.
+            assertEquals(7, replayed("root", Root.class).value());
+            reads.valueRequests.set(0);
+            assertEquals(child(), otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()));
+            assertEquals(2, reads.valueRequests.get(), "A cached parent must be read on from its first known view");
+        }
+
+        @Test
+        void replayObservesEachParentOfAMovedChild() throws Exception {
+            commit(new IncrementRoot("other"));
+            commit(new IncrementRoot("other"));
+            commit(new AppendParentValue("c1"));
+            commit(new MoveChild("c1", "other"));
+            commit(new AppendParentValue("c1"));
+            commit(new IncrementRoot("root"));
+            commit(new IncrementRoot("other"));
+            commit(new AppendParentValue("c1"));
+            commit(new MoveChild("c1", "root"));
+            commit(new AppendParentValue("c1"));
+            commit(new IncrementRoot("root"));
+            commit(new AppendParentValue("c1"));
+            assertEquals(13423, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+        }
+
+        @Test
+        void replayObservesAParentThatWasLaterDeleted() throws Exception {
+            for (int i = 0; i < 3; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new AppendParentValue("c1"));
+            }
+            commit(new DeleteRoot("root"));
+            commit(new TouchChild("c1"));
+            assertEquals(235, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+        }
+
+        @Test
+        void replayObservesAParentChangedBetweenUnrelatedEvents() throws Exception {
+            commit(new AppendParentValue("c1"));
+            commit(new TouchChild("c1"));
+            commit(new IncrementRoot("root"));
+            commit(new TouchChild("c1"));
+            commit(new AppendParentValue("c1"));
+            commit(new IncrementRoot("root"));
+            commit(new IncrementRoot("root"));
+            commit(new AppendParentValue("c1"));
+            assertEquals(324, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+        }
+
+        @Test
+        void replayObservesAGrandparentAsEachEventObservedIt() throws Exception {
+            commit(new CreateLeaf("leaf", "c1"));
+            for (int i = 0; i < 3; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new TouchChild("c1"));
+                commit(new AppendGrandparentValue("leaf"));
+            }
+            assertEquals(234, leaf().observed());
+            assertEquals(leaf(), replayed("leaf", Leaf.class));
+        }
+
+        @Test
+        void replayReadsAParentThatIsNeededOnceOnlyThroughThatEvent() throws Exception {
+            commit(new AppendParentValue("c1"));
+            for (int i = 0; i < 3; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new TouchChild("c1"));
+            }
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(2, reads.valueRequests.get(), "A parent that is needed once must not be read ahead");
+        }
+
+        @Test
+        void replayDoesNotReadAParentBeyondTheEventsThatNeedItWhenThatFails() throws Exception {
+            commit(new AppendParentValue("c1"));
+            commit(new AppendParentValue("c1"));
+            commit(new FragileRootChange("root"));
+            commit(new TouchChild("c1"));
+            commit(new TouchChild("c1"));
+            Child expected = child();
+            emptyOtherInstanceCache();
+            FragileRootChange.replayFails = true;
+            try {
+                assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()),
+                             "A later parent event that no replayed event needs must not fail the child");
+            } finally {
+                FragileRootChange.replayFails = false;
+            }
+        }
+
+        @Test
+        void childValuesAreReadTogetherOnceMoreThanOneIsAskedFor() throws Exception {
+            for (int i = 2; i <= 8; i++) {
+                commit(new CreateChild("c" + i, "root"));
+            }
+            List<Child> expected = app.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
+                    .children(Child.class).stream().map(Graph::get).toList());
+            assertEquals(8, expected.size());
+            emptyOtherInstanceCache();
+            assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
+                    .children(Child.class).stream().map(Graph::get).toList()));
+            assertEquals(4, reads.valueRequests.get(), "1, 2, 4 and then 1 children must be read together");
+        }
+
+        @Test
+        void oneChildValueIsReadAlone() throws Exception {
+            for (int i = 2; i <= 8; i++) {
+                commit(new CreateChild("c" + i, "root"));
+            }
+            emptyOtherInstanceCache();
+            List<Graph<Child>> children = otherInstance.apply(
+                    fc -> Fluxzero.loadCurrentGraph("root", Root.class).children(Child.class));
+            reads.valueRequests.set(0);
+            otherInstance.apply(fc -> children.getFirst().get());
+            assertEquals(1, reads.valueRequests.get());
+            // A value that was read along with another one is not read again.
+            otherInstance.apply(fc -> children.get(1).get());
+            assertEquals(2, reads.valueRequests.get());
+            otherInstance.apply(fc -> children.get(2).get());
+            assertEquals(2, reads.valueRequests.get());
+        }
+
+        @Test
+        void childThatCannotBeReplayedOnlyFailsItsOwnRead() throws Exception {
+            commit(new CreateChild("c2", "root"));
+            commit(new CreateFragileChild("fragile", "root"));
+            commit(new CreateChild("c3", "root"));
+            emptyOtherInstanceCache();
+            FragileChild.replayFails = true;
+            try {
+                otherInstance.execute(fc -> {
+                    Graph<Root> root = Fluxzero.loadCurrentGraph("root", Root.class);
+                    assertEquals(List.of("c1", "c2", "c3"), root.children(Child.class).stream()
+                            .map(child -> child.get().childId()).toList());
+                    assertThrows(RuntimeException.class,
+                                 () -> root.children(FragileChild.class).getFirst().get());
+                });
+            } finally {
+                FragileChild.replayFails = false;
+            }
+        }
+
+        private void emptyOtherInstanceCache() throws Exception {
+            client.awaitTrackersAtHead();
+            // Tracking schedules refreshes asynchronously. Join the refreshes of both entries loaded in setUp
+            // before clearing them, so an outstanding batch cannot overlap the measured cold replay.
+            otherInstance.execute(fc -> {
+                Fluxzero.loadModel("root", Root.class).get();
+                Fluxzero.loadModel("c1", Child.class).get();
+            });
+            var cleared = new CompletableFuture<Void>();
+            var registration = otherInstance.cache().registerEvictionListener(event -> {
+                if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
+                    cleared.complete(null);
+                }
+            });
+            try {
+                otherInstance.cache().clear();
+                cleared.get(5, TimeUnit.SECONDS);
+            } finally {
+                registration.cancel();
+            }
+            reads.valueRequests.set(0);
+            reads.replayGraphRequests.set(0);
+        }
+
+        /** Replays all stored events for the Model in the other instance with an empty cache. */
+        private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
+            emptyOtherInstanceCache();
+            return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
+        }
     }
 
     private static Integer graphAncestorValue(Fluxzero instance, String modelId, Class<?> modelType) {
