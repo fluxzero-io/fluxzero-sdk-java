@@ -32,11 +32,14 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -62,6 +65,10 @@ import static io.fluxzero.sdk.tracking.IndexUtils.timestampFromIndex;
 public class InMemoryScheduleStore extends InMemoryMessageStore implements SchedulingClient {
 
     private final ConcurrentSkipListMap<Long, String> scheduleIdsByIndex = new ConcurrentSkipListMap<>();
+    // Subclasses may mutate the live asList view or schedule again from cancelSchedule.
+    private final boolean indexById = getClass() == InMemoryScheduleStore.class;
+    // Accessed under the store monitor together with scheduleIdsByIndex. Both maps share the same index keys.
+    private Map<String, Long> indicesByScheduleId = new HashMap<>();
     private final AtomicLong minScheduleIndex = new AtomicLong();
     private final DelegatingClock clock = new DelegatingClock();
     private Registration clockChangeRegistration = Registration.noOp();
@@ -92,21 +99,29 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     @SneakyThrows
     @Override
     public synchronized CompletableFuture<Void> schedule(Guarantee guarantee, SerializedSchedule... schedules) {
-        List<SerializedSchedule> filtered = Arrays.stream(schedules)
-                .filter(s -> !s.isIfAbsent() || !scheduleIdsByIndex.containsValue(s.getScheduleId())).toList();
+        List<SerializedSchedule> filtered = new ArrayList<>(schedules.length);
+        for (SerializedSchedule schedule : schedules) {
+            if (!schedule.isIfAbsent() || !containsSchedule(schedule.getScheduleId())) {
+                filtered.add(schedule);
+            }
+        }
         long now = clock.millis();
         for (SerializedSchedule schedule : filtered) {
+            String scheduleId = schedule.getScheduleId();
             if (scheduler == null) {
-                cancelSchedule(schedule.getScheduleId());
+                cancelSchedule(scheduleId);
             } else {
                 // A local replacement is one write. Move the timer only after the whole batch is indexed.
-                scheduleIdsByIndex.values().removeIf(id -> id.equals(schedule.getScheduleId()));
+                removeSchedule(scheduleId);
             }
 
-            long index = schedule.getTimestamp() > now ? indexFromMillis(schedule.getTimestamp())
+            Long index = schedule.getTimestamp() > now ? indexFromMillis(schedule.getTimestamp())
                     : minScheduleIndex.updateAndGet(i -> Math.max(indexFromMillis(now), i + 1));
-            while (scheduleIdsByIndex.putIfAbsent(index, schedule.getScheduleId()) != null) {
+            while (scheduleIdsByIndex.putIfAbsent(index, scheduleId) != null) {
                 index++;
+            }
+            if (indexById) {
+                indicesByScheduleId.put(scheduleId, index);
             }
             schedule.getMessage().setIndex(index);
         }
@@ -116,19 +131,34 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
 
     @Override
     public synchronized CompletableFuture<Void> cancelSchedule(String scheduleId, Guarantee guarantee) {
-        if (scheduleIdsByIndex.values().removeIf(s -> s.equals(scheduleId))) {
-            scheduleRemoved();
-        }
+        removeSchedule(scheduleId);
+        scheduleRemoved();
         return CompletableFuture.completedFuture(null);
+    }
+
+    private void removeSchedule(String scheduleId) {
+        if (indexById) {
+            Long index = indicesByScheduleId.remove(scheduleId);
+            if (index != null) {
+                scheduleIdsByIndex.remove(index);
+            }
+        } else {
+            scheduleIdsByIndex.values().removeIf(s -> s.equals(scheduleId));
+        }
+    }
+
+    private boolean containsSchedule(String scheduleId) {
+        return indexById ? indicesByScheduleId.containsKey(Objects.requireNonNull(scheduleId))
+                : scheduleIdsByIndex.containsValue(scheduleId);
     }
 
     @Override
     public synchronized SerializedSchedule getSchedule(String scheduleId) {
-        return scheduleIdsByIndex.entrySet().stream().filter(e -> scheduleId.equals(e.getValue())).findFirst()
-                .map(e -> {
-                    SerializedMessage message = getMessage(e.getKey());
-                    return new SerializedSchedule(scheduleId, millisFromIndex(e.getKey()), message, false);
-                }).orElse(null);
+        Long index = indexById && scheduleId != null ? indicesByScheduleId.get(scheduleId)
+                : scheduleIdsByIndex.entrySet().stream().filter(e -> scheduleId.equals(e.getValue()))
+                        .map(Map.Entry::getKey).findFirst().orElse(null);
+        return index == null ? null : new SerializedSchedule(
+                scheduleId, millisFromIndex(index), getMessage(index), false);
     }
 
     @Override
@@ -293,7 +323,7 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     @Override
     public synchronized void truncate() {
         cancelWakeUp();
-        scheduleIdsByIndex.clear();
+        clearSchedules();
         minScheduleIndex.set(0L);
         super.truncate();
     }
@@ -304,10 +334,9 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
     }
 
     public synchronized List<Schedule> removeExpiredSchedules(Serializer serializer) {
-        Map<Long, String> expiredEntries = scheduleIdsByIndex.headMap(maxIndexFromMillis(clock.millis()), true);
-        List<Schedule> result = asList(expiredEntries, serializer);
-        expiredEntries.clear();
-        scheduleRemoved();
+        var expired = scheduleIdsByIndex.headMap(maxIndexFromMillis(clock.millis()), true);
+        List<Schedule> result = asList(expired, serializer);
+        clearExpired(expired);
         return result;
     }
 
@@ -325,10 +354,29 @@ public class InMemoryScheduleStore extends InMemoryMessageStore implements Sched
 
     @Override
     protected void purgeExpiredMessages(Duration messageExpiration) {
-        scheduleIdsByIndex.headMap(maxIndexFromMillis(
-                clock.millis() - messageExpiration.toMillis()), true).clear();
-        scheduleRemoved();
+        clearExpired(scheduleIdsByIndex.headMap(maxIndexFromMillis(
+                clock.millis() - messageExpiration.toMillis()), true));
         super.purgeExpiredMessages(messageExpiration);
+    }
+
+    private void clearExpired(NavigableMap<Long, String> expired) {
+        if (expired.isEmpty()) {
+            return;
+        }
+        if (indexById && expired.lastKey().equals(scheduleIdsByIndex.lastKey())) {
+            clearSchedules();
+        } else {
+            if (indexById) {
+                expired.values().forEach(indicesByScheduleId::remove);
+            }
+            expired.clear();
+        }
+        scheduleRemoved();
+    }
+
+    private void clearSchedules() {
+        scheduleIdsByIndex.clear();
+        indicesByScheduleId = new HashMap<>();
     }
 
     @Override

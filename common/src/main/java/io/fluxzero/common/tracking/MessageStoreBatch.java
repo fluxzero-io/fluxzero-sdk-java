@@ -54,7 +54,7 @@ public record MessageStoreBatch(
         if (maxSize == 0) {
             return empty();
         }
-        ArrayList<SerializedMessage> messages = new ArrayList<>(Math.min(maxSize, 1024));
+        ArrayList<SerializedMessage> messages = null;
         Long lastScannedIndex = null;
         int scannedSize = 0;
         long bytes = 0L;
@@ -63,7 +63,10 @@ public record MessageStoreBatch(
             scannedSize++;
             lastScannedIndex = message.getIndex();
             if (filter.test(message)) {
-                if (maxBytes > 0L && !messages.isEmpty() && bytes + message.getBytes() > maxBytes) {
+                if (messages == null) {
+                    // Empty and fully filtered scans need no backing array.
+                    messages = new ArrayList<>(Math.min(maxSize, 1024));
+                } else if (maxBytes > 0L && bytes + message.getBytes() > maxBytes) {
                     return new MessageStoreBatch(messages, lastScannedIndex, scannedSize, true);
                 }
                 messages.add(message);
@@ -73,7 +76,8 @@ public record MessageStoreBatch(
                 break;
             }
         }
-        return new MessageStoreBatch(messages, lastScannedIndex, scannedSize, false);
+        return new MessageStoreBatch(messages == null ? new ArrayList<>(0) : messages,
+                                     lastScannedIndex, scannedSize, false);
     }
 
     private static MessageStoreBatch empty() {
