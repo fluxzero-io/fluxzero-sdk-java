@@ -76,15 +76,12 @@ class PeriodicPostProcessorTest {
     }
 
     @Test
-    void startsSelfHandlingPayloadsFromTheDefaultsVersion() {
-        try (var context = context(Map.of(TEST_DEFAULTS_VERSION, "2026.12.13"))) {
+    void startsSelfHandlingPayloadsWithoutAnySetting() {
+        try (var context = context(Map.of())) {
             assertTrue(started(context.getBean(Fluxzero.class), NoArgPayload.class));
         }
         try (var context = context(Map.of(TEST_DEFAULTS_VERSION, "2026.12.12"))) {
-            assertFalse(started(context.getBean(Fluxzero.class), NoArgPayload.class));
-        }
-        try (var context = context(Map.of())) {
-            assertFalse(started(context.getBean(Fluxzero.class), NoArgPayload.class));
+            assertTrue(started(context.getBean(Fluxzero.class), NoArgPayload.class));
         }
     }
 
@@ -92,8 +89,7 @@ class PeriodicPostProcessorTest {
     @ValueSource(booleans = {false, true})
     void scannedPayloadRunsOncePerPeriodInAnApplicationContext(boolean synchronous) {
         PeriodicScanPayloads.countedRuns.set(0);
-        try (var context = context(Map.of(TEST_DEFAULTS_VERSION, "2026.12.13",
-                                          "fluxzero.test.sync", Boolean.toString(synchronous)),
+        try (var context = context(Map.of("fluxzero.test.sync", Boolean.toString(synchronous)),
                                    FluxzeroTestConfig.class, FixtureScanConfig.class)) {
             TestFixture fixture = context.getBean(TestFixture.class);
             assertTrue(started(fixture.getFluxzero(), CountingPayload.class));
@@ -121,7 +117,7 @@ class PeriodicPostProcessorTest {
         List<Object> springBeans = List.of(bean, new PeriodicPostProcessor.SelfHandlingPeriodicType(BeanPayload.class),
                                            new PeriodicPostProcessor.SelfHandlingPeriodicType(NoArgPayload.class));
         assertEquals(List.of(bean, NoArgPayload.class), PeriodicPostProcessor.withSelfHandlingPeriodicTypes(
-                handlers, springBeans, new SimplePropertySource(Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "true"))));
+                handlers, springBeans, new SimplePropertySource(Map.of())));
         assertEquals(handlers, PeriodicPostProcessor.withSelfHandlingPeriodicTypes(
                 handlers, springBeans, new SimplePropertySource(Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "false"))));
     }

@@ -70,10 +70,9 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * it is annotated with {@code @LocalHandler(allowExternalMessages = true)} or {@code @TrackSelf}.
  * <p>
  * A handler method without a parameter in a {@code @Periodic} payload type handles schedules of that type only, not
- * other schedules. Registration starts its schedule only from
- * {@code fluxzero.defaults.version} {@code 2026.12.13}, or when
- * {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code true}. The same setting makes Spring
- * applications register such payload types found by component scanning. An application that already starts such a
+ * other schedules. Registration starts its schedule, and Spring applications register such payload types found by
+ * component scanning, unless {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code false}. An
+ * application that already starts such a
  * schedule by hand with a different schedule ID should use the automatically started schedule instead, or set
  * {@link #autoStart()} to {@code false}, so that it does not run two schedules.
  *

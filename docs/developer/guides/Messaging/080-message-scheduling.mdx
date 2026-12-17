@@ -277,7 +277,7 @@ class PurgeExpiredSessions {
 </TabItem>
 </Tabs>
 
-With the setting described below, Spring applications also register such classes found by component scanning. A
+Spring applications also register such classes found by component scanning. A
 shared library class therefore only runs in the applications that scan or register it.
 
 The class is a local handler: each schedule runs once, in the application that started it. Fluxzero keeps the
@@ -286,10 +286,11 @@ again when the application registers the class. A class that is not registered o
 its schedule, for example with `Fluxzero.schedulePeriodic(...)`. See [Local handling](/docs/guides/messaging/local-handling)
 for schedules that should also be stored.
 
-A handler method without a parameter handles only the `@Periodic` type that declares it. It starts its schedule from `fluxzero.defaults.version=2026.12.13`, or with
-`fluxzero.scheduling.autoStartSelfHandling=true` (`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`), which also enables
-the Spring scan. If your application already starts such a schedule by hand, use the automatically started schedule
-instead, or set `autoStart = false`, so that two schedules do not run side by side.
+A handler method without a parameter handles only the `@Periodic` type that declares it. If your application already
+starts such a schedule by hand, use the automatically started schedule instead, or set `autoStart = false`, so that
+two schedules do not run side by side. Set `fluxzero.scheduling.autoStartSelfHandling=false`
+(`FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING`) to turn off both the Spring scan and the automatic start of such
+parameterless handlers.
 
 ---
 

@@ -46,8 +46,8 @@ import static io.fluxzero.common.reflection.ReflectionUtils.getTypeAnnotation;
  * its own type, and is not marked with {@link io.fluxzero.sdk.tracking.TrackSelf} (those are registered by
  * {@link TrackSelfPostProcessor}). Classes that are Spring beans already stay registered as beans.
  * <p>
- * Discovered classes are registered only when
- * {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is enabled for the application.
+ * Discovered classes are registered unless
+ * {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code false} for the application.
  */
 public class PeriodicPostProcessor extends ComponentScanPrototypePostProcessor {
 

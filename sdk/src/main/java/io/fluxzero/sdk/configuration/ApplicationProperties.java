@@ -419,14 +419,6 @@ public class ApplicationProperties {
      *         {@code encrypted|no-op|<value>} with the value in readable form. Existing values, including that form,
      *         stay readable. Set the property to false to retain the previous behavior.</td>
      *     </tr>
-     *     <tr>
-     *         <td>{@code >= 2026.12.13}</td>
-     *         <td>{@code fluxzero.scheduling.autoStartSelfHandling = true}</td>
-     *         <td>Registering a {@link io.fluxzero.sdk.scheduling.Periodic} payload class whose
-     *         {@code @HandleSchedule} method has no parameter starts its schedule, and Spring applications register
-     *         such classes found by component scanning. Set the property to false to retain the previous
-     *         behavior.</td>
-     *     </tr>
      * </table>
      * <p>
      * Consumer delivery filtering and fifteen-minute idle reads are enabled automatically on supporting Runtime

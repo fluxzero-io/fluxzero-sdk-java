@@ -27,7 +27,6 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
-import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
@@ -37,7 +36,6 @@ import lombok.extern.slf4j.Slf4j;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalAmount;
 import java.util.List;
@@ -133,23 +131,20 @@ public class SchedulingInterceptor implements DispatchInterceptor, HandlerInterc
      * has no payload parameter starts its schedule, and whether Spring applications discover such classes through
      * component scanning. Environment variable {@code FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING}.
      * <p>
-     * When absent, it is enabled from {@code fluxzero.defaults.version} {@code 2026.12.13}.
+     * Enabled when absent; set it to {@code false} to leave such payloads to the application.
      */
     public static final String AUTO_START_SELF_HANDLING_PROPERTY = "fluxzero.scheduling.autoStartSelfHandling";
 
-    private static final LocalDate AUTO_START_SELF_HANDLING_DEFAULTS_VERSION = LocalDate.of(2026, 12, 13);
-
     /**
      * Returns whether {@link Periodic} payloads that handle their own schedules start by themselves, as configured
-     * by {@link #AUTO_START_SELF_HANDLING_PROPERTY} or, when it is absent, by the defaults version.
+     * by {@link #AUTO_START_SELF_HANDLING_PROPERTY}. They do unless the property is {@code false}.
      *
      * @param propertySource the application's property source
      * @return {@code true} when such payloads start by themselves
      */
     public static boolean autoStartsSelfHandlingPayloads(PropertySource propertySource) {
         String configured = propertySource.get(AUTO_START_SELF_HANDLING_PROPERTY);
-        return configured != null && !configured.isBlank() ? Boolean.parseBoolean(configured.trim())
-                : ApplicationProperties.defaultsVersionAtLeast(propertySource, AUTO_START_SELF_HANDLING_DEFAULTS_VERSION);
+        return configured == null || configured.isBlank() || Boolean.parseBoolean(configured.trim());
     }
 
     protected void initializePeriodicSchedule(Class<?> payloadType, Periodic periodic) {

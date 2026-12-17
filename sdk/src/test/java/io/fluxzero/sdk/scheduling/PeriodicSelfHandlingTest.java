@@ -130,7 +130,7 @@ class PeriodicSelfHandlingTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void payloadHandlingItsScheduleWithoutParameterIgnoresOtherSchedules(boolean async) {
-        var fixture = fixture(async, Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "true"), SelfNoArg.class);
+        var fixture = fixture(async, SelfNoArg.class);
         // A schedule of another type in the schedule log, for example one a tracked handler handles
         storeSchedule(fixture, new Ping(), "other");
         elapseThreeMinutes(fixture);
@@ -140,17 +140,16 @@ class PeriodicSelfHandlingTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void registrationStartsPayloadHandlingItsScheduleWithoutParameter(boolean async) {
-        var fixture = elapseThreeMinutes(fixture(async, Map.of(AUTO_START_SELF_HANDLING_PROPERTY, "true"),
-                                                 new SelfNoArg()));
+        var fixture = elapseThreeMinutes(fixture(async, new SelfNoArg()));
         assertEquals(List.of("noArg", "noArg", "noArg"), calls(fixture));
         assertTrue(fixture.getFluxzero().messageScheduler().getSchedule(SelfNoArg.class.getName()).isPresent());
     }
 
     @ParameterizedTest
     @CsvSource(value = {
-            "null, null, false", "2026.12.12, null, false", "2026.12.13, null, true", "2027.01.01, null, true",
-            "2027.01.01, false, false", "null, true, true", "2026.12.12, true, true"}, nullValues = "null")
-    void defaultsVersionDecidesWhetherRegistrationStartsPayload(String version, String override, boolean started) {
+            "null, null, true", "2026.12.12, null, true", "2027.01.01, null, true",
+            "null, false, false", "2027.01.01, false, false", "null, true, true"}, nullValues = "null")
+    void registrationStartsPayloadUnlessThePropertyDisablesIt(String version, String override, boolean started) {
         var properties = new HashMap<String, String>();
         if (version != null) {
             properties.put(DEFAULTS_VERSION_PROPERTY, version);
