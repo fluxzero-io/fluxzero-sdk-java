@@ -393,7 +393,7 @@ public class DeserializingMessage implements HasMessage {
         return withSameContext(serializer.deserializeMessage(serializedMessage, messageType));
     }
 
-    private DeserializingMessage withSameContext(DeserializingMessage result) {
+    DeserializingMessage withSameContext(DeserializingMessage result) {
         result.context = context;
         return result;
     }

@@ -23,6 +23,7 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.serialization.RegisterType;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.TestTask;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.RequestHandler;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -167,6 +169,42 @@ class ChunkedMessageTest {
                             .storePosition(any(), any(), anyLong());
                     assertFalse(handled.isDone());
                 });
+    }
+
+    @Test
+    void replacingWebRequestMetadataPreservesTheCompleteBody() {
+        TestFixture.create().whenExecuting(fc -> {
+            var expected = new LargePayload("hello world", 42);
+            Data<byte[]> data = fc.serializer().serialize(expected);
+            int split = data.getValue().length / 2;
+            var first = chunk(fc, data, 0, split, null, true, false, 0);
+            var request = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, fc.serializer());
+            var updated = request.withMetadata(Metadata.of("trace", "id"));
+            assertEquals("id", updated.getSerializedObject().getMetadata().get("trace"));
+            assertFalse(request.getMetadata().containsKey("trace"));
+            request.appendObservedContinuation(chunk(fc, data, split, data.getValue().length,
+                                                     first.getMessageId(), false, true, 1));
+            assertEquals(expected, updated.getPayloadAs(LargePayload.class));
+            assertEquals(expected, request.getPayloadAs(LargePayload.class));
+        }).expectSuccessfulResult();
+    }
+
+    @Test
+    void streamingFromAMetadataCopyPreventsPartialAggregation() {
+        TestFixture.create().whenExecuting(fc -> {
+            var first = chunk(fc, "hello ", null, true, false, 0);
+            var request = new ChunkedDeserializingMessage(first, MessageType.WEBREQUEST, null, fc.serializer());
+            var copy = request.withMetadata(Metadata.of("trace", "id"));
+            try (var reader = new TestTask(
+                    () -> assertThrows(IllegalStateException.class, request::getAggregatedPayloadBytes),
+                    () -> request.fail(new IllegalStateException("test cleanup")))) {
+                reader.awaitBlockedIn(ChunkedDeserializingMessage.class, "awaitCompletion", Duration.ofSeconds(5));
+                InputStream stream = copy.getPayloadAs(InputStream.class);
+                request.appendObservedContinuation(chunk(fc, "world", first.getMessageId(), false, true, 1));
+                reader.awaitCompletion(Duration.ofSeconds(5));
+                assertEquals("hello world", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }).expectSuccessfulResult();
     }
 
     @Test
