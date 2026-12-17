@@ -40,10 +40,25 @@ record ValidationPath(List<PathNode> nodes, @Nullable IterableLocation iterableL
             return violation.getPropertyPath().toString();
         }
         List<Path.Node> path = StreamSupport.stream(violation.getPropertyPath().spliterator(), false).toList();
-        path = path.stream().skip(Math.max(0, path.size() - 2)).toList();
         if (path.isEmpty()) {
             return violation.getPropertyPath().toString();
         }
+        // An element is named after its property, also when that property is nested or holds nested containers
+        int properties = path.size();
+        while (properties > 0 && path.get(properties - 1).getKind() == CONTAINER_ELEMENT) {
+            properties--;
+        }
+        if (properties >= 1 && properties < path.size()
+            && path.get(properties - 1).getKind() == ElementKind.PROPERTY
+            && (path.size() - properties > 1
+                || properties >= 2 && path.get(properties - 2).getKind() == ElementKind.PROPERTY)) {
+            return shortPath(path.subList(0, properties)) + " element";
+        }
+        return shortPath(path);
+    }
+
+    private static String shortPath(List<Path.Node> path) {
+        path = path.stream().skip(Math.max(0, path.size() - 2)).toList();
         if (path.size() == 2) {
             Path.Node a = path.get(0), b = path.get(1);
             if (a.getKind() == ElementKind.RETURN_VALUE && b.getKind() != CONTAINER_ELEMENT) {

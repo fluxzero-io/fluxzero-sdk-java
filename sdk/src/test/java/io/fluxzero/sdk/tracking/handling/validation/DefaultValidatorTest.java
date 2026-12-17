@@ -361,6 +361,32 @@ class DefaultValidatorTest {
     }
 
     @Test
+    void elementOfNestedPropertyIsNamedAfterThePropertyAndItsOwner() {
+        ValidationException e = assertThrows(ValidationException.class, () -> subject.assertValid(
+                new NestedListElements(new SizedListElements(List.of("a", "bb")), null, null)));
+
+        assertEquals("nested values element size must be between 2 and 2", e.getMessage());
+        assertEquals(List.of(new ValidationException.ViolationSummary(
+                "nested.values[0]<list element>", "size must be between 2 and 2")), e.getViolationSummaries());
+    }
+
+    @Test
+    void elementOfPropertyInsideAnIterableKeepsItsShortName() {
+        ValidationException e = assertThrows(ValidationException.class, () -> subject.assertValid(
+                new NestedListElements(null, List.of(new SizedListElements(List.of("a", "bb"))), null)));
+
+        assertEquals("values element size must be between 2 and 2", e.getMessage());
+    }
+
+    @Test
+    void elementOfNestedContainerIsNamedAfterItsProperty() {
+        ValidationException e = assertThrows(ValidationException.class, () -> subject.assertValid(
+                new NestedListElements(null, null, List.of(List.of("a", "bb")))));
+
+        assertEquals("lists element size must be between 2 and 2", e.getMessage());
+    }
+
+    @Test
     void listElementSizeConstraintValidatesElements() {
         subject.assertValid(new SizedListElements(List.of("aa", "bb")));
 
@@ -658,6 +684,10 @@ class DefaultValidatorTest {
     }
 
     private record SizedList(@Size(min = 2, max = 2) List<String> values) {
+    }
+
+    private record NestedListElements(@Valid SizedListElements nested, List<@Valid SizedListElements> list,
+                                      List<List<@Size(min = 2, max = 2) String>> lists) {
     }
 
     private record SizedListElements(List<@Size(min = 2, max = 2) String> values) {
