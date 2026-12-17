@@ -217,6 +217,27 @@ class PeriodicSelfHandlingTest {
     }
 
     @Test
+    void schedulingInMemoryReplacesAStoredScheduleWithTheSameId() {
+        var fixture = fixture(true, new ExternalPingHandler());
+        storeSchedule(fixture, new Ping(), "stored");
+        fixture.given(fc -> fc.messageScheduler().schedule(new Ping(), "stored", Duration.ofMinutes(1)))
+                .whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
+        assertEquals(List.of("externalPing"), calls(fixture));
+        assertNull(((LocalSchedulingClient) fixture.getFluxzero().client().getSchedulingClient())
+                           .getSchedule("stored"));
+    }
+
+    @Test
+    void cancellingAnInMemoryScheduleAlsoCancelsAStoredScheduleWithTheSameId() {
+        var fixture = fixture(true, new ExternalPingHandler());
+        fixture.given(fc -> fc.messageScheduler().schedule(new Ping(), "stored", Duration.ofMinutes(1)));
+        storeSchedule(fixture, new Ping(), "stored");
+        fixture.given(fc -> fc.messageScheduler().cancelSchedule("stored"))
+                .whenTimeElapses(Duration.ofMinutes(1)).expectThat(fc -> {});
+        assertEquals(List.of(), calls(fixture));
+    }
+
+    @Test
     void storedScheduleReachesSelfHandlerThatAllowsExternalMessages() {
         var fixture = fixture(true, new ExternalReminder());
         storeSchedule(fixture, new ExternalReminder(), "stored");
@@ -351,6 +372,14 @@ class PeriodicSelfHandlingTest {
         @HandleSchedule
         void observe(Logged schedule) {
             record("observed");
+        }
+    }
+
+    @LocalHandler(allowExternalMessages = true)
+    public static class ExternalPingHandler {
+        @HandleSchedule
+        void handle(Ping ping) {
+            record("externalPing");
         }
     }
 

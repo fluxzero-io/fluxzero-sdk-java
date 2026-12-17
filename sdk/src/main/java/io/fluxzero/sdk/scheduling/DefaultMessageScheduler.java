@@ -163,8 +163,10 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
                         || ownershipMessage.getMetadata().containsKey(ScheduleParents.BINDINGS_KEY));
         LocalHandling localHandling = parents.isEmpty() ? getLocalHandling(scheduledMessage) : LocalHandling.NONE;
         if (localHandling != LocalHandling.NONE) {
-            scheduleInMemory(scheduledMessage.withMetadata(serializedMessage.getMetadata()), serializedMessage,
-                             ifAbsent, fluxzero);
+            if (scheduleInMemory(scheduledMessage.withMetadata(serializedMessage.getMetadata()), serializedMessage,
+                                 ifAbsent, fluxzero)) {
+                cancelStoredCopy(message.getScheduleId());
+            }
             return CompletableFuture.completedFuture(null);
         }
         if (inMemorySchedules.containsKey(message.getScheduleId())) {
@@ -385,6 +387,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             }
             cancelLocalDelivery(scheduleId.toString());
             if (removeInMemorySchedule(scheduleId.toString())) {
+                cancelStoredCopy(scheduleId.toString());
                 return CompletableFuture.completedFuture(null);
             }
             return getSchedulingClient().cancelSchedule(scheduleId.toString(), guarantee);
@@ -433,7 +436,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             return false;
         }
         cancelLocalDelivery(id);
-        AsyncCompletionScope.register(getSchedulingClient().cancelSchedule(id, Guarantee.NONE));
+        cancelStoredCopy(id);
         return true;
     }
 
@@ -502,8 +505,8 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
     /*
         Keeps a schedule that local handlers keep within the application in memory only, and wakes up at its deadline.
      */
-    private void scheduleInMemory(Schedule schedule, SerializedMessage serializedMessage, boolean ifAbsent,
-                                  Fluxzero fluxzero) {
+    private boolean scheduleInMemory(Schedule schedule, SerializedMessage serializedMessage, boolean ifAbsent,
+                                     Fluxzero fluxzero) {
         String id = schedule.getScheduleId();
         LocalScheduleTask task = new LocalScheduleTask(schedule, fluxzero, Delivery.IN_MEMORY);
         task.serializedMessage = serializedMessage;
@@ -528,6 +531,15 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         if (scheduled && !localHandlerRegistration.get()) {
             runIfExpired(task, schedule);
         }
+        return scheduled;
+    }
+
+    /*
+        A schedule with this ID may still be stored, for example by an earlier SDK version or from before its local
+        handler was registered. The schedule in memory takes its place, so the stored one must not be published too.
+     */
+    private void cancelStoredCopy(String scheduleId) {
+        AsyncCompletionScope.register(getSchedulingClient().cancelSchedule(scheduleId, Guarantee.NONE));
     }
 
     private boolean removeInMemorySchedule(String scheduleId) {
