@@ -67,6 +67,11 @@ record ValidationPath(List<PathNode> nodes, @Nullable IterableLocation iterableL
             if (b.getKind() == ElementKind.RETURN_VALUE) {
                 return "return value";
             }
+            // A parameter is named by itself: the method that declares it is not part of a message for its caller
+            if (b.getKind() == ElementKind.PARAMETER
+                && (a.getKind() == ElementKind.METHOD || a.getKind() == ElementKind.CONSTRUCTOR)) {
+                return b.getName();
+            }
             if (a.getKind() == CONTAINER_ELEMENT && b.getKind() != CONTAINER_ELEMENT) {
                 return b.getName();
             }

@@ -439,7 +439,31 @@ class DefaultValidatorTest {
 
         assertEquals(2, e.getViolations().size());
         assertTrue(e.getViolations().stream().anyMatch(v -> v.endsWith("arg0 must not be blank")));
+        assertTrue(e.getViolations().stream().anyMatch(v -> v.startsWith("handle.")));
         assertTrue(e.getViolations().stream().anyMatch(v -> v.endsWith("value must not be null")));
+    }
+
+    @Test
+    void messageNamesAParameterWithoutItsMethod() throws Exception {
+        Method method = ParameterTarget.class.getDeclaredMethod("handle", String.class, Child.class);
+        String parameter = method.getParameters()[0].getName();
+
+        ValidationException e = assertThrows(ValidationException.class, () -> subject.assertValidParameters(
+                new ParameterTarget(), method, new Object[]{"", new Child("value")}));
+
+        assertEquals(parameter + " must not be blank", e.getMessage());
+        assertEquals(Set.of("handle." + parameter + " must not be blank"), e.getViolations());
+    }
+
+    @Test
+    void messageNamesAParameterElementAfterItsParameter() throws Exception {
+        Method method = ParameterElementTarget.class.getDeclaredMethod("handle", List.class);
+        String parameter = method.getParameters()[0].getName();
+
+        ValidationException e = assertThrows(ValidationException.class, () -> subject.assertValidParameters(
+                new ParameterElementTarget(), method, new Object[]{List.of("")}));
+
+        assertEquals(parameter + " element must not be blank", e.getMessage());
     }
 
     @Test
@@ -778,6 +802,11 @@ class DefaultValidatorTest {
     private static class ParameterTarget {
         void handle(@NotBlank String name, @Valid @ConvertGroup(from = Default.class, to = ChildChecks.class)
                     Child child) {
+        }
+    }
+
+    private static class ParameterElementTarget {
+        void handle(List<@NotBlank String> names) {
         }
     }
 
