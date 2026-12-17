@@ -9061,7 +9061,10 @@
         "hasChanged",
         "previous",
         "ApiDocResponse",
-        "modelGraph"
+        "modelGraph",
+        "GraphProperty",
+        "@GraphProperty",
+        "io.fluxzero.sdk.modeling.GraphProperty"
       ],
       "links": [
         {
@@ -9261,7 +9264,10 @@
         "Instant",
         "Nullable",
         "ParameterResolver",
-        "Association"
+        "Association",
+        "Fluxzero.currentCorrelationData",
+        "$correlationId",
+        "$traceId"
       ],
       "links": [
         {
@@ -9520,7 +9526,9 @@
         "WebResponse",
         "whenGet",
         "whenPost",
-        "expectWebResponse"
+        "expectWebResponse",
+        "BodyParam",
+        "@BodyParam"
       ],
       "links": [
         {
@@ -9610,6 +9618,8 @@
         "GraphProjectionMode",
         "whereParent",
         "ContainsConstraint",
+        "SearchExclude",
+        "@SearchExclude",
         "query",
         "stream"
       ],

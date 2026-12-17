@@ -79,6 +79,7 @@ A technical error gives only `An unexpected error occurred.`, so nothing of the 
 | A Model with its children as JSON | Return its `Graph<T>`; see `/docs/sdk/manuals/graph` |
 | Another status, headers or content type | Return a `WebResponse`: `WebResponse.builder().status(201).header("Location", url).payload(body).build()` |
 | A header, a cookie, a form field | `@HeaderParam`, `@CookieParam`, `@FormParam` on a parameter |
+| One field of a JSON body | `@BodyParam` on a parameter with the name of the field; `null` when the field is missing |
 | An endpoint without a user, such as a health check | `@NoUserRequired` on the method |
 | An open connection to the browser | `@SocketEndpoint`; see `/docs/sdk/web` |
 | A parameter that must be there or have a form | A constraint on it: `@QueryParam @NotBlank String term` |

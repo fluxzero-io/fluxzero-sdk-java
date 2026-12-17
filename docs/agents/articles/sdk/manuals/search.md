@@ -57,6 +57,7 @@ A constraint with a `null` value is left out, so optional filters need no `if`.
 | How many | `count()` |
 | How many per category | `@Facet` on the field and `facetStats()` |
 | Statistics of a number | `aggregate("total")` |
+| A field that a search must not find | `@SearchExclude` on the field; the value stays in the Model and in the result |
 | Children of a parent | `whereParent(orderId)` on the search of the child Model |
 
 Always give `fetch` a maximum, or go through all results with `stream()`.
@@ -102,6 +103,9 @@ command and must see the result.
   is stored. A search of that Model that follows `Fluxzero.sendCommandAndWait` therefore sees the change. A view in
   a stateful handler follows the event and can be a moment behind, and so can a Graph search on a root with
   `GraphProjectionMode.ASYNC`.
+- **`@SearchExclude` takes out everything below it.** No text search and no `match` finds the field or anything
+  inside it. To keep one field of a class findable, put `@SearchExclude` on the class and `@SearchInclude` on that
+  field.
 - **Search in a rule.** A rule that must hold, such as a unique name, is not decided by a search. Give the thing
   that must be unique its own Model and ID; see `/docs/sdk/manuals/ids`.
 
@@ -121,6 +125,7 @@ command and must see the result.
 ```java
 import io.fluxzero.common.api.search.constraints.ContainsConstraint;
 import io.fluxzero.common.search.Facet;
+import io.fluxzero.common.search.SearchExclude;
 import io.fluxzero.common.search.Sortable;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.Graph;

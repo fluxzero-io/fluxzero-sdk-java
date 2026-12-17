@@ -53,6 +53,11 @@ Fluxzero.sendCommandAndWait(new Message(new SendReceipt(orderId, email), Metadat
 Metadata is for data about the message, such as the channel it came through. Data that the feature needs belongs in
 the payload. The sender and the time already travel with every message and never have to be added.
 
+Every message that a handler sends also gets, by itself, the data that says where it came from:
+`$correlationId` is the ID of the message that the handler was handling, `$traceId` the ID of the first message of
+the chain, and `$trigger` the type of the handled message. `Fluxzero.currentCorrelationData()` gives the same
+data inside a handler, for a log line or a call to another system.
+
 ## Edge cases
 
 - **The sender in a replayed event.** `UserId` in `@Apply` is the user that sent the command, also when the event

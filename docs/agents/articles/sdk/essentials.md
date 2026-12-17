@@ -78,7 +78,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | --- | --- | --- |
 | An event for every Model change | Nothing; the payload of an applied command is published as event, and only when it changed a Model. No second event type that describes the new state | `/docs/sdk/manuals/apply` |
 | The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/entities/graph-events` |
-| Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/entities/graph-events` |
+| Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/manuals/graph` |
 | An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/handlers/specialized` |
 
 ## Stateful handlers
@@ -99,7 +99,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | --- | --- | --- |
 | Start, move or cancel delayed work that follows from a Model's state | `@Deadline` on the Model; returning `null` cancels | `/docs/sdk/manuals/scheduling` |
 | Do the work when the deadline arrives | `@Apply` in the payload that the `@Deadline` method returns; it arrives as a command, so no `@HandleSchedule` | `/docs/sdk/guides/schedule-and-cancel-deadline` |
-| Work that repeats | `@Periodic` on the payload, handled with `@HandleSchedule` | `/docs/sdk/scheduling/periodic-controls` |
+| Work that repeats | `@Periodic` on the payload, handled with `@HandleSchedule` | `/docs/sdk/manuals/scheduling` |
 | Delayed work that no Model owns | `Fluxzero.scheduleCommand(...)`, `Fluxzero.schedule(...)`, `Fluxzero.cancelSchedule(...)` | `/docs/sdk/manuals/scheduling` |
 
 ## Search
@@ -107,19 +107,19 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Make a Model findable by more than its ID | `@Model(searchable = true)` | `/docs/sdk/manuals/model` |
-| Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/entities/graph-search` |
+| Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/manuals/search` |
 | Find, filter, sort, page or count | `Fluxzero.search(Type.class)` in a query | `/docs/sdk/manuals/search` |
-| Sort or filter by range on a field | `@Sortable` on the field | `/docs/sdk/search/sorting` |
-| Filter on categories and count per category | `@Facet` on the field | `/docs/sdk/search/facets` |
+| Sort or filter by range on a field | `@Sortable` on the field | `/docs/sdk/manuals/search` |
+| Filter on categories and count per category | `@Facet` on the field | `/docs/sdk/manuals/search` |
 
 ## Web
 
 | Need | Use | Reference |
 | --- | --- | --- |
 | An HTTP endpoint | `@Path` on a handler class with `@HandleGet`, `@HandlePost`, ... methods that only send a command or query | `/docs/sdk/manuals/web` |
-| Values from the path or query string | `@PathParam`, `@QueryParam` on method parameters | `/docs/sdk/web/routing-and-binding` |
-| A response with a specific status, headers or content type | Return a `WebResponse` | `/docs/sdk/web` |
-| An endpoint that works without a signed-in user | `@NoUserRequired` | `/docs/sdk/validation` |
+| Values from the path or query string | `@PathParam`, `@QueryParam` on method parameters | `/docs/sdk/manuals/web` |
+| A response with a specific status, headers or content type | Return a `WebResponse` | `/docs/sdk/manuals/web` |
+| An endpoint that works without a signed-in user | `@NoUserRequired` | `/docs/sdk/manuals/authorization` |
 | An open connection to the browser | `@SocketEndpoint` | `/docs/sdk/manuals/websocket` |
 
 ## User based behavior
@@ -151,8 +151,8 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | A business rule | One test that expects the error of that rule, and one in which the command passes. Every rule has them | `/docs/sdk/manuals/assert-legal` |
 | A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/manuals/test-json` |
 | Test over time | `atFixedTime(...)`, `whenTimeElapses(...)`, `whenTimeAdvancesTo(...)` | `/docs/sdk/manuals/test-fixture` |
-| Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/testing/http-authentication` |
-| Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/testing/http-stubs` |
+| Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/manuals/test-fixture` |
+| Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/manuals/web-requests` |
 
 ## In every application: do not write your own
 
@@ -169,7 +169,7 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | Money and other exact decimal values | `Decimal` | `/docs/sdk/manuals/decimal` |
 | Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/models/conflicts` |
 | Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/manuals/constraints` |
-| An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/models/actions-java` |
+| An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/manuals/errors` |
 | The errors of a domain | One interface per domain with each error as a constant, such as `OrderErrors.notPaid`; a static method when the message needs a value. Rules throw them and tests expect them | `/docs/sdk/essentials/example-app` |
 
 ## Less common: only when a requirement asks for it
@@ -186,41 +186,41 @@ does ask for one.
 | A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
 | A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
 | Replace, correct or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
-| A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/models/recipes-java` |
+| A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/manuals/graph` |
 | Earlier states of a Model and its relations | `Graph.revisions()`, `previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/manuals/graph-history` |
 | **Sending and handling messages** | | |
 | Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |
 | Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/manuals/routing-key` |
 | A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/handlers` |
-| Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/handlers` |
+| Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/manuals/handlers` |
 | A message that may only be handled inside this application | `@LocalOnly` on the payload | `/docs/sdk/manuals/local-handling` |
 | Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class, method or package | `/docs/sdk/manuals/local-handling` |
 | Handle a self-handling payload through the message log instead of locally | `@TrackSelf` on the payload | `/docs/sdk/manuals/local-handling` |
-| Get the message that caused the current one | A `@Trigger` parameter | `/docs/sdk/handlers/error-corrections` |
+| Get the message that caused the current one | A `@Trigger` parameter | `/docs/sdk/manuals/errors` |
 | Publish to and handle from a message log of your own | `Fluxzero.get().customGateway(topic)`, `@HandleCustom` | `/docs/sdk/manuals/custom-topics` |
 | The same behavior around every handler or every sent message | `HandlerInterceptor`, `DispatchInterceptor` | `/docs/sdk/manuals/interceptors` |
 | A custom type as handler parameter | `ParameterResolver` | `/docs/sdk/configuration/advanced-builder` |
 | Remember a computed value for a while | `Fluxzero.memoizeIfAbsent(key, k -> ..., lifespan)` | `/docs/sdk/manuals/memoize` |
-| Trace which message caused which | Automatic; read it with `Fluxzero.currentCorrelationData()` | `/docs/sdk/tracking` |
+| Trace which message caused which | Automatic; read it with `Fluxzero.currentCorrelationData()` | `/docs/sdk/manuals/parameters` |
 | **Search** | | |
-| Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/entities/graph-search` |
-| Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/entities/graph-search` |
+| Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/manuals/search` |
+| Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/manuals/search` |
 | Store a searchable document that is not a Model or stateful handler | `Fluxzero.prepareIndex(...)` | `/docs/sdk/manuals/documents` |
 | Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/manuals/documents` |
 | **Web** | | |
-| Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/web/routing-and-binding` |
+| Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/manuals/web` |
 | Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/manuals/serve-static` |
 | OpenAPI documentation for endpoints | `@ApiDoc` | `/docs/sdk/manuals/api-doc` |
 | **Data protection and versioning** | | |
 | Keep a sensitive value out of the message log | `@ProtectData` on the field; `@DropProtectedData` on the handler that uses it last | `/docs/sdk/manuals/protected-data` |
-| Give a reader that expects an older shape what it expects | `@Downcast` | `/docs/sdk/serialization` |
-| A secret in a properties file | A value that starts with `encrypted`; `ApplicationProperties` decrypts it | `/docs/sdk/configuration/encrypted-properties` |
+| Give a reader that expects an older shape what it expects | `@Downcast` | `/docs/sdk/manuals/versioning` |
+| A secret in a properties file | A value that starts with `encrypted`; `ApplicationProperties` decrypts it | `/docs/sdk/manuals/configuration` |
 | **Metrics** | | |
 | Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/manuals/metrics` |
-| Timing and counts of handlers, searches and commits | Automatic; handle them with `@HandleMetrics` | `/docs/sdk/metrics/built-in` |
+| Timing and counts of handlers, searches and commits | Automatic; handle them with `@HandleMetrics` | `/docs/sdk/manuals/metrics` |
 | **Testing** | | |
 | Test with each consumer in its own thread, as the application runs | `TestFixture.createAsync()` | `/docs/sdk/manuals/test-fixture` |
-| Test an upcaster | `whenUpcasting(...)` | `/docs/sdk/testing/revisioned-json` |
+| Test an upcaster | `whenUpcasting(...)` | `/docs/sdk/manuals/versioning` |
 
 ## Do not
 
