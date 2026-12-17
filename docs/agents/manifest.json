@@ -9361,7 +9361,9 @@
         "NoUserRequired",
         "@NoUserRequired",
         "UnauthorizedException",
-        "UnauthenticatedException"
+        "UnauthenticatedException",
+        "ForbidsAnyRole",
+        "@ForbidsAnyRole"
       ],
       "links": [
         {

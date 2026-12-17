@@ -39,6 +39,7 @@ has them, built on `@RequiresAnyRole` of the SDK. The same annotation goes on a 
 | The same for every payload of a feature | The annotation on the package, in `package-info.java` |
 | An exception inside such a package | The annotation on the payload; the most specific one counts |
 | No user needed | `@NoUserRequired` |
+| Everyone except a role, such as self-service that staff may not use | `@ForbidsAnyRole("admin")` of the SDK; a sender with the role gets an `UnauthorizedException`, a message without a sender an `UnauthenticatedException` |
 
 Put `@RequiresUser` on the root package of the application, so that nothing is open by accident.
 
@@ -111,6 +112,7 @@ public record GetMyOrders() implements Request<List<Order>> {
 ## Types
 
 ```java
+import io.fluxzero.sdk.tracking.handling.authentication.ForbidsAnyRole;
 import io.fluxzero.sdk.tracking.handling.authentication.NoUserRequired;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresUser;
