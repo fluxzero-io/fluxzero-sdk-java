@@ -97,7 +97,7 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
 
     @Getter(lazy = true)
     private final TrackingStrategy trackingStrategy =
-            new DefaultTrackingStrategy(messageStore, positionStore, initialPositionLag);
+            createTrackingStrategy(messageStore, positionStore, initialPositionLag);
     @Getter(lazy = true)
     private final MessageLogMaintenance messageLogMaintenance =
             new MessageLogMaintenance(messageStore, positionStore, getTrackingStrategy());
@@ -172,6 +172,11 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
         this.topic = topic;
         this.positionStore = new InMemoryPositionStore();
         this.initialPositionLag = validateInitialPositionLag(initialPositionLag);
+    }
+
+    /** Creates the strategy owned by this client when tracking is first used. */
+    protected TrackingStrategy createTrackingStrategy(MessageStore store, PositionStore positions, Duration lag) {
+        return new DefaultTrackingStrategy(store, positions, lag);
     }
 
     private static Duration validateInitialPositionLag(Duration initialPositionLag) {
