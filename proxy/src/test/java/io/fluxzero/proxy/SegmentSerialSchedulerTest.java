@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -126,10 +127,13 @@ class SegmentSerialSchedulerTest {
         scheduler.schedule(queued);
         assertEquals(List.of("first", "second"), started);
         scheduler.stopDispatching();
+        assertEquals(Set.of(first, second, queued), Set.copyOf(scheduler.outstanding()));
         first.completion.complete(null);
         second.completion.complete(null);
         assertEquals(List.of("first", "second"), started);
+        assertEquals(List.of(queued), scheduler.outstanding());
         queued.completion.cancel(true);
+        assertTrue(scheduler.outstanding().isEmpty());
     }
 
     private record Task(int segment, Object origin, String name, List<String> started,
@@ -137,7 +141,6 @@ class SegmentSerialSchedulerTest {
         Task(int segment, Object origin, String name, List<String> started) {
             this(segment, origin, name, started, new CompletableFuture<>());
         }
-        public void admitted() {}
         public void start() { started.add(name); }
         public void fail(Throwable error) { completion.completeExceptionally(error); }
     }

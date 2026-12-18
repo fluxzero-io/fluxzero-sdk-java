@@ -16,9 +16,11 @@
 package io.fluxzero.proxy;
 
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -40,8 +42,6 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
         }
 
         CompletableFuture<Void> completion();
-
-        void admitted();
 
         void start();
 
@@ -100,7 +100,6 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
             }
             outstandingCount++;
             segmentQueues.computeIfAbsent(task.segment(), ignored -> new ArrayDeque<>()).addLast(task);
-            task.admitted();
             markReady(task.segment());
             task.completion().whenComplete((ignored, error) -> completed(task));
             collectStarts();
@@ -109,6 +108,15 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
         }
         drainStarts();
         return true;
+    }
+
+    List<T> outstanding() {
+        lock.lock();
+        try {
+            return segmentQueues.values().stream().flatMap(Collection::stream).toList();
+        } finally {
+            lock.unlock();
+        }
     }
 
     void stopDispatching() {

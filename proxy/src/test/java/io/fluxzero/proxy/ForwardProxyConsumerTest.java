@@ -71,6 +71,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import java.util.function.Function;
 
 import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.sdk.web.HttpRequestMethod.GET;
@@ -704,9 +705,7 @@ class ForwardProxyConsumerTest {
             started.add(invocation.<HttpRequest>getArgument(0).uri().getPath());
             return attempts.get(attempt.getAndIncrement());
         });
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                2, 8, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 2, 8);
         SerializedMessage first = serializedRequest("first", CONSUMER_NAME);
         first.setSegment(17);
         SerializedMessage sameSegment = serializedRequest("same-segment", CONSUMER_NAME);
@@ -745,9 +744,7 @@ class ForwardProxyConsumerTest {
         Tracker tracker = tracker("direct-consumer", "direct-tracker");
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(CompletableFuture.completedFuture(response));
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 4, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 4);
 
         SerializedMessage request = serializedRequest("direct", CONSUMER_NAME);
         request.setMetadata(request.getMetadata().withTrace("origin", "direct"));
@@ -772,9 +769,7 @@ class ForwardProxyConsumerTest {
             return attempt.getAndIncrement() == 0
                     ? firstAttempt : CompletableFuture.completedFuture(response);
         });
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 4, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 4);
         SerializedMessage first = serializedRequest("serial-first", CONSUMER_NAME);
         first.setSegment(17);
         first.setMetadata(first.getMetadata().withTrace("origin", "serial-first"));
@@ -813,9 +808,7 @@ class ForwardProxyConsumerTest {
             delayedExecutionContext.set(Tracker.current().orElse(null));
             return CompletableFuture.completedFuture(response);
         });
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 4, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 4);
         SerializedMessage first = serializedRequest("isolated-first", CONSUMER_NAME);
         first.setSegment(1);
         first.setMetadata(first.getMetadata().withTrace("origin", "isolated-first"));
@@ -850,9 +843,7 @@ class ForwardProxyConsumerTest {
         CompletableFuture<HttpResponse<byte[]>> next = new CompletableFuture<>();
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(slow, next);
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 4, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 4);
         SerializedMessage first = serializedRequest("slow", CONSUMER_NAME);
         first.setSegment(1);
         SerializedMessage second = serializedRequest("next", CONSUMER_NAME);
@@ -880,9 +871,7 @@ class ForwardProxyConsumerTest {
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(firstAttempt, CompletableFuture.completedFuture(response),
                             CompletableFuture.completedFuture(response));
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 2, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 2);
         SerializedMessage first = serializedRequest("first", CONSUMER_NAME);
         first.setSegment(1);
         SerializedMessage queued = serializedRequest("queued", CONSUMER_NAME);
@@ -912,9 +901,7 @@ class ForwardProxyConsumerTest {
                 .thenReturn(storedError, CompletableFuture.completedFuture(null));
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(CompletableFuture.completedFuture(response));
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 1, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 1);
         SerializedMessage malformed = serializedRequest("malformed", CONSUMER_NAME);
         malformed.setMetadata(Metadata.of("settings", WebRequestSettings.builder()
                 .consumer(CONSUMER_NAME).timeout(Duration.ofSeconds(5)).build()));
@@ -946,9 +933,7 @@ class ForwardProxyConsumerTest {
         when(requestGateway.append(eq(STORED), any(SerializedMessage[].class))).thenReturn(handoff);
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(activeAttempt);
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                2, 8, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 2, 8);
         SerializedMessage first = serializedRequest("first", CONSUMER_NAME);
         first.setSegment(41);
         SerializedMessage second = serializedRequest("second", CONSUMER_NAME);
@@ -989,9 +974,7 @@ class ForwardProxyConsumerTest {
         when(responseGateway.append(eq(STORED), any(SerializedMessage.class))).thenReturn(storedResponse);
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(CompletableFuture.completedFuture(response));
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 4, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 4);
 
         consumer.accept(List.of(serializedRequest("publishing", CONSUMER_NAME)));
         verify(responseGateway).append(eq(STORED), any(SerializedMessage.class));
@@ -1011,9 +994,7 @@ class ForwardProxyConsumerTest {
         CompletableFuture<HttpResponse<byte[]>> activeAttempt = new CompletableFuture<>();
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(activeAttempt);
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(),
-                1, 1, Duration.ZERO);
+        var consumer = consumer(client, httpClient, 1, 1);
         SerializedMessage admitted = serializedRequest("admitted", CONSUMER_NAME);
         admitted.setSegment(7);
         SerializedMessage capacityBlocked = serializedRequest("capacity-blocked", CONSUMER_NAME);
@@ -1072,8 +1053,7 @@ class ForwardProxyConsumerTest {
                 .thenReturn(CompletableFuture.failedFuture(new IOException("retry")))
                 .thenReturn(CompletableFuture.completedFuture(response))
                 .thenReturn(CompletableFuture.completedFuture(response));
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(), 1, delay -> {
+        var consumer = retryingConsumer(client, httpClient, delay -> {
             observedDelay.complete(delay);
             return retryDelay;
         });
@@ -1109,8 +1089,7 @@ class ForwardProxyConsumerTest {
         CompletableFuture<Void> allowRetryDelayRegistration = new CompletableFuture<>();
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(CompletableFuture.failedFuture(new IOException("retry")));
-        ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean(), 1, delay -> {
+        var consumer = retryingConsumer(client, httpClient, delay -> {
             observedDelay.complete(delay);
             allowRetryDelayRegistration.join();
             return retryDelay;
@@ -1201,7 +1180,8 @@ class ForwardProxyConsumerTest {
             return request.uri().getPath().equals("/first") ? firstAttempt : CompletableFuture.completedFuture(ok);
         });
         var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, httpClient,
-                new AtomicBoolean(), 3, 10, Duration.ZERO, 1);
+                new ForwardProxyConsumer.Dispatch(new AtomicBoolean(), 3, 10, Duration.ZERO, 1,
+                        ForwardProxyConsumer::delay));
         var first = serializedRequest("first", CONSUMER_NAME);
         first.setSegment(1);
         var queued = serializedRequest("queued", CONSUMER_NAME);
@@ -1246,7 +1226,20 @@ class ForwardProxyConsumerTest {
         }
     }
 
-    private static Client mockForwardingClient() {
+    private static ForwardProxyConsumer retryingConsumer(
+            Client client, HttpClient http, Function<Duration, CompletableFuture<Void>> timer) {
+        var dispatch = new ForwardProxyConsumer.Dispatch(new AtomicBoolean(), 1,
+                ForwardProxyConsumer.DEFAULT_MAX_OUTSTANDING_REQUESTS, ForwardProxyConsumer.DEFAULT_BATCH_COMPLETION_GRACE,
+                ForwardProxyConsumer.configuredMaxConcurrentPerOrigin(), timer);
+        return new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http, dispatch);
+    }
+
+    private static ForwardProxyConsumer consumer(Client client, HttpClient http, int capacity, int outstanding) {
+        return new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                new ForwardProxyConsumer.Dispatch(new AtomicBoolean(), capacity, outstanding, Duration.ZERO));
+    }
+
+    static Client mockForwardingClient() {
         Client client = mock(Client.class);
         GatewayClient responseGateway = mock(GatewayClient.class);
         GatewayClient requestGateway = mock(GatewayClient.class);
@@ -1295,7 +1288,7 @@ class ForwardProxyConsumerTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static HttpResponse<byte[]> httpResponse(int status, String body) {
+    static HttpResponse<byte[]> httpResponse(int status, String body) {
         HttpResponse<byte[]> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(status);
         when(response.body()).thenReturn(body.getBytes());
@@ -1308,7 +1301,7 @@ class ForwardProxyConsumerTest {
                 .timeout(Duration.ofSeconds(5)).build());
     }
 
-    private static SerializedMessage serializedRequest(String id, WebRequestSettings settings) {
+    static SerializedMessage serializedRequest(String id, WebRequestSettings settings) {
         SerializedMessage request = WebRequest.get("https://example.com/" + id)
                 .metadata(Metadata.of("settings", settings)).build().serialize(ForwardProxyConsumer.serializer);
         request.setIndex(IndexUtils.indexForCurrentTime());
