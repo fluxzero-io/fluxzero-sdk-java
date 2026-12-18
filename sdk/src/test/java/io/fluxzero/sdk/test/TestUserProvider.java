@@ -90,6 +90,8 @@ public class TestUserProvider extends DelegatingUserProvider {
      * <p>The exception is a message that was explicitly sent without a sender, such as
      * {@code whenCommandByUser(null, command)}: its metadata carries an empty user entry, and while it is being
      * handled this method returns {@code null}, as the production provider would.
+     * A message that the handler of such a web request sends is sent without a sender as well, unless the handler
+     * gives it one, so its handler sees no user either.
      *
      * @return the active user, the system user if none is active, or {@code null} while handling a message that
      * was sent without a sender
