@@ -149,10 +149,10 @@ public class WebResponse extends Message {
      */
     @Override
     public SerializedMessage serialize(Serializer serializer) {
-        return headers.getOrDefault("Content-Type", List.of()).stream().findFirst().map(
-                        format -> new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
-                                                        getMessageId(), getTimestamp().toEpochMilli()))
-                .orElseGet(() -> super.serialize(serializer));
+        String format = getContentType();
+        return format == null ? super.serialize(serializer)
+                : new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
+                                        getMessageId(), getTimestamp().toEpochMilli());
     }
 
     /**
@@ -321,7 +321,8 @@ public class WebResponse extends Message {
      * @return the first value associated with the specified header name, or null if the header is not present
      */
     public String getHeader(String name) {
-        return getHeaders(name).stream().findFirst().orElse(null);
+        List<String> values = getHeaders(name);
+        return values.isEmpty() ? null : Objects.requireNonNull(values.getFirst());
     }
 
     /**
