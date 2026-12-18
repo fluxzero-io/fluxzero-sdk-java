@@ -285,7 +285,7 @@ does ask for one.
 | Choose a Model or Graph search | `/docs/sdk/manuals/search` |
 | Build a view with a stateful handler | `/docs/sdk/manuals/stateful` |
 | Connect domains with a stateful handler | `/docs/sdk/manuals/stateful` |
-| Wait for an asynchronous response | `/docs/sdk/workflows/correlation` |
+| Wait for the answer of an outside system | `/docs/sdk/manuals/stateful` |
 | Migrate document collections | `/docs/sdk/operations/search-maintenance` |
 | **Users and data** | |
 | Set up users and the user provider | `/docs/sdk/manuals/users` |
