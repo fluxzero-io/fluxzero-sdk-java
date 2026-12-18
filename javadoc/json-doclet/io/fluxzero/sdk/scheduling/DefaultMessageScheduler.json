@@ -11,7 +11,7 @@
     "annotationType" : "lombok.AllArgsConstructor",
     "values" : {}
   } ],
-  "documentation" : " Default implementation of the {@link MessageScheduler} interface.\n <p>\n This implementation uses a {@link SchedulingClient} to schedule and cancel scheduled messages. When a schedule has a\n matching local handler, a {@link TaskScheduler} task wakes up at the deadline and invokes the local handler in-process.\n",
+  "documentation" : " Default implementation of the {@link MessageScheduler} interface.\n <p>\n This implementation uses a {@link SchedulingClient} to schedule and cancel scheduled messages. When a schedule has a\n matching local handler, a {@link TaskScheduler} task wakes up at the deadline and invokes the local handler in-process.\n <p>\n A schedule that local handlers keep within the application is not stored in the Fluxzero Runtime: it only exists in\n this scheduler and ends with it. That also holds when a local handler\n {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage() logs} its message: the schedule is published to the\n schedule log once it has been handled locally. Schedules that are bound to a parent Model, and Model deadlines, are\n always stored.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.sdk.common.AbstractNamespaced<io.fluxzero.sdk.scheduling.MessageScheduler>",
   "interfaces" : [ "io.fluxzero.sdk.scheduling.MessageScheduler", "io.fluxzero.sdk.tracking.handling.HasLocalHandlers" ],
@@ -54,6 +54,14 @@
     "name" : "dispatchInterceptor",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler.dispatchInterceptor",
     "type" : "io.fluxzero.sdk.publishing.DispatchInterceptor",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "inMemorySchedules",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler.inMemorySchedules",
+    "type" : "java.util.concurrent.ConcurrentMap<java.lang.String,io.fluxzero.sdk.scheduling.Schedule>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -290,6 +298,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "cancelStoredCopy",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#cancelStoredCopy",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "scheduleId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "createForNamespace",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#createForNamespace",
     "returnType" : "io.fluxzero.sdk.scheduling.MessageScheduler",
@@ -362,6 +386,49 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "discardInMemorySchedule",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#discardInMemorySchedule",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "scheduleId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getInMemorySchedules",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#getInMemorySchedules",
+    "returnType" : "java.util.List<io.fluxzero.sdk.scheduling.Schedule>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the schedules that local handlers keep within this application and that are not yet due or handled.\n These schedules are not stored in the Fluxzero Runtime.\n\n @return the pending in-memory schedules of this scheduler's namespace\n"
+  }, {
+    "name" : "getLocalHandling",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#getLocalHandling",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.LocalHandling",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "schedule",
+      "type" : "io.fluxzero.sdk.scheduling.Schedule",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "getSchedule",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#getSchedule",
     "returnType" : "java.util.Optional<io.fluxzero.sdk.scheduling.Schedule>",
@@ -379,6 +446,22 @@
         "annotationType" : "lombok.NonNull",
         "values" : {}
       } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "handleInMemorySchedule",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#handleInMemorySchedule",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "task",
+      "type" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler.LocalScheduleTask",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -536,6 +619,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "removeInMemorySchedule",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#removeInMemorySchedule",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "scheduleId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "replaceStoredLocalSchedule",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#replaceStoredLocalSchedule",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "stored",
+      "type" : "io.fluxzero.sdk.scheduling.Schedule",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Reconciles a schedule found in the Fluxzero Runtime when this application starts a periodic schedule with the\n same ID, for example one stored before the application restarted.\n <p>\n When local handlers keep such a schedule within the application, the stored copy (e.g. written by an earlier SDK\n version) is cancelled and this method returns {@code true}, so that the caller schedules it again in memory.\n Other schedules are left alone.\n\n @param stored a schedule returned by {@link #getSchedule(Object)}\n @return {@code true} when the stored copy was cancelled and should be scheduled again\n"
   }, {
     "name" : "resolveGuarantee",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#resolveGuarantee",
@@ -726,6 +841,37 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "scheduleInMemory",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#scheduleInMemory",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "schedule",
+      "type" : "io.fluxzero.sdk.scheduling.Schedule",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "serializedMessage",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "ifAbsent",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "fluxzero",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "scheduleLocalDelivery",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler#scheduleLocalDelivery",
     "returnType" : "void",
@@ -812,6 +958,12 @@
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler$DeadlineSlot",
     "kind" : "class",
     "modifiers" : [ "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Delivery",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler$Delivery",
+    "kind" : "enum",
+    "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
     "name" : "DeliveryLock",

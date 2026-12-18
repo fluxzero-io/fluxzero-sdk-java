@@ -257,7 +257,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Optional minimum message index from which this consumer should begin processing.\n <p>\n If set to a non-negative value, only messages at or above this index will be processed. If negative (the\n default), the consumer will start processing from the current end of the message log – i.e., it will only receive\n new messages from this point forward.\n </p>\n"
+    "documentation" : " Optional minimum message index from which this consumer should begin processing.\n <p>\n If set to a non-negative value, only messages at or above this index will be processed. If negative (the\n default), the consumer will start processing from the current end of the message log – i.e., it will only receive\n new messages from this point forward.\n </p>\n <p>\n The in-memory message log of a local client, which the asynchronous {@code TestFixture} uses, differs in its\n default: a new consumer there starts at the beginning of the log, so that a test does not depend on when its\n handlers are registered. A non-negative value is honored there as well, which makes it possible to test with\n a minimum index.\n </p>\n"
   }, {
     "name" : "name",
     "qualifiedName" : "io.fluxzero.sdk.tracking.Consumer#name",

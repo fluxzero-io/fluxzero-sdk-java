@@ -75,6 +75,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "loggedLocallyMetadataKey",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule.loggedLocallyMetadataKey",
+    "type" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Metadata key that marks a schedule in the schedule log as the record of a schedule that a\n {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage() logging} local handler already handled. A\n handler that receives such a record does not schedule a {@link Periodic} payload again; the application that\n handled the schedule locally does that.\n",
+    "constantValue" : null
+  }, {
     "name" : "scheduleId",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.Schedule.scheduleId",
     "type" : "java.lang.@lombok.NonNull String",

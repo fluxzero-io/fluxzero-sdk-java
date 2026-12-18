@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.tracking.handling.HandlerFactory" ],
   "fields" : [ {
+    "name" : "OWN_PERIODIC_PAYLOAD",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory.OWN_PERIODIC_PAYLOAD",
+    "type" : "io.fluxzero.common.handling.MessageFilter<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "apiReferenceEndpoints",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory.apiReferenceEndpoints",
     "type" : "java.util.Set<io.fluxzero.sdk.web.ApiReferenceEndpoint>",
@@ -383,6 +391,27 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "targetClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "declaresOwnPeriodicPayload",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#declaresOwnPeriodicPayload",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "executable",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "targetClass",
       "type" : "java.lang.Class<?>",
       "varArgs" : false,

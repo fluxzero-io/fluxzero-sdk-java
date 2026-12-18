@@ -287,6 +287,27 @@
     "varArgs" : false,
     "documentation" : "Registers durable notifications in the same namespace as the document consumer. "
   }, {
+    "name" : "replacementMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader#replacementMetadata",
+    "returnType" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "replacement",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the metadata to store for a document that a handler explicitly replaces with a message. Entries that\n the tracking envelope added to the handled message, such as its time fields, are not part of the document:\n unless the handler changed them, they are left out, or stored with the value the document already had.\n"
+  }, {
     "name" : "retainSource",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader#retainSource",
     "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
@@ -331,8 +352,40 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "data",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "storedMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader#storedMetadata",
+    "returnType" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
       "name" : "message",
       "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "userMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader#userMetadata",
+    "returnType" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "stored",
+      "type" : "io.fluxzero.common.api.Metadata",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

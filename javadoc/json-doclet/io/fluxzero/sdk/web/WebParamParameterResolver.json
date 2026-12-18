@@ -104,6 +104,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "parameterName",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebParamParameterResolver#parameterName",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "p",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "field",
+      "type" : "io.fluxzero.sdk.web.WebParamParameterResolver.ParamField",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "resolve",
     "qualifiedName" : "io.fluxzero.sdk.web.WebParamParameterResolver#resolve",
     "returnType" : "java.util.function.Function<io.fluxzero.sdk.common.HasMessage,java.lang.Object>",
@@ -127,6 +148,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Resolves the parameter value from a {@link WebRequestContext} using the metadata provided by a\n parameter annotation that is meta-annotated with {@link WebParam}.\n\n <p>The parameter name is determined based on the annotation value, Java reflection, or a generated\n {@link ParameterRegistry}, and the value is extracted from the request using the declared\n {@link WebParameterSource} (e.g. QUERY, PATH, HEADER).\n\n @param p the method parameter to resolve\n @param methodAnnotation the handler method annotation (not used here)\n @return a function that resolves the argument from the incoming {@link HasMessage}\n"
+  }, {
+    "name" : "webParameterName",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebParamParameterResolver#webParameterName",
+    "returnType" : "java.util.Optional<java.lang.String>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the name under which a web request supplies the given handler parameter: the name in its\n {@link WebParam} annotation such as {@link QueryParam}, or else the name of the Java parameter.\n\n @param parameter a handler method parameter\n @return the name of the web parameter, or empty if the parameter has no {@link WebParam} annotation\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

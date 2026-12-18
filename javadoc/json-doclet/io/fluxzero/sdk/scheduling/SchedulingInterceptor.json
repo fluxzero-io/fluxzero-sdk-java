@@ -12,7 +12,15 @@
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor", "io.fluxzero.sdk.tracking.handling.HandlerInterceptor" ],
-  "fields" : [ ],
+  "fields" : [ {
+    "name" : "AUTO_START_SELF_HANDLING_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor.AUTO_START_SELF_HANDLING_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Property that decides whether registering a {@link Periodic} payload class whose {@link HandleSchedule} method\n has no payload parameter starts its schedule, and whether Spring applications discover such classes through\n component scanning. Environment variable {@code FLUXZERO_SCHEDULING_AUTO_START_SELF_HANDLING}.\n <p>\n Enabled when absent; set it to {@code false} to leave such payloads to the application.\n",
+    "constantValue" : "fluxzero.scheduling.autoStartSelfHandling"
+  } ],
   "constructors" : [ {
     "name" : "SchedulingInterceptor",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor#SchedulingInterceptor",
@@ -25,6 +33,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "autoStartsSelfHandlingPayloads",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor#autoStartsSelfHandlingPayloads",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "propertySource",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether {@link Periodic} payloads that handle their own schedules start by themselves, as configured\n by {@link #AUTO_START_SELF_HANDLING_PROPERTY}. They do unless the property is {@code false}.\n\n @param propertySource the application's property source\n @return {@code true} when such payloads start by themselves\n"
+  }, {
     "name" : "clearCron",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor#clearCron",
     "returnType" : "io.fluxzero.common.api.Metadata",

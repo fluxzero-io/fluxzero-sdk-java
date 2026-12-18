@@ -197,6 +197,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "deferredResult",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation#deferredResult",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Object>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the deferred result that an automatic handler transferred to the active tracking invocation of the\n current message, see {@link #observeDeferredResult(CompletableFuture, Runnable)}. A handler interceptor can use\n it after its handler returned to learn how the handling ends, for example to report a Model change that was\n rejected when it was committed.\n\n @return the deferred result, or {@code null} when the current handler completed with the value it returned\n"
+  }, {
     "name" : "forHandler",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation#forHandler",
     "returnType" : "io.fluxzero.sdk.tracking.handling.Invocation",

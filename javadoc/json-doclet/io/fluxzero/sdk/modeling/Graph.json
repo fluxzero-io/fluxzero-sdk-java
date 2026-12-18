@@ -1523,7 +1523,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Returns the pinned namespace-wide model-state boundary. "
+    "documentation" : " Returns the pinned namespace-wide model-state boundary.\n <p>\n A Graph that an event or notification handler receives or loads is bound to the state its message produced\n and returns that index from the start; asking for it resolves that boundary when no read has done so yet.\n Outside such a handler, a Graph that was loaded lazily by ID and type pins its boundary on its first read\n and returns {@code -1} until then.\n"
   }, {
     "name" : "stream",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Graph#stream",

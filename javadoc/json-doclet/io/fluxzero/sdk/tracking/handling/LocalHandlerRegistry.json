@@ -16,6 +16,22 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.tracking.handling.HandlerRegistry" ],
   "fields" : [ {
+    "name" : "NOT_PUBLISHED",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.NOT_PUBLISHED",
+    "type" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "PUBLISHED",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.PUBLISHED",
+    "type" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "dispatchInterceptor",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.dispatchInterceptor",
     "type" : "io.fluxzero.sdk.publishing.DispatchInterceptor",
@@ -102,6 +118,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "scheduleHandling",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.scheduleHandling",
+    "type" : "java.util.concurrent.ConcurrentHashMap<java.lang.Class<?>,io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.ScheduleHandling>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "selfHandlerFilter",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.selfHandlerFilter",
     "type" : "io.fluxzero.common.handling.@lombok.NonNull HandlerFilter",
@@ -119,6 +143,22 @@
     "name" : "selfHandlers",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.selfHandlers",
     "type" : "java.util.function.Function<java.lang.Class<?>,java.util.Optional<io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>>>",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "standInHandlerTypes",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.standInHandlerTypes",
+    "type" : "java.util.List<java.lang.Class<?>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "trackingStandIns",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.trackingStandIns",
+    "type" : "boolean",
     "modifiers" : [ "private", "volatile" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -242,6 +282,22 @@
     "varArgs" : false,
     "documentation" : " Returns the full list of handlers that should be used to process the given message.\n <p>\n This may include a self-handler if the message is a request or schedule type.\n"
   }, {
+    "name" : "getLocalPublication",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#getLocalPublication",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether a {@link LocalHandler#logMessage() logging} local handler publishes the given message.\n <p>\n The result is {@code null} when no local handler handled the message with logging, and an incomplete future when\n a handler defers that decision, for example until an asynchronous authorization check has completed.\n\n @param message the message offered to local handlers\n @return the publication outcome, or {@code null}\n"
+  }, {
     "name" : "getPreparedPlan",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#getPreparedPlan",
     "returnType" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.PreparedLocalPlan",
@@ -293,6 +349,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "getScheduleHandling",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#getScheduleHandling",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.LocalHandling",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payloadType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns how local handlers would treat a schedule with the given payload type. The answer is derived from the\n handler methods that may accept the payload, without resolving their parameters, so it neither loads state nor\n depends on it: a local handler that turns out not to handle a schedule when it is due is still counted. Handlers\n that stand in for tracked handlers, as in a synchronous TestFixture, are not local handlers.\n\n @param payloadType the payload type of the schedule\n @return whether local handlers may handle such a schedule, and whether one of them logs it\n"
   }, {
     "name" : "handle",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#handle",
@@ -351,12 +423,7 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#handleInConsumerNamespace",
     "returnType" : "java.util.Optional<java.util.concurrent.CompletableFuture<java.lang.Object>>",
     "modifiers" : [ "private" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.SuppressWarnings",
-      "values" : {
-        "value" : "\"unchecked\""
-      }
-    } ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "message",
@@ -518,7 +585,7 @@
   }, {
     "name" : "logMessage",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#logMessage",
-    "returnType" : "void",
+    "returnType" : "boolean",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -553,6 +620,27 @@
     "varArgs" : false,
     "documentation" : " Marks an event that its store has already appended to the event log before local handlers receive it, so a\n {@link LocalHandler#logMessage() logging} local handler does not append it again.\n\n @param message the stored event\n @return the same message\n"
   }, {
+    "name" : "mayAcceptSchedule",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#mayAcceptSchedule",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "java.lang.reflect.Method",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "payloadType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "payloadClass",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#payloadClass",
     "returnType" : "java.lang.Class<?>",
@@ -578,6 +666,27 @@
     "parameters" : [ {
       "name" : "preparations",
       "type" : "java.util.List<io.fluxzero.common.handling.HandlerMethodPreparation<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "recordPublication",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#recordPublication",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "outcome",
+      "type" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -700,6 +809,24 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "LocalHandling",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalHandling",
+    "kind" : "enum",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "LocalPublication",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalPublication",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "LocalRun",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalRun",
+    "kind" : "class",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ]
+  }, {
     "name" : "MessageHandlerInput",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$MessageHandlerInput",
     "kind" : "record",
@@ -720,6 +847,12 @@
   }, {
     "name" : "RawPlanCache",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$RawPlanCache",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "ScheduleHandling",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$ScheduleHandling",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]

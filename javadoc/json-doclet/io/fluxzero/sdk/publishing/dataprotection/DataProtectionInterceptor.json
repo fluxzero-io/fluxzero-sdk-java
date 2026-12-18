@@ -1048,20 +1048,6 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "storesLocalDispatchState",
-    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#storesLocalDispatchState",
-    "returnType" : "boolean",
-    "modifiers" : [ "public" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.Override",
-      "values" : {}
-    } ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
     "name" : "withoutProtectedDataMetadata",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#withoutProtectedDataMetadata",
     "returnType" : "io.fluxzero.common.api.Metadata",

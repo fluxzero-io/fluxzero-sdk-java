@@ -353,6 +353,25 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "mapMetadata",
+    "qualifiedName" : "io.fluxzero.common.api.SerializedMessage#mapMetadata",
+    "returnType" : "io.fluxzero.common.api.SerializedMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "mapper",
+      "type" : "java.util.function.@lombok.NonNull UnaryOperator<io.fluxzero.common.api.Metadata>",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns this message with its metadata passed through the given function, or this message when it has no\n metadata. A message that materializes its metadata lazily may apply the function once the metadata is read.\n\n @param mapper a function that returns the metadata to use and has no other effects\n"
+  }, {
     "name" : "metadataContainsKey",
     "qualifiedName" : "io.fluxzero.common.api.SerializedMessage#metadataContainsKey",
     "returnType" : "boolean",

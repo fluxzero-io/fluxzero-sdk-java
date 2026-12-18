@@ -330,6 +330,21 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$DeferredCompletion",
     "kind" : "record"
   }, {
+    "file" : "LocalHandlerRegistry.LocalHandling.json",
+    "name" : "LocalHandlerRegistry.LocalHandling",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalHandling",
+    "kind" : "enum"
+  }, {
+    "file" : "LocalHandlerRegistry.LocalPublication.json",
+    "name" : "LocalHandlerRegistry.LocalPublication",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalPublication",
+    "kind" : "record"
+  }, {
+    "file" : "LocalHandlerRegistry.LocalRun.json",
+    "name" : "LocalHandlerRegistry.LocalRun",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalRun",
+    "kind" : "class"
+  }, {
     "file" : "LocalHandlerRegistry.MessageHandlerInput.json",
     "name" : "LocalHandlerRegistry.MessageHandlerInput",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$MessageHandlerInput",
@@ -348,6 +363,11 @@
     "file" : "LocalHandlerRegistry.RawPlanCache.json",
     "name" : "LocalHandlerRegistry.RawPlanCache",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$RawPlanCache",
+    "kind" : "record"
+  }, {
+    "file" : "LocalHandlerRegistry.ScheduleHandling.json",
+    "name" : "LocalHandlerRegistry.ScheduleHandling",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$ScheduleHandling",
     "kind" : "record"
   }, {
     "file" : "LocalHandlerRegistry.StoredMessage.json",
@@ -509,6 +529,11 @@
     "name" : "TimestampParameterResolver",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TimestampParameterResolver",
     "kind" : "class"
+  }, {
+    "file" : "TrackedHandlerFilter.json",
+    "name" : "TrackedHandlerFilter",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TrackedHandlerFilter",
+    "kind" : "record"
   }, {
     "file" : "Trigger.json",
     "name" : "Trigger",

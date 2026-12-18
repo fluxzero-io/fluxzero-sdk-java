@@ -75,6 +75,11 @@
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler$DeadlineSlot",
     "kind" : "class"
   }, {
+    "file" : "DefaultMessageScheduler.Delivery.json",
+    "name" : "DefaultMessageScheduler.Delivery",
+    "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler$Delivery",
+    "kind" : "enum"
+  }, {
     "file" : "DefaultMessageScheduler.DeliveryLock.json",
     "name" : "DefaultMessageScheduler.DeliveryLock",
     "qualifiedName" : "io.fluxzero.sdk.scheduling.DefaultMessageScheduler$DeliveryLock",

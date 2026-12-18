@@ -65,6 +65,16 @@
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.ModelHandlerPostProcessor",
     "kind" : "class"
   }, {
+    "file" : "PeriodicPostProcessor.json",
+    "name" : "PeriodicPostProcessor",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor",
+    "kind" : "class"
+  }, {
+    "file" : "PeriodicPostProcessor.SelfHandlingPeriodicType.json",
+    "name" : "PeriodicPostProcessor.SelfHandlingPeriodicType",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor$SelfHandlingPeriodicType",
+    "kind" : "record"
+  }, {
     "file" : "SocketEndpointPostProcessor.json",
     "name" : "SocketEndpointPostProcessor",
     "qualifiedName" : "io.fluxzero.sdk.configuration.spring.SocketEndpointPostProcessor",

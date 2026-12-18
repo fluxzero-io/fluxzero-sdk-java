@@ -302,6 +302,53 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "completeExternalDispatches",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#completeExternalDispatches",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "externalMessages",
+      "type" : "java.util.List<io.fluxzero.sdk.common.Message>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "published",
+      "type" : "java.util.BitSet",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "completeLocalDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#completeLocalDispatch",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "localMessage",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "published",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "completeRequests",
     "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#completeRequests",
     "returnType" : "java.util.List<java.util.concurrent.CompletableFuture<io.fluxzero.sdk.common.Message>>",
@@ -418,8 +465,8 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "message",
-      "type" : "io.fluxzero.sdk.common.Message",
+      "name" : "localMessage",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -457,6 +504,27 @@
     "parameters" : [ {
       "name" : "payloadClass",
       "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "localCandidate",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#localCandidate",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "localOnly",
+      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

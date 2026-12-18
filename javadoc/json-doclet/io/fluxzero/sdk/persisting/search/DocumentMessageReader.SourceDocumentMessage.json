@@ -10,6 +10,30 @@
   "superClass" : "io.fluxzero.common.api.SerializedMessage",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "combine",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage.combine",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private", "transient" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "combined",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage.combined",
+    "type" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "private", "transient", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "mapper",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage.mapper",
+    "type" : "java.util.function.UnaryOperator<io.fluxzero.common.api.Metadata>",
+    "modifiers" : [ "final", "private", "transient" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "original",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage.original",
     "type" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader.DocumentSource",
@@ -64,12 +88,134 @@
       "type" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader.DocumentSource",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "combine",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "combined",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "mapper",
+      "type" : "java.util.function.UnaryOperator<io.fluxzero.common.api.Metadata>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "SourceDocumentMessage",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#SourceDocumentMessage",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader.SourceDocumentMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "data",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "segment",
+      "type" : "java.lang.Integer",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "envelope",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#envelope",
+    "returnType" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#getMetadata",
+    "returnType" : "io.fluxzero.common.api.Metadata",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getMetadataValue",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#getMetadataValue",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "mapMetadata",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#mapMetadata",
+    "returnType" : "io.fluxzero.common.api.SerializedMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "mapper",
+      "type" : "java.util.function.UnaryOperator<io.fluxzero.common.api.Metadata>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "metadataContainsKey",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#metadataContainsKey",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "withData",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentMessageReader$SourceDocumentMessage#withData",
     "returnType" : "io.fluxzero.common.api.SerializedMessage",

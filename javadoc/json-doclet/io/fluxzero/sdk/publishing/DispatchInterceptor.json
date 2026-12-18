@@ -87,7 +87,28 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Releases transient state retained for a completed local dispatch candidate.\n\n @param message the final intercepted message\n"
+    "documentation" : " Releases transient state retained for a local dispatch candidate.\n\n <p>{@link #completeLocalDispatch(Message, boolean)} calls this by default. Fluxzero may also call it earlier,\n once the message's data no longer depends on that state, for example after a Model commit has made it durable.\n Implementations should therefore be idempotent.</p>\n\n @param message the final intercepted message\n"
+  }, {
+    "name" : "completeLocalDispatch",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.DispatchInterceptor#completeLocalDispatch",
+    "returnType" : "void",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "published",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Completes the dispatch of a message that was eligible for local handling, as soon as it is final whether the\n message is published.\n\n <p>Fluxzero calls this once for every such message: after the message has been handed over for publication,\n or once it is certain that the message stays local. A local handler that\n {@link io.fluxzero.sdk.tracking.handling.LocalHandler#logMessage() logs} the message publishes it as well. When\n local handling defers that decision, for example until an asynchronous authorization check has completed, this\n is called after the decision, possibly on another thread.</p>\n\n <p>The default releases transient state through {@link #completeLocalDispatch(Message)}.</p>\n\n @param message   the final intercepted message\n @param published whether this dispatch publishes the message\n"
   }, {
     "name" : "interceptDispatch",
     "qualifiedName" : "io.fluxzero.sdk.publishing.DispatchInterceptor#interceptDispatch",
@@ -352,17 +373,6 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Carries interceptor-private local dispatch state across a replacement {@link Message}.\n\n <p>The default does nothing. Stateful interceptors may override this without exposing\n their transient state through message metadata or serialization.</p>\n\n @param previousMessage the message before another interceptor replaced it\n @param replacement     the replacement returned by that interceptor, or {@code null} when dispatch was suppressed\n"
-  }, {
-    "name" : "storesLocalDispatchState",
-    "qualifiedName" : "io.fluxzero.sdk.publishing.DispatchInterceptor#storesLocalDispatchState",
-    "returnType" : "boolean",
-    "modifiers" : [ "default", "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : " Returns whether this interceptor may attach transient state during {@link #interceptLocalDispatch}.\n"
   }, {
     "name" : "withNamespace",
     "qualifiedName" : "io.fluxzero.sdk.publishing.DispatchInterceptor#withNamespace",

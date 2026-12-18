@@ -1,0 +1,181 @@
+{
+  "name" : "PeriodicPostProcessor",
+  "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor",
+  "packageName" : "io.fluxzero.sdk.configuration.spring",
+  "kind" : "class",
+  "modifiers" : [ "public" ],
+  "annotations" : [ ],
+  "documentation" : " Discovers {@link Periodic} payload classes in the application's {@link ComponentScan} scope that handle their own\n schedules, so that Fluxzero registers them as handlers and starts their schedules.\n <p>\n A payload class qualifies when it has a {@link HandleSchedule} method without a parameter or with a parameter of\n its own type, and is not marked with {@link io.fluxzero.sdk.tracking.TrackSelf} (those are registered by\n {@link TrackSelfPostProcessor}). Classes that are Spring beans already stay registered as beans.\n <p>\n Discovered classes are registered unless\n {@link SchedulingInterceptor#AUTO_START_SELF_HANDLING_PROPERTY} is {@code false} for the application.\n",
+  "typeParameters" : [ ],
+  "superClass" : "io.fluxzero.sdk.configuration.spring.ComponentScanPrototypePostProcessor",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "PeriodicPostProcessor",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#PeriodicPostProcessor",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "createPrototype",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#createPrototype",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "expandCandidateTypes",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#expandCandidateTypes",
+    "returnType" : "java.util.stream.Stream<java.lang.Class<?>>",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "candidates",
+      "type" : "java.util.List<java.lang.Class<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "basePackages",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "componentScan",
+      "type" : "org.springframework.context.annotation.ComponentScan",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "registry",
+      "type" : "org.springframework.beans.factory.support.BeanDefinitionRegistry",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resourceLoader",
+      "type" : "org.springframework.core.io.ResourceLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getBeanNameSuffix",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#getBeanNameSuffix",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getTargetAnnotation",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#getTargetAnnotation",
+    "returnType" : "java.lang.Class<io.fluxzero.sdk.scheduling.Periodic>",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "handlesOwnSchedules",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#handlesOwnSchedules",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isTargetType",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#isTargetType",
+    "returnType" : "boolean",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Keeps existing Spring beans of {@link Periodic} classes as they are.\n"
+  }, {
+    "name" : "withSelfHandlingPeriodicTypes",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor#withSelfHandlingPeriodicTypes",
+    "returnType" : "java.util.List<java.lang.Object>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handlers",
+      "type" : "java.util.List<java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "springBeans",
+      "type" : "java.util.Collection<java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "propertySource",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Adds the discovered payload classes to the given handlers when the application enables them, skipping classes\n that are already registered.\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ {
+    "name" : "SelfHandlingPeriodicType",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.spring.PeriodicPostProcessor$SelfHandlingPeriodicType",
+    "kind" : "record",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
+  } ]
+}
