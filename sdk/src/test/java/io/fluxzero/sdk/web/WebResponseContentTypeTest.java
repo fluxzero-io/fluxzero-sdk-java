@@ -43,6 +43,15 @@ class WebResponseContentTypeTest {
     }
 
     @Test
+    void serializationUsesTheFirstContentTypeAndPreservesAllValues() {
+        var types = List.of("text/javascript", "text/plain");
+        var response = WebResponse.builder().header("content-type", types).payload(SCRIPT).build();
+        var serialized = response.serialize(new JacksonSerializer());
+        assertEquals(types.getFirst(), serialized.getData().getFormat());
+        assertEquals(types, WebResponse.getHeaders(serialized.getMetadata()).get("Content-Type"));
+    }
+
+    @Test
     void replacementIsCaseInsensitiveAndDoesNotChangeSourceResponse() {
         var source = WebResponse.builder().headers(Map.of("content-type", List.of("text/plain")))
                 .payload(SCRIPT).build();
