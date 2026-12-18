@@ -112,7 +112,7 @@ class ForwardProxyConsumerTest {
                 testFixture.getFluxzero().client(), CONSUMER_NAME, IndexUtils.indexForCurrentTime(), true, true)
                 .start();
         HttpServer server = HttpServer.create(
-                new InetSocketAddress("localhost", 0), 0);
+                new InetSocketAddress("127.0.0.1", 0), 0);
         serverContext = server.createContext("/");
         port = server.getAddress().getPort();
         ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -140,7 +140,7 @@ class ForwardProxyConsumerTest {
                 outputStream.flush();
             }
         });
-        testFixture.whenWebRequest(WebRequest.builder().url("http://localhost:" + port)
+        testFixture.whenWebRequest(WebRequest.builder().url("http://127.0.0.1:" + port)
                         .metadata(requestSettingsMetadata)
                         .method(GET).build())
                 .<WebResponse>expectResult(r -> r.getStatus() == 200
@@ -158,7 +158,7 @@ class ForwardProxyConsumerTest {
             }
         });
         testFixture
-                .whenWebRequest(WebRequest.builder().url("http://localhost:" + port).method(GET)
+                .whenWebRequest(WebRequest.builder().url("http://127.0.0.1:" + port).method(GET)
                         .metadata(requestSettingsMetadata).build())
                 .expectThat(fc -> verify(fc.client().getGatewayClient(MessageType.METRICS), atLeastOnce())
                         .append(any(), any(SerializedMessage.class)));
@@ -188,7 +188,7 @@ class ForwardProxyConsumerTest {
             }
         });
         testFixture
-                .whenWebRequest(WebRequest.builder().url("http://localhost:" + port).method(GET)
+                .whenWebRequest(WebRequest.builder().url("http://127.0.0.1:" + port).method(GET)
                         .metadata(requestSettingsMetadata).build())
                 .expectWebResult(r -> r.getStatus() == 200 && "test".equals(new String(r.<byte[]>getPayload())));
     }
@@ -208,7 +208,7 @@ class ForwardProxyConsumerTest {
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.get("http://localhost:" + port).build(), proxySettings(RedirectPolicy.NEVER));
+                WebRequest.get("http://127.0.0.1:" + port).build(), proxySettings(RedirectPolicy.NEVER));
 
         assertEquals(503, response.getStatus());
         assertEquals("30", response.getHeader("Retry-After"));
@@ -235,7 +235,7 @@ class ForwardProxyConsumerTest {
     void postRequest() {
         serverContext.setHandler(exchange -> exchange.sendResponseHeaders(204, -1));
         testFixture
-                .whenWebRequest(WebRequest.builder().url("http://localhost:" + port).method(POST)
+                .whenWebRequest(WebRequest.builder().url("http://127.0.0.1:" + port).method(POST)
                         .metadata(requestSettingsMetadata).payload("test").build())
                 .<WebResponse>expectResult(r -> r.getStatus() == 204 && r.<byte[]>getPayload().length == 0)
                 .expectWebResponse(r -> r.getStatus() == 204 && r.getMetadata().containsKey("$correlationId"));
@@ -256,7 +256,7 @@ class ForwardProxyConsumerTest {
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.post("http://localhost:" + port).body(payload)
+                WebRequest.post("http://127.0.0.1:" + port).body(payload)
                         .header("Content-Type", contentType).build(),
                 proxySettings(RedirectPolicy.NEVER).toBuilder().httpVersion(HttpVersion.HTTP_1_1).build());
 
@@ -297,7 +297,7 @@ class ForwardProxyConsumerTest {
                 .maxRetries(1).retryDelay(Duration.ZERO).retryableStatusCodes(Set.of(503)).build();
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.post("http://localhost:" + port + "/start")
+                WebRequest.post("http://127.0.0.1:" + port + "/start")
                         .header("Content-Type", "application/octet-stream").body(body).build(), settings);
 
         assertEquals(200, response.getStatus());
@@ -359,7 +359,7 @@ class ForwardProxyConsumerTest {
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.post("http://localhost:" + port + "/start")
+                WebRequest.post("http://127.0.0.1:" + port + "/start")
                         .header("Authorization", "Bearer same-origin")
                         .body("redirect body").build(),
                 proxySettings(RedirectPolicy.SAME_ORIGIN));
@@ -384,7 +384,7 @@ class ForwardProxyConsumerTest {
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.get("http://localhost:" + port + "/start").build(),
+                WebRequest.get("http://127.0.0.1:" + port + "/start").build(),
                 proxySettings(RedirectPolicy.NEVER));
 
         assertEquals(302, response.getStatus());
@@ -420,13 +420,13 @@ class ForwardProxyConsumerTest {
         });
         serverContext.setHandler(exchange -> {
             exchange.getResponseHeaders().set(
-                    "Location", "http://localhost:" + target.getAddress().getPort() + "/target");
+                    "Location", "http://127.0.0.1:" + target.getAddress().getPort() + "/target");
             exchange.sendResponseHeaders(status, -1);
             exchange.close();
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.post("http://localhost:" + port + "/start")
+                WebRequest.post("http://127.0.0.1:" + port + "/start")
                         .header("Authorization", "Bearer must-not-leak")
                         .body("private body").build(),
                 proxySettings(policy));
@@ -449,13 +449,13 @@ class ForwardProxyConsumerTest {
         });
         serverContext.setHandler(exchange -> {
             exchange.getResponseHeaders().set(
-                    "Location", "http://localhost:" + target.getAddress().getPort() + "/target");
+                    "Location", "http://127.0.0.1:" + target.getAddress().getPort() + "/target");
             exchange.sendResponseHeaders(302, -1);
             exchange.close();
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.get("http://localhost:" + port + "/start").build(), proxySettings(policy));
+                WebRequest.get("http://127.0.0.1:" + port + "/start").build(), proxySettings(policy));
 
         assertEquals(202, response.getStatus());
         assertEquals(1, targetCalls.get());
@@ -477,7 +477,7 @@ class ForwardProxyConsumerTest {
         });
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.get("http://localhost:" + port + "/chain/0").build(),
+                WebRequest.get("http://127.0.0.1:" + port + "/chain/0").build(),
                 proxySettings(RedirectPolicy.SAME_ORIGIN));
 
         assertEquals(302, response.getStatus());
@@ -503,7 +503,7 @@ class ForwardProxyConsumerTest {
                 .maxRetries(1).retryDelay(Duration.ZERO).retryableStatusCodes(Set.of(503)).build();
 
         WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
-                WebRequest.post("http://localhost:" + port + "/start").body("retry body").build(), settings);
+                WebRequest.post("http://127.0.0.1:" + port + "/start").body("retry body").build(), settings);
 
         assertEquals(200, response.getStatus());
         assertEquals(2, startCalls.get());
@@ -1324,7 +1324,7 @@ class ForwardProxyConsumerTest {
     }
 
     private HttpServer startAdditionalServer() throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.start();
         registration = registration.merge(() -> server.stop(0));
         return server;
