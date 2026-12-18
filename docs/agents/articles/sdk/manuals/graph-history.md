@@ -41,8 +41,9 @@ alone is left out.
 - **A deletion is a state too.** Its value is `null`, and `hasChanged` is true for it. Keep or skip it on purpose;
   in the history above it gives a price of `null`.
 - **Save `revisionStateIndex()`, not `stateIndex()`.** `revisionStateIndex()` is the moment this state began.
-  `stateIndex()` is the moment the whole Graph is read at. After `Fluxzero.loadGraph(...)` it is `-1` until the
-  Graph has read a value; a `Graph<T>` parameter of a handler has it from the start.
+  `stateIndex()` is the moment the whole Graph is read at. In an event handler it is the moment of the event, for
+  a `Graph<T>` parameter and for `Fluxzero.loadGraph(...)` alike. Anywhere else it is `-1` after
+  `Fluxzero.loadGraph(...)` until the Graph has read a value.
 - **Filter before `limit`.** The filter may walk through more states than it returns, so always limit the result.
   For a long history on a busy screen, keep a searchable view instead.
 - **The Models below are not in it.** `revisions()` of a root shows the changes of the root itself. Follow changes

@@ -89,9 +89,10 @@ a `@HandleSchedule` method for `ExpireQuote` does not get it. Delayed work that 
   `logMessage = true` when they need it too; the event is then stored once, also with several such handlers.
 - **A command is handled locally or by a consumer, not both.** A handler class with a passive `@HandleCommand` gets a
   locally handled command only when it is stored with `logMessage = true`.
-- **`@Periodic` on a payload that handles itself does not start by itself.** It repeats once it is started with
-  `Fluxzero.schedule`. Periodic work that should start by itself goes in a `@LocalHandler` handler class with
-  `@Periodic` on its `@HandleSchedule` method.
+- **`@Periodic` on a payload that handles itself starts by itself.** A Spring application finds the class in its
+  component scan and starts the schedule, which then runs in the application. In a test, pass the class to the
+  fixture: `TestFixture.create(RefreshRates.class)`. Set `fluxzero.scheduling.autoStartSelfHandling=false` to
+  start it by hand.
 
 ## Do not
 

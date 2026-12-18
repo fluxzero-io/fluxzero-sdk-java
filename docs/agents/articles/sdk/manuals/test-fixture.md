@@ -119,8 +119,8 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 - **An applied command as event.** A handler of an applied command is tested by sending the command with
   `whenCommand`, not by giving the command to `whenEvent`: a handler that takes the Model as parameter is not
   called for it.
-- **An unexpected exception.** When a handler throws where no error was expected, the failure only says that an
-  unexpected exception occurred, and the trace shows the handler as `returned null`. The exception itself is the
+- **An unexpected exception.** When a handler throws where no error was expected, the failure names the exception
+  and its message, and the trace shows the handler as `failed with` that exception. The exception itself is the
   cause of the assertion error.
 - **A message without a sender.** A `when` or `given` without `ByUser` sends as the system user. To test what
   happens without a user, pass no user: `fixture.whenCommandByUser((User) null, command)`. A payload that requires
