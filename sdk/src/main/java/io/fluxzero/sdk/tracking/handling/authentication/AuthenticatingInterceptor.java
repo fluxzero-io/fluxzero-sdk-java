@@ -36,7 +36,9 @@ import lombok.AllArgsConstructor;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -374,17 +376,62 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         }
                         try {
                             return assertAuthorized(i.getTargetClass(), i.getMethod(), user)
-                                    ? Optional.of(i) : Optional.empty();
+                                    ? Optional.of(i) : alternative(i, m, user, true);
                         } catch (Throwable e) {
-                            Throwable error = mapAuthorizationFailure(e, m);
-                            return Optional.of(new HandlerInvoker.DelegatingHandlerInvoker(i) {
-                                @Override
-                                public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
-                                    throw rethrow(error);
+                            if (e instanceof UnauthorizedException || e instanceof UnauthenticatedException) {
+                                Optional<HandlerInvoker> alternative = alternative(i, m, user, false);
+                                if (alternative.isPresent()) {
+                                    return alternative;
                                 }
-                            });
+                            }
+                            return Optional.of(refusing(i, e, m));
                         }
                     });
+        }
+
+        private HandlerInvoker refusing(HandlerInvoker invoker, Throwable e, DeserializingMessage m) {
+            Throwable error = mapAuthorizationFailure(e, m);
+            return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
+                @Override
+                public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
+                    throw rethrow(error);
+                }
+            };
+        }
+
+        /*
+            Returns the best matching method of the handler class that the user may call, after the user was refused
+            the given method. When the user may call none of them, a method that reports the refusal decides: with
+            reportRefusal, the result refuses the message if one of the other methods throws for this user, and is
+            empty otherwise.
+         */
+        private Optional<HandlerInvoker> alternative(HandlerInvoker refused, DeserializingMessage m, User user,
+                                                     boolean reportRefusal) {
+            // A web request is routed to one method, so there is no other method to select
+            Annotation annotation = m.getMessageType() == WEBREQUEST ? null : refused.getMethodAnnotation();
+            if (annotation == null || !AuthorizedMethodFilter.hasAlternative(
+                    refused.getTargetClass(), refused.getMethod(), annotation.annotationType())) {
+                return Optional.empty();
+            }
+            Set<Executable> refusedMethods = new HashSet<>();
+            refusedMethods.add(refused.getMethod());
+            HandlerInvoker reporting = null;
+            while (true) {
+                HandlerInvoker next = AuthorizedMethodFilter.selectWithout(
+                        refusedMethods, () -> delegate.getInvokerOrNull(m));
+                if (next == null || !refusedMethods.add(next.getMethod())) {
+                    return Optional.ofNullable(reporting);
+                }
+                try {
+                    if (assertAuthorized(next.getTargetClass(), next.getMethod(), user)) {
+                        return Optional.of(next);
+                    }
+                } catch (UnauthorizedException | UnauthenticatedException e) {
+                    if (reportRefusal && reporting == null) {
+                        reporting = refusing(next, e, m);
+                    }
+                }
+            }
         }
 
         @Override

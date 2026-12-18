@@ -30,6 +30,10 @@ import java.lang.annotation.Target;
  * {@link UnauthenticatedException}; a user with a forbidden role causes {@link UnauthorizedException}.
  * With {@link #throwIfUnauthorized()} set to {@code false}, the handler or payload is skipped instead.
  * Other eligible handlers can respond, but a denied payload is not passed to any handler.
+ * <p>
+ * A handler class may declare several methods for the same command, query, custom message or schedule that differ in
+ * who may call them. A user who may not call the best matching method gets the next matching method of that class that
+ * the user may call; the exception or the silent skip only follows when the user may call none of them.
  *
  * <p>
  * This is useful in scenarios where certain roles (e.g. admins) should receive different behavior or be excluded from

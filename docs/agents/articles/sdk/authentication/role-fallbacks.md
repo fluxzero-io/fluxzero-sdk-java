@@ -58,6 +58,11 @@ class RenderingEndpoint {
 }
 ```
 
+One handler class may instead declare two methods for the same command, query, custom message or schedule with
+different role annotations, such as `@RequiresAnyRole("editor")` and `@ForbidsAnyRole("editor")`. A caller who may not
+call the best matching method gets the next matching method the caller may call; the denial (exception, or silent
+skip) follows only when no method is allowed. This does not apply to web routes, which select one method per route.
+
 These are alternative endpoint designs, not two components to register together. Add a positive base-role gate if
 roleless access is not permitted. Do not use independent consumers as an exclusive fallback chain: each group can
 process the request separately. Use a distinct, explicitly public route if anonymous behavior is part of the product.
