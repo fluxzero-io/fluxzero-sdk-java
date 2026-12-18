@@ -39,6 +39,12 @@ the other system holds both, and turns the event into a command:
 @Stateful
 public record PaymentProcess(@EntityId PaymentId paymentId, @Association String pspReference) {
     @HandleEvent
+    static PaymentProcess on(RequestPayment event) {
+        String pspReference = Fluxzero.sendCommandAndWait(new CreatePspPayment(event.paymentId(), event.amount()));
+        return new PaymentProcess(event.paymentId(), pspReference);
+    }
+
+    @HandleEvent
     PaymentProcess on(PspPaymentConfirmed event) {
         Fluxzero.sendCommandAndWait(new ConfirmPayment(paymentId));
         return null;
@@ -46,8 +52,10 @@ public record PaymentProcess(@EntityId PaymentId paymentId, @Association String 
 }
 ```
 
-The whole process, with its start and its timeout, is in `/docs/sdk/manuals/stateful`. The command is sent from an
-event handler, so it has the system user as its sender.
+The static method starts a process when a payment is requested: it creates the payment at the other system and
+stores the reference that comes back. `@Association` on that field lets `PspPaymentConfirmed(String pspReference)`
+reach this instance. The whole process, with its failure and its timeout, is in `/docs/sdk/manuals/stateful`. The
+command is sent from an event handler, so it has the system user as its sender.
 
 Wait for the command. When it fails, the method fails and the process is not deleted, so the confirmation is not
 lost: a later delivery reaches the process again. The caller has had its success status by then and does not know
