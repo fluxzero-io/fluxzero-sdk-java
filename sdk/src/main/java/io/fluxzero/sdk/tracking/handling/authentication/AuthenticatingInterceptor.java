@@ -416,8 +416,12 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             Set<Executable> refusedMethods = new HashSet<>();
             refusedMethods.add(refused.getMethod());
             while (true) {
-                HandlerInvoker next = AuthorizedMethodFilter.selectWithout(
-                        refusedMethods, () -> delegate.getInvokerOrNull(m));
+                HandlerInvoker next;
+                try {
+                    next = AuthorizedMethodFilter.selectWithout(refusedMethods, () -> delegate.getInvokerOrNull(m));
+                } catch (Throwable e) {
+                    return Optional.empty();
+                }
                 // Only another method of the class for the same message is an alternative
                 if (next == null || next.getTargetClass() != refused.getTargetClass()
                     || !alternatives.contains(next.getMethod()) || !refusedMethods.add(next.getMethod())) {

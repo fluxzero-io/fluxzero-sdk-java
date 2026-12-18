@@ -23,7 +23,6 @@ import io.fluxzero.sdk.web.WebUtils;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
@@ -81,11 +80,11 @@ public final class AuthorizedMethodFilter implements MessageFilter<Object> {
      * Returns the other handler methods of the class that a user who may not call the given method may be able to
      * call for the same message. The result is empty when the method does not require authorization.
      * <p>
-     * Another method qualifies when its authorization requirements differ and it may handle the same message. When
-     * the payload type selects the method, methods are compared by their first parameter, the usual place of the
-     * payload: two methods may share a message when one of these types is assignable to the other, or when a class
-     * could extend or implement both. A method without parameters may share its message with any other method.
-     * Methods for web requests share a message when they declare the same route.
+     * Another method qualifies when its authorization requirements differ and it handles the same message equally
+     * well. When the payload type selects the method, methods are compared by their first parameter, the usual place
+     * of the payload: both must declare the same type there, or both must have no parameters. A less specific method,
+     * for a supertype of the payload, is no alternative: a message that the most specific method refuses stays
+     * refused. Methods for web requests share a message when they declare the same route.
      */
     static Set<Executable> alternatives(Class<?> targetClass, Executable method,
                                         Class<? extends Annotation> handlerAnnotation, boolean selectedByPayload) {
@@ -104,21 +103,15 @@ public final class AuthorizedMethodFilter implements MessageFilter<Object> {
         return result.isEmpty() ? Set.of() : result;
     }
 
+    /*
+        Only a method that matches the message equally well is an alternative. A less specific method, such as one
+        for a supertype of the payload, never takes over a message that a more specific method refuses.
+     */
     private static boolean mayShareMessage(Executable first, Executable second) {
         if (first.getParameterCount() == 0 || second.getParameterCount() == 0) {
-            return true;
+            return first.getParameterCount() == second.getParameterCount();
         }
-        Class<?> a = first.getParameterTypes()[0], b = second.getParameterTypes()[0];
-        return a.isAssignableFrom(b) || b.isAssignableFrom(a) || mayHaveCommonSubtype(a, b);
-    }
-
-    /* Unrelated types can only hold the same payload if a class can extend or implement both. */
-    private static boolean mayHaveCommonSubtype(Class<?> a, Class<?> b) {
-        if (a.isInterface() && b.isInterface()) {
-            return true;
-        }
-        Class<?> other = a.isInterface() ? b : b.isInterface() ? a : null;
-        return other != null && !other.isPrimitive() && !other.isArray() && !Modifier.isFinal(other.getModifiers());
+        return first.getParameterTypes()[0] == second.getParameterTypes()[0];
     }
 
     /**

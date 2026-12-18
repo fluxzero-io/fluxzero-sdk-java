@@ -60,9 +60,11 @@ class RenderingEndpoint {
 
 One handler class may instead declare two methods for the same command, query, custom message, schedule or web
 route with different role annotations, such as `@RequiresAnyRole("editor")` and `@ForbidsAnyRole("editor")`. A caller
-who may not call the best matching method gets the next matching method the caller may call; when no method is allowed, the denial of
-the best matching method stands (its exception, or its silent skip). Web methods share a route only when they declare
-the same request method and the same path pattern, spelled the same way. Among equally specific methods, a method with a role
+who may not call the best matching method gets another method the caller may call, but only one that declares the
+same payload type (the first parameter) or the same web route. A less specific method, such as `handle(Object)`,
+never takes over a message that the specific method refuses. When no method is allowed, the denial of the best
+matching method stands (its exception, or its silent skip). Web methods share a route only when they declare the same
+request method and the same path pattern, spelled the same way. Among equally specific methods, a method with a role
 restriction is tried before one without, regardless of declaration order.
 
 These are alternative endpoint designs, not two components to register together. Add a positive base-role gate if

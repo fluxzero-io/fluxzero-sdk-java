@@ -111,10 +111,12 @@ class AuthorizedMethodFallbackTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void aMoreSpecificMethodIsStillPreferredAmongTheAllowedOnes(boolean sync) {
+    void aLessSpecificMethodIsNoFallback(boolean sync) {
+        // A method for a supertype of the payload does not take over a message that the specific method refuses
         var fixture = fixture(sync, new SpecificAndGeneral());
         as(ADMIN, fixture).whenQuery(new GetDashboard()).expectResult("specific for admin");
-        as(CUSTOMER, fixture).whenQuery(new GetDashboard()).expectResult("general");
+        as(CUSTOMER, fixture).whenQuery(new GetDashboard()).expectExceptionalResult(UnauthorizedException.class);
+        as(CUSTOMER, fixture).whenQuery(new Greet()).expectResult("general");
     }
 
     @ParameterizedTest
@@ -218,12 +220,11 @@ class AuthorizedMethodFallbackTest {
     @Test
     void onlyRestrictedMethodsThatShareTheirMessageAreSelectedAgain() throws Exception {
         assertTrue(hasAlternative(Dashboards.class, "forAdmin", GetDashboard.class));
-        assertTrue(hasAlternative(SpecificAndGeneral.class, "specific", GetDashboard.class));
+        assertFalse(hasAlternative(SpecificAndGeneral.class, "specific", GetDashboard.class));
         assertFalse(hasAlternative(SpecificAndGeneral.class, "general", Object.class));
         assertFalse(hasAlternative(RestrictedFirst.class, "forAnyone", Greet.class));
         assertFalse(hasAlternative(UnrelatedMessages.class, "forAdmin", GetDashboard.class));
-        assertTrue(hasAlternative(InterfaceMessages.class, "open", OpenType.class));
-        assertFalse(hasAlternative(InterfaceMessages.class, "sealed", GetDashboard.class));
+        assertFalse(hasAlternative(InterfaceMessages.class, "open", OpenType.class));
         // Methods that the same users may call are no alternative for each other
         assertFalse(hasAlternative(SameUsers.class, "first", GetDashboard.class));
         assertSame(MessageFilter.allowAll(), AuthorizedMethodFilter.getInstance().prepare(
@@ -384,7 +385,7 @@ class AuthorizedMethodFallbackTest {
         }
 
         @HandleQuery
-        @RequiresAnyRole(value = "admin", throwIfUnauthorized = false)
+        @RequiresAnyRole("admin")
         String specific(GetDashboard query) {
             return "specific for admin";
         }
@@ -401,12 +402,6 @@ class AuthorizedMethodFallbackTest {
         @RequiresAnyRole("admin")
         String open(OpenType query) {
             return "open";
-        }
-
-        @HandleQuery
-        @RequiresAnyRole("admin")
-        String sealed(GetDashboard query) {
-            return "sealed";
         }
 
         @HandleQuery
