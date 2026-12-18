@@ -733,9 +733,10 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     private CompletableFuture<Void> sendResponseAsync(WebResponse response, SerializedMessage request,
                                                       Map<String, String> correlationData) {
         Metadata responseMetadata = response.getMetadata().addIfAbsent(correlationData);
-        SerializedMessage serializedResponse = new SerializedMessage(
-                serializer.serialize(response.getPayload()).withFormat("application/octet-stream"),
-                responseMetadata, response.getMessageId(), response.getTimestamp().toEpochMilli());
+        // Keep the body encoded until the request gateway handles Content-Encoding.
+        SerializedMessage serializedResponse = response.serialize(serializer);
+        serializedResponse.setMetadata(responseMetadata);
+        serializedResponse.setData(serializedResponse.getData().withFormat("application/octet-stream"));
 
         serializedResponse.setRequestId(request.getRequestId());
         serializedResponse.setTarget(request.getSource());

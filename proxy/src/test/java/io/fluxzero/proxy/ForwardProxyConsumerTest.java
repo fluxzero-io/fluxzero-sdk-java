@@ -193,6 +193,44 @@ class ForwardProxyConsumerTest {
                 .expectWebResult(r -> r.getStatus() == 200 && "test".equals(new String(r.<byte[]>getPayload())));
     }
 
+    @ParameterizedTest
+    @MethodSource("gzipBodies")
+    void gatewayDecodesForwardedGzipExactlyOnce(String contentType, byte[] body) {
+        byte[] encoded = CompressionAlgorithm.GZIP.compress(body);
+        serverContext.setHandler(exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", contentType);
+                exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+                exchange.getResponseHeaders().set("Retry-After", "30");
+                exchange.sendResponseHeaders(503, encoded.length);
+                exchange.getResponseBody().write(encoded);
+            }
+        });
+
+        WebResponse response = testFixture.getFluxzero().webRequestGateway().sendAndWait(
+                WebRequest.get("http://localhost:" + port).build(), proxySettings(RedirectPolicy.NEVER));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("30", response.getHeader("Retry-After"));
+        assertEquals(contentType, response.getContentType());
+        assertNull(response.getHeader("Content-Encoding"));
+        assertEquals(String.valueOf(body.length), response.getHeader("Content-Length"));
+        assertArrayEquals(body, response.getPayload());
+
+        var forwarded = ArgumentCaptor.forClass(SerializedMessage.class);
+        verify(testFixture.getFluxzero().client().getGatewayClient(MessageType.WEBRESPONSE))
+                .append(eq(STORED), forwarded.capture());
+        SerializedMessage wire = forwarded.getValue();
+        assertEquals(List.of("gzip"), WebResponse.getHeaders(wire.getMetadata()).get("Content-Encoding"));
+        assertEquals("application/octet-stream", wire.getData().getFormat());
+        assertArrayEquals(encoded, wire.getData().getValue());
+    }
+
+    private static Stream<Arguments> gzipBodies() {
+        return Stream.of(Arguments.of("application/json", "1".getBytes(UTF_8)),
+                         Arguments.of("application/gzip", CompressionAlgorithm.GZIP.compress("file".getBytes(UTF_8))));
+    }
+
     @Test
     void postRequest() {
         serverContext.setHandler(exchange -> exchange.sendResponseHeaders(204, -1));
