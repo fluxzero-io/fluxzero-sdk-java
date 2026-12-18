@@ -33,19 +33,19 @@ public record PaymentProcess(@EntityId PaymentId paymentId, @Association String 
 
     @HandleEvent
     PaymentProcess on(PspPaymentConfirmed event) {
-        Fluxzero.sendAndForgetCommand(new ConfirmPayment(paymentId));
+        Fluxzero.sendCommandAndWait(new ConfirmPayment(paymentId));
         return null;
     }
 
     @HandleEvent
     PaymentProcess on(PspPaymentFailed event) {
-        Fluxzero.sendAndForgetCommand(new FailPayment(paymentId));
+        Fluxzero.sendCommandAndWait(new FailPayment(paymentId));
         return null;
     }
 
     @HandleSchedule
     PaymentProcess on(PaymentTimedOut schedule) {
-        Fluxzero.sendAndForgetCommand(new FailPayment(paymentId));
+        Fluxzero.sendCommandAndWait(new FailPayment(paymentId));
         return null;
     }
 }
@@ -62,6 +62,10 @@ The process connects two things that do not know each other's identifiers. The p
 reference; the application speaks of a payment. Only the process holds both, so the `Payment` Model and its commands
 stay free of the provider. `RequestPayment`, `ConfirmPayment` and `FailPayment` are commands of the `Payment`
 Model; `CreatePspPayment` is a command whose handler calls the provider.
+
+The process waits for its commands with `sendCommandAndWait`. When the command fails, the method fails with it
+and the process stays stored, so a later message for it, such as a second delivery by the provider, tries again.
+With `sendAndForgetCommand` the process would be deleted while the payment was never confirmed.
 
 The timeout is a message that the process schedules for itself. It carries the payment ID, so it comes back to the
 same instance. When the process is already done and deleted, the schedule finds no instance and nothing happens.
@@ -148,7 +152,8 @@ public record GetOrderTimeline(@NotNull OrderId orderId) implements Request<Orde
 - **An `@Association` on a Model parameter.** There it selects the Model, as in a rule; it does not select the
   instance.
 - **The effect and the stored state.** The instance is stored after the method returns. A command that the method
-  sends is on its way before that.
+  sends is on its way before that. When the method fails, nothing is stored or deleted: the instance stays as it
+  was.
 - **Order between instances.** Messages with the same value for the routing key are handled in order. For other
   settings of the consumer see the Javadoc of `Consumer`.
 
@@ -179,6 +184,7 @@ import io.fluxzero.sdk.tracking.handling.Stateful;
 ## More
 
 The Javadoc of `Stateful` and `Association` describes the other options, such as `commitInBatch`, association
-paths. `@Member` inside a stateful handler is in `/docs/sdk/sagas/members-and-lifecycle`. Views are in `/docs/sdk/search/current-projections`, and scheduling
+paths. `@Member` inside a stateful handler is in `/docs/sdk/sagas/members-and-lifecycle`. Views are in
+`/docs/sdk/search/current-projections`, and scheduling
 in `/docs/sdk/scheduling`. How the answer of an outside system comes in is in
 `/docs/sdk/guides/receive-webhooks`.

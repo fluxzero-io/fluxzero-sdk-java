@@ -10539,6 +10539,10 @@
         {
           "path": "/docs/sdk/manuals/stateful",
           "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         }
       ]
     },

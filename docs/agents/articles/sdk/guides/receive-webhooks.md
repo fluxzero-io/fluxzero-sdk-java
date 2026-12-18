@@ -40,7 +40,7 @@ the other system holds both, and turns the event into a command:
 public record PaymentProcess(@EntityId PaymentId paymentId, @Association String pspReference) {
     @HandleEvent
     PaymentProcess on(PspPaymentConfirmed event) {
-        Fluxzero.sendAndForgetCommand(new ConfirmPayment(paymentId));
+        Fluxzero.sendCommandAndWait(new ConfirmPayment(paymentId));
         return null;
     }
 }
@@ -49,10 +49,14 @@ public record PaymentProcess(@EntityId PaymentId paymentId, @Association String 
 The whole process, with its start and its timeout, is in `/docs/sdk/manuals/stateful`. The command is sent from an
 event handler, so it has the system user as its sender.
 
+Wait for the command. When it fails, the method fails and the process is not deleted, so the confirmation is not
+lost: a later delivery reaches the process again. The caller has had its success status by then and does not know
+of the failure; see `/docs/sdk/manuals/errors` for repairing it.
+
 ## 3. A delivery that comes twice
 
-Nothing to build. The process returns `null` after the first confirmation and is deleted, so a second one reaches
-no instance: no command, no error, and the caller gets a success status again. The same holds for a reference
+Nothing to build. The process returns `null` after the confirmation is handled and is deleted, so a second one
+reaches no instance: no command, no error, and the caller gets a success status again. The same holds for a reference
 that no process knows.
 
 ## 4. Test it
