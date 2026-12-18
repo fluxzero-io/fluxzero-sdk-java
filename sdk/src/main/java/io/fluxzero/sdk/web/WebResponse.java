@@ -170,10 +170,10 @@ public class WebResponse extends Message {
      */
     @Override
     public SerializedMessage serialize(Serializer serializer) {
-        SerializedMessage result = headers.getOrDefault("Content-Type", List.of()).stream().findFirst().map(
-                        format -> new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
-                                                        getMessageId(), getTimestamp().toEpochMilli()))
-                .orElseGet(() -> super.serialize(serializer));
+        String format = getContentType();
+        SerializedMessage result = format == null ? super.serialize(serializer)
+                : new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
+                                        getMessageId(), getTimestamp().toEpochMilli());
         if (getEncodedPayload() instanceof Graph<?> graph
             && JSON_FORMAT.equals(result.getData().getFormat())
             && graph.getClass().getName().equals(result.getData().getType())) {
@@ -350,7 +350,8 @@ public class WebResponse extends Message {
      * @return the first value associated with the specified header name, or null if the header is not present
      */
     public String getHeader(String name) {
-        return getHeaders(name).stream().findFirst().orElse(null);
+        List<String> values = getHeaders(name);
+        return values.isEmpty() ? null : Objects.requireNonNull(values.getFirst());
     }
 
     /**
