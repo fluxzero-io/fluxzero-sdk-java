@@ -33,7 +33,8 @@ import java.lang.annotation.Target;
  * <p>
  * A handler class may declare several methods for the same command, query, custom message, schedule or web route
  * that differ in who may call them. A user who may not call the best matching method gets the next matching method of that class that
- * the user may call; the exception or the silent skip only follows when the user may call none of them.
+ * the user may call. When the user may call none of them, the exception or the silent skip of the best matching
+ * method follows.
  * Among methods that match equally well, a method that requires authorization is tried before one that does not.
  *
  * <p>

@@ -411,6 +411,15 @@ public class ValidationUtils {
     }
 
     /**
+     * Returns whether the two handler methods of the given target have the same authorization requirements, so that
+     * a user who may not call one of them may not call the other either.
+     */
+    public static boolean sameAuthorization(Class<?> target, Executable first, Executable second) {
+        return Arrays.equals(requiredRolesForMethodCache.apply(target, first),
+                             requiredRolesForMethodCache.apply(target, second));
+    }
+
+    /**
      * Determines whether a particular operation on a payload type should be ignored without raising an exception.
      * <p>
      * <strong>Note: </strong>If the user is not authorized and an error occurs during the authorization check,

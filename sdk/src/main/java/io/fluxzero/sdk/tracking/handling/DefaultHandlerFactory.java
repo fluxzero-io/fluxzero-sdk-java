@@ -635,9 +635,10 @@ public class DefaultHandlerFactory implements HandlerFactory {
         MessageFilter filter = parameterResolvers.stream().flatMap(r -> r instanceof MessageFilter<?>
                         ? Stream.of((MessageFilter<HasMessage>) r) : Stream.empty())
                 .reduce(MessageFilter::and).map(f -> f.and(result)).orElse(result);
-        // A class may have several methods for one message that differ in who may call them
-        return authorizesHandlers(messageType)
-                ? filter.and(AuthorizedMethodFilter.getInstance(messageType != MessageType.WEBREQUEST)) : filter;
+        // A class may have several methods for one message that differ in who may call them. The web router selects
+        // the method for a web request, and leaves out a refused method itself
+        return authorizesHandlers(messageType) && messageType != MessageType.WEBREQUEST
+                ? filter.and(AuthorizedMethodFilter.getInstance()) : filter;
     }
 
 }

@@ -159,7 +159,8 @@ public class WebUtils {
 
     /**
      * Returns whether the two methods of the given target class declare the same web route: a pattern with the same
-     * request method, origin and path.
+     * request method, origin and path, spelled the same way. A {@link Path} value that comes from a property of a
+     * handler instance is not taken into account, which makes no difference for two methods of one class.
      */
     public static boolean shareRoute(Class<?> targetClass, Executable first, Executable second) {
         List<WebPattern> patterns = getWebPatterns(targetClass, null, first);

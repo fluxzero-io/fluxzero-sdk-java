@@ -166,7 +166,7 @@ With `throwIfUnauthorized = false`, a denied handler is skipped instead of throw
 
 Authorization is evaluated for the current request's user, including when handlers are prepared for reuse. For a query whose result varies by role, one authenticated handler with an explicit role branch is often the clearest option.
 
-A handler class may also declare several methods for the same command, query, custom message, schedule or web route that differ in who may call them, for example one with `@RequiresAnyRole("admin")` and one with `@ForbidsAnyRole("admin")`. A user who may not call the best matching method gets the next matching method that the user may call. The exception or silent skip only follows when the user may call none of them. Among methods that match equally well, one with a role restriction is tried before one without, whatever their order in the class.
+A handler class may also declare several methods for the same command, query, custom message, schedule or web route that differ in who may call them, for example one with `@RequiresAnyRole("admin")` and one with `@ForbidsAnyRole("admin")`. A user who may not call the best matching method gets the next matching method that the user may call. When the user may call none of them, the outcome is that of the best matching method: its exception or its silent skip. Web methods share a route when they declare the same request method and the same path pattern. Among methods that match equally well, one with a role restriction is tried before one without, whatever their order in the class.
 
 ---
 

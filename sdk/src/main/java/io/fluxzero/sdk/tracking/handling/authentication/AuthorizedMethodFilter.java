@@ -25,10 +25,12 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Supplier;
 
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.requiresAuthorization;
+import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.sameAuthorization;
 
 /**
  * Lets a handler class with several handler methods for the same message fall back to a method that the user may
@@ -40,68 +42,66 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.requi
  * call. This filter leaves the refused methods out of that second selection.
  * <p>
  * The filter only applies to a method that requires authorization and that shares its message with another handler
- * method of the same class. All other methods keep an always-true filter and are selected as before.
+ * method of the same class with other authorization requirements. All other methods keep an always-true filter and
+ * are selected as before.
+ * <p>
+ * This is part of how Fluxzero selects handler methods, not an extension point for applications.
  */
 public final class AuthorizedMethodFilter implements MessageFilter<Object> {
 
-    private static final AuthorizedMethodFilter byPayload = new AuthorizedMethodFilter(true),
-            byRoute = new AuthorizedMethodFilter(false);
-    private static final ThreadLocal<Set<Executable>> refusedMethods = new ThreadLocal<>();
+    private static final AuthorizedMethodFilter instance = new AuthorizedMethodFilter();
+    private static final ThreadLocal<Set<Executable>> leftOutMethods = new ThreadLocal<>();
 
-    private final MessageFilter<Object> withoutRefusedMethods = (message, executable, annotation, targetClass) -> {
-        Set<Executable> refused = refusedMethods.get();
-        return refused == null || !refused.contains(executable);
-    };
+    private final MessageFilter<Object> withoutLeftOutMethods =
+            (message, executable, annotation, targetClass) -> !isLeftOut(executable);
 
-    private final boolean selectedByPayload;
-
-    private AuthorizedMethodFilter(boolean selectedByPayload) {
-        this.selectedByPayload = selectedByPayload;
+    private AuthorizedMethodFilter() {
     }
 
     /**
-     * Returns the filter to include in the message filter of a handler configuration.
-     *
-     * @param selectedByPayload whether the payload type selects the handler method, as for commands and queries, or
-     *                          something else does, as the route of a web request
+     * Returns the filter to include in the message filter of a handler configuration for messages whose payload
+     * selects the handler method, such as commands and queries.
      */
     @SuppressWarnings("unchecked")
-    public static <M> MessageFilter<M> getInstance(boolean selectedByPayload) {
-        return (MessageFilter<M>) (MessageFilter<?>) (selectedByPayload ? byPayload : byRoute);
+    public static <M> MessageFilter<M> getInstance() {
+        return (MessageFilter<M>) (MessageFilter<?>) instance;
     }
 
     /**
-     * Returns whether a user who may not call the given handler method may be able to call another handler method of
-     * the class for the same message.
-     * <p>
-     * That is the case when the method requires authorization and the class has another method with the same handler
-     * annotation that may handle the same message. When the payload type selects the method, methods are compared by
-     * their first parameter, the usual place of the payload: two methods may share a message when one of these types
-     * is assignable to the other, or when a class could extend or implement both. A method without parameters may
-     * share its message with any other method. Methods for web requests share a message when they declare the same
-     * route.
+     * Returns whether the current selection of a handler method leaves out the given method, because the user was
+     * refused it. A component that selects handler methods without a message filter, such as the web router, uses
+     * this to select another method.
      */
-    static boolean hasAlternative(Class<?> targetClass, Executable method,
-                                  Class<? extends Annotation> handlerAnnotation, boolean selectedByPayload) {
+    public static boolean isLeftOut(Executable method) {
+        Set<Executable> leftOut = leftOutMethods.get();
+        return leftOut != null && leftOut.contains(method);
+    }
+
+    /**
+     * Returns the other handler methods of the class that a user who may not call the given method may be able to
+     * call for the same message. The result is empty when the method does not require authorization.
+     * <p>
+     * Another method qualifies when its authorization requirements differ and it may handle the same message. When
+     * the payload type selects the method, methods are compared by their first parameter, the usual place of the
+     * payload: two methods may share a message when one of these types is assignable to the other, or when a class
+     * could extend or implement both. A method without parameters may share its message with any other method.
+     * Methods for web requests share a message when they declare the same route.
+     */
+    static Set<Executable> alternatives(Class<?> targetClass, Executable method,
+                                        Class<? extends Annotation> handlerAnnotation, boolean selectedByPayload) {
         if (handlerAnnotation == null || !requiresAuthorization(targetClass, method)) {
-            return false;
+            return Set.of();
         }
+        Set<Executable> result = new HashSet<>();
         for (Method other : selectedByPayload ? ReflectionUtils.getAnnotatedMethods(targetClass, handlerAnnotation)
                 : ReflectionUtils.getAllMethods(targetClass)) {
-            if (!other.equals(method) && mayShareMessage(targetClass, method, other, selectedByPayload)) {
-                return true;
+            if (!other.equals(method) && !sameAuthorization(targetClass, method, other)
+                && (selectedByPayload ? mayShareMessage(method, other)
+                    : WebUtils.shareRoute(targetClass, method, other))) {
+                result.add(other);
             }
         }
-        return false;
-    }
-
-    /**
-     * Returns whether the two handler methods of the class may handle the same message: by their first parameter
-     * when the payload type selects the method, and otherwise by the web route they declare.
-     */
-    static boolean mayShareMessage(Class<?> targetClass, Executable first, Executable second,
-                                   boolean selectedByPayload) {
-        return selectedByPayload ? mayShareMessage(first, second) : WebUtils.shareRoute(targetClass, first, second);
+        return result.isEmpty() ? Set.of() : result;
     }
 
     private static boolean mayShareMessage(Executable first, Executable second) {
@@ -134,16 +134,16 @@ public final class AuthorizedMethodFilter implements MessageFilter<Object> {
     /**
      * Selects a handler method while leaving out the given methods.
      */
-    static <T> T selectWithout(Set<Executable> refused, Supplier<T> selection) {
-        Set<Executable> previous = refusedMethods.get();
-        refusedMethods.set(refused);
+    static <T> T selectWithout(Set<Executable> leftOut, Supplier<T> selection) {
+        Set<Executable> previous = leftOutMethods.get();
+        leftOutMethods.set(leftOut);
         try {
             return selection.get();
         } finally {
             if (previous == null) {
-                refusedMethods.remove();
+                leftOutMethods.remove();
             } else {
-                refusedMethods.set(previous);
+                leftOutMethods.set(previous);
             }
         }
     }
@@ -163,7 +163,7 @@ public final class AuthorizedMethodFilter implements MessageFilter<Object> {
     public MessageFilter<? super Object> prepare(Executable executable,
                                                  Class<? extends Annotation> handlerAnnotation,
                                                  Class<?> targetClass) {
-        return hasAlternative(targetClass, executable, handlerAnnotation, selectedByPayload)
-                ? withoutRefusedMethods : MessageFilter.allowAll();
+        return alternatives(targetClass, executable, handlerAnnotation, true).isEmpty()
+                ? MessageFilter.allowAll() : withoutLeftOutMethods;
     }
 }

@@ -29,6 +29,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import io.fluxzero.sdk.tracking.handling.MessageParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Trigger;
 import io.fluxzero.sdk.tracking.handling.authentication.SenderId;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFilter;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 
 import java.lang.annotation.Annotation;
@@ -349,14 +350,21 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         if (routeHandler.isEmpty()) {
             return Optional.empty();
         }
-        List<WebMethodMatcher> sharing = sharedRoutes.isEmpty()
-                                         || !(routeHandler.get() instanceof WebMethodMatcher selected)
-                ? null : sharedRoutes.get(RouteKey.of(selected.pattern()));
-        if (sharing == null) {
+        if (sharedRoutes.isEmpty() || !(routeHandler.get() instanceof WebMethodMatcher selected)) {
             return routeHandler.get().getInvoker(target, message);
         }
+        List<WebMethodMatcher> sharing = sharedRoutes.get(RouteKey.of(selected.pattern()));
+        if (sharing == null) {
+            return selected.getInvoker(target, message);
+        }
         // Several methods declare this route: the first one that accepts the request handles it
+        boolean automaticHead = GET.equals(selected.pattern().getMethod())
+                                && HEAD.equals(getWebRequestContext(message).getMethod());
         for (WebMethodMatcher methodMatcher : sharing) {
+            if (AuthorizedMethodFilter.isLeftOut(methodMatcher.matcher().getExecutable())
+                || automaticHead && !methodMatcher.pattern().isAutoHead()) {
+                continue;
+            }
             Optional<HandlerInvoker> result = methodMatcher.getInvoker(target, message);
             if (result.isPresent()) {
                 return result;

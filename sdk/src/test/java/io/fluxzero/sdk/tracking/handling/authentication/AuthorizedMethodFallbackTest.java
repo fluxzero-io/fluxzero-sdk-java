@@ -19,22 +19,27 @@ package io.fluxzero.sdk.tracking.handling.authentication;
 import io.fluxzero.common.ThrowingPredicate;
 import io.fluxzero.common.handling.MessageFilter;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.HandlePost;
 import io.fluxzero.sdk.web.HandleWeb;
 import io.fluxzero.sdk.web.HttpRequestMethod;
 import io.fluxzero.sdk.web.PathParam;
+import io.fluxzero.sdk.web.ServeStatic;
 import io.fluxzero.sdk.web.WebResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,7 +56,7 @@ class AuthorizedMethodFallbackTest {
     private TestFixture fixture(boolean sync, Object... handlers) {
         var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user::get));
         TestFixture fixture = sync ? TestFixture.create(builder, handlers) : TestFixture.createAsync(builder, handlers);
-        return fixture.resultTimeout(Duration.ofMillis(200));
+        return fixture;
     }
 
     private TestFixture as(User user, TestFixture fixture) {
@@ -130,11 +135,53 @@ class AuthorizedMethodFallbackTest {
         var fixture = fixture(sync, new WebRoutes());
         as(CUSTOMER, fixture).whenGet("/admin").expectWebResponse(r -> r.getStatus() >= 400);
         as(CUSTOMER, fixture).whenGet("/open").expectWebResponse(ok("open"));
-        assertFalse(AuthorizedMethodFilter.hasAlternative(
-                WebRoutes.class, WebRoutes.class.getDeclaredMethod("admin"), HandleGet.class, false));
-        assertTrue(AuthorizedMethodFilter.hasAlternative(
-                WebDashboards.class, WebDashboards.class.getDeclaredMethod("oneForAdmin", String.class),
-                HandleGet.class, false));
+        assertTrue(AuthorizedMethodFilter.alternatives(
+                WebRoutes.class, WebRoutes.class.getDeclaredMethod("admin"), HandleGet.class, false).isEmpty());
+        assertEquals(Set.of(WebDashboards.class.getDeclaredMethod("oneForOthers", String.class)),
+                     AuthorizedMethodFilter.alternatives(
+                             WebDashboards.class, WebDashboards.class.getDeclaredMethod("oneForAdmin", String.class),
+                             HandleGet.class, false));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aHandlerThatFluxzeroAddsToTheClassIsNoFallback(boolean sync) {
+        var fixture = fixture(sync, new StaticAndRestricted());
+        as(ADMIN, fixture).whenGet("/").expectWebResponse(ok("admin"));
+        as(new MockUser("support"), fixture).whenGet("/").expectWebResponse(ok("support"));
+        as(CUSTOMER, fixture).whenGet("/").expectWebResponse(r -> r.getStatus() >= 400);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aFailingRoleLookupForAnotherMethodKeepsTheRefusal(boolean sync) {
+        AtomicReference<String> firstRole = new AtomicReference<>();
+        User failing = new User() {
+            @Override
+            public String id() {
+                return "failing";
+            }
+
+            @Override
+            public boolean hasRole(String role) {
+                // The lookup fails for the method that is tried second, whichever that is
+                if (firstRole.compareAndSet(null, role) || role.equals(firstRole.get())) {
+                    return false;
+                }
+                throw new IllegalStateException("lookup failed");
+            }
+        };
+        as(failing, fixture(sync, new AdminOrSupport())).whenQuery(new GetDashboard())
+                .expectExceptionalResult(UnauthorizedException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void customMessagesAndSchedulesFallBackToo(boolean sync) {
+        var fixture = fixture(sync, new CustomAndSchedule());
+        as(ADMIN, fixture).whenCustom("greetings", new Greet()).expectEvents("admin greeting");
+        as(CUSTOMER, fixture).whenCustom("greetings", new Greet()).expectEvents("greeting");
+        as(CUSTOMER, fixture).whenScheduleExpires(new Greet()).expectEvents("scheduled greeting");
     }
 
     private static ThrowingPredicate<WebResponse> ok(String body) {
@@ -177,15 +224,17 @@ class AuthorizedMethodFallbackTest {
         assertFalse(hasAlternative(UnrelatedMessages.class, "forAdmin", GetDashboard.class));
         assertTrue(hasAlternative(InterfaceMessages.class, "open", OpenType.class));
         assertFalse(hasAlternative(InterfaceMessages.class, "sealed", GetDashboard.class));
-        assertSame(MessageFilter.allowAll(), AuthorizedMethodFilter.getInstance(true).prepare(
+        // Methods that the same users may call are no alternative for each other
+        assertFalse(hasAlternative(SameUsers.class, "first", GetDashboard.class));
+        assertSame(MessageFilter.allowAll(), AuthorizedMethodFilter.getInstance().prepare(
                 UnrelatedMessages.class.getDeclaredMethod("forAdmin", GetDashboard.class), HandleQuery.class,
                 UnrelatedMessages.class));
     }
 
     private static boolean hasAlternative(Class<?> type, String method, Class<?> parameter) throws Exception {
         var annotation = type == RestrictedFirst.class ? HandleCommand.class : HandleQuery.class;
-        return AuthorizedMethodFilter.hasAlternative(type, type.getDeclaredMethod(method, parameter), annotation,
-                                                     true);
+        return !AuthorizedMethodFilter.alternatives(type, type.getDeclaredMethod(method, parameter), annotation, true)
+                .isEmpty();
     }
 
     record GetDashboard() {
@@ -262,6 +311,58 @@ class AuthorizedMethodFallbackTest {
         }
     }
 
+    @RequiresUser
+    static class SameUsers {
+        @HandleQuery
+        String first(GetDashboard query) {
+            return "first";
+        }
+
+        @HandleQuery
+        String second(Object query) {
+            return "second";
+        }
+    }
+
+    @ServeStatic(value = "/", resourcePath = "classpath:/web/static")
+    static class StaticAndRestricted {
+        @HandleGet("/")
+        @RequiresAnyRole("admin")
+        String forAdmin() {
+            return "admin";
+        }
+
+        @HandleGet("/")
+        @RequiresAnyRole("support")
+        String forSupport() {
+            return "support";
+        }
+    }
+
+    static class CustomAndSchedule {
+        @HandleCustom("greetings")
+        @RequiresAnyRole("admin")
+        void forAdmin(Greet greet) {
+            Fluxzero.publishEvent("admin greeting");
+        }
+
+        @HandleCustom("greetings")
+        void forAnyone(Greet greet) {
+            Fluxzero.publishEvent("greeting");
+        }
+
+        @HandleSchedule
+        @RequiresAnyRole("admin")
+        void scheduledForAdmin(Greet greet) {
+            Fluxzero.publishEvent("admin scheduled greeting");
+        }
+
+        @HandleSchedule
+        void scheduled(Greet greet) {
+            Fluxzero.publishEvent("scheduled greeting");
+        }
+    }
+
     static class AdminOrSupport {
         @HandleQuery
         @RequiresAnyRole("admin")
@@ -270,7 +371,7 @@ class AuthorizedMethodFallbackTest {
         }
 
         @HandleQuery
-        @RequiresAnyRole(value = "support", throwIfUnauthorized = false)
+        @RequiresAnyRole("support")
         String forSupport(GetDashboard query) {
             return "support dashboard";
         }

@@ -1220,6 +1220,17 @@ public class HandlerInspector {
                                      int rightPriority, Specificity rightSpecificity,
                                      int rightParameterCount, int rightMethodIndex,
                                      Executable rightExecutable,
+                                     Comparator<Executable> samePriorityMethodComparator) {
+            return compare(leftPriority, leftSpecificity, leftParameterCount, leftMethodIndex, leftExecutable,
+                           rightPriority, rightSpecificity, rightParameterCount, rightMethodIndex, rightExecutable,
+                           samePriorityMethodComparator, (left, right) -> 0);
+        }
+
+        protected static int compare(int leftPriority, Specificity leftSpecificity, int leftParameterCount,
+                                     int leftMethodIndex, Executable leftExecutable,
+                                     int rightPriority, Specificity rightSpecificity,
+                                     int rightParameterCount, int rightMethodIndex,
+                                     Executable rightExecutable,
                                      Comparator<Executable> samePriorityMethodComparator,
                                      Comparator<Executable> equalMethodComparator) {
             int result = Integer.compare(rightPriority, leftPriority);
