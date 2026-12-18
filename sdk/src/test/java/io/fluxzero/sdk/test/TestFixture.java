@@ -486,6 +486,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 .addParameterResolver(beanParameterResolver)
                 .addDispatchInterceptor(dispatchInterceptor)
                 .addDispatchInterceptor(new UnprotectedPayloadInterceptor(this))
+                .addDispatchInterceptor(new SenderlessRequestInterceptor())
                 .replaceIdentityProvider(p -> p == IdentityProvider.defaultIdentityProvider
                         ? PredictableIdentityProvider.defaultPredictableIdentityProvider() : p)
                 .replaceTaskScheduler(clock -> {
@@ -3175,6 +3176,36 @@ public class TestFixture implements Given<TestFixture>, When {
             }
             return DispatchInterceptor.super.modifySerializedMessage(
                     serialized, source, messageType, topic, namespace);
+        }
+    }
+
+    /**
+     * Sends a message without a sender when it is sent while handling a web request that was explicitly sent without
+     * a sender, such as {@code whenPostByUser(null, ...)}, as happens outside a test. Without this, the
+     * {@link TestUserProvider} would let the handler of that message see the system user.
+     * <p>
+     * It runs after the built-in interceptor that adds the sender, and leaves a message that has a sender alone.
+     */
+    private record SenderlessRequestInterceptor() implements DispatchInterceptor {
+        @Override
+        public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+            DeserializingMessage current = DeserializingMessage.getCurrent();
+            if (current == null || current.getMessageType() != MessageType.WEBREQUEST) {
+                return message;
+            }
+            switch (messageType) {
+                case COMMAND, QUERY, CUSTOM, SCHEDULE, WEBREQUEST -> {
+                }
+                default -> {
+                    return message;
+                }
+            }
+            UserProvider userProvider = Fluxzero.getOptionally().map(Fluxzero::userProvider).orElse(null);
+            if (userProvider instanceof TestUserProvider && userProvider.getActiveUser() == null
+                && !userProvider.containsUser(message.getMetadata())) {
+                return message.addUser(null);
+            }
+            return message;
         }
     }
 
