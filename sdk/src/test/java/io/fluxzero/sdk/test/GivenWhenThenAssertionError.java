@@ -79,8 +79,8 @@ public class GivenWhenThenAssertionError extends AssertionFailedError {
         }
         if (cause instanceof TechnicalException && cause.getMessage() != null) {
             // An error that crossed the message log has no cause; its message names the exception the handler threw
-            var reported = cause.getMessage().lines().map(String::strip).filter(line -> line.startsWith("Cause:"))
-                    .map(line -> line.substring("Cause:".length()).strip()).filter(line -> !line.isEmpty()).findFirst();
+            var reported = cause.getMessage().lines().map(GivenWhenThenAssertionError::reportedCause)
+                    .filter(Objects::nonNull).map(String::strip).filter(line -> !line.isEmpty()).findFirst();
             if (reported.isPresent()) {
                 return abbreviate(reported.get().replaceFirst("^(?:[\\w$]+\\.)+(?=[\\w$]+(?::|$))", ""));
             }
@@ -92,6 +92,27 @@ public class GivenWhenThenAssertionError extends AssertionFailedError {
             return type;
         }
         return abbreviate("%s: %s".formatted(type, message));
+    }
+
+    /**
+     * Returns the cause that a line of an error report names, or {@code null} if the line names none. A full report
+     * has a line of its own for the cause. A report that the SDK shortened, which it does once the same error has
+     * occurred often in a JVM, names it as the last entry of a single context line.
+     */
+    private static String reportedCause(String line) {
+        line = line.strip();
+        if (line.startsWith("Cause:")) {
+            return line.substring("Cause:".length());
+        }
+        if (line.startsWith("Context:")) {
+            String context = line.substring("Context:".length()).strip();
+            if (context.startsWith("Cause=")) {
+                return context.substring("Cause=".length());
+            }
+            int start = context.indexOf("; Cause=");
+            return start < 0 ? null : context.substring(start + "; Cause=".length());
+        }
+        return null;
     }
 
     private static String abbreviate(String description) {
