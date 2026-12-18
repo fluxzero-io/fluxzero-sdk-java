@@ -37,11 +37,11 @@ details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists 
 | A Model that belongs to another, such as a task in a project | Its own `@Model` with a `@Parent` field holding the owner's typed ID; the owner gets no collection field | `/docs/sdk/manuals/parent` |
 | A Model that belongs to several others, such as a task in a project and in a sprint | One `@Parent` field per owner | `/docs/sdk/manuals/parent` |
 | Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/manuals/parent` |
-| Descriptive data of one Model, such as a name and address | A plain value record as a field of the Model, without annotation | `/docs/sdk/models/state-java` |
+| Descriptive data of one Model, such as a name and address | A plain value record as a field of the Model, without annotation | `/docs/sdk/manuals/model` |
 | Create, change or delete a Model | `@Apply` in the command; no command handler | `/docs/sdk/manuals/apply` |
 | Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with `ModelErrors.NOT_FOUND_EXCEPTION` when it does not | `/docs/sdk/manuals/apply` |
 | Create or update with one command, or use a Model that may not exist | `@Nullable` on the Model parameter | `/docs/sdk/manuals/apply` |
-| Change several Models in one atomic step | Several `@Apply` methods in the same command | `/docs/sdk/models/actions-java` |
+| Change several Models in one atomic step | Several `@Apply` methods in the same command | `/docs/sdk/manuals/apply` |
 | Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter; one method per rule, each throwing its own error | `/docs/sdk/manuals/assert-legal` |
 | A rule that several commands share | `@AssertLegal` on the Model, with the command or an interface of those commands as parameter | `/docs/sdk/manuals/assert-legal` |
 | One rule that guards a Model and everything below it | `@AssertLegal(cascade = true)` on the Model | `/docs/sdk/manuals/assert-legal` |
@@ -130,8 +130,8 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 
 | Need | Use | Reference |
 | --- | --- | --- |
-| Know who sent the message | A parameter of the application's user ID type, such as `UserId`, in `@Apply`, `@AssertLegal` or any handler method; the ID class carries `@SenderId`. Never a user ID in the payload | `/docs/sdk/authentication/authorization` |
-| More than the sender's ID, such as the role | A `Sender` parameter in `@AssertLegal` or a handler method; in `@Apply` use only the ID, so that rebuilding a Model never needs the user | `/docs/sdk/authentication/authorization` |
+| Know who sent the message | A parameter of the application's user ID type, such as `UserId`, in `@Apply`, `@AssertLegal` or any handler method; the ID class carries `@SenderId`. Never a user ID in the payload | `/docs/sdk/manuals/users` |
+| More than the sender's ID, such as the role | A `Sender` parameter in `@AssertLegal` or a handler method; in `@Apply` use only the ID, so that rebuilding a Model never needs the user | `/docs/sdk/manuals/users` |
 | Require a signed-in user | `@RequiresUser` on the package | `/docs/sdk/manuals/authorization` |
 | Require a role | `@RequiresRole(Role.X)` from the starter app, the enum form of `@RequiresAnyRole` | `/docs/sdk/manuals/authorization` |
 | Access that depends on the Model, such as ownership | `@AssertLegal` with `Sender` and the Model as parameters | `/docs/sdk/manuals/assert-legal` |
@@ -167,11 +167,11 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | Where a class goes | One package per domain: payloads, typed IDs and errors in `<domain>.api`, Models in `<domain>.api.model`, handlers and endpoints in `<domain>` | `/docs/sdk/essentials/example-app` |
 | A type for identifiers | A class that extends `Id<T>`, such as `OrderId extends Id<Order>` | `/docs/sdk/manuals/ids` |
 | A new unique identifier | `Fluxzero.generateId(OrderId.class)` where the command is created | `/docs/sdk/manuals/ids` |
-| The current time | `Fluxzero.currentTime()`, or an `Instant` parameter for the time of the message | `/docs/sdk/scheduling` |
+| The current time | `Fluxzero.currentTime()`, or an `Instant` parameter for the time of the message | `/docs/sdk/manuals/parameters` |
 | Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/manuals/configuration` |
 | Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/manuals/json-utils` |
 | Money and other exact decimal values | `Decimal` | `/docs/sdk/manuals/decimal` |
-| Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/models/conflicts` |
+| Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/manuals/apply` |
 | Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/manuals/constraints` |
 | An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/manuals/errors` |
 | The errors of a domain | One interface per domain with each error as a constant, such as `OrderErrors.notPaid`; a static method when the message needs a value. Rules throw them and tests expect them | `/docs/sdk/essentials/example-app` |
@@ -203,7 +203,7 @@ does ask for one.
 | Get the message that caused the current one | A `@Trigger` parameter | `/docs/sdk/manuals/errors` |
 | Publish to and handle from a message log of your own | `Fluxzero.get().customGateway(topic)`, `@HandleCustom` | `/docs/sdk/manuals/custom-topics` |
 | The same behavior around every handler or every sent message | `HandlerInterceptor`, `DispatchInterceptor` | `/docs/sdk/manuals/interceptors` |
-| A custom type as handler parameter | `ParameterResolver` | `/docs/sdk/configuration/advanced-builder` |
+| A custom type as handler parameter | `ParameterResolver` | `/docs/sdk/manuals/parameters` |
 | Remember a computed value for a while | `Fluxzero.memoizeIfAbsent(key, k -> ..., lifespan)` | `/docs/sdk/manuals/memoize` |
 | Trace which message caused which | Automatic; read it with `Fluxzero.currentCorrelationData()` | `/docs/sdk/manuals/parameters` |
 | **Search** | | |

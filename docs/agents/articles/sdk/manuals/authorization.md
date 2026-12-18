@@ -127,5 +127,6 @@ import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 
 ## More
 
-Setting up users, roles and the user provider is in `/docs/sdk/authentication/authorization`. The Javadoc of
+The user type and the user provider are in `/docs/sdk/manuals/users`; setting up roles and sign-in is in
+`/docs/sdk/authentication/authorization`. The Javadoc of
 `RequiresAnyRole`, `ForbidsAnyRole` and `ForbidsUser` lists the other annotations.

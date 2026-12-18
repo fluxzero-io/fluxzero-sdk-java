@@ -8829,6 +8829,10 @@
         {
           "path": "/docs/sdk/manuals/json-utils",
           "description": "Convert objects to and from JSON"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
         }
       ]
     },
@@ -9298,6 +9302,10 @@
         {
           "path": "/docs/sdk/manuals/web",
           "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
         }
       ]
     },
@@ -9393,6 +9401,54 @@
         {
           "path": "/docs/sdk/manuals/web",
           "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/users",
+      "title": "Users and the sender of a message",
+      "summary": "Manual for users: the application's Sender type, its UserId with @SenderId and the user provider that resolves a sender by ID; role changes, an unknown ID, the system user, and the sender in a test.",
+      "source": "articles/sdk/manuals/users.md",
+      "symbols": [
+        "User",
+        "io.fluxzero.sdk.tracking.handling.authentication.User",
+        "UserProvider",
+        "AbstractUserProvider",
+        "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider",
+        "ResolvesUsersById",
+        "getUserById",
+        "getSystemUser",
+        "Sender",
+        "SenderProvider"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/authentication/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/authentication/http-identity",
+          "description": "Production HTTP Identity Boundary"
         }
       ]
     },
