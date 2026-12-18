@@ -39,7 +39,7 @@ has them, built on `@RequiresAnyRole` of the SDK. The same annotation goes on a 
 | The same for every payload of a feature | The annotation on the package, in `package-info.java` |
 | An exception inside such a package | The annotation on the payload; the most specific one counts |
 | No user needed | `@NoUserRequired` |
-| Everyone except a role, such as self-service that staff may not use | `@ForbidsAnyRole("admin")` of the SDK; a sender with the role gets an `UnauthorizedException`, a message without a sender an `UnauthenticatedException` |
+| A different handler for one role than for everyone else, for the same message | Two handler classes: one with `@RequiresAnyRole(value = "admin", throwIfUnauthorized = false)`, the other with `@ForbidsAnyRole(value = "admin", throwIfUnauthorized = false)` |
 
 Put `@RequiresUser` on the root package of the application, so that nothing is open by accident.
 
@@ -87,6 +87,10 @@ public record GetMyOrders() implements Request<List<Order>> {
 - **Web endpoints.** A request has no payload class of its own, so there the annotation goes on the endpoint
   method or class: `@NoUserRequired` on a health check in a package with `@RequiresUser`. The commands and queries
   that an endpoint sends keep their own requirements.
+- **Two handlers for one message, by role.** Both annotations need `throwIfUnauthorized = false`: the handler that
+  does not fit the sender is then skipped and the other one answers. Without it the sender gets an
+  `UnauthorizedException` from whichever handler comes first. Put the two handlers in two classes; as two methods
+  of one class only the first is tried. A message without a sender is skipped by both and gets no answer.
 - **Order of the checks.** Authorization runs before validation and before the rules.
 - **Messages that the application sends itself.** A command that a handler sends without a user has the system
   user as its sender. What the system user may do is decided by the user provider of the application.
