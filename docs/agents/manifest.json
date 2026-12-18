@@ -8837,6 +8837,10 @@
         {
           "path": "/docs/sdk/guides/receive-webhooks",
           "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase a Model and its personal data"
         }
       ]
     },
@@ -10054,8 +10058,8 @@
           "description": "Protected data in depth"
         },
         {
-          "path": "/docs/sdk/models/migration",
-          "description": "Model migration"
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase a Model and its personal data"
         }
       ]
     },
@@ -10543,6 +10547,44 @@
         {
           "path": "/docs/sdk/manuals/errors",
           "description": "Errors"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/erase-personal-data",
+      "title": "Erase a Model and its personal data",
+      "summary": "Guide for erasing a person: protected fields with a dropping handler so the message log holds no personal data, a Model stored as a document, deleteModel on request, child Models, and the tests.",
+      "source": "articles/sdk/guides/erase-personal-data.md",
+      "symbols": [
+        "erase",
+        "personal data",
+        "@ProtectData",
+        "@DropProtectedData",
+        "ModelPersistence.DOCUMENT",
+        "deleteModel",
+        "planDeletion",
+        "ModelDeletionCascade"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Keep sensitive values out of the message log"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/models/migration",
+          "description": "Model deletion and erasure"
         }
       ]
     },
