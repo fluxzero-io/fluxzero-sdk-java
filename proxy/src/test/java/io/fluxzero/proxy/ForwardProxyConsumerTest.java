@@ -59,6 +59,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -586,7 +587,7 @@ class ForwardProxyConsumerTest {
         WebRequest request = WebRequest.get("https://example.com").metadata(
                 Metadata.of("settings", settings)).build();
         SerializedMessage serializedRequest = request.serialize(ForwardProxyConsumer.serializer);
-        serializedRequest.setIndex(IndexUtils.indexForCurrentTime());
+        serializedRequest.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         serializedRequest.setRequestId(42);
         serializedRequest.setSource("requester");
         WebRequestSettings deserializedSettings = consumer.getSettings(serializedRequest);
@@ -627,7 +628,7 @@ class ForwardProxyConsumerTest {
         WebRequest request = WebRequest.get("https://example.com").metadata(
                 Metadata.of("settings", settings)).build();
         SerializedMessage serializedRequest = request.serialize(ForwardProxyConsumer.serializer);
-        serializedRequest.setIndex(IndexUtils.indexForCurrentTime());
+        serializedRequest.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         serializedRequest.setRequestId(42);
         serializedRequest.setSource("requester");
         WebRequestSettings deserializedSettings = consumer.getSettings(serializedRequest);
@@ -964,7 +965,7 @@ class ForwardProxyConsumerTest {
         var settings = WebRequestSettings.builder().consumer(CONSUMER_NAME).maxRetries(1)
                 .redirectPolicy(RedirectPolicy.NEVER).build();
         var request = serializedRequest("retry", settings);
-        request.setIndex(IndexUtils.indexFromTimestamp(java.time.Instant.now()));
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         var waiting = new CompletableFuture<Void>();
         var requests = client.getGatewayClient(MessageType.WEBREQUEST);
         when(requests.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
@@ -1357,10 +1358,10 @@ class ForwardProxyConsumerTest {
         first.setSegment(1);
         var queued = serializedRequest("queued", CONSUMER_NAME);
         queued.setSegment(2);
-        queued.setIndex(IndexUtils.indexFromTimestamp(java.time.Instant.now().minusSeconds(2)));
+        queued.setIndex(IndexUtils.indexFromTimestamp(Instant.now().minusSeconds(2)));
         var other = WebRequest.get("https://other.example/healthy")
                 .metadata(requestSettingsMetadata).build().serialize(ForwardProxyConsumer.serializer);
-        other.setIndex(IndexUtils.indexForCurrentTime());
+        other.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         other.setSegment(3);
         other.setRequestId(3);
         other.setSource("requester");
@@ -1389,7 +1390,7 @@ class ForwardProxyConsumerTest {
                     .metadata(Metadata.of("settings", settings));
             if (withKey) { builder.header("Idempotency-Key", "stable-key"); }
             var request = builder.build().serialize(ForwardProxyConsumer.serializer);
-            request.setIndex(IndexUtils.indexForCurrentTime());
+            request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
             request.setRequestId(1);
             request.setSource("requester");
             consumer.handle(request, URI.create("https://example.com/write"), settings);
@@ -1462,7 +1463,8 @@ class ForwardProxyConsumerTest {
     private static SerializedMessage serializedRequest(String id, WebRequestSettings settings) {
         SerializedMessage request = WebRequest.get("https://example.com/" + id)
                 .metadata(Metadata.of("settings", settings)).build().serialize(ForwardProxyConsumer.serializer);
-        request.setIndex(IndexUtils.indexForCurrentTime());
+        // Proxy deadlines use wall time. The fixture clock can predate the first request by the entire setup time.
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         request.setRequestId(id.hashCode());
         request.setSource("requester");
         return request;
