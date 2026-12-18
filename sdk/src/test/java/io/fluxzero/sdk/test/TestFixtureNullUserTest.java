@@ -14,6 +14,8 @@
 package io.fluxzero.sdk.test;
 
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
@@ -90,6 +92,32 @@ class TestFixtureNullUserTest {
                 .andThen().whenCommandByUser(ALICE, new CreateNote("n2")).expectSuccessfulResult();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aMessageSentFromAWebRequestWithoutSenderHasNoSenderEither(boolean sync) {
+        fixture(sync).whenPostByUser(null, "/forward", "who").expectResult("none")
+                .andThen().whenPostByUser(null, "/forward", "query").expectResult("none")
+                .andThen().whenPostByUser(null, "/forward", "guarded").expectWebResponse(r -> r.getStatus() == 401)
+                .andThen().whenPostByUser(null, "/forward", "note").expectWebResponse(r -> r.getStatus() == 401)
+                .andThen().whenPostByUser(null, "/forward", "asAlice").expectResult("alice");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aMessageSentFromAWebRequestKeepsTheSenderOfTheRequest(boolean sync) {
+        fixture(sync).whenPost("/forward", "who").expectResult("system")
+                .andThen().whenPost("/forward", "guarded").expectResult("system")
+                .andThen().whenPostByUser(ALICE, "/forward", "who").expectResult("alice")
+                .andThen().whenPostByUser(ALICE, "/forward", "guarded").expectResult("alice")
+                .andThen().whenPost("/forward", "note").expectSuccessfulResult();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aMessageSentFromAnotherMessageWithoutSenderIsSentBySystem(boolean sync) {
+        fixture(sync).whenCommandByUser(null, new Forward()).expectResult("system");
+    }
+
     private static TestFixture fixture(boolean sync) {
         var builder = DefaultFluxzero.builder().registerUserProvider(new Users());
         return sync ? TestFixture.create(builder, new Handler()) : TestFixture.createAsync(builder, new Handler());
@@ -110,9 +138,20 @@ class TestFixtureNullUserTest {
         @HandlePost("/remember") void remember(String body) { remembered = name(User.getCurrent()); }
         @HandleQuery String handle(Remembered query) { return remembered; }
         @HandleCommand String handle(Guarded command) { return name(User.getCurrent()); }
+        @HandleCommand String handle(Forward command) { return Fluxzero.queryAndWait(new Who()); }
+        @HandlePost("/forward") Object forward(String body) {
+            return switch (body) {
+                case "who" -> Fluxzero.sendCommandAndWait(new Who());
+                case "query" -> Fluxzero.queryAndWait(new Who());
+                case "guarded" -> Fluxzero.sendCommandAndWait(new Guarded());
+                case "asAlice" -> Fluxzero.sendCommandAndWait(new Message(new Who()).addUser(ALICE));
+                default -> Fluxzero.sendCommandAndWait(new CreateNote("forwarded"));
+            };
+        }
     }
 
     record Who() {}
+    record Forward() {}
     @RequiresUser record Guarded() {}
     @RequiresUser record CreateNote(String noteId) {
         @Apply Note apply() { return new Note(noteId); }
