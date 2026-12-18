@@ -141,4 +141,5 @@ import org.springframework.stereotype.Component;
 Routing and the other parameter annotations are in `/docs/sdk/web/routing-and-binding`, API documentation in
 `/docs/sdk/manuals/api-doc`, static files in `/docs/sdk/manuals/serve-static`, transport in
 `/docs/sdk/web/advanced-transport`, and testing in `/docs/sdk/testing/http`. Calling the HTTP API of another party
-is in `/docs/sdk/manuals/web-requests`.
+is in `/docs/sdk/manuals/web-requests`. An endpoint that another system calls is in
+`/docs/sdk/guides/receive-webhooks`.

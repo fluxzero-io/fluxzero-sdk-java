@@ -8833,6 +8833,10 @@
         {
           "path": "/docs/sdk/manuals/users",
           "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
         }
       ]
     },
@@ -9649,6 +9653,10 @@
         {
           "path": "/docs/sdk/manuals/api-doc",
           "description": "OpenAPI documentation"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
         }
       ]
     },
@@ -10488,6 +10496,39 @@
         {
           "path": "/docs/sdk/scheduling/model-deadlines",
           "description": "Declarative Model Deadlines"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/receive-webhooks",
+      "title": "Receive webhooks",
+      "summary": "Guide for a webhook: an open endpoint that checks a signature over the raw body, a command sent as the system user, a delivery that comes twice, and the tests.",
+      "source": "articles/sdk/guides/receive-webhooks.md",
+      "symbols": [
+        "webhook",
+        "@HandlePost",
+        "@NoUserRequired",
+        "@HeaderParam",
+        "UnauthenticatedException",
+        "Message.addUser",
+        "whenWebRequestByUser"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/configuration",
+          "description": "Read configuration values"
         }
       ]
     },

@@ -259,40 +259,41 @@ does ask for one.
 | Task | Article |
 | --- | --- |
 | **Messaging** | |
-| Send messages | `/docs/sdk/messages` |
-| Handle messages | `/docs/sdk/handlers` |
-| Call an external API | `/docs/sdk/web/outbound-requests` |
-| Receive webhooks | `/docs/sdk/web` |
+| Send messages | `/docs/sdk/manuals/sending` |
+| Handle messages | `/docs/sdk/manuals/handlers` |
+| Call an external API | `/docs/sdk/manuals/web-requests` |
+| Receive webhooks | `/docs/sdk/guides/receive-webhooks` |
 | Send updates over WebSocket | `/docs/sdk/manuals/websocket` |
 | Use a message log of your own | `/docs/sdk/manuals/custom-topics` |
-| Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/tracking` |
-| Correct errors afterwards | `/docs/sdk/handlers/error-corrections` |
-| Choose what happens when a handler fails | `/docs/sdk/tracking/error-policy` |
+| Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/manuals/consumers` |
+| Correct errors afterwards | `/docs/sdk/manuals/errors` |
+| Choose what happens when a handler fails | `/docs/sdk/manuals/consumers` |
 | Split a consumer, or merge two consumers | `/docs/sdk/tracking` |
 | Use one handler for live and historical events | `/docs/sdk/tracking` |
 | Intercept messages | `/docs/sdk/manuals/interceptors` |
-| Add a custom handler parameter | `/docs/sdk/configuration/advanced-builder` |
+| Add a custom handler parameter | `/docs/sdk/manuals/parameters` |
 | Publish and handle metrics | `/docs/sdk/manuals/metrics` |
-| Use correlation data | `/docs/sdk/tracking` |
+| Use correlation data | `/docs/sdk/manuals/parameters` |
 | **Scheduling** | |
 | Schedule and cancel a deadline | `/docs/sdk/guides/schedule-and-cancel-deadline` |
 | **Modelling and persistence** | |
-| Model with Graphs | `/docs/sdk/models/graphs-java` |
-| Choose between an event-sourced and a document-based Model | `/docs/sdk/models/configuration` |
-| Check and change several Models atomically | `/docs/sdk/entities/global-invariants` |
-| React to a Model change with its state before and after | `/docs/sdk/entities/graph-events` |
-| Look at earlier states of a Graph | `/docs/sdk/models/temporal-graphs` |
-| Choose a Model or Graph search | `/docs/sdk/entities/graph-search` |
-| Build a view with a stateful handler | `/docs/sdk/search/current-projections` |
+| Model with Graphs | `/docs/sdk/manuals/graph` |
+| Choose between an event-sourced and a document-based Model | `/docs/sdk/manuals/model` |
+| Check and change several Models atomically | `/docs/sdk/manuals/apply` |
+| React to a Model change with its state before and after | `/docs/sdk/manuals/graph-history` |
+| Look at earlier states of a Graph | `/docs/sdk/manuals/graph-history` |
+| Choose a Model or Graph search | `/docs/sdk/manuals/search` |
+| Build a view with a stateful handler | `/docs/sdk/manuals/stateful` |
 | Connect domains with a stateful handler | `/docs/sdk/manuals/stateful` |
 | Wait for an asynchronous response | `/docs/sdk/workflows/correlation` |
 | Migrate document collections | `/docs/sdk/operations/search-maintenance` |
 | **Users and data** | |
-| Set up roles | `/docs/sdk/authentication/authorization` |
-| Filter content per user | `/docs/sdk/validation` |
-| Keep personal data out of the message log | `/docs/sdk/validation/protected-data` |
+| Set up users and the user provider | `/docs/sdk/manuals/users` |
+| Set up roles | `/docs/sdk/manuals/authorization` |
+| Filter content per user | `/docs/sdk/manuals/filter-content` |
+| Keep personal data out of the message log | `/docs/sdk/manuals/protected-data` |
 | Erase a Model and its personal data | `/docs/sdk/models/migration` |
-| Upcast stored data, downcast for older readers | `/docs/sdk/serialization` |
+| Upcast stored data, downcast for older readers | `/docs/sdk/manuals/versioning` |
 | **Testing** | |
-| Test handlers | `/docs/recipes/test-behavior` |
-| Test web endpoints | `/docs/sdk/testing/http` |
+| Test handlers | `/docs/sdk/manuals/test-fixture` |
+| Test web endpoints | `/docs/sdk/manuals/web` |
