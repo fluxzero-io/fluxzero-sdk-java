@@ -81,7 +81,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | Need | Use | Reference |
 | --- | --- | --- |
 | An event for every Model change | Nothing; the payload of an applied command is published as event, and only when it changed a Model. No second event type that describes the new state | `/docs/sdk/manuals/apply` |
-| The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/entities/graph-events` |
+| The Model as it was when the event happened, even when the handler runs later | A `Graph<T>` parameter, or `Fluxzero.loadGraph(id)` inside the event handler: it holds the state right after the event and `previous()` the state before it; call `current()` only when the latest state is needed | `/docs/sdk/manuals/graph-history` |
 | Every change to a Model and the Models below it, without listing the event types | An `@HandleEvent` method whose only payload parameter is a `Graph<T>` | `/docs/sdk/manuals/graph` |
 | An event that must reach every running instance of the application, such as for WebSocket updates | `@HandleNotification` instead of `@HandleEvent` | `/docs/sdk/manuals/websocket` |
 
