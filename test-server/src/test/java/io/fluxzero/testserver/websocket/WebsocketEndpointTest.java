@@ -62,7 +62,7 @@ class WebsocketEndpointTest {
     @Test
     void closedTransportIsNotLoggedAsWebsocketError() {
         Logger logger = (Logger) LoggerFactory.getLogger(WebsocketEndpoint.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        var appender = new EndpointLog();
         appender.start();
         logger.addAppender(appender);
         TestEndpoint endpoint = new TestEndpoint();
@@ -84,7 +84,7 @@ class WebsocketEndpointTest {
     @Test
     void unexpectedWebsocketFailureIsLoggedAsError() {
         Logger logger = (Logger) LoggerFactory.getLogger(WebsocketEndpoint.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        var appender = new EndpointLog();
         appender.start();
         logger.addAppender(appender);
         TestEndpoint endpoint = new TestEndpoint();
@@ -361,6 +361,18 @@ class WebsocketEndpointTest {
         } finally {
             WebsocketEndpoint.webSocketSendTimeout = originalSendTimeout;
             closeEndpoint(endpoint, session);
+        }
+    }
+
+    // onError and onClose log synchronously. Other tests share the same endpoint logger.
+    private static class EndpointLog extends ListAppender<ILoggingEvent> {
+        private final Thread owner = Thread.currentThread();
+
+        @Override
+        protected void append(ILoggingEvent event) {
+            if (Thread.currentThread() == owner) {
+                super.append(event);
+            }
         }
     }
 
