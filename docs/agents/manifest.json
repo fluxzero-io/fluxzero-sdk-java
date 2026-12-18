@@ -8812,7 +8812,7 @@
         },
         {
           "path": "/docs/sdk/manuals/graph-history",
-          "description": "Show the history of a Model"
+          "description": "Earlier states of a Model"
         },
         {
           "path": "/docs/sdk/manuals/constraints",
@@ -10426,8 +10426,8 @@
     },
     {
       "path": "/docs/sdk/manuals/graph-history",
-      "title": "Show the history of a Model",
-      "summary": "Manual for the history of a Model: Graph.revisions() with hasChanged in a query, previous(), loadGraphAt with revisionStateIndex, current(), edge cases and what not to do.",
+      "title": "Earlier states of a Model",
+      "summary": "Manual for earlier states of a Model: the state before a change in an event handler with previous() and hasChanged, a history in a query with revisions(), and loading the state at a saved moment.",
       "source": "articles/sdk/manuals/graph-history.md",
       "symbols": [
         "revisions",
@@ -10437,7 +10437,8 @@
         "hasChanged",
         "loadGraphAt",
         "revisionStateIndex",
-        "current"
+        "current",
+        "Graph.previous"
       ],
       "links": [
         {

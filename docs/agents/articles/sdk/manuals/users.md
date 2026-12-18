@@ -42,8 +42,9 @@ public class SenderProvider extends AbstractUserProvider implements ResolvesUser
 
     @Override
     public User getUserById(Object id) {
-        UserProfile profile = Fluxzero.loadModel(new UserId(id.toString()), UserProfile.class).get();
-        return profile == null ? null : new Sender(profile.userId(), profile.role());
+        UserId userId = new UserId(id.toString());
+        UserProfile profile = Fluxzero.loadModel(userId, UserProfile.class).get();
+        return new Sender(userId, profile == null ? null : profile.role());
     }
 
     @Override
@@ -57,26 +58,30 @@ The user is a Model of the application, here `UserProfile`, created and changed 
 With `ResolvesUsersById` a message stores only the ID of its sender, and the provider loads the user each time a
 message is handled. A change of the role therefore counts from the next message on.
 
+An ID without a profile gives a user without a role: signed in, but refused wherever a role is required. A test
+can then send as any user ID without creating the user first.
+
 | Need | Use |
 | --- | --- |
 | The ID of the sender in a handler, `@Apply` or `@AssertLegal` | A `UserId` parameter |
 | The role of the sender, or other data of the user | A `Sender` parameter; not in `@Apply` |
 | A new piece of data that rules need about the sender | A field in `Sender`, filled in `getUserById` |
 | The user that the application acts as when it sends a message itself | `getSystemUser()` |
-| Send as a user in a test | `whenCommandByUser(userId, command)`, after a `given` that creates the user |
+| Send as a user in a test | `whenCommandByUser(userId, command)`; create the user in a `given` only when the role matters |
 | Send as a user from a handler | `new Message(command).addUser(sender)`; see `/docs/sdk/manuals/sending` |
 
 ## Edge cases
 
-- **An ID that the provider does not know.** When `getUserById` returns `null` for the sender of a message, the
-  message is handled as sent without a user: `Sender` is `null`, `@RequiresUser` refuses it with an
-  `UnauthenticatedException`, and the provider logs a warning. A `UserId` parameter still gets the stored ID.
-  Every user that can sign in must therefore be found by `getUserById`.
+- **An ID without a profile.** The user has no role: `@RequiresUser` lets it pass, and a required role refuses
+  it with an `UnauthorizedException`.
+- **A provider that returns `null` for an unknown ID.** The message is then handled as sent without a user:
+  `Sender` is `null` while a `UserId` parameter still gets the stored ID, `@RequiresUser` refuses it with an
+  `UnauthenticatedException`, and the provider logs a warning. A test that sends as that ID fails with `User ...
+  could not be provided`. Return a user without a role instead.
 - **Without `ResolvesUsersById`.** The message stores the whole user. A handler then sees the role as it was
   when the message was sent, and `getUserById` is not asked.
-- **In a test.** `ByUser` with an ID asks `getUserById` first; for an unknown ID the test fails with `User ...
-  could not be provided`. `ByUser` with a `Sender` object does not skip the lookup when the provider resolves by
-  ID: the role of the stored user counts, not the role of the object.
+- **A `Sender` object in a test.** With `ResolvesUsersById` the provider still looks the user up: the role of the
+  stored user counts, not the role of the object.
 - **A message without a sender.** A `Sender` or `UserId` parameter is then `null`; declare it `@Nullable` where
   that can happen. A message that the application sends itself has the system user, not `null`.
 - **What a handler sends.** A command or query sent from a command or event handler has the system user as its
@@ -89,7 +94,7 @@ message is handled. A change of the role therefore counts from the next message 
 | Put the user ID in a payload | A `UserId` parameter |
 | Call `User.getCurrent()` in `@Apply` or a rule | A `UserId` or `Sender` parameter |
 | Keep the role only in the identity provider or the session | In the user's Model, read by `getUserById` |
-| Catch every exception in `getUserById` and return `null` | Return `null` only when the user does not exist |
+| Return `null` from `getUserById` for an unknown ID | A user without a role |
 
 ## Types
 

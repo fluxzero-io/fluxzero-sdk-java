@@ -1,13 +1,33 @@
-# Show the history of a Model
+# Earlier states of a Model
 
-`io.fluxzero.sdk.modeling.Graph#revisions`, `io.fluxzero.sdk.Fluxzero#loadGraphAt`
+`io.fluxzero.sdk.modeling.Graph#previous`, `io.fluxzero.sdk.modeling.Graph#revisions`,
+`io.fluxzero.sdk.Fluxzero#loadGraphAt`
 
 ## Purpose
 
-A Model keeps its earlier states. A query can show them, such as the price changes of a product or the state of an
-order at the moment a complaint came in, without a separate history Model or a list of changes.
+A Model keeps its earlier states. An event handler uses them to see what a change did, and a query to show a
+history, without a separate history Model or a list of changes.
 
-## The price history of a product
+## The state before a change, in an event handler
+
+```java
+public class PriceWatcher {
+    @HandleEvent
+    void handle(ChangePrice event, Graph<Product> product) {
+        if (product.hasChanged(Product::price)) {
+            Fluxzero.sendAndForgetCommand(new NotifySubscribers(event.productId(),
+                    product.previousValue(Product::price), product.get().price()));
+        }
+    }
+}
+```
+
+The `Graph<Product>` parameter is the product right after this event, also when the handler runs later and the
+product has changed again. `previous()` is the product before the event, and `previousValue` one value of it. This
+is the usual way to look back. Following every change of a Model and the Models below it is in
+`/docs/sdk/manuals/graph`.
+
+## A history in a query
 
 ```java
 public record GetPriceHistory(@NotNull ProductId productId) implements Request<List<PriceChange>> {
@@ -33,11 +53,12 @@ alone is left out.
 | The state at a moment that was saved | `Fluxzero.loadGraphAt(productId, stateIndex)` |
 | A moment to save for later | `graph.revisionStateIndex()` of the state you want to return to |
 | The present state from an old one | `graph.current()` |
-| What changed in an event handler | A `Graph<T>` parameter; see `/docs/sdk/manuals/graph` |
+| Whether the last change touched a value | `graph.hasChanged(Product::price)` |
 
 ## Edge cases
 
 - **The creation counts as a change.** It is compared with nothing, so `hasChanged` is true for the first state.
+  `previous()` and `previousValue` are `null` there.
 - **A deletion is a state too.** Its value is `null`, and `hasChanged` is true for it. Keep or skip it on purpose;
   in the history above it gives a price of `null`.
 - **Save `revisionStateIndex()`, not `stateIndex()`.** `revisionStateIndex()` is the moment this state began.
@@ -62,6 +83,7 @@ alone is left out.
 ```java
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.Request;
 import jakarta.validation.constraints.NotNull;

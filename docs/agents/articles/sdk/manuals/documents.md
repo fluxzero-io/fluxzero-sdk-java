@@ -134,4 +134,5 @@ import io.fluxzero.sdk.tracking.handling.HandleDocument;
 Metadata on a document and the other options of an index operation are in the Javadoc of
 `io.fluxzero.sdk.persisting.search.IndexOperation`; what a handler waits for is in the Javadoc of
 `Consumer.awaitOutgoingWrites`. Moving and deleting many documents at once is in
-`/docs/sdk/operations/search-maintenance`.
+`/docs/sdk/operations/search-maintenance`. For an exceptional case that needs a plain value by key there is
+also a key-value store, `Fluxzero.keyValueStore()`; see its Javadoc. Use documents otherwise.
