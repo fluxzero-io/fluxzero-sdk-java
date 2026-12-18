@@ -28,6 +28,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /**
  * Bounded work-conserving scheduler that runs at most one task per exact message segment.
@@ -90,6 +92,11 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
     }
 
     boolean schedule(T task) throws InterruptedException {
+        return schedule(task, null);
+    }
+
+    boolean schedule(T task, BiConsumer<T, T> onQueued) throws InterruptedException {
+        T predecessor;
         lock.lockInterruptibly();
         try {
             while (dispatching && outstandingCount >= maxOutstanding) {
@@ -99,17 +106,41 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
                 return false;
             }
             outstandingCount++;
-            segmentQueues.computeIfAbsent(task.segment(), ignored -> new ArrayDeque<>()).addLast(task);
+            ArrayDeque<T> queue = segmentQueues.computeIfAbsent(task.segment(), ignored -> new ArrayDeque<>());
+            predecessor = onQueued == null ? null : queue.peekFirst();
+            queue.addLast(task);
             markReady(task.segment());
             task.completion().whenComplete((ignored, error) -> completed(task));
             collectStarts();
         } finally {
             lock.unlock();
         }
+        // A notification can complete the head and publish its result. Never do that under the scheduler lock.
+        if (predecessor != null) {
+            onQueued.accept(predecessor, task);
+        }
         drainStarts();
         return true;
     }
 
+    boolean hasSuccessor(T head, Predicate<T> matches) {
+        lock.lock();
+        try {
+            ArrayDeque<T> queue = segmentQueues.get(head.segment());
+            if (queue != null && queue.peekFirst() == head && queue.size() > 1) {
+                for (T task : queue) {
+                    if (task != head && matches.test(task)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    // The head stays in its queue until completion, including while a retry is waiting.
     List<T> outstanding() {
         lock.lock();
         try {

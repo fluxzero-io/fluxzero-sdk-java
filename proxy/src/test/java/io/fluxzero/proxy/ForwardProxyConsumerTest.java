@@ -1181,7 +1181,7 @@ class ForwardProxyConsumerTest {
         });
         var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, httpClient,
                 new ForwardProxyConsumer.Dispatch(new AtomicBoolean(), 3, 10, Duration.ZERO, 1,
-                        ForwardProxyConsumer::delay));
+                        ForwardProxyConsumer::delay, ForwardProxyConsumer.configuredRetryLimits(3)));
         var first = serializedRequest("first", CONSUMER_NAME);
         first.setSegment(1);
         var queued = serializedRequest("queued", CONSUMER_NAME);
@@ -1230,7 +1230,7 @@ class ForwardProxyConsumerTest {
             Client client, HttpClient http, Function<Duration, CompletableFuture<Void>> timer) {
         var dispatch = new ForwardProxyConsumer.Dispatch(new AtomicBoolean(), 1,
                 ForwardProxyConsumer.DEFAULT_MAX_OUTSTANDING_REQUESTS, ForwardProxyConsumer.DEFAULT_BATCH_COMPLETION_GRACE,
-                ForwardProxyConsumer.configuredMaxConcurrentPerOrigin(), timer);
+                ForwardProxyConsumer.configuredMaxConcurrentPerOrigin(), timer, ForwardProxyConsumer.configuredRetryLimits(1));
         return new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http, dispatch);
     }
 
