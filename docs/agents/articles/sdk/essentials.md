@@ -16,6 +16,10 @@ with the nearest standard construct. A small temporary workaround is fine. Do no
 yourself; what belongs in the SDK or the Runtime is not built for one application unless there is truly no other
 way.
 
+This page and the manuals do not list every option. Before you build something yourself, read the Javadoc of the
+annotation or class you already use, and the articles under "More" in its manual. An attribute or a method often
+does what you need, such as a size limit on a web request body or a stricter check of its JSON.
+
 Before writing the first class of a kind, read `/docs/sdk/essentials/example-app`: one small application with the
 package layout and a complete Model, command, query, handler, stateful handler, web endpoint and test.
 
