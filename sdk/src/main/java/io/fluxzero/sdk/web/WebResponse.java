@@ -44,6 +44,7 @@ import java.beans.Transient;
 import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.net.HttpCookie;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -352,6 +353,18 @@ public class WebResponse extends Message {
     public String getHeader(String name) {
         List<String> values = getHeaders(name);
         return values.isEmpty() ? null : Objects.requireNonNull(values.getFirst());
+    }
+
+    /**
+     * Reads the server's minimum delay from a single {@code Retry-After} header, independently of retry settings.
+     * Pass the response receipt time as {@code now} to evaluate HTTP dates. Delay seconds are returned as given,
+     * capped at {@link Long#MAX_VALUE} seconds. Check your time budget before adding the delay to an instant.
+     *
+     * @return an empty optional for a missing, repeated or malformed value, or a nonnegative delay
+     *         (zero for an expired date or an explicit zero)
+     */
+    public Optional<Duration> retryAfter(@NonNull Instant now) {
+        return RetryAfter.delay(this, () -> now);
     }
 
     /**

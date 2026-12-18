@@ -20,6 +20,7 @@ import io.fluxzero.common.HttpOrigin;
 import io.fluxzero.common.MemoizingSupplier;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
+import lombok.RequiredArgsConstructor;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -42,10 +43,6 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -64,6 +61,8 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 final class NativeWebRequestClient implements AutoCloseable {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration MAX_SERVER_WAIT = Duration.ofMinutes(1);
+    private static final Duration MAX_TIMER_DELAY = Duration.ofNanos(Long.MAX_VALUE);
     private static final int MAX_REDIRECTS = 5;
     private static final Executor HTTP_EXECUTOR = newWorkerExecutor("fluxzero-native-http-");
     private static final Executor CONTINUATION_EXECUTOR = task ->
@@ -73,55 +72,51 @@ final class NativeWebRequestClient implements AutoCloseable {
     private final MemoizingSupplier<HttpClient> nonRedirectingHttpClient;
     private final Serializer serializer;
     private final int maxConcurrentPerOrigin;
+    private final boolean honorRetryAfter;
     private final Map<HttpOrigin, Integer> activeOrigins = new HashMap<>();
-    private final Set<CancellableRequestFuture> limitedRequests = new HashSet<>();
-    private boolean closed;
+    private final Set<CancellableRequestFuture> cancellableRequests = new HashSet<>();
+    private volatile boolean closed;
     private final Function<Duration, CompletableFuture<Void>> retryDelay;
 
     NativeWebRequestClient(Serializer serializer) {
-        this(serializer, 0);
+        this(serializer, 0, false);
     }
 
-    NativeWebRequestClient(Serializer serializer, int maxConcurrentPerOrigin) {
+    NativeWebRequestClient(Serializer serializer, int maxConcurrentPerOrigin, boolean honorRetryAfter) {
         this(() -> newHttpClient(HttpClient.Redirect.NORMAL), () -> newHttpClient(HttpClient.Redirect.NEVER),
-             serializer, NativeWebRequestClient::delay, maxConcurrentPerOrigin);
+             serializer, NativeWebRequestClient::delay, maxConcurrentPerOrigin, honorRetryAfter);
     }
 
     NativeWebRequestClient(HttpClient httpClient, Serializer serializer,
                            Function<Duration, CompletableFuture<Void>> retryDelay, int maxConcurrentPerOrigin) {
-        this(() -> httpClient, () -> httpClient, serializer, retryDelay, maxConcurrentPerOrigin);
+        this(() -> httpClient, () -> httpClient, serializer, retryDelay, maxConcurrentPerOrigin, false);
     }
 
     NativeWebRequestClient(HttpClient httpClient, Serializer serializer) {
-        this(() -> httpClient, () -> httpClient, serializer, NativeWebRequestClient::delay);
+        this(httpClient, serializer, NativeWebRequestClient::delay);
     }
 
     NativeWebRequestClient(HttpClient httpClient, Serializer serializer,
                            Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(() -> httpClient, () -> httpClient, serializer, retryDelay);
+        this(httpClient, serializer, retryDelay, 0);
     }
 
     NativeWebRequestClient(HttpClient redirectingHttpClient, HttpClient nonRedirectingHttpClient,
                            Serializer serializer, Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(() -> redirectingHttpClient, () -> nonRedirectingHttpClient, serializer, retryDelay);
+        this(() -> redirectingHttpClient, () -> nonRedirectingHttpClient, serializer, retryDelay, 0, false);
         this.redirectingHttpClient.get();
         this.nonRedirectingHttpClient.get();
-    }
-
-    private NativeWebRequestClient(Supplier<HttpClient> redirectingHttpClient,
-                                   Supplier<HttpClient> nonRedirectingHttpClient,
-                                   Serializer serializer, Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(redirectingHttpClient, nonRedirectingHttpClient, serializer, retryDelay, 0);
     }
 
     NativeWebRequestClient(Supplier<HttpClient> redirectingHttpClient,
                            Supplier<HttpClient> nonRedirectingHttpClient,
                            Serializer serializer, Function<Duration, CompletableFuture<Void>> retryDelay,
-                           int maxConcurrentPerOrigin) {
+                           int maxConcurrentPerOrigin, boolean honorRetryAfter) {
         if (maxConcurrentPerOrigin < 0) {
             throw new IllegalArgumentException("maxConcurrentPerOrigin must be >= 0");
         }
         this.maxConcurrentPerOrigin = maxConcurrentPerOrigin;
+        this.honorRetryAfter = honorRetryAfter;
         this.redirectingHttpClient = memoize(() -> Objects.requireNonNull(redirectingHttpClient.get()));
         this.nonRedirectingHttpClient = memoize(() -> Objects.requireNonNull(nonRedirectingHttpClient.get()));
         this.serializer = Objects.requireNonNull(serializer);
@@ -162,7 +157,7 @@ final class NativeWebRequestClient implements AutoCloseable {
                 acquiredOrigin = origin;
                 execution = send(request, serializedRequest, settings, redirectPolicy,
                                  settings.retriesFor(request.getMethod(), request.getHeaders()),
-                                 deadline, result, metricState);
+                                 deadline, result);
             }
         } catch (Throwable e) {
             execution = CompletableFuture.completedFuture(failureOutcome(e));
@@ -172,24 +167,11 @@ final class NativeWebRequestClient implements AutoCloseable {
             if (permit != null) {
                 release(permit, result);
             }
-            long completedNanos = System.nanoTime();
-            if (error == null) {
-                if (metricState != null) {
-                    metricState.terminalOutcome.set(outcome);
-                }
-                if (result.complete(outcome.response())) {
-                    if (metricState != null) {
-                        metricState.completedNanos.set(completedNanos);
-                        metricState.publish(null);
-                    }
-                }
-            } else {
-                if (result.completeExceptionally(error)) {
-                    if (metricState != null) {
-                        metricState.completedNanos.set(completedNanos);
-                        metricState.publish(error);
-                    }
-                }
+            long completedNanos = metricState == null ? 0 : System.nanoTime();
+            boolean completed = error == null ? result.complete(outcome.response())
+                                              : result.completeExceptionally(error);
+            if (completed && metricState != null) {
+                metricState.publish(outcome, error, completedNanos);
             }
         });
         return result;
@@ -198,7 +180,7 @@ final class NativeWebRequestClient implements AutoCloseable {
     private CompletableFuture<RequestOutcome> send(
             WebRequest request, SerializedMessage serializedRequest, WebRequestSettings settings,
             RedirectPolicy redirectPolicy, int retriesRemaining, Instant deadline,
-            CancellableRequestFuture requestFuture, MetricState metricState) {
+            CancellableRequestFuture requestFuture) {
         if (requestFuture.isCancelled()) {
             return CompletableFuture.failedFuture(new CancellationException());
         }
@@ -215,22 +197,15 @@ final class NativeWebRequestClient implements AutoCloseable {
             return CompletableFuture.completedFuture(failureOutcome(e));
         }
 
+        MetricState metricState = requestFuture.metricState;
         if (metricState != null) {
-            metricState.attempts.incrementAndGet();
+            metricState.attempts++;
         }
         return executeAttempt(httpRequest, redirectPolicy, deadline, requestFuture, metricState)
                 .thenCompose(outcome -> {
-                    if (outcome.failure() == null) {
-                        if (shouldRetry(outcome.status(), settings, retriesRemaining, deadline)) {
-                            return retry(request, serializedRequest, settings, redirectPolicy, retriesRemaining,
-                                         deadline, outcome, requestFuture, metricState);
-                        }
-                        return CompletableFuture.completedFuture(outcome);
-                    }
-                    if (retriesRemaining > 0 && outcome.failure() instanceof IOException
-                            && Instant.now().isBefore(deadline)) {
+                    if (retriesRemaining > 0 && outcome.retryable(settings) && Instant.now().isBefore(deadline)) {
                         return retry(request, serializedRequest, settings, redirectPolicy, retriesRemaining,
-                                     deadline, outcome, requestFuture, metricState);
+                                     deadline, outcome, requestFuture);
                     }
                     return CompletableFuture.completedFuture(outcome);
                 });
@@ -242,13 +217,13 @@ final class NativeWebRequestClient implements AutoCloseable {
         return switch (redirectPolicy) {
             case ALLOW -> sendOnce(httpClient(redirectingHttpClient), request, requestFuture).thenApply(raw -> {
                 if (metricState != null && raw.response() != null && hasRedirectLocation(raw.response())) {
-                    metricState.redirectRejected.set(true);
+                    metricState.redirectRejected = true;
                 }
                 return asOutcome(raw);
             });
             case NEVER -> sendOnce(httpClient(nonRedirectingHttpClient), request, requestFuture).thenApply(raw -> {
                 if (metricState != null && raw.response() != null && hasRedirectLocation(raw.response())) {
-                    metricState.redirectRejected.set(true);
+                    metricState.redirectRejected = true;
                 }
                 return asOutcome(raw);
             });
@@ -271,7 +246,7 @@ final class NativeWebRequestClient implements AutoCloseable {
             Optional<URI> target = redirectTarget(outcome.response(), request.uri());
             if (target.isEmpty() || redirects >= MAX_REDIRECTS || !sameOrigin(origin, target.get())) {
                 if (metricState != null) {
-                    metricState.redirectRejected.set(true);
+                    metricState.redirectRejected = true;
                 }
                 return CompletableFuture.completedFuture(outcome);
             }
@@ -309,39 +284,43 @@ final class NativeWebRequestClient implements AutoCloseable {
                                       CONTINUATION_EXECUTOR);
     }
 
-    private boolean shouldRetry(Integer status, WebRequestSettings settings,
-                                int retriesRemaining, Instant deadline) {
-        return status != null && retriesRemaining > 0 && settings.getRetryableStatusCodes().contains(status)
-               && Instant.now().isBefore(deadline);
-    }
-
     private CompletableFuture<RequestOutcome> retry(
             WebRequest request, SerializedMessage serializedRequest, WebRequestSettings settings,
             RedirectPolicy redirectPolicy, int retriesRemaining, Instant deadline, RequestOutcome exhaustedResult,
-            CancellableRequestFuture requestFuture, MetricState metricState) {
-        Duration delay = normalizedRetryDelay(settings);
+            CancellableRequestFuture requestFuture) {
+        Duration delay = honorRetryAfter && exhaustedResult.failure() == null
+                ? settings.nextHttpRetryDelay(exhaustedResult.response()) : settings.nextRetryDelay();
         Duration remaining = Duration.between(Instant.now(), deadline);
-        if (remaining.isNegative() || remaining.isZero() || delay.compareTo(remaining) >= 0) {
+        // Preserve longer local delays, but never shorten a server minimum to fit a limit.
+        if (delay.compareTo(remaining) >= 0 || delay.compareTo(MAX_TIMER_DELAY) > 0
+            || (delay.compareTo(MAX_SERVER_WAIT) > 0 && delay.compareTo(settings.getRetryDelay()) > 0)) {
             return CompletableFuture.completedFuture(exhaustedResult);
+        }
+        if (honorRetryAfter && maxConcurrentPerOrigin == 0 && delay.isPositive() && !trackRetry(requestFuture)) {
+            return requestFuture.cancelRetry();
         }
         CompletableFuture<Void> delayFuture = retryDelay.apply(delay);
         requestFuture.track(delayFuture);
-        return delayFuture.thenCompose(ignored -> Instant.now().isBefore(deadline)
-                ? send(request, serializedRequest, settings, redirectPolicy, retriesRemaining - 1,
-                       deadline, requestFuture, metricState)
-                : CompletableFuture.completedFuture(exhaustedResult));
-    }
-
-    private Duration normalizedRetryDelay(WebRequestSettings settings) {
-        return settings.nextRetryDelay();
+        Function<Void, CompletableFuture<RequestOutcome>> retry = ignored -> {
+            // Close may still be running a cancellation callback for another request.
+            if (closed) {
+                return requestFuture.cancelRetry();
+            }
+            return Instant.now().isBefore(deadline)
+                    ? send(request, serializedRequest, settings, redirectPolicy, retriesRemaining - 1,
+                           deadline, requestFuture)
+                    : CompletableFuture.completedFuture(exhaustedResult);
+        };
+        // Keep HTTP work off the shared timeout thread.
+        return delayFuture.isDone() ? delayFuture.thenCompose(retry)
+                : delayFuture.thenComposeAsync(retry, HTTP_EXECUTOR);
     }
 
     private static CompletableFuture<Void> delay(Duration duration) {
         if (duration.isZero()) {
             return CompletableFuture.completedFuture(null);
         }
-        return CompletableFuture.runAsync(
-                () -> {}, CompletableFuture.delayedExecutor(duration.toNanos(), NANOSECONDS, HTTP_EXECUTOR));
+        return new CompletableFuture<Void>().completeOnTimeout(null, duration.toNanos(), NANOSECONDS);
     }
 
     private HttpRequest asHttpRequest(WebRequest request, SerializedMessage serializedRequest,
@@ -510,25 +489,43 @@ final class NativeWebRequestClient implements AutoCloseable {
                 return false;
             }
             activeOrigins.put(origin, count + 1);
-            limitedRequests.add(request);
+            cancellableRequests.add(request);
             return true;
         }
+    }
+
+    // Without an origin limit, track a request for shutdown only once it needs to wait.
+    private boolean trackRetry(CancellableRequestFuture request) {
+        synchronized (activeOrigins) {
+            if (closed) {
+                return false;
+            }
+            if (!cancellableRequests.add(request)) {
+                return true;
+            }
+        }
+        request.whenComplete((ignored, error) -> {
+            synchronized (activeOrigins) {
+                cancellableRequests.remove(request);
+            }
+        });
+        return true;
     }
 
     private void release(HttpOrigin origin, CancellableRequestFuture request) {
         synchronized (activeOrigins) {
             activeOrigins.computeIfPresent(origin, (key, count) -> count == 1 ? null : count - 1);
-            limitedRequests.remove(request);
+            cancellableRequests.remove(request);
         }
     }
 
     @Override
     public void close() {
-        if (maxConcurrentPerOrigin > 0) {
+        if (maxConcurrentPerOrigin > 0 || honorRetryAfter) {
             List<CancellableRequestFuture> pending;
             synchronized (activeOrigins) {
                 closed = true;
-                pending = List.copyOf(limitedRequests);
+                pending = List.copyOf(cancellableRequests);
             }
             pending.forEach(request -> request.cancel(true));
         }
@@ -550,6 +547,10 @@ final class NativeWebRequestClient implements AutoCloseable {
     }
 
     private record RequestOutcome(WebResponse response, Integer status, Throwable failure) {
+        boolean retryable(WebRequestSettings settings) {
+            return failure == null ? status != null && settings.getRetryableStatusCodes().contains(status)
+                                   : failure instanceof IOException;
+        }
     }
 
     private record RequestTarget(String scheme, String hostname, Integer port, String path, String query) {
@@ -558,72 +559,62 @@ final class NativeWebRequestClient implements AutoCloseable {
         }
     }
 
+    @RequiredArgsConstructor
     private static final class MetricState {
         private final String method;
         private final RequestTarget target;
         private final BiConsumer<NativeWebRequestMetric, String> consumer;
         private final long startNanos = System.nanoTime();
-        private final AtomicInteger attempts = new AtomicInteger();
-        private final AtomicBoolean redirectRejected = new AtomicBoolean();
-        private final AtomicLong completedNanos = new AtomicLong();
-        private final AtomicReference<RequestOutcome> terminalOutcome = new AtomicReference<>();
+        // Attempts run sequentially. Only cancellation can read these fields concurrently.
+        private volatile int attempts;
+        private volatile boolean redirectRejected;
 
-        private MetricState(String method, RequestTarget target,
-                            BiConsumer<NativeWebRequestMetric, String> consumer) {
-            this.method = method;
-            this.target = target;
-            this.consumer = consumer;
-        }
-
-        private void publish(Throwable error) {
-            if (consumer == null) {
-                return;
-            }
-            RequestOutcome outcome = terminalOutcome.get();
+        private void publish(RequestOutcome outcome, Throwable error, long endNanos) {
             boolean cancelled = error instanceof CancellationException;
-            Throwable failure = cancelled ? error : outcome == null ? error : outcome.failure();
+            Throwable failure = outcome == null ? error : outcome.failure();
             NativeWebRequestMetric.ErrorCategory category = failure == null ? null : errorCategory(failure);
             try {
-                long endNanos = completedNanos.get();
                 consumer.accept(new NativeWebRequestMetric(
                         method, target.scheme(), target.hostname(), target.port(), target.path(),
                         category == null && outcome != null ? outcome.status() : null, category,
-                        (endNanos == 0L ? System.nanoTime() : endNanos) - startNanos, attempts.get(), cancelled,
-                        redirectRejected.get()), target.query());
+                        endNanos - startNanos, attempts, cancelled, redirectRejected), target.query());
             } catch (Throwable ignored) {
                 //Metrics must never affect request completion.
             }
         }
     }
 
+    @RequiredArgsConstructor
     private static final class CancellableRequestFuture extends CompletableFuture<WebResponse> {
-        private final AtomicReference<CompletableFuture<?>> activeOperation = new AtomicReference<>();
+        private volatile CompletableFuture<?> activeOperation;
         private final MetricState metricState;
 
-        private CancellableRequestFuture(MetricState metricState) {
-            this.metricState = metricState;
-        }
-
         private void track(CompletableFuture<?> operation) {
-            activeOperation.set(operation);
+            activeOperation = operation;
             if (isCancelled()) {
                 operation.cancel(true);
             }
         }
 
+        private CompletableFuture<RequestOutcome> cancelRetry() {
+            cancel(true);
+            return CompletableFuture.failedFuture(new CancellationException());
+        }
+
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            long completedNanos = System.nanoTime();
-            if (!super.cancel(mayInterruptIfRunning)) {
-                return false;
+            long completedNanos = metricState == null ? 0 : System.nanoTime();
+            // Repeated cancel calls also return true. Only the winner cancels the operation and publishes a metric.
+            var cancellation = new CancellationException();
+            if (!completeExceptionally(cancellation)) {
+                return isCancelled();
             }
-            CompletableFuture<?> operation = activeOperation.get();
+            CompletableFuture<?> operation = activeOperation;
             if (operation != null) {
                 operation.cancel(mayInterruptIfRunning);
             }
             if (metricState != null) {
-                metricState.completedNanos.set(completedNanos);
-                metricState.publish(new CancellationException());
+                metricState.publish(null, cancellation, completedNanos);
             }
             return true;
         }
