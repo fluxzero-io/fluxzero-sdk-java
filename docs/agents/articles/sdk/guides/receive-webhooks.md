@@ -2,21 +2,20 @@
 
 A webhook is a web endpoint that another system calls. It differs from an endpoint for the application's own
 screens in three ways: there is no signed-in user, the caller proves itself with a signature over the body, and
-the caller sends the same delivery again when it gets no success status.
+the caller speaks of its own identifiers and may deliver the same thing twice.
 
-## 1. An open endpoint that takes the raw body
+## 1. An open endpoint that publishes what the other system says
 
 ```java
-public class PaymentWebhook {
-    @HandlePost("/webhooks/payments")
+public class PspWebhook {
+    @HandlePost("/webhooks/psp")
     @NoUserRequired
     void handle(String body, @HeaderParam("X-Signature") String signature) {
-        if (!Signatures.matches(body, signature, ApplicationProperties.getProperty("payments.webhook.secret"))) {
+        if (!Signatures.matches(body, signature, ApplicationProperties.getProperty("psp.webhook.secret"))) {
             throw new UnauthenticatedException("Invalid signature");
         }
-        PaymentEvent event = JsonUtils.fromJson(body, PaymentEvent.class);
-        Fluxzero.sendCommandAndWait(new Message(
-                new MarkInvoicePaid(new InvoiceId(event.invoiceId()), event.paymentId())).addUser(Sender.system));
+        PspNotification notification = JsonUtils.fromJson(body, PspNotification.class);
+        Fluxzero.publishEvent(new PspPaymentConfirmed(notification.reference()));
     }
 }
 ```
@@ -28,53 +27,69 @@ public class PaymentWebhook {
 - A wrong or missing signature gives the caller a 401.
 - The secret is a property; see `/docs/sdk/manuals/configuration`.
 
-## 2. Send a command as the system user
+The endpoint only records the fact, as an event in the words of the other system. It does not look for the Model
+that the fact is about.
 
-The request has no user, so a command sent from this endpoint has no sender either, and a command that requires a
-user is refused. Give the system user with the command, as above. Do not open the command with `@NoUserRequired`.
+## 2. A process that knows both identifiers
 
-Wait for the command with `sendCommandAndWait`. A failure then reaches the caller as an error status, and the
-caller delivers again later.
-
-## 3. Accept a delivery that comes twice
+The other system names its own reference, not the ID of a Model. A `@Stateful` process that started the work at
+the other system holds both, and turns the event into a command:
 
 ```java
-public record MarkInvoicePaid(@NotNull InvoiceId invoiceId, @NotBlank String paymentId) {
-    @Apply
-    Invoice apply(Invoice invoice) {
-        return paymentId.equals(invoice.paymentId()) ? invoice : invoice.withPaymentId(paymentId);
+@Stateful
+public record PaymentProcess(@EntityId PaymentId paymentId, @Association String pspReference) {
+    @HandleEvent
+    PaymentProcess on(PspPaymentConfirmed event) {
+        Fluxzero.sendAndForgetCommand(new ConfirmPayment(paymentId));
+        return null;
     }
 }
 ```
 
-A command that returns the Model unchanged publishes no event, and the caller gets a success status. Do not
-refuse the second delivery with a rule: the caller would keep sending it.
+The whole process, with its start and its timeout, is in `/docs/sdk/manuals/stateful`. The command is sent from an
+event handler, so it has the system user as its sender.
+
+## 3. A delivery that comes twice
+
+Nothing to build. The process returns `null` after the first confirmation and is deleted, so a second one reaches
+no instance: no command, no error, and the caller gets a success status again. The same holds for a reference
+that no process knows.
 
 ## 4. Test it
 
 ```java
-fixture.givenCommands("/invoicing/create-invoice.json")
+TestFixture.create(new PspWebhook(), PaymentProcess.class)
+        .withProperty("psp.webhook.secret", "secret")
+        .givenCommands("/payments/request-payment.json")
         .whenWebRequestByUser(null, signedRequest)
-        .expectEvents(MarkInvoicePaid.class);
+        .expectCommands(ConfirmPayment.class);
 
-fixture.givenCommands("/invoicing/create-invoice.json")
+fixture.givenCommands("/payments/request-payment.json")
         .givenWebRequest(signedRequest)
         .whenWebRequestByUser(null, signedRequest)
-        .expectNoEvents().expectNoErrors();
+        .expectNoCommands().expectNoErrors();
 
 fixture.whenWebRequestByUser(null, requestWithWrongSignature)
         .expectWebResponse(response -> response.getStatus() == 401);
 ```
 
-Build the request with `WebRequest.post("/webhooks/payments").payload(body).header("X-Signature", ...).build()`,
-with the body as a string, and set the secret with `fixture.withProperty("payments.webhook.secret", ...)`. Send
-without a user, as the other system does: a web request without `ByUser` is sent as the system user and hides a
-command that is sent without one.
+Build the request with `WebRequest.post("/webhooks/psp").payload(body).header("X-Signature", ...).build()`, with
+the body as a string. Send it without a user, as the other system does.
 
-## Keep in mind
+## When the other system names the ID of a Model
 
-- An unknown invoice gives the caller a 404, so it delivers again later. That fits when the other system can be
-  ahead of the application.
-- A failure in an event handler of the command does not reach the caller; only the command itself does.
+Then no process is needed, and the endpoint sends the command itself:
+
+```java
+Fluxzero.sendCommandAndWait(new Message(new MarkInvoicePaid(invoiceId, reference)).addUser(Sender.system));
+```
+
+- The request has no user, so the command would have no sender and a command that requires a user is refused.
+  Give the system user with it. Do not open the command with `@NoUserRequired`.
+- With `sendCommandAndWait` a failure reaches the caller as an error status, such as a 404 for an unknown
+  invoice, and the caller delivers again later.
+- A second delivery needs no check. An `@Apply` that gives the same state again, such as
+  `invoice.withPaymentId(reference)`, changes nothing and publishes no event. Do not refuse it with a rule: the
+  caller would keep sending it.
 
 Endpoints in general: `/docs/sdk/manuals/web`. Who sends what: `/docs/sdk/manuals/users`.

@@ -180,4 +180,5 @@ import io.fluxzero.sdk.tracking.handling.Stateful;
 
 The Javadoc of `Stateful` and `Association` describes the other options, such as `commitInBatch`, association
 paths. `@Member` inside a stateful handler is in `/docs/sdk/sagas/members-and-lifecycle`. Views are in `/docs/sdk/search/current-projections`, and scheduling
-in `/docs/sdk/scheduling`.
+in `/docs/sdk/scheduling`. How the answer of an outside system comes in is in
+`/docs/sdk/guides/receive-webhooks`.
