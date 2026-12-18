@@ -58,10 +58,11 @@ class RenderingEndpoint {
 }
 ```
 
-One handler class may instead declare two methods for the same command, query, custom message or schedule with
-different role annotations, such as `@RequiresAnyRole("editor")` and `@ForbidsAnyRole("editor")`. A caller who may not
-call the best matching method gets the next matching method the caller may call; the denial (exception, or silent
-skip) follows only when no method is allowed. This does not apply to web routes, which select one method per route.
+One handler class may instead declare two methods for the same command, query, custom message, schedule or web
+route with different role annotations, such as `@RequiresAnyRole("editor")` and `@ForbidsAnyRole("editor")`. A caller
+who may not call the best matching method gets the next matching method the caller may call; the denial (exception,
+or silent skip) follows only when no method is allowed. Among equally specific methods, a method with a role
+restriction is tried before one without, regardless of declaration order.
 
 These are alternative endpoint designs, not two components to register together. Add a positive base-role gate if
 roleless access is not permitted. Do not use independent consumers as an exclusive fallback chain: each group can

@@ -16,11 +16,18 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
+import io.fluxzero.common.ThrowingPredicate;
 import io.fluxzero.common.handling.MessageFilter;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.web.HandleGet;
+import io.fluxzero.sdk.web.HandlePost;
+import io.fluxzero.sdk.web.HandleWeb;
+import io.fluxzero.sdk.web.HttpRequestMethod;
+import io.fluxzero.sdk.web.PathParam;
+import io.fluxzero.sdk.web.WebResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -78,6 +85,16 @@ class AuthorizedMethodFallbackTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    void aRestrictedMethodGoesBeforeAnEqualUnrestrictedMethod(boolean sync) {
+        var fixture = fixture(sync, new UnrestrictedFirst());
+        as(ADMIN, fixture).whenCommand(new Greet()).expectResult("hello admin");
+        as(CUSTOMER, fixture).whenCommand(new Greet()).expectResult("hello");
+        as(ADMIN, fixture).whenGet("/greet").expectWebResponse(ok("hello admin"));
+        as(CUSTOMER, fixture).whenGet("/greet").expectWebResponse(ok("hello"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void theBestMatchingMethodStillDecidesWhenNoMethodIsAllowed(boolean sync) {
         as(CUSTOMER, fixture(sync, new AdminOrSupport())).whenQuery(new GetDashboard())
                 .expectExceptionalResult(UnauthorizedException.class);
@@ -93,6 +110,35 @@ class AuthorizedMethodFallbackTest {
         var fixture = fixture(sync, new SpecificAndGeneral());
         as(ADMIN, fixture).whenQuery(new GetDashboard()).expectResult("specific for admin");
         as(CUSTOMER, fixture).whenQuery(new GetDashboard()).expectResult("general");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSharedWebRouteFallsBackToAnAllowedMethod(boolean sync) {
+        var fixture = fixture(sync, new WebDashboards());
+        as(ADMIN, fixture).whenGet("/dashboard").expectWebResponse(ok("admin dashboard"));
+        as(CUSTOMER, fixture).whenGet("/dashboard").expectWebResponse(ok("customer dashboard"));
+        as(ADMIN, fixture).whenGet("/dashboard/7").expectWebResponse(ok("admin 7"));
+        as(CUSTOMER, fixture).whenGet("/dashboard/7").expectWebResponse(ok("customer 7"));
+        as(ADMIN, fixture).whenPost("/dashboard", new Note("a")).expectWebResponse(ok("admin a"));
+        as(CUSTOMER, fixture).whenPost("/dashboard", new Note("c")).expectWebResponse(ok("customer c"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anotherWebRouteIsNoFallback(boolean sync) throws Exception {
+        var fixture = fixture(sync, new WebRoutes());
+        as(CUSTOMER, fixture).whenGet("/admin").expectWebResponse(r -> r.getStatus() >= 400);
+        as(CUSTOMER, fixture).whenGet("/open").expectWebResponse(ok("open"));
+        assertFalse(AuthorizedMethodFilter.hasAlternative(
+                WebRoutes.class, WebRoutes.class.getDeclaredMethod("admin"), HandleGet.class, false));
+        assertTrue(AuthorizedMethodFilter.hasAlternative(
+                WebDashboards.class, WebDashboards.class.getDeclaredMethod("oneForAdmin", String.class),
+                HandleGet.class, false));
+    }
+
+    private static ThrowingPredicate<WebResponse> ok(String body) {
+        return r -> r.getStatus() == 200 && body.equals(r.getPayloadAs(String.class));
     }
 
     @ParameterizedTest
@@ -131,20 +177,24 @@ class AuthorizedMethodFallbackTest {
         assertFalse(hasAlternative(UnrelatedMessages.class, "forAdmin", GetDashboard.class));
         assertTrue(hasAlternative(InterfaceMessages.class, "open", OpenType.class));
         assertFalse(hasAlternative(InterfaceMessages.class, "sealed", GetDashboard.class));
-        assertSame(MessageFilter.allowAll(), AuthorizedMethodFilter.getInstance().prepare(
+        assertSame(MessageFilter.allowAll(), AuthorizedMethodFilter.getInstance(true).prepare(
                 UnrelatedMessages.class.getDeclaredMethod("forAdmin", GetDashboard.class), HandleQuery.class,
                 UnrelatedMessages.class));
     }
 
     private static boolean hasAlternative(Class<?> type, String method, Class<?> parameter) throws Exception {
         var annotation = type == RestrictedFirst.class ? HandleCommand.class : HandleQuery.class;
-        return AuthorizedMethodFilter.hasAlternative(type, type.getDeclaredMethod(method, parameter), annotation);
+        return AuthorizedMethodFilter.hasAlternative(type, type.getDeclaredMethod(method, parameter), annotation,
+                                                     true);
     }
 
     record GetDashboard() {
     }
 
     record Greet() {
+    }
+
+    record Note(String text) {
     }
 
     static class Dashboards {
@@ -185,6 +235,30 @@ class AuthorizedMethodFallbackTest {
         @HandleCommand
         String forAnyone(Greet command) {
             return "hello";
+        }
+    }
+
+    static class UnrestrictedFirst {
+        @HandleCommand
+        String forAnyone(Greet command) {
+            return "hello";
+        }
+
+        @HandleCommand
+        @RequiresAnyRole("admin")
+        String forAdmin(Greet command) {
+            return "hello admin";
+        }
+
+        @HandleGet("/greet")
+        String getForAnyone() {
+            return "hello";
+        }
+
+        @HandleGet("/greet")
+        @RequiresAnyRole("admin")
+        String getForAdmin() {
+            return "hello admin";
         }
     }
 
@@ -237,6 +311,55 @@ class AuthorizedMethodFallbackTest {
         @HandleQuery
         String marked(Marker query) {
             return "marked";
+        }
+    }
+
+    static class WebDashboards {
+        @HandleGet("/dashboard")
+        @RequiresAnyRole("admin")
+        String forAdmin() {
+            return "admin dashboard";
+        }
+
+        @HandleGet("/dashboard")
+        @ForbidsAnyRole("admin")
+        String forOthers() {
+            return "customer dashboard";
+        }
+
+        @HandleGet("/dashboard/{id}")
+        @RequiresAnyRole("admin")
+        String oneForAdmin(@PathParam("id") String id) {
+            return "admin " + id;
+        }
+
+        @HandleWeb(value = "/dashboard/{id}", method = HttpRequestMethod.GET)
+        String oneForOthers(@PathParam("id") String id) {
+            return "customer " + id;
+        }
+
+        @HandlePost("/dashboard")
+        @RequiresAnyRole("admin")
+        String postForAdmin(Note note) {
+            return "admin " + note.text();
+        }
+
+        @HandlePost("/dashboard")
+        String postForOthers(Note note) {
+            return "customer " + note.text();
+        }
+    }
+
+    static class WebRoutes {
+        @HandleGet("/admin")
+        @RequiresAnyRole("admin")
+        String admin() {
+            return "admin";
+        }
+
+        @HandleGet("/open")
+        String open() {
+            return "open";
         }
     }
 

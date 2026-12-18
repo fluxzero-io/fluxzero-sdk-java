@@ -407,10 +407,11 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
          */
         private Optional<HandlerInvoker> alternative(HandlerInvoker refused, DeserializingMessage m, User user,
                                                      boolean reportRefusal) {
-            // A web request is routed to one method, so there is no other method to select
-            Annotation annotation = m.getMessageType() == WEBREQUEST ? null : refused.getMethodAnnotation();
+            boolean selectedByPayload = m.getMessageType() != WEBREQUEST;
+            Annotation annotation = refused.getMethodAnnotation();
             if (annotation == null || !AuthorizedMethodFilter.hasAlternative(
-                    refused.getTargetClass(), refused.getMethod(), annotation.annotationType())) {
+                    refused.getTargetClass(), refused.getMethod(), annotation.annotationType(),
+                    selectedByPayload)) {
                 return Optional.empty();
             }
             Set<Executable> refusedMethods = new HashSet<>();
@@ -419,7 +420,10 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             while (true) {
                 HandlerInvoker next = AuthorizedMethodFilter.selectWithout(
                         refusedMethods, () -> delegate.getInvokerOrNull(m));
-                if (next == null || !refusedMethods.add(next.getMethod())) {
+                // Only a method that may handle the same message is an alternative, not one for another web route
+                if (next == null || !AuthorizedMethodFilter.mayShareMessage(
+                        refused.getTargetClass(), refused.getMethod(), next.getMethod(), selectedByPayload)
+                    || !refusedMethods.add(next.getMethod())) {
                     return Optional.ofNullable(reporting);
                 }
                 try {

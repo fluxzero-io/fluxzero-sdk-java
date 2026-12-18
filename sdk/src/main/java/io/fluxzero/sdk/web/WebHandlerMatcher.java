@@ -35,7 +35,9 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -105,6 +107,8 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     private final WebRouteMatcher<WebMethodMatcher> routes = new WebRouteMatcher<>();
     private final WebRouteRegistry routeRegistry;
     private final boolean hasAnyHandlers;
+    /* The methods of routes that more than one method of the handler declares, in the order to try them. */
+    private final Map<RouteKey, List<WebMethodMatcher>> sharedRoutes;
 
     /**
      * Creates a web handler matcher using the supplied handler, parameter resolvers, and handling configuration.
@@ -161,7 +165,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                     return policy.requiresInput() ? new BodyMethodMatcher(m, type, parameterResolvers, config, policy)
                             : new MethodHandlerMatcher<>(m, type, parameterResolvers, config);
                 }).toList();
-        var result = new WebHandlerMatcher(handler, matchers, routeRegistry);
+        var result = new WebHandlerMatcher(handler, matchers, routeRegistry, config.equalMethodComparator());
         if (routeRegistry.sockets != null) {
             routeRegistry.sockets.registerFrameLimits(type, result.routes);
         } else {
@@ -291,9 +295,16 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     protected WebHandlerMatcher(Object handler,
                                 List<MethodHandlerMatcher<DeserializingMessage>> methodHandlerMatchers,
                                 WebRouteRegistry routeRegistry) {
+        this(handler, methodHandlerMatchers, routeRegistry, (left, right) -> 0);
+    }
+
+    protected WebHandlerMatcher(Object handler,
+                                List<MethodHandlerMatcher<DeserializingMessage>> methodHandlerMatchers,
+                                WebRouteRegistry routeRegistry, Comparator<Executable> equalMethodComparator) {
         this.routeRegistry = routeRegistry;
         boolean hasAnyHandlers = false;
         List<WebPattern> registeredPatterns = new ArrayList<>();
+        Map<RouteKey, List<WebMethodMatcher>> methodsByRoute = new LinkedHashMap<>();
         for (MethodHandlerMatcher<DeserializingMessage> m : methodHandlerMatchers) {
             List<WebPattern> webPatterns = getWebPatterns(asClass(handler), handler, m.getExecutable());
             registeredPatterns.addAll(webPatterns);
@@ -301,9 +312,17 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 if (ANY.equals(pattern.getMethod())) {
                     hasAnyHandlers = true;
                 }
-                routes.add(pattern, new WebMethodMatcher(m, pattern));
+                WebMethodMatcher methodMatcher = new WebMethodMatcher(m, pattern);
+                routes.add(pattern, methodMatcher);
+                methodsByRoute.computeIfAbsent(RouteKey.of(pattern), ignored -> new ArrayList<>())
+                        .add(methodMatcher);
             }
         }
+        methodsByRoute.values().removeIf(methods -> methods.size() < 2);
+        methodsByRoute.values().forEach(methods -> methods.sort(
+                (left, right) -> equalMethodComparator.compare(left.matcher().getExecutable(),
+                                                               right.matcher().getExecutable())));
+        this.sharedRoutes = methodsByRoute.isEmpty() ? Map.of() : methodsByRoute;
         routeRegistry.register(this, registeredPatterns);
         this.hasAnyHandlers = hasAnyHandlers;
     }
@@ -326,7 +345,24 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
 
     @Override
     public Optional<HandlerInvoker> getInvoker(Object target, DeserializingMessage message) {
-        return methodMatcher(message).flatMap(m -> m.getInvoker(target, message));
+        Optional<WebRouteHandler> routeHandler = methodMatcher(message);
+        if (routeHandler.isEmpty()) {
+            return Optional.empty();
+        }
+        List<WebMethodMatcher> sharing = sharedRoutes.isEmpty()
+                                         || !(routeHandler.get() instanceof WebMethodMatcher selected)
+                ? null : sharedRoutes.get(RouteKey.of(selected.pattern()));
+        if (sharing == null) {
+            return routeHandler.get().getInvoker(target, message);
+        }
+        // Several methods declare this route: the first one that accepts the request handles it
+        for (WebMethodMatcher methodMatcher : sharing) {
+            Optional<HandlerInvoker> result = methodMatcher.getInvoker(target, message);
+            if (result.isPresent()) {
+                return result;
+            }
+        }
+        return Optional.empty();
     }
 
     protected Optional<WebRouteHandler> methodMatcher(DeserializingMessage message) {
@@ -381,6 +417,13 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         return routeRegistry.automaticOptions(context.getOrigin(), context.getRequestPath())
                 .filter(options -> options.owner() == this)
                 .map(options -> new AutomaticOptionsMatcher(options.allowedMethods()));
+    }
+
+    /** Identifies the route of a pattern: its request method, origin and path. */
+    private record RouteKey(String method, String origin, String path) {
+        static RouteKey of(WebPattern pattern) {
+            return new RouteKey(pattern.getMethod(), pattern.getOrigin(), pattern.getPath());
+        }
     }
 
     private interface WebRouteHandler {

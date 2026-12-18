@@ -157,6 +157,27 @@ public class WebUtils {
                         .stream().flatMap(webParameters -> webParameters.getWebPatterns(root))).toList();
     }
 
+    /**
+     * Returns whether the two methods of the given target class declare the same web route: a pattern with the same
+     * request method, origin and path.
+     */
+    public static boolean shareRoute(Class<?> targetClass, Executable first, Executable second) {
+        List<WebPattern> patterns = getWebPatterns(targetClass, null, first);
+        if (patterns.isEmpty()) {
+            return false;
+        }
+        for (WebPattern other : getWebPatterns(targetClass, null, second)) {
+            for (WebPattern pattern : patterns) {
+                if (Objects.equals(pattern.getMethod(), other.getMethod())
+                    && Objects.equals(pattern.getOrigin(), other.getOrigin())
+                    && Objects.equals(pattern.getPath(), other.getPath())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     static List<Annotation> bodyAnnotations(Executable method) {
         var routes = ReflectionUtils.getMethodAnnotations(method, HandleWeb.class);
         if (routes.size() != 1 || !(routes.getFirst() instanceof HandleWeb) || !(method instanceof Method m)) {

@@ -236,7 +236,7 @@ public class HandlerInspector {
                     right.getParameterCount(),
                     right.getMethodIndex(),
                     right.getExecutable(),
-                    config.samePriorityMethodComparator());
+                    config.samePriorityMethodComparator(), config.equalMethodComparator());
         }
 
         private final int methodIndex;
@@ -1141,7 +1141,7 @@ public class HandlerInspector {
                     other.parameterCount,
                     other.methodIndex,
                     other.executable,
-                    config.samePriorityMethodComparator());
+                    config.samePriorityMethodComparator(), config.equalMethodComparator());
         }
 
         protected int methodIndex(Method instanceMethod, Class<?> instanceType) {
@@ -1220,7 +1220,8 @@ public class HandlerInspector {
                                      int rightPriority, Specificity rightSpecificity,
                                      int rightParameterCount, int rightMethodIndex,
                                      Executable rightExecutable,
-                                     Comparator<Executable> samePriorityMethodComparator) {
+                                     Comparator<Executable> samePriorityMethodComparator,
+                                     Comparator<Executable> equalMethodComparator) {
             int result = Integer.compare(rightPriority, leftPriority);
             if (result != 0) {
                 return result;
@@ -1239,6 +1240,10 @@ public class HandlerInspector {
                 return result;
             }
             result = Integer.compare(rightParameterCount, leftParameterCount);
+            if (result != 0) {
+                return result;
+            }
+            result = equalMethodComparator.compare(leftExecutable, rightExecutable);
             if (result != 0) {
                 return result;
             }
@@ -2076,7 +2081,8 @@ public class HandlerInspector {
                             matcher.priority, specificity, matcher.parameterCount, matcher.methodIndex,
                             matcher.executable, bestMatcher.priority, bestSpecificity, bestMatcher.parameterCount,
                             bestMatcher.methodIndex, bestMatcher.executable,
-                            matcher.config.samePriorityMethodComparator()) < 0) {
+                            matcher.config.samePriorityMethodComparator(),
+                            matcher.config.equalMethodComparator()) < 0) {
                         bestIndex = i;
                         bestMatcher = matcher;
                         bestSpecificity = specificity;
