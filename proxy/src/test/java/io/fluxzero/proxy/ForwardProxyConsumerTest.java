@@ -57,6 +57,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -1186,10 +1187,10 @@ class ForwardProxyConsumerTest {
         first.setSegment(1);
         var queued = serializedRequest("queued", CONSUMER_NAME);
         queued.setSegment(2);
-        queued.setIndex(IndexUtils.indexFromTimestamp(java.time.Instant.now().minusSeconds(2)));
+        queued.setIndex(IndexUtils.indexFromTimestamp(Instant.now().minusSeconds(2)));
         var other = WebRequest.get("https://other.example/healthy")
                 .metadata(requestSettingsMetadata).build().serialize(ForwardProxyConsumer.serializer);
-        other.setIndex(IndexUtils.indexForCurrentTime());
+        other.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         other.setSegment(3);
         other.setRequestId(3);
         other.setSource("requester");
@@ -1304,7 +1305,8 @@ class ForwardProxyConsumerTest {
     static SerializedMessage serializedRequest(String id, WebRequestSettings settings) {
         SerializedMessage request = WebRequest.get("https://example.com/" + id)
                 .metadata(Metadata.of("settings", settings)).build().serialize(ForwardProxyConsumer.serializer);
-        request.setIndex(IndexUtils.indexForCurrentTime());
+        // Proxy deadlines use wall time. The fixture clock can predate the first request by the entire setup time.
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         request.setRequestId(id.hashCode());
         request.setSource("requester");
         return request;
