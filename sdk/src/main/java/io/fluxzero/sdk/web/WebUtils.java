@@ -326,16 +326,35 @@ public class WebUtils {
     }
 
     private static boolean hasUtf8OrNoCharset(String contentType) {
-        String[] parts = contentType.split(";");
-        for (int i = 1; i < parts.length; i++) {
-            String parameter = parts[i].trim();
+        int start = contentType.indexOf(';');
+        while (start >= 0 && start < contentType.length()) {
+            start++;
+            int end = start;
+            boolean quoted = false;
+            for (; end < contentType.length(); end++) {
+                char c = contentType.charAt(end);
+                if (quoted && c == '\\') {
+                    end++; // A quoted pair cannot close the value.
+                } else if (c == '"') {
+                    quoted = !quoted;
+                } else if (c == ';' && !quoted) {
+                    break;
+                }
+            }
+            if (quoted) {
+                return false;
+            }
+            String parameter = contentType.substring(start, end).trim();
+            start = end;
             int separator = parameter.indexOf('=');
             if (separator > 0 && parameter.substring(0, separator).trim().equalsIgnoreCase("charset")) {
                 String charset = parameter.substring(separator + 1).trim();
                 if (charset.length() >= 2 && charset.startsWith("\"") && charset.endsWith("\"")) {
                     charset = charset.substring(1, charset.length() - 1);
                 }
-                return charset.equalsIgnoreCase("utf-8") || charset.equalsIgnoreCase("utf8");
+                if (!charset.equalsIgnoreCase("utf-8") && !charset.equalsIgnoreCase("utf8")) {
+                    return false;
+                }
             }
         }
         return true;
