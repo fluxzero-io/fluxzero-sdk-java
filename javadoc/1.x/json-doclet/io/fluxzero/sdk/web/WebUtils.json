@@ -247,6 +247,22 @@
     "varArgs" : false,
     "documentation" : " Checks if the given path contains a named path parameter.\n"
   }, {
+    "name" : "hasUtf8OrNoCharset",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#hasUtf8OrNoCharset",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "contentType",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "isAbsolutePathOrUrl",
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#isAbsolutePathOrUrl",
     "returnType" : "boolean",
@@ -379,6 +395,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Replaces named path parameter with provided value.\n <p>\n Example usage:\n <pre>{@code\n replacePathParameter(\"/users/{userId}/games/{gameId}\", \"userId\", \"123\");\n      // → \"/users/123/games/{gameId}\"\n }</pre>\n"
+  }, {
+    "name" : "serializationFormat",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#serializationFormat",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payload",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "contentType",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the serialization format for a web payload with the given {@code Content-Type}.\n <p>\n An object payload with a JSON media type other than exactly {@code application/json}, such as\n {@code application/json; charset=utf-8} or {@code application/problem+json}, is serialized as\n {@code application/json}: the same JSON body and data as for {@code application/json}. The header itself is not\n changed. A charset other than UTF-8 is not converted, because JSON is written as UTF-8. Every other combination,\n including text, bytes, streams and {@code null}, keeps the content type as its format.\n\n @param payload     the payload to serialize\n @param contentType the {@code Content-Type} of the request or response\n @return the format to pass to the serializer\n"
   }, {
     "name" : "toRequestHeaderString",
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#toRequestHeaderString",

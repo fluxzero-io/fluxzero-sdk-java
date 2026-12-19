@@ -589,7 +589,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Serializes the response using the content type if applicable.\n"
+    "documentation" : " Serializes the response using the content type if applicable. An object payload with a JSON content type, such\n as {@code application/json; charset=utf-8} or {@code application/problem+json}, is serialized as JSON; the\n {@code Content-Type} header is sent as given.\n"
   }, {
     "name" : "toBuilder",
     "qualifiedName" : "io.fluxzero.sdk.web.WebResponse#toBuilder",
