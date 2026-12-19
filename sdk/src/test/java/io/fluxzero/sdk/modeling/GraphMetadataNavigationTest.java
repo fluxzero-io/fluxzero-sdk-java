@@ -827,6 +827,23 @@ class GraphMetadataNavigationTest {
         }
 
         @Test
+        void readingAnotherPathDoesNotLoadUnselectedSiblings() {
+            commit(writer, new CreateSummary("summary", "root"));
+            commit(writer, new CreateKnown("known", "root"));
+            commit(writer, new CreateSummary("unused", "root"));
+            var graph = coldGraph(Root.class, Summary.class, KnownChild.class);
+
+            var selected = graph.selectPaths("summaries").children(Summary.class).stream()
+                    .filter(child -> "summary".equals(child.id())).findFirst().orElseThrow();
+            assertEquals(new Summary("summary", "root"), selected.get());
+            assertEquals(List.of(List.of("summary")), valueBatches(client));
+
+            var child = graph.selectPaths("children").children(KnownChild.class).getFirst();
+            assertEquals(new KnownChild("known", "root"), child.get());
+            assertEquals(List.of(List.of("summary"), List.of("known")), valueBatches(client));
+        }
+
+        @Test
         void lazyChildReadsBatchShortSiblingsWithoutFollowingALongHistory() {
             commit(writer, new CreateKnown("other", "root"));
             revise("history", 128);
