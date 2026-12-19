@@ -16,6 +16,7 @@
 package io.fluxzero.sdk.web;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
@@ -55,6 +56,7 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  * </ul>
  *
  * A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.
+ * A nonempty body containing only JSON whitespace is invalid.
  * Body deserialization failures are reported during invocation rather than treated as a route mismatch.
  * The default web response mapper returns HTTP 400 without exposing internal deserialization details.
  *
@@ -167,20 +169,42 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     private static boolean emptyJsonBody(DeserializingMessage message) {
         if (message instanceof ChunkedDeserializingMessage chunks) {
-            // The first chunk alone cannot tell us whether the body is empty.
-            return chunks.getAggregatedPayloadBytes().length == 0 && isJsonRequest(message);
+            // The first chunk alone cannot tell us whether the body contains a value.
+            byte[] bytes = chunks.getAggregatedPayloadBytes();
+            return emptyJsonBody(message, bytes, 0, bytes.length);
         }
         var wire = message.getSerializedObjectIfPresent().orElse(null);
         if (wire == null) {
-            return message.getPayload() instanceof byte[] bytes && bytes.length == 0 && isJsonRequest(message);
+            return message.getPayload() instanceof byte[] bytes && emptyJsonBody(message, bytes, 0, bytes.length);
         }
         var data = wire.getData();
-        // The JSON decoder already handles absence. Other JSON media types arrive as raw bytes.
-        if ("application/json".equals(data.getFormat()) || !WebUtils.isJsonContentType(data.getFormat())) {
+        // Proxy JSON can carry a tree type. Leave serialized Java objects to their decoder.
+        if ("application/json".equals(data.getFormat())) {
+            if (data.getType() != null && !JsonNode.class.getName().equals(data.getType())) {
+                return false;
+            }
+        } else if (!WebUtils.isJsonContentType(data.getFormat())) {
             return false;
         }
         byte[] bytes = data.getValue();
-        return bytes != null && bytes.length == 0 && isJsonRequest(message);
+        return bytes != null && emptyJsonBody(message, bytes, 0, bytes.length);
+    }
+
+    private static boolean emptyJsonBody(DeserializingMessage message, byte[] bytes, int offset, int length) {
+        // Tree decoding can turn whitespace alone into the same missing value as a zero-byte request.
+        for (int i = offset, end = offset + length; i < end; i++) {
+            byte b = bytes[i];
+            if (b != ' ' && b != '\t' && b != '\r' && b != '\n') {
+                return false;
+            }
+        }
+        if (!isJsonRequest(message)) {
+            return false;
+        }
+        if (length > 0) {
+            throw new DeserializationException("Expected a JSON value in the request body");
+        }
+        return true;
     }
 
     private static boolean isJsonRequest(DeserializingMessage message) {
