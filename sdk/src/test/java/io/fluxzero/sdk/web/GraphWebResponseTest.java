@@ -42,7 +42,7 @@ import static org.mockito.Mockito.*;
 
 class GraphWebResponseTest {
     @ParameterizedTest
-    @ValueSource(strings = {"application/json", ""})
+    @ValueSource(strings = {"application/json", "", "application/json; charset=utf-8", "application/problem+json"})
     void serializationRetainsBodyBytesAndEnvelope(String contentType) {
         var serializer = new JacksonSerializer();
         Graph<Root> graph = graph(new Root(new RootId("root"), "document"));
