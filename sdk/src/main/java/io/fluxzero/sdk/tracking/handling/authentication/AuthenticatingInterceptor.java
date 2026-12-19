@@ -36,8 +36,12 @@ import lombok.AllArgsConstructor;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -349,6 +353,8 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     @AllArgsConstructor
     private class AuthorizingHandler implements Handler<DeserializingMessage> {
         private final Handler<DeserializingMessage> delegate;
+        /* Per refused method, the other methods of the handler class that may handle the same message. */
+        private final Map<Executable, Set<Executable>> alternatives = new ConcurrentHashMap<>();
 
         @Override
         public io.fluxzero.common.api.tracking.ConsumerFilter getConsumerFilter() {
@@ -374,17 +380,76 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         }
                         try {
                             return assertAuthorized(i.getTargetClass(), i.getMethod(), user)
-                                    ? Optional.of(i) : Optional.empty();
+                                    ? Optional.of(i) : alternative(i, m, user);
                         } catch (Throwable e) {
-                            Throwable error = mapAuthorizationFailure(e, m);
-                            return Optional.of(new HandlerInvoker.DelegatingHandlerInvoker(i) {
-                                @Override
-                                public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
-                                    throw rethrow(error);
+                            if (e instanceof UnauthorizedException || e instanceof UnauthenticatedException) {
+                                Optional<HandlerInvoker> alternative = alternative(i, m, user);
+                                if (alternative.isPresent()) {
+                                    return alternative;
                                 }
-                            });
+                            }
+                            return Optional.of(refusing(i, e, m));
                         }
                     });
+        }
+
+        private HandlerInvoker refusing(HandlerInvoker invoker, Throwable e, DeserializingMessage m) {
+            Throwable error = mapAuthorizationFailure(e, m);
+            return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
+                @Override
+                public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
+                    throw rethrow(error);
+                }
+            };
+        }
+
+        /*
+            Returns the best matching method of the handler class that the user may call, after the user was refused
+            the given method. The result is empty when the user may call none of them: the refusal of the given
+            method then stands.
+         */
+        private Optional<HandlerInvoker> alternative(HandlerInvoker refused, DeserializingMessage m, User user) {
+            Set<Executable> alternatives = alternatives(refused, m);
+            if (alternatives.isEmpty()) {
+                return Optional.empty();
+            }
+            Set<Executable> refusedMethods = new HashSet<>();
+            refusedMethods.add(refused.getMethod());
+            while (true) {
+                HandlerInvoker next;
+                try {
+                    next = AuthorizedMethodFilter.selectWithout(refusedMethods, () -> delegate.getInvokerOrNull(m));
+                } catch (Throwable e) {
+                    return Optional.empty();
+                }
+                // Only another method of the class for the same message is an alternative
+                if (next == null || next.getTargetClass() != refused.getTargetClass()
+                    || !alternatives.contains(next.getMethod()) || !refusedMethods.add(next.getMethod())) {
+                    return Optional.empty();
+                }
+                try {
+                    if (assertAuthorized(next.getTargetClass(), next.getMethod(), user)) {
+                        return Optional.of(next);
+                    }
+                } catch (UnauthorizedException | UnauthenticatedException ignored) {
+                    // try the next method
+                } catch (Throwable e) {
+                    return Optional.empty();
+                }
+            }
+        }
+
+        private Set<Executable> alternatives(HandlerInvoker refused, DeserializingMessage m) {
+            Executable method = refused.getMethod();
+            Set<Executable> result = alternatives.get(method);
+            if (result == null) {
+                Annotation annotation = refused.getMethodAnnotation();
+                result = annotation == null ? Set.of() : AuthorizedMethodFilter.alternatives(
+                        refused.getTargetClass(), method, annotation.annotationType(),
+                        m.getMessageType() != WEBREQUEST);
+                alternatives.put(method, result);
+            }
+            return result;
         }
 
         @Override

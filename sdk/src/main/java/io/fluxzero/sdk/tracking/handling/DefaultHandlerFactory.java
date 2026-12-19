@@ -41,6 +41,7 @@ import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.tracking.TrackSelf;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFilter;
 import io.fluxzero.sdk.web.ApiReferenceEndpoint;
 import io.fluxzero.sdk.web.DefaultWebRequestContext;
 import io.fluxzero.sdk.web.HandleWeb;
@@ -204,6 +205,8 @@ public class DefaultHandlerFactory implements HandlerFactory {
                         .reduce(HandlerDecorator::andThen).orElseThrow();
         Optional<Handler<DeserializingMessage>> result = Optional.of(handlerAnnotation)
                 .map(a -> HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(a)
+                        .equalMethodComparator(authorizesHandlers(messageType)
+                                ? AuthorizedMethodFilter.restrictedFirst(targetClass) : (left, right) -> 0)
                         .handlerFilter(handlerFilter).messageFilter(handlerFilter instanceof LocalDispatchFilter split
                                 ? split.restrict(messageFilter) : handlerFilter instanceof TrackedHandlerFilter tracked
                                 ? tracked.restrict(messageFilter) : messageFilter)
@@ -613,6 +616,14 @@ public class DefaultHandlerFactory implements HandlerFactory {
         };
     }
 
+    /* The message types for which handler methods are authorized. */
+    private static boolean authorizesHandlers(MessageType messageType) {
+        return switch (messageType) {
+            case COMMAND, QUERY, CUSTOM, SCHEDULE, WEBREQUEST -> true;
+            default -> false;
+        };
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     protected MessageFilter<? super DeserializingMessage> computeMessageFilter() {
         var defaultFilter = new PayloadFilter().and(new SegmentFilter());
@@ -621,9 +632,13 @@ public class DefaultHandlerFactory implements HandlerFactory {
             case DOCUMENT -> defaultFilter.and((MessageFilter) new HandleDocumentFilter());
             default -> defaultFilter;
         };
-        return parameterResolvers.stream().flatMap(r -> r instanceof MessageFilter<?>
+        MessageFilter filter = parameterResolvers.stream().flatMap(r -> r instanceof MessageFilter<?>
                         ? Stream.of((MessageFilter<HasMessage>) r) : Stream.empty())
                 .reduce(MessageFilter::and).map(f -> f.and(result)).orElse(result);
+        // A class may have several methods for one message that differ in who may call them. The web router selects
+        // the method for a web request, and leaves out a refused method itself
+        return authorizesHandlers(messageType) && messageType != MessageType.WEBREQUEST
+                ? filter.and(AuthorizedMethodFilter.getInstance()) : filter;
     }
 
 }

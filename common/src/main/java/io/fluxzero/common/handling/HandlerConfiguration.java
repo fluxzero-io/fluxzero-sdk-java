@@ -73,6 +73,13 @@ public class HandlerConfiguration<M> {
     Comparator<Executable> samePriorityMethodComparator = (left, right) -> 0;
 
     /**
+     * Optional comparator used to order methods that are equal in annotation priority, specificity and parameter
+     * count, before their inspection order decides. Returning {@code 0} preserves the inspection order.
+     */
+    @Default
+    Comparator<Executable> equalMethodComparator = (left, right) -> 0;
+
+    /**
      * A filter applied to candidate methods to determine if they are valid handlers for the given context.
      * <p>
      * The filter receives the owning class and the method as inputs. By default, all methods are accepted.

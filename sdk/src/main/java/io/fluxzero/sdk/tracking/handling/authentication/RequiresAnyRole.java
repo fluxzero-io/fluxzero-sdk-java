@@ -30,6 +30,13 @@ import java.lang.annotation.Target;
  * silently skipped, depending on the value of {@link #throwIfUnauthorized()}. Silent skipping allows other eligible
  * handlers to take over, enabling flexible delegation.
  * <p>
+ * A handler class may declare several methods for the same command, query, custom message, schedule or web route
+ * that differ in who may call them. A user who may not call the best matching method gets another method of that
+ * class for the same payload type or web route that the user may call. A method for a supertype of the payload is no
+ * fallback. When the user may call none of them, the exception or the silent skip of the best matching method
+ * follows.
+ * Among methods that match equally well, a method that requires authorization is tried before one that does not.
+ * <p>
  * This annotation supports meta-annotations. It can be applied to a custom annotation that expresses roles using an
  * enum, allowing more structured or type-safe role definitions. Role names are obtained from the
  * {@code toString()} method of the enum.
