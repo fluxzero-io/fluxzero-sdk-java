@@ -419,6 +419,14 @@ public class ApplicationProperties {
      *         {@code encrypted|no-op|<value>} with the value in readable form. Existing values, including that form,
      *         stay readable. Set the property to false to retain the previous behavior.</td>
      *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.17}</td>
+     *         <td>{@code fluxzero.web.native.honorRetryAfter = true}</td>
+     *         <td>Eligible native HTTP retries respect the server's minimum delay. The override accepts
+     *         {@code true} or {@code false}. Set
+     *         {@code FLUXZERO_WEB_NATIVE_HONOR_RETRY_AFTER=false} to retain local delays.
+     *         The proxy has its own {@code fluxzero.proxy.forward.honorRetryAfter} switch.</td>
+     *     </tr>
      * </table>
      * <p>
      * Consumer delivery filtering and fifteen-minute idle reads are enabled automatically on supporting Runtime

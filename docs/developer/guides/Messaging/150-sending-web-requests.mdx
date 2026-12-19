@@ -206,6 +206,7 @@ In the local command/query handler, pass `WebRequestSettings` to either method (
 WebRequestSettings settings = WebRequestSettings.builder()
         .timeout(Duration.ofSeconds(5))
         .maxRetries(2)
+        .retryPolicy(RetryPolicy.SAFE)
         .retryDelay(Duration.ofMillis(250))
         .retryableStatusCodes(Set.of(502, 503, 504))
         .build();
@@ -219,6 +220,7 @@ WebResponse response = Fluxzero.sendWebRequestAndWait(request, settings);
 val settings = WebRequestSettings.builder()
     .timeout(Duration.ofSeconds(5))
     .maxRetries(2)
+    .retryPolicy(RetryPolicy.SAFE)
     .retryDelay(Duration.ofMillis(250))
     .retryableStatusCodes(setOf(502, 503, 504))
     .build()
@@ -229,9 +231,37 @@ val response = Fluxzero.sendWebRequestAndWait(request, settings)
 </Tabs>
 
 `maxRetries` counts additional attempts and defaults to zero. Transport failures and selected statuses can trigger
-retries; all attempts and `retryDelay` share the overall `timeout`. Inspect the returned status before decoding the
-body. Retry writes only when their semantics or an external idempotency contract make repetition safe. Domain polling
-and reconciliation are separate from these transport retries.
+retries. All attempts and retry delays share the overall `timeout`. Inspect the returned status before decoding the
+body. Retry writes only when their semantics or an external idempotency contract make repetition safe. Keep domain
+polling and reconciliation separate from transport retries.
+
+To respect a server's minimum delay, enable `Retry-After` on the transport that sends the HTTP request.
+In the example above, a 503 with `Retry-After: 2` then delays the next attempt by at least two seconds.
+If the wait reaches the deadline, you get the 503 with its headers and body immediately. Missing, malformed
+or repeated values leave the local delay unchanged. Setting `retryableStatusCodes` replaces the default set
+(500, 502, 503, 504). To retry 429 as well, include it alongside the statuses you want to keep.
+
+| Transport | Property | Environment variable | Default |
+| --- | --- | --- | --- |
+| Native SDK | `fluxzero.web.native.honorRetryAfter` | `FLUXZERO_WEB_NATIVE_HONOR_RETRY_AFTER` | `true` from `fluxzero.defaults.version=2026.12.17`, otherwise `false` |
+| Forward proxy | `fluxzero.proxy.forward.honorRetryAfter` | `FLUXZERO_PROXY_FORWARD_HONOR_RETRY_AFTER` | `false` |
+
+Both transports accept seconds and HTTP dates. Setting the native override to `true` or `false` takes
+precedence over the defaults version.
+If the server asks for more than both one minute and your configured `retryDelay`, native HTTP returns the
+response immediately, even when the request timeout is longer. A longer local delay still applies.
+
+Enabling the proxy switch also applies [wait limits](#isolate-outbound-failures-without-changing-existing-configurations)
+to all callers, including older clients and retries without a header. With the default 30-second limit, a local
+40-second delay returns the last result immediately even if the request has a minute left. Older proxies keep
+using the local delay.
+
+The proxy can still retry a published request after your application stops waiting or cancels the response future.
+If you send a replacement, the destination may receive both calls. When your application manages retries itself,
+keep `maxRetries` at zero. In Java and Kotlin, call `response.retryAfter(Fluxzero.currentTime())` when you receive
+the response to read the server's delay independently of either transport's wait limits. The optional is empty
+for a missing, malformed or repeated header. A valid zero or an expired HTTP date gives `Duration.ZERO`.
+Compare the delay with your own time budget before scheduling another request.
 
 Buffered request bodies retain their serialized byte length in both the proxy and native transports. For HTTP/1.1,
 the client supplies `Content-Length` automatically; do not add it manually. An endpoint that requires a known body
@@ -371,9 +401,7 @@ unless the application's contract explicitly maps them to an expected business o
 
 ## Isolate outbound failures without changing existing configurations
 
-The additional resilience controls are opt-in on both supported SDK lines. Existing applications retain
-`retryPolicy(LEGACY)`, fixed retry delays and no per-origin concurrency limit; no defaults-version threshold changes
-these settings.
+The default settings use `retryPolicy(LEGACY)`, a fixed local delay and no per-origin concurrency limit.
 
 Use `retryPolicy(RetryPolicy.SAFE)` for configured retries of GET, HEAD, PUT, DELETE, OPTIONS and TRACE, or of a
 request with exactly one nonblank `Idempotency-Key` header. For POST/PATCH, use a stable key supported by the upstream's
@@ -407,10 +435,10 @@ val settings = WebRequestSettings.builder()
 </TabItem>
 </Tabs>
 
-With jitter enabled, each retry waits a randomized duration between half and all of `retryDelay`. All attempts,
-redirects and retry waits still consume the same timeout budget; retries do not reset it. Fixture retries enforce
-the same safety policy without actual retry waits. A new SDK publishes `maxRetries=0` for disallowed SAFE retries,
-so an older proxy also refrains from retrying them. Jitter requires an updated proxy on the proxy route.
+With jitter enabled, the client selects a local delay between half and all of `retryDelay` before applying any
+enabled `Retry-After` minimum. Attempts, redirects and waits share one timeout. Fixture retries enforce the same safety
+policy without waiting. The SDK publishes `maxRetries=0` for disallowed SAFE retries, so older proxies also
+skip them. Jitter requires proxy support.
 
 Configure concurrency limits through the normal property infrastructure:
 
@@ -426,14 +454,30 @@ limit. Idle origins are removed from bookkeeping; no permanent hostname cache or
 
 The proxy admits requests within its existing bounded queue and selects eligible segment heads before reserving a
 global execution slot. Set the per-origin limit below the existing global concurrency limit to leave execution
-capacity for other origins. Requests in one segment remain ordered, including response publication. The global
-outstanding bound and backpressure remain in force: a completely full queue or a preceding request in the same
-segment can still delay another origin. The limit is held across retries and response publication and is released
-on completion or shutdown handoff. Waiting in the proxy queue consumes the existing request deadline.
+capacity for other origins. During an asynchronous retry wait, the request keeps its execution slot, its segment
+and any per-origin permit until completion or shutdown handoff. If all slots are busy, even requests to unrelated
+destinations have to queue. A full queue or an earlier request in the same segment can also delay another origin.
+Queueing counts toward the request deadline. Requests in one segment remain ordered through response publication.
 
-Native execution has no added waiting queue: exceeding its limit returns HTTP 503 immediately, without an HTTP
-attempt or automatic transport retry of that local response. The permit is held across retries and released on
-completion, failure or cancellation; closing the client cancels its limited in-flight requests and retry waits.
+Enabling `fluxzero.proxy.forward.honorRetryAfter` also bounds **all positive retry waits** on that proxy,
+including local delays after I/O errors. Setting either limit to zero disables waiting. Immediate retries still
+use the configured attempt budget.
+
+| Proxy property | Environment variable | Default |
+| --- | --- | --- |
+| `fluxzero.proxy.forward.maxRetryWaitMillis` | `FLUXZERO_PROXY_FORWARD_MAX_RETRY_WAIT_MILLIS` | `30000` total per request |
+| `fluxzero.proxy.forward.maxConcurrentRetryWaits` | `FLUXZERO_PROXY_FORWARD_MAX_CONCURRENT_RETRY_WAITS` | Half the execution slots, rounded down, minimum one |
+
+When a wait cannot fit, the proxy returns the last result. It also finishes a waiting HTTP response if
+waiting would cause a queued request in the same segment to expire. It never advances the retry to make room.
+On forced shutdown it tries to store the waiting response. If storage fails or remains unconfirmed, it can
+republish the original request. A replacement proxy can send it early and start a fresh retry budget.
+Use a stable idempotency key for writes that may be redelivered.
+
+When the native origin limit is full, the client returns HTTP 503 immediately without sending or retrying
+the request. Each admitted request keeps its permit across retries until completion, failure or cancellation.
+Closing the client cancels these requests. With `Retry-After` handling enabled, closing the client also cancels
+requests that have started a retry wait even when no origin limit is set.
 
 Redirects retain the original request's permit and existing redirect policy. Multiple original origins redirecting
 to the same destination are not a shared destination bulkhead. Use `SAME_ORIGIN` or `NEVER` when that distinction

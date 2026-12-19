@@ -105,10 +105,6 @@ public final class ForwardProxySchedulerBenchmark {
         }
 
         @Override
-        public void admitted() {
-        }
-
-        @Override
         public void start() {
             executor.execute(() -> {
                 completion.complete(null);

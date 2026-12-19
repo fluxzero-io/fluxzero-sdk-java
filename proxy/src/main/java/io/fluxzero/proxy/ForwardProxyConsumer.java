@@ -43,6 +43,7 @@ import io.fluxzero.sdk.web.WebRequestSettings;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.ByteArrayInputStream;
@@ -67,6 +68,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -84,6 +87,7 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.Optional.ofNullable;
 
 @Slf4j
+@RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     static final String METRICS_ENABLED_PROPERTY = "FLUXZERO_PROXY_METRICS_ENABLED";
     static final String MAX_CONCURRENT_REQUESTS_PROPERTY = "FLUXZERO_PROXY_FORWARD_MAX_CONCURRENT_REQUESTS";
@@ -91,8 +95,12 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     static final String BATCH_COMPLETION_GRACE_MILLIS_PROPERTY =
             "FLUXZERO_PROXY_FORWARD_BATCH_COMPLETION_GRACE_MILLIS";
     static final String MAX_CONCURRENT_PER_ORIGIN_PROPERTY = "fluxzero.proxy.forward.maxConcurrentPerOrigin";
+    static final String HONOR_RETRY_AFTER = "fluxzero.proxy.forward.honorRetryAfter";
+    static final String MAX_RETRY_WAIT_MILLIS = "fluxzero.proxy.forward.maxRetryWaitMillis";
+    static final String MAX_CONCURRENT_RETRY_WAITS = "fluxzero.proxy.forward.maxConcurrentRetryWaits";
     static final int DEFAULT_MAX_CONCURRENT_REQUESTS = 8;
     static final int DEFAULT_MAX_OUTSTANDING_REQUESTS = 1024;
+    private static final long RESPONSE_HANDOFF_TIMEOUT_MILLIS = 500;
     static final Duration DEFAULT_BATCH_COMPLETION_GRACE = Duration.ofMillis(250);
 
     private static final ExecutorService forwardWorkerPool =
@@ -117,105 +125,61 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     private final boolean mainConsumer;
     private final boolean publishMetrics;
     private final RedirectClients httpClients;
-    private final AtomicBoolean forceStopping;
-    private final AtomicBoolean stopping;
-    private final Set<CompletableFuture<Void>> pendingResponses;
-    private final Set<ScheduledRequest> outstandingRequests;
-    private final Object lifecycleMonitor;
-    private final int maxConcurrentRequests;
-    private final int maxOutstandingRequests;
-    private final Duration batchCompletionGrace;
-    private final Function<Duration, CompletableFuture<Void>> retryDelay;
-    private final SegmentSerialScheduler<ScheduledRequest> scheduler;
+    private final Dispatch dispatch;
 
     protected ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
                                    boolean publishMetrics) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, sharedHttpClients, new AtomicBoolean(),
-             DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_MAX_OUTSTANDING_REQUESTS, DEFAULT_BATCH_COMPLETION_GRACE);
+        this(client, consumerName, minIndex, mainConsumer, publishMetrics, sharedHttpClients,
+             new Dispatch(new AtomicBoolean(), DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_MAX_OUTSTANDING_REQUESTS,
+                          DEFAULT_BATCH_COMPLETION_GRACE));
     }
 
     ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
                          boolean publishMetrics, HttpClient httpClient, AtomicBoolean forceStopping) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, RedirectClients.single(httpClient),
-             forceStopping,
-             DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_MAX_OUTSTANDING_REQUESTS, DEFAULT_BATCH_COMPLETION_GRACE);
+        this(client, consumerName, minIndex, mainConsumer, publishMetrics, httpClient, forceStopping,
+             DEFAULT_MAX_CONCURRENT_REQUESTS);
     }
 
     ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
-                         boolean publishMetrics, HttpClient httpClient, AtomicBoolean forceStopping,
-                         int maxConcurrentRequests) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, RedirectClients.single(httpClient),
-             forceStopping,
-             maxConcurrentRequests, DEFAULT_MAX_OUTSTANDING_REQUESTS, DEFAULT_BATCH_COMPLETION_GRACE);
+                         boolean publishMetrics, HttpClient httpClient, AtomicBoolean forceStopping, int capacity) {
+        this(client, consumerName, minIndex, mainConsumer, publishMetrics, httpClient,
+             new Dispatch(forceStopping, capacity, DEFAULT_MAX_OUTSTANDING_REQUESTS, DEFAULT_BATCH_COMPLETION_GRACE));
     }
 
     ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
-                         boolean publishMetrics, HttpClient httpClient, AtomicBoolean forceStopping,
-                         int maxConcurrentRequests, Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, RedirectClients.single(httpClient),
-             forceStopping,
-             new AtomicBoolean(), ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(),
-             new Object(), maxConcurrentRequests, DEFAULT_MAX_OUTSTANDING_REQUESTS,
-             DEFAULT_BATCH_COMPLETION_GRACE, retryDelay, null);
+                         boolean publishMetrics, HttpClient httpClient, Dispatch dispatch) {
+        this(client, consumerName, minIndex, mainConsumer, publishMetrics, RedirectClients.single(httpClient), dispatch);
     }
 
-    ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
-                         boolean publishMetrics, HttpClient httpClient, AtomicBoolean forceStopping,
-                         int maxConcurrentRequests, int maxOutstandingRequests, Duration batchCompletionGrace) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, RedirectClients.single(httpClient),
-             forceStopping,
-             new AtomicBoolean(), ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(),
-             new Object(), maxConcurrentRequests, maxOutstandingRequests,
-             batchCompletionGrace, ForwardProxyConsumer::delay, null);
-    }
+    // All named consumers share the scheduler, retry budget and shutdown boundary of the main consumer.
+    static final class Dispatch {
+        private final SegmentSerialScheduler<ScheduledRequest> scheduler;
+        private final AtomicBoolean forceStopping;
+        private final Set<CompletableFuture<Void>> directResponses = ConcurrentHashMap.newKeySet();
+        private final Duration batchCompletionGrace;
+        private final Function<Duration, CompletableFuture<Void>> retryDelay;
+        private final RetryLimits retryLimits;
+        private volatile boolean stopping;
 
-    ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
-                         boolean publishMetrics, HttpClient httpClient, AtomicBoolean forceStopping,
-                         int maxConcurrentRequests, int maxOutstandingRequests, Duration batchCompletionGrace,
-                         int maxConcurrentPerOrigin) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, RedirectClients.single(httpClient),
-             forceStopping, new AtomicBoolean(), ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(),
-             new Object(), maxConcurrentRequests, maxOutstandingRequests, batchCompletionGrace,
-             ForwardProxyConsumer::delay,
-             new SegmentSerialScheduler<>(maxConcurrentRequests, maxOutstandingRequests, maxConcurrentPerOrigin));
-    }
+        Dispatch(AtomicBoolean forceStopping, int capacity, int outstanding, Duration grace) {
+            this(forceStopping, capacity, outstanding, grace, configuredMaxConcurrentPerOrigin(),
+                 ForwardProxyConsumer::delay, configuredRetryLimits(capacity));
+        }
 
-    private ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
-                                 boolean publishMetrics, RedirectClients httpClients, AtomicBoolean forceStopping,
-                                 int maxConcurrentRequests, int maxOutstandingRequests,
-                                 Duration batchCompletionGrace) {
-        this(client, consumerName, minIndex, mainConsumer, publishMetrics, httpClients, forceStopping,
-             new AtomicBoolean(), ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(),
-             new Object(), maxConcurrentRequests, maxOutstandingRequests,
-             batchCompletionGrace, ForwardProxyConsumer::delay, null);
-    }
+        Dispatch(AtomicBoolean forceStopping, int capacity, int outstanding, Duration grace, int perOrigin,
+                 Function<Duration, CompletableFuture<Void>> retryDelay, RetryLimits retryLimits) {
+            this.forceStopping = forceStopping;
+            this.scheduler = new SegmentSerialScheduler<>(requirePositiveMaxConcurrentRequests(capacity),
+                                                          requireValidMaxOutstandingRequests(outstanding, capacity),
+                                                          perOrigin);
+            this.batchCompletionGrace = requireNonNegativeBatchCompletionGrace(grace);
+            this.retryDelay = Objects.requireNonNull(retryDelay);
+            this.retryLimits = retryLimits;
+        }
 
-    private ForwardProxyConsumer(Client client, String consumerName, Long minIndex, boolean mainConsumer,
-                                 boolean publishMetrics, RedirectClients httpClients, AtomicBoolean forceStopping,
-                                 AtomicBoolean stopping, Set<CompletableFuture<Void>> pendingResponses,
-                                 Set<ScheduledRequest> outstandingRequests, Object lifecycleMonitor,
-                                 int maxConcurrentRequests, int maxOutstandingRequests, Duration batchCompletionGrace,
-                                 Function<Duration, CompletableFuture<Void>> retryDelay,
-                                 SegmentSerialScheduler<ScheduledRequest> scheduler) {
-        this.client = client;
-        this.consumerName = consumerName;
-        this.minIndex = minIndex;
-        this.mainConsumer = mainConsumer;
-        this.publishMetrics = publishMetrics;
-        this.httpClients = httpClients;
-        this.forceStopping = forceStopping;
-        this.stopping = stopping;
-        this.pendingResponses = pendingResponses;
-        this.outstandingRequests = outstandingRequests;
-        this.lifecycleMonitor = lifecycleMonitor;
-        this.maxConcurrentRequests = requirePositiveMaxConcurrentRequests(maxConcurrentRequests);
-        this.maxOutstandingRequests = requireValidMaxOutstandingRequests(
-                maxOutstandingRequests, this.maxConcurrentRequests);
-        this.batchCompletionGrace = requireNonNegativeBatchCompletionGrace(batchCompletionGrace);
-        this.retryDelay = Objects.requireNonNull(retryDelay);
-        this.scheduler = scheduler == null
-                ? new SegmentSerialScheduler<>(this.maxConcurrentRequests, this.maxOutstandingRequests,
-                                               configuredMaxConcurrentPerOrigin()) : scheduler;
+        boolean isStopping() {
+            return stopping || forceStopping.get();
+        }
     }
 
     /**
@@ -228,15 +192,15 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     static Lifecycle startManaged(Client client) {
         RedirectClients httpClients = new RedirectClients(
                 newHttpClient(HttpClient.Redirect.NORMAL), () -> newHttpClient(HttpClient.Redirect.NEVER));
-        int maxConcurrentRequests = configuredMaxConcurrentRequests();
-        var consumer = new ForwardProxyConsumer(
-                client, defaultSettings.getConsumer(),
-                IndexUtils.indexFromTimestamp(Fluxzero.currentTime().minusSeconds(2)), true,
-                getBooleanProperty("fluxzero.proxy.metrics-enabled", true, METRICS_ENABLED_PROPERTY), httpClients,
-                        new AtomicBoolean(),
-                maxConcurrentRequests, configuredMaxOutstandingRequests(maxConcurrentRequests),
-                configuredBatchCompletionGrace());
         try {
+            int maxConcurrentRequests = configuredMaxConcurrentRequests();
+            var consumer = new ForwardProxyConsumer(
+                    client, defaultSettings.getConsumer(),
+                    IndexUtils.indexFromTimestamp(Fluxzero.currentTime().minusSeconds(2)), true,
+                    getBooleanProperty("fluxzero.proxy.metrics-enabled", true, METRICS_ENABLED_PROPERTY), httpClients,
+                    new Dispatch(new AtomicBoolean(), maxConcurrentRequests,
+                                 configuredMaxOutstandingRequests(maxConcurrentRequests),
+                                 configuredBatchCompletionGrace()));
             consumer.runningConsumers.computeIfAbsent(defaultSettings.getConsumer(), c -> consumer.start());
             return new Lifecycle(consumer);
         } catch (RuntimeException | Error e) {
@@ -249,6 +213,27 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
         return HttpClient.newBuilder()
                 .executor(forwardWorkerPool).followRedirects(redirectPolicy)
                 .connectTimeout(Duration.ofSeconds(5)).build();
+    }
+
+    static RetryLimits configuredRetryLimits(int capacity) {
+        return new RetryLimits(getBooleanProperty(HONOR_RETRY_AFTER, false),
+                               Duration.ofMillis(getLongProperty(MAX_RETRY_WAIT_MILLIS, 30_000L)),
+                               getIntegerProperty(MAX_CONCURRENT_RETRY_WAITS, Math.max(1, capacity / 2)));
+    }
+
+    // One non-blocking admission budget for all consumer names sharing this proxy's scheduler.
+    record RetryLimits(boolean enabled, Duration maxWait, Semaphore permits) {
+        RetryLimits(boolean enabled, Duration maxWait, int maxWaiting) {
+            this(enabled, maxWait, new Semaphore(maxWaiting));
+            if (maxWait.isNegative() || maxWaiting < 0) {
+                throw new IllegalArgumentException(MAX_RETRY_WAIT_MILLIS + " and " + MAX_CONCURRENT_RETRY_WAITS
+                                                   + " must be >= 0");
+            }
+        }
+
+        boolean tryAcquire(Duration delay, Duration waited) {
+            return delay.compareTo(maxWait.minus(waited)) <= 0 && permits.tryAcquire();
+        }
     }
 
     static int configuredMaxConcurrentPerOrigin() {
@@ -321,7 +306,7 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
         BatchProcessingException stoppingFailure = null;
         try {
             for (SerializedMessage s : serializedMessages) {
-                if (stopping.get() || forceStopping.get()) {
+                if (dispatch.isStopping()) {
                     stoppingFailure = stoppedBeforeStart(s);
                     break;
                 }
@@ -330,7 +315,7 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                     if (consumerName.equals(settings.getConsumer())) {
                         URI uri = URI.create(WebRequest.getUrl(s.getMetadata()));
                         if (uri.isAbsolute()) {
-                            activeBatch.add(scheduleRequest(s, uri, settings));
+                            activeBatch.add(scheduleRequest(new ScheduledRequest(s, uri, settings, null)));
                         }
                     } else if (isMainConsumer()) {
                         startConsumer(settings.getConsumer(), s);
@@ -341,7 +326,7 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                 } catch (Throwable e) {
                     log.error("Failed to handle external request {}. Continuing..", s.getMessageId(), e);
                     try {
-                        activeBatch.add(scheduleFailedRequest(s, e));
+                        activeBatch.add(scheduleRequest(new ScheduledRequest(s, null, null, e)));
                     } catch (BatchProcessingException stoppingException) {
                         stoppingFailure = stoppingException;
                         break;
@@ -360,23 +345,16 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
         }
     }
 
-    private CompletableFuture<Void> scheduleRequest(SerializedMessage request, URI uri, WebRequestSettings settings) {
-        return scheduleRequest(new ScheduledRequest(request, uri, settings));
-    }
-
-    private CompletableFuture<Void> scheduleFailedRequest(SerializedMessage request, Throwable failure) {
-        return scheduleRequest(new ScheduledRequest(request, failure));
-    }
-
     private CompletableFuture<Void> scheduleRequest(ScheduledRequest scheduledRequest) {
-        SerializedMessage request = scheduledRequest.request();
-        synchronized (lifecycleMonitor) {
-            if (stopping.get() || forceStopping.get()) {
+        SerializedMessage request = scheduledRequest.request;
+        synchronized (dispatch) {
+            if (dispatch.isStopping()) {
                 throw stoppedBeforeStart(request);
             }
         }
         try {
-            if (!scheduler.schedule(scheduledRequest)) {
+            if (!dispatch.scheduler.schedule(scheduledRequest,
+                                             dispatch.retryLimits.enabled() ? ScheduledRequest::successorQueued : null)) {
                 BatchProcessingException failure = stoppedBeforeStart(request);
                 scheduledRequest.fail(failure);
                 throw failure;
@@ -391,16 +369,12 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     }
 
     private void startConsumer(String name, SerializedMessage request) {
-        synchronized (lifecycleMonitor) {
-            if (stopping.get() || forceStopping.get()) {
+        synchronized (dispatch) {
+            if (dispatch.isStopping()) {
                 throw stoppedBeforeStart(request);
             }
-            runningConsumers.computeIfAbsent(
-                    name, c -> new ForwardProxyConsumer(
-                            client, c, request.getIndex(), false, publishMetrics, httpClients, forceStopping, stopping,
-                            pendingResponses, outstandingRequests, lifecycleMonitor,
-                            maxConcurrentRequests, maxOutstandingRequests, batchCompletionGrace, retryDelay,
-                            scheduler).start());
+            runningConsumers.computeIfAbsent(name, c -> new ForwardProxyConsumer(
+                    client, c, request.getIndex(), false, publishMetrics, httpClients, dispatch).start());
         }
     }
 
@@ -412,24 +386,30 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     private void awaitBestEffort(List<CompletableFuture<Void>> futures) {
         if (!futures.isEmpty()) {
             CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).handle((ignored, error) -> null)
-                    .completeOnTimeout(null, batchCompletionGrace.toNanos(), NANOSECONDS).join();
+                    .completeOnTimeout(null, dispatch.batchCompletionGrace.toNanos(), NANOSECONDS).join();
         }
     }
 
-    protected void handle(SerializedMessage request, URI uri, WebRequestSettings settings) {
-        handleAsync(request, uri, settings, null).completion().join();
+    private static Instant deadline(SerializedMessage request, WebRequestSettings settings) {
+        return IndexUtils.timestampFromIndex(request.getIndex())
+                .plus(ofNullable(settings.getTimeout()).orElse(MAX_TIMEOUT));
     }
 
-    private ActiveRequest handleAsync(SerializedMessage request, URI uri, WebRequestSettings settings,
-                                      ScheduledRequest scheduledRequest) {
-        Instant start = Instant.now();
+    protected void handle(SerializedMessage request, URI uri, WebRequestSettings settings) {
+        handleAsync(request, uri, settings, new CancellableResponseFuture(null)).join();
+    }
+
+    private CompletableFuture<Void> handleAsync(SerializedMessage request, URI uri, WebRequestSettings settings,
+                                                 CancellableResponseFuture execution) {
+        ScheduledRequest scheduledRequest = execution.request;
+        Instant start = execution.startedAt;
         Map<String, String> correlationData = scheduledRequest == null
-                ? captureCorrelationData(request) : scheduledRequest.correlationData();
-        Instant deadline = IndexUtils.timestampFromIndex(request.getIndex())
-                .plus(Optional.ofNullable(settings.getTimeout()).orElse(MAX_TIMEOUT));
-        CancellableResponseFuture execution = new CancellableResponseFuture();
+                ? captureCorrelationData(request) : scheduledRequest.correlationData;
+        Instant deadline = scheduledRequest == null ? deadline(request, settings) : scheduledRequest.deadline;
+        if (execution.isCancelled()) {
+            return CompletableFuture.completedFuture(null);
+        }
         if (deadline.isBefore(start)) {
-            //the deadline of this request is in the past. Skipping the request to prevent handling 'old' requests.
             execution.complete(WebResponse.builder().status(504).payload("Timeout in forward proxy".getBytes())
                                        .build());
         } else if (settings.getMaxRetries() > 0) {
@@ -437,7 +417,7 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                     .whenComplete((response, error) -> complete(execution, response, error));
         } else {
             try {
-                executeRequestAsync(asHttpRequest(request, uri, scheduler.originLimited()
+                executeRequestAsync(asHttpRequest(request, uri, dispatch.scheduler.originLimited()
                         ? settings.toBuilder().timeout(Duration.between(start, deadline)).build() : settings),
                                     effectiveRedirectPolicy(settings), deadline,
                                     execution)
@@ -446,11 +426,11 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                 execution.complete(asWebResponse(e));
             }
         }
-        CompletableFuture<Void> completion = execution.handle((response, error) -> {
+        return execution.handle((response, error) -> {
             WebResponse result = response;
             if (error != null) {
                 Throwable failure = unwrap(error);
-                if (scheduledRequest == null || !scheduledRequest.isRequeuingOrRequeued()) {
+                if (scheduledRequest == null || !scheduledRequest.isHandingOff()) {
                     log.error("Failed to handle external request. Returning error.. ", failure);
                 }
                 result = asWebResponse(failure);
@@ -461,15 +441,15 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                 return CompletableFuture.completedFuture(null);
             }
             publishHandleMessageMetrics(request, false, start, correlationData);
-            return sendResponseAsync(result, request, correlationData);
+            return scheduledRequest == null ? sendDirectResponse(result, request, correlationData)
+                                            : storeResponse(result, request, correlationData);
         }).handle((ignored, error) -> {
-            if (error != null && !forceStopping.get()) {
+            if (error != null && !dispatch.forceStopping.get()) {
                 log.error("Failed to publish response for external request {}. Continuing..",
                           request.getMessageId(), unwrap(error));
             }
             return null;
         });
-        return new ActiveRequest(execution, completion);
     }
 
     protected HttpRequest asHttpRequest(SerializedMessage request, URI uri, WebRequestSettings settings) {
@@ -487,7 +467,7 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     }
 
     protected WebResponse executeRequest(HttpRequest httpRequest) {
-        CancellableResponseFuture requestFuture = new CancellableResponseFuture();
+        CancellableResponseFuture requestFuture = new CancellableResponseFuture(null);
         executeRequestAsync(httpRequest, requestFuture)
                 .whenComplete((response, error) -> complete(requestFuture, response, error));
         return requestFuture.join();
@@ -548,14 +528,16 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                 WebResponse mappedResponse = asWebResponse(outcome.response());
                 if (retriesRemaining > 0
                         && settings.getRetryableStatusCodes().contains(outcome.response().statusCode())) {
-                    return retry(request, uri, settings, retriesRemaining, deadline, mappedResponse, requestFuture);
+                    return retry(request, uri, settings, retriesRemaining, deadline,
+                                 mappedResponse, true, requestFuture);
                 }
                 return CompletableFuture.completedFuture(mappedResponse);
             }
             Throwable failure = outcome.failure();
             WebResponse mappedFailure = asWebResponse(failure);
             if (retriesRemaining > 0 && failure instanceof IOException && Instant.now().isBefore(deadline)) {
-                return retry(request, uri, settings, retriesRemaining, deadline, mappedFailure, requestFuture);
+                return retry(request, uri, settings, retriesRemaining, deadline,
+                             mappedFailure, false, requestFuture);
             }
             if (!(failure instanceof CancellationException && requestFuture.isCancelled())) {
                 log.error("Failed to handle external request after retries. Returning error.. ", failure);
@@ -680,30 +662,76 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
 
     private CompletableFuture<WebResponse> retry(
             SerializedMessage request, URI uri, WebRequestSettings settings, int retriesRemaining, Instant deadline,
-            WebResponse exhaustedResult, CancellableResponseFuture requestFuture) {
-        Duration delay = normalizedRetryDelay(settings);
+            WebResponse exhaustedResult, boolean httpResponse, CancellableResponseFuture requestFuture) {
+        RetryLimits limits = dispatch.retryLimits;
+        Duration delay = limits.enabled() && httpResponse
+                ? settings.nextHttpRetryDelay(exhaustedResult) : settings.nextRetryDelay();
         Duration remaining = Duration.between(Instant.now(), deadline);
-        if (remaining.isNegative() || remaining.isZero() || delay.compareTo(remaining) >= 0) {
+        if (delay.compareTo(remaining) >= 0) {
             return CompletableFuture.completedFuture(exhaustedResult);
         }
-        CompletableFuture<Void> delayFuture = retryDelay.apply(delay);
-        requestFuture.track(delayFuture);
-        return delayFuture.thenCompose(ignored -> Instant.now().isBefore(deadline)
-                ? executeRequestWithRetries(
-                        request, uri, settings, retriesRemaining - 1, deadline, requestFuture)
-                : CompletableFuture.completedFuture(exhaustedResult));
+        Function<Void, CompletableFuture<WebResponse>> resume = ignored -> Instant.now().isBefore(deadline)
+                ? executeRequestWithRetries(request, uri, settings, retriesRemaining - 1, deadline, requestFuture)
+                : CompletableFuture.completedFuture(exhaustedResult);
+        if (!limits.enabled() || delay.isZero()) {
+            var timer = dispatch.retryDelay.apply(delay);
+            requestFuture.track(timer);
+            return timer.isDone() ? timer.thenCompose(resume) : timer.thenComposeAsync(resume, forwardWorkerPool);
+        }
+        if (!limits.tryAcquire(delay, requestFuture.waited)) {
+            return CompletableFuture.completedFuture(exhaustedResult);
+        }
+        // Cancelling a wait on the tracker must never run HTTP or response publication on it.
+        return waitForRetry(delay, httpResponse ? exhaustedResult : null, requestFuture)
+                .thenComposeAsync(retry -> retry ? resume.apply(null) : CompletableFuture.completedFuture(exhaustedResult),
+                                  forwardWorkerPool);
     }
 
-    private Duration normalizedRetryDelay(WebRequestSettings settings) {
-        return settings.nextRetryDelay();
+    private CompletableFuture<Boolean> waitForRetry(Duration delay, WebResponse response,
+                                                   CancellableResponseFuture execution) {
+        long start = System.nanoTime();
+        ScheduledRequest request = execution.request;
+        RetryWait wait = response == null || request == null ? null : new RetryWait(response, Instant.now().plus(delay));
+        if (wait != null && !request.updateWait(wait)) {
+            dispatch.retryLimits.permits().release();
+            return CompletableFuture.completedFuture(false);
+        }
+        CompletableFuture<Void> timer;
+        try {
+            timer = dispatch.retryDelay.apply(delay);
+            execution.track(timer);
+        } catch (RuntimeException e) {
+            log.warn("Failed to schedule forward retry. Returning the last result", e);
+            timer = CompletableFuture.failedFuture(e);
+        }
+        if (wait != null) {
+            wait.timer = timer;
+            // A successor may already have queued before the response or during timer registration.
+            if (dispatch.scheduler.hasSuccessor(request, wait::blocks)) {
+                timer.cancel(false);
+            }
+        }
+        return timer.handle((ignored, error) -> {
+            dispatch.retryLimits.permits().release();
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+            execution.waited = execution.waited.plus(elapsed.compareTo(delay) > 0 ? elapsed : delay);
+            if (error != null || dispatch.forceStopping.get()) {
+                return false;
+            }
+            if (wait == null) {
+                return true;
+            }
+            // Clear the saved response only if forced handoff has not claimed it.
+            return request.updateWait(null);
+        });
     }
 
-    private static CompletableFuture<Void> delay(Duration duration) {
+    static CompletableFuture<Void> delay(Duration duration) {
         if (duration.isZero()) {
             return CompletableFuture.completedFuture(null);
         }
-        return CompletableFuture.runAsync(
-                () -> {}, CompletableFuture.delayedExecutor(duration.toNanos(), NANOSECONDS, forwardWorkerPool));
+        // Cancelling this future also removes its scheduled timeout.
+        return new CompletableFuture<Void>().completeOnTimeout(null, duration.toNanos(), NANOSECONDS);
     }
 
     private static void complete(CancellableResponseFuture target, WebResponse response, Throwable error) {
@@ -723,28 +751,34 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     }
 
     protected void sendResponse(WebResponse response, SerializedMessage request) {
-        sendResponseAsync(response, request, captureCorrelationData(request));
+        sendDirectResponse(response, request, captureCorrelationData(request));
     }
 
     private Map<String, String> captureCorrelationData(SerializedMessage request) {
         return DefaultCorrelationDataProvider.INSTANCE.getCorrelationData(client, request, MessageType.WEBREQUEST);
     }
 
-    private CompletableFuture<Void> sendResponseAsync(WebResponse response, SerializedMessage request,
-                                                      Map<String, String> correlationData) {
+    private CompletableFuture<Void> storeResponse(WebResponse response, SerializedMessage request,
+                                                  Map<String, String> correlationData) {
         Metadata responseMetadata = response.getMetadata().addIfAbsent(correlationData);
-        SerializedMessage serializedResponse = new SerializedMessage(
-                serializer.serialize(response.getPayload()).withFormat("application/octet-stream"),
-                responseMetadata, response.getMessageId(), response.getTimestamp().toEpochMilli());
+        // Keep the body encoded until the request gateway handles Content-Encoding.
+        SerializedMessage serializedResponse = response.serialize(serializer);
+        serializedResponse.setMetadata(responseMetadata);
+        serializedResponse.setData(serializedResponse.getData().withFormat("application/octet-stream"));
 
         serializedResponse.setRequestId(request.getRequestId());
         serializedResponse.setTarget(request.getSource());
-        CompletableFuture<Void> publication = client.getGatewayClient(MessageType.WEBRESPONSE)
-                .append(Guarantee.STORED, serializedResponse);
-        pendingResponses.add(publication);
+        return client.getGatewayClient(MessageType.WEBRESPONSE).append(Guarantee.STORED, serializedResponse);
+    }
+
+    // Only direct calls need separate tracking. Scheduled requests stay queued until storage completes.
+    private CompletableFuture<Void> sendDirectResponse(WebResponse response, SerializedMessage request,
+                                                       Map<String, String> correlationData) {
+        CompletableFuture<Void> publication = storeResponse(response, request, correlationData);
+        dispatch.directResponses.add(publication);
         publication.whenComplete((ignored, error) -> {
-            pendingResponses.remove(publication);
-            if (error != null && !forceStopping.get()) {
+            dispatch.directResponses.remove(publication);
+            if (error != null && !dispatch.forceStopping.get()) {
                 log.warn("Failed to store forwarded response for request {}", request.getRequestId(), error);
             }
         });
@@ -752,64 +786,75 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     }
 
     void awaitPendingResponses() {
-        CompletableFuture<?>[] snapshot = pendingResponses.toArray(CompletableFuture[]::new);
+        CompletableFuture<?>[] snapshot = dispatch.directResponses.toArray(CompletableFuture[]::new);
         if (snapshot.length > 0) {
             CompletableFuture.allOf(snapshot).join();
         }
     }
 
     void awaitActiveRequests() {
-        while (!outstandingRequests.isEmpty()) {
-            CompletableFuture<?>[] snapshot = outstandingRequests.stream()
-                    .map(ScheduledRequest::completion).toArray(CompletableFuture[]::new);
-            if (snapshot.length > 0) {
-                CompletableFuture.allOf(snapshot).join();
-            }
+        for (var tasks = dispatch.scheduler.outstanding(); !tasks.isEmpty(); tasks = dispatch.scheduler.outstanding()) {
+            CompletableFuture.allOf(tasks.stream().map(ScheduledRequest::completion)
+                                          .toArray(CompletableFuture[]::new)).join();
         }
     }
 
     private void stopAccepting() {
-        synchronized (lifecycleMonitor) {
-            stopping.set(true);
+        synchronized (dispatch) {
+            dispatch.stopping = true;
         }
     }
 
     void forceActiveRequests() {
-        List<ScheduledRequest> requeued;
-        synchronized (lifecycleMonitor) {
-            stopping.set(true);
-            forceStopping.set(true);
-            scheduler.stopDispatching();
-            requeued = outstandingRequests.stream().filter(ScheduledRequest::beginRequeue)
-                    .sorted(Comparator.comparingLong(r -> ofNullable(r.request().getIndex()).orElse(Long.MAX_VALUE)))
+        List<ScheduledRequest> claimed;
+        synchronized (dispatch) {
+            dispatch.stopping = true;
+            dispatch.forceStopping.set(true);
+            dispatch.scheduler.stopDispatching();
+            claimed = dispatch.scheduler.outstanding().stream().filter(ScheduledRequest::beginHandoff)
+                    .sorted(Comparator.comparingLong(r -> ofNullable(r.request.getIndex()).orElse(Long.MAX_VALUE)))
                     .toList();
         }
-        requeued.forEach(ScheduledRequest::cancelExecution);
-        if (!requeued.isEmpty()) {
-            SerializedMessage[] requests = requeued.stream().map(ScheduledRequest::copyForRequeue)
-                    .toArray(SerializedMessage[]::new);
-            CompletableFuture<Void> handoff;
-            try {
-                handoff = client.getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.STORED, requests);
-            } catch (Throwable e) {
-                requeued.forEach(request -> request.fail(e));
-                log.error("Failed to return {} unfinished forward requests to the WebRequest log", requeued.size(), e);
-                httpClients.shutdownNow();
+        claimed.forEach(ScheduledRequest::cancelExecution);
+        try {
+            // An interrupted shutdown closes the client as soon as force() returns.
+            if (Thread.currentThread().isInterrupted() || claimed.stream().noneMatch(r -> r.waiting != null)) {
+                requeue(claimed);
                 return;
             }
-            pendingResponses.add(handoff);
-            handoff.whenComplete((ignored, error) -> {
-                pendingResponses.remove(handoff);
-                if (error == null) {
-                    requeued.forEach(ScheduledRequest::completeRequeue);
-                } else {
-                    requeued.forEach(request -> request.fail(error));
-                    log.error("Failed to return {} unfinished forward requests to the WebRequest log",
-                              requeued.size(), error);
-                }
-            });
+            var publications = claimed.stream().filter(r -> r.waiting != null)
+                    .map(ScheduledRequest::returnWaitingResponse).toArray(CompletableFuture[]::new);
+            // Keep failed publications in their original position in the handoff batch.
+            CompletableFuture.allOf(publications).whenCompleteAsync((ignored, error) -> requeue(
+                    claimed.stream().filter(r -> r.state.get() == RequestState.HANDING_OFF).toList()),
+                    forwardContinuationExecutor);
+        } finally {
+            httpClients.shutdownNow();
         }
-        httpClients.shutdownNow();
+    }
+
+    private void requeue(List<ScheduledRequest> unfinished) {
+        if (unfinished.isEmpty()) {
+            return;
+        }
+        SerializedMessage[] batch = unfinished.stream().map(ScheduledRequest::copyForRequeue)
+                .toArray(SerializedMessage[]::new);
+        CompletableFuture<Void> handoff;
+        try {
+            handoff = client.getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.STORED, batch);
+        } catch (Throwable e) {
+            unfinished.forEach(request -> request.fail(e));
+            log.error("Failed to return {} unfinished forward requests to the WebRequest log", batch.length, e);
+            return;
+        }
+        handoff.whenComplete((ignored, error) -> {
+            if (error == null) {
+                unfinished.forEach(ScheduledRequest::completeHandoff);
+            } else {
+                unfinished.forEach(request -> request.fail(error));
+                log.error("Failed to return {} unfinished forward requests to the WebRequest log", batch.length, error);
+            }
+        });
     }
 
     protected WebResponse asWebResponse(HttpResponse<byte[]> response) {
@@ -900,26 +945,18 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
         // A queued request may start on its predecessor's completion thread, after the tracker context has gone.
         private final Map<String, String> correlationData;
         private final AtomicReference<RequestState> state = new AtomicReference<>(RequestState.QUEUED);
-        private final AtomicReference<CancellableResponseFuture> execution = new AtomicReference<>();
+        private final Instant deadline;
+        private CancellableResponseFuture execution;
         private final CompletableFuture<Void> completion = new CompletableFuture<>();
-        private volatile boolean executionCancellationRequested;
+        private volatile RetryWait waiting;
 
-        private ScheduledRequest(SerializedMessage request, URI uri, WebRequestSettings settings) {
+        private ScheduledRequest(SerializedMessage request, URI uri, WebRequestSettings settings, Throwable failure) {
             this.request = request;
             this.uri = uri;
-            this.origin = scheduler.originLimited() ? HttpOrigin.of(uri) : null;
             this.settings = settings;
-            this.initialFailure = null;
-            this.segment = requestSegment(request);
-            this.correlationData = captureCorrelationData(request);
-        }
-
-        private ScheduledRequest(SerializedMessage request, Throwable initialFailure) {
-            this.request = request;
-            this.uri = null;
-            this.origin = null;
-            this.settings = null;
-            this.initialFailure = initialFailure;
+            this.initialFailure = failure;
+            this.origin = uri != null && dispatch.scheduler.originLimited() ? HttpOrigin.of(uri) : null;
+            this.deadline = settings == null ? null : deadline(request, settings);
             this.segment = requestSegment(request);
             this.correlationData = captureCorrelationData(request);
         }
@@ -945,54 +982,35 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
         }
 
         @Override
-        public void admitted() {
-            outstandingRequests.add(this);
-            completion.whenComplete((ignored, error) -> outstandingRequests.remove(this));
-        }
-
-        @Override
         public void start() {
             if (initialFailure != null) {
                 publishInitialFailure();
                 return;
             }
-            if (!state.compareAndSet(RequestState.QUEUED, RequestState.HTTP_ACTIVE)) {
-                return;
+            // Publish the cancellation handle before shutdown can claim an active request.
+            execution = new CancellableResponseFuture(this);
+            if (state.compareAndSet(RequestState.QUEUED, RequestState.HTTP_ACTIVE)) {
+                handleAsync(request, uri, settings, execution).whenComplete((ignored, error) -> finishNormally(error));
             }
-            ActiveRequest activeRequest = handleAsync(request, uri, settings, this);
-            execution.set(activeRequest.execution());
-            if (executionCancellationRequested) {
-                activeRequest.execution().cancel(true);
-            }
-            activeRequest.completion().whenComplete((ignored, error) -> finishNormally(error));
         }
 
         private void publishInitialFailure() {
             if (!state.compareAndSet(RequestState.QUEUED, RequestState.RESPONSE_PUBLISHING)) {
                 return;
             }
-            CompletableFuture<Void> publication;
             try {
-                publication = sendResponseAsync(
-                        asWebResponse(initialFailure), request, correlationData);
+                storeResponse(asWebResponse(initialFailure), request, correlationData)
+                        .whenComplete((ignored, error) -> finishNormally(error));
             } catch (Throwable e) {
-                publication = CompletableFuture.failedFuture(e);
+                finishNormally(e);
             }
-            publication.handle((ignored, error) -> {
-                        if (error != null && !forceStopping.get()) {
-                            log.error("Failed to publish error response for external request {}. Continuing..",
-                                      request.getMessageId(), unwrap(error));
-                        }
-                        return null;
-                    })
-                    .whenComplete((ignored, error) -> finishNormally(error));
         }
 
         @Override
         public void fail(Throwable error) {
             RequestState previous = state.getAndSet(RequestState.DONE);
-            if (previous != RequestState.DONE && previous != RequestState.REQUEUED) {
-                if (!forceStopping.get()) {
+            if (previous != RequestState.DONE && previous != RequestState.HANDED_OFF) {
+                if (!dispatch.forceStopping.get()) {
                     log.error("Failed to schedule forward request {}", request.getMessageId(), unwrap(error));
                 }
                 completion.complete(null);
@@ -1005,37 +1023,70 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
 
         private void finishNormally(Throwable error) {
             if (state.compareAndSet(RequestState.RESPONSE_PUBLISHING, RequestState.DONE)) {
-                if (error != null && !forceStopping.get()) {
+                if (error != null && !dispatch.forceStopping.get()) {
                     log.error("Failed to complete forward request {}", request.getMessageId(), unwrap(error));
                 }
                 completion.complete(null);
             }
         }
 
-        private boolean beginRequeue() {
-            while (true) {
-                RequestState current = state.get();
-                if (current != RequestState.QUEUED && current != RequestState.HTTP_ACTIVE) {
-                    return false;
-                }
-                if (state.compareAndSet(current, RequestState.REQUEUING)) {
-                    return true;
-                }
+        // A timer and forced handoff must agree on who owns the last response.
+        private synchronized boolean updateWait(RetryWait wait) {
+            if (state.get() != RequestState.HTTP_ACTIVE) {
+                return false;
+            }
+            waiting = wait;
+            return true;
+        }
+
+        private void successorQueued(ScheduledRequest next) {
+            RetryWait wait = waiting;
+            if (wait != null && wait.timer != null && wait.blocks(next)) {
+                wait.timer.cancel(false);
             }
         }
 
-        private boolean isRequeuingOrRequeued() {
+        private synchronized boolean beginHandoff() {
+            return state.compareAndSet(RequestState.QUEUED, RequestState.HANDING_OFF)
+                   || state.compareAndSet(RequestState.HTTP_ACTIVE, RequestState.HANDING_OFF);
+        }
+
+        private boolean isHandingOff() {
             RequestState current = state.get();
-            return current == RequestState.REQUEUING || current == RequestState.REQUEUED;
+            return current == RequestState.HANDING_OFF || current == RequestState.HANDED_OFF;
         }
 
         private void cancelExecution() {
-            executionCancellationRequested = true;
-            ofNullable(execution.get()).ifPresent(active -> active.cancel(true));
+            if (execution != null) {
+                execution.cancel(true);
+            }
         }
 
-        private void completeRequeue() {
-            if (state.compareAndSet(RequestState.REQUEUING, RequestState.REQUEUED)) {
+        private CompletableFuture<Void> returnWaitingResponse() {
+            // Bound both submission and acknowledgement. Leave half the forced shutdown grace for handoff.
+            return CompletableFuture.completedFuture(null)
+                    .thenComposeAsync(ignored -> storeResponse(waiting.response, request, correlationData),
+                                      forwardContinuationExecutor)
+                    .orTimeout(RESPONSE_HANDOFF_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                    .handle((ignored, error) -> {
+                        if (error == null) {
+                            completeHandoff();
+                            if (publishMetrics) {
+                                forwardContinuationExecutor.execute(() ->
+                                        publishHandleMessageMetrics(request, false, execution.startedAt, correlationData));
+                            }
+                        } else {
+                            // A blocked log appender must not stall the timeout thread or delay redelivery.
+                            forwardWorkerPool.execute(() -> log.warn(
+                                    "Failed to store response during shutdown. Requeuing {}",
+                                    request.getRequestId(), error));
+                        }
+                        return null;
+                    });
+        }
+
+        private void completeHandoff() {
+            if (state.compareAndSet(RequestState.HANDING_OFF, RequestState.HANDED_OFF)) {
                 completion.complete(null);
             }
         }
@@ -1046,31 +1097,38 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                     request.getTarget(), request.getRequestId(), request.getTimestamp(), request.getMessageId(),
                     request.getOriginalRevision(), request.getRoute());
         }
-
-        private SerializedMessage request() {
-            return request;
-        }
-
-        private Map<String, String> correlationData() {
-            return correlationData;
-        }
     }
 
+    // A request with a saved response stays HTTP_ACTIVE while waiting for a retry. Normal publication claims
+    // RESPONSE_PUBLISHING. A forced stop can claim only QUEUED or HTTP_ACTIVE requests for HANDING_OFF,
+    // then tries to store any saved response before requeuing unfinished requests in index order.
     private enum RequestState {
-        QUEUED, HTTP_ACTIVE, RESPONSE_PUBLISHING, REQUEUING, REQUEUED, DONE
+        QUEUED, HTTP_ACTIVE, RESPONSE_PUBLISHING, HANDING_OFF, HANDED_OFF, DONE
     }
 
-    private record ActiveRequest(CancellableResponseFuture execution, CompletableFuture<Void> completion) {
+    @RequiredArgsConstructor
+    private static final class RetryWait {
+        private final WebResponse response;
+        private final Instant retryAt;
+        private volatile CompletableFuture<Void> timer;
+
+        private boolean blocks(ScheduledRequest next) {
+            return next.deadline != null && !next.deadline.isAfter(retryAt) && next.deadline.isAfter(Instant.now());
+        }
     }
 
     private record HttpOutcome(HttpResponse<byte[]> response, Throwable failure) {
     }
 
+    @RequiredArgsConstructor
     private static final class CancellableResponseFuture extends CompletableFuture<WebResponse> {
-        private final AtomicReference<CompletableFuture<?>> activeOperation = new AtomicReference<>();
+        private volatile CompletableFuture<?> activeOperation;
+        private final ScheduledRequest request;
+        private final Instant startedAt = Instant.now();
+        private Duration waited = Duration.ZERO;
 
         private void track(CompletableFuture<?> operation) {
-            activeOperation.set(operation);
+            activeOperation = operation;
             if (isCancelled()) {
                 operation.cancel(true);
             }
@@ -1081,7 +1139,7 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
             if (!super.cancel(mayInterruptIfRunning)) {
                 return false;
             }
-            CompletableFuture<?> operation = activeOperation.get();
+            CompletableFuture<?> operation = activeOperation;
             if (operation != null) {
                 operation.cancel(mayInterruptIfRunning);
             }

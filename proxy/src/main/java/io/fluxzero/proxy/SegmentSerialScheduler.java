@@ -16,9 +16,11 @@
 package io.fluxzero.proxy;
 
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -26,6 +28,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /**
  * Bounded work-conserving scheduler that runs at most one task per exact message segment.
@@ -40,8 +44,6 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
         }
 
         CompletableFuture<Void> completion();
-
-        void admitted();
 
         void start();
 
@@ -90,6 +92,11 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
     }
 
     boolean schedule(T task) throws InterruptedException {
+        return schedule(task, null);
+    }
+
+    boolean schedule(T task, BiConsumer<T, T> onQueued) throws InterruptedException {
+        T predecessor;
         lock.lockInterruptibly();
         try {
             while (dispatching && outstandingCount >= maxOutstanding) {
@@ -99,16 +106,48 @@ final class SegmentSerialScheduler<T extends SegmentSerialScheduler.Task> {
                 return false;
             }
             outstandingCount++;
-            segmentQueues.computeIfAbsent(task.segment(), ignored -> new ArrayDeque<>()).addLast(task);
-            task.admitted();
+            ArrayDeque<T> queue = segmentQueues.computeIfAbsent(task.segment(), ignored -> new ArrayDeque<>());
+            predecessor = onQueued == null ? null : queue.peekFirst();
+            queue.addLast(task);
             markReady(task.segment());
             task.completion().whenComplete((ignored, error) -> completed(task));
             collectStarts();
         } finally {
             lock.unlock();
         }
+        // A notification can complete the head and publish its result. Never do that under the scheduler lock.
+        if (predecessor != null) {
+            onQueued.accept(predecessor, task);
+        }
         drainStarts();
         return true;
+    }
+
+    boolean hasSuccessor(T head, Predicate<T> matches) {
+        lock.lock();
+        try {
+            ArrayDeque<T> queue = segmentQueues.get(head.segment());
+            if (queue != null && queue.peekFirst() == head && queue.size() > 1) {
+                for (T task : queue) {
+                    if (task != head && matches.test(task)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    // The head stays in its queue until completion, including while a retry is waiting.
+    List<T> outstanding() {
+        lock.lock();
+        try {
+            return segmentQueues.values().stream().flatMap(Collection::stream).toList();
+        } finally {
+            lock.unlock();
+        }
     }
 
     void stopDispatching() {

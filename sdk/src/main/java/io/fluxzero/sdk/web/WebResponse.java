@@ -44,6 +44,7 @@ import java.beans.Transient;
 import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.net.HttpCookie;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -170,10 +171,10 @@ public class WebResponse extends Message {
      */
     @Override
     public SerializedMessage serialize(Serializer serializer) {
-        SerializedMessage result = headers.getOrDefault("Content-Type", List.of()).stream().findFirst().map(
-                        format -> new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
-                                                        getMessageId(), getTimestamp().toEpochMilli()))
-                .orElseGet(() -> super.serialize(serializer));
+        String format = getContentType();
+        SerializedMessage result = format == null ? super.serialize(serializer)
+                : new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
+                                        getMessageId(), getTimestamp().toEpochMilli());
         if (getEncodedPayload() instanceof Graph<?> graph
             && JSON_FORMAT.equals(result.getData().getFormat())
             && graph.getClass().getName().equals(result.getData().getType())) {
@@ -350,7 +351,20 @@ public class WebResponse extends Message {
      * @return the first value associated with the specified header name, or null if the header is not present
      */
     public String getHeader(String name) {
-        return getHeaders(name).stream().findFirst().orElse(null);
+        List<String> values = getHeaders(name);
+        return values.isEmpty() ? null : Objects.requireNonNull(values.getFirst());
+    }
+
+    /**
+     * Reads the server's minimum delay from a single {@code Retry-After} header, independently of retry settings.
+     * Pass the response receipt time as {@code now} to evaluate HTTP dates. Delay seconds are returned as given,
+     * capped at {@link Long#MAX_VALUE} seconds. Check your time budget before adding the delay to an instant.
+     *
+     * @return an empty optional for a missing, repeated or malformed value, or a nonnegative delay
+     *         (zero for an expired date or an explicit zero)
+     */
+    public Optional<Duration> retryAfter(@NonNull Instant now) {
+        return RetryAfter.delay(this, () -> now);
     }
 
     /**
