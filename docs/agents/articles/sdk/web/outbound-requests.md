@@ -46,6 +46,10 @@ static String appendPath(URI base, String operation) {
 Do not use `base.resolve("jobs")` blindly: when the configured base is `https://processor.test/api` without a trailing slash, URI resolution replaces `api` and produces `https://processor.test/jobs`. Normalize or append deliberately so the configured base path is preserved.
 
 For an object payload, `WebRequest` does not infer JSON content type. Set `application/json` explicitly. Use a dedicated body type so the serializer cannot accidentally include workflow state, internal flags, or the other component's fields.
+Other JSON media types work the same way: with `application/json; charset=utf-8` or a `+json` type such as
+`application/problem+json`, the object is sent as UTF-8 JSON and the `Content-Type` header exactly as set. The same
+applies to `WebResponse`. An object payload with a non-JSON type or a charset other than UTF-8 fails to serialize;
+send a `String` or `byte[]` body in that encoding instead.
 
 `sendAndForget` means the caller does not register a pending response callback or await/return the HTTP result. Web
 request processing still normally produces and appends a `WebResponse` to the WebResponse log. The returned

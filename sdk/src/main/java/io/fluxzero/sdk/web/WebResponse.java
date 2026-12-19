@@ -145,12 +145,16 @@ public class WebResponse extends Message {
     }
 
     /**
-     * Serializes the response using the content type if applicable.
+     * Serializes the response using the content type if applicable. An object payload with a JSON content type, such
+     * as {@code application/json; charset=utf-8} or {@code application/problem+json}, is serialized as JSON; the
+     * {@code Content-Type} header is sent as given.
      */
     @Override
     public SerializedMessage serialize(Serializer serializer) {
         return headers.getOrDefault("Content-Type", List.of()).stream().findFirst().map(
-                        format -> new SerializedMessage(serializer.serialize(getEncodedPayload(), format), getMetadata(),
+                        contentType -> new SerializedMessage(serializer.serialize(
+                                getEncodedPayload(), WebUtils.serializationFormat(getEncodedPayload(), contentType)),
+                                getMetadata(),
                                                         getMessageId(), getTimestamp().toEpochMilli()))
                 .orElseGet(() -> super.serialize(serializer));
     }

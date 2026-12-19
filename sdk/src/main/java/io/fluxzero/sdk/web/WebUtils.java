@@ -304,6 +304,44 @@ public class WebUtils {
     }
 
     /**
+     * Returns the serialization format for a web payload with the given {@code Content-Type}.
+     * <p>
+     * An object payload with a JSON media type other than exactly {@code application/json}, such as
+     * {@code application/json; charset=utf-8} or {@code application/problem+json}, is serialized as
+     * {@code application/json}: the same JSON body and data as for {@code application/json}. The header itself is not
+     * changed. A charset other than UTF-8 is not converted, because JSON is written as UTF-8. Every other combination,
+     * including text, bytes, streams and {@code null}, keeps the content type as its format.
+     *
+     * @param payload     the payload to serialize
+     * @param contentType the {@code Content-Type} of the request or response
+     * @return the format to pass to the serializer
+     */
+    static String serializationFormat(Object payload, String contentType) {
+        if (payload == null || payload instanceof String || payload instanceof byte[]
+            || payload instanceof InputStream || JSON_FORMAT.equals(contentType)
+            || !isJsonContentType(contentType) || !hasUtf8OrNoCharset(contentType)) {
+            return contentType;
+        }
+        return JSON_FORMAT;
+    }
+
+    private static boolean hasUtf8OrNoCharset(String contentType) {
+        String[] parts = contentType.split(";");
+        for (int i = 1; i < parts.length; i++) {
+            String parameter = parts[i].trim();
+            int separator = parameter.indexOf('=');
+            if (separator > 0 && parameter.substring(0, separator).trim().equalsIgnoreCase("charset")) {
+                String charset = parameter.substring(separator + 1).trim();
+                if (charset.length() >= 2 && charset.startsWith("\"") && charset.endsWith("\"")) {
+                    charset = charset.substring(1, charset.length() - 1);
+                }
+                return charset.equalsIgnoreCase("utf-8") || charset.equalsIgnoreCase("utf8");
+            }
+        }
+        return true;
+    }
+
+    /**
      * Checks if the given path contains a named path parameter.
      */
     public static boolean hasPathParameter(String path) {
