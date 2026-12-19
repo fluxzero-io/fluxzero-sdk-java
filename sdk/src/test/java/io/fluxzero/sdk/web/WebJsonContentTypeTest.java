@@ -65,7 +65,9 @@ class WebJsonContentTypeTest {
     @ValueSource(strings = {"application/json; charset=utf-8", "application/json;charset=UTF-8",
             "application/json; charset=\"utf-8\"", "application/json; charset=utf8", "Application/JSON",
             "application/problem+json", "application/vnd.api+json; version=1",
-            "application/merge-patch+json; charset=utf-8"})
+            "application/merge-patch+json; charset=utf-8",
+            "application/json; profile=\"x;charset=utf-16;y\"; charset=utf-8",
+            "application/problem+json; profile=\"x\\\";charset=utf-16;y\""})
     void objectPayloadWithJsonContentTypeSerializesAsJson(String contentType) {
         for (Object payload : List.of(new Body("n"), Map.of("m", 1))) {
             Data<byte[]> expected = serializer.serialize(payload);
@@ -78,6 +80,8 @@ class WebJsonContentTypeTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"application/json; charset=iso-8859-1", "application/json; charset=utf-16",
+            "application/json; profile=\"x;charset=utf-8;y\"; charset=utf-16",
+            "application/json; charset=utf-8; charset=utf-16",
             "text/plain", "application/xml", "text/json-ish"})
     void objectPayloadWithOtherContentTypeStillFails(String contentType) {
         assertThrows(SerializationException.class, () -> data(request(contentType, new Body("n"))));
