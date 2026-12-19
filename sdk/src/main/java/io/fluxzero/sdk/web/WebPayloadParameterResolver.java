@@ -18,6 +18,7 @@ package io.fluxzero.sdk.web;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
@@ -60,6 +61,7 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  *   <li>If {@code authoriseUser} is {@code true}, the current {@link User} must be authorized to execute the payload’s type via {@code assertAuthorized()}.</li>
  * </ul>
  *
+ * A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.
  * Body deserialization failures are reported during invocation rather than treated as a route mismatch.
  * The default web response mapper returns HTTP 413 for an exceeded body limit and HTTP 400 for malformed input.
  *
@@ -160,6 +162,12 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
                 return false;
             }
         }
+        // A raw JSON tree is never a stream. Decoding it here would reject a zero-byte
+        // request before the selected parameter's binding policy can handle absence.
+        if (message instanceof DeserializingMessage wire && !(wire instanceof ChunkedDeserializingMessage)
+            && wire.getSerializedObjectIfPresent().isPresent() && JsonNode.class.getName().equals(wire.getType())) {
+            return false;
+        }
         return message.toMessage().getPayload() instanceof InputStream;
     }
 
@@ -202,6 +210,9 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             if (policy.binding() == BodyBinding.STRICT && !isRaw(type)) {
                 return resolveStrictJson(message, type);
             }
+            if (!isRaw(type) && message instanceof DeserializingMessage wire && emptyJsonBody(wire)) {
+                return null;
+            }
             return message.getPayloadAs(type);
         } catch (Exception e) {
             // Local and form binding use Jackson directly rather than the message serializer. Keep the same
@@ -239,6 +250,9 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
                 || "unknown".equals(data.getFormat())
                    && HttpRequestMethod.WS_MESSAGE.equals(wire.getMetadataValue(WebRequest.methodKey))
                    && DefaultSocketSession.RequestMessage.usesJsonDecoder(wire)) {
+                if (WebBodyPolicy.isAbsentBody(data) && isJsonRequest(wire)) {
+                    throw new DeserializationException("Expected one JSON value in web request body");
+                }
                 validateJsonBytes(data.getValue());
             }
             return wire.getPayloadAs(type);
@@ -248,6 +262,9 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             return message.getPayloadAs(type);
         }
         Object payload = message.getPayload();
+        if (payload == null && contentType != null && isJsonRequest(message)) {
+            throw new DeserializationException("Expected one JSON value in web request body");
+        }
         if (payload instanceof InputStream stream) {
             byte[] bytes = stream.readAllBytes();
             validateJsonBytes(bytes);
@@ -279,6 +296,38 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
         if (parser.nextToken() != null) {
             throw new DeserializationException("Trailing JSON value in web request body");
         }
+    }
+
+    private static boolean emptyJsonBody(DeserializingMessage message) {
+        if (message instanceof ChunkedDeserializingMessage chunks) {
+            // The first chunk alone cannot tell us whether the body is empty.
+            return chunks.getAggregatedPayloadBytes().length == 0 && isJsonRequest(message);
+        }
+        var wire = message.getSerializedObjectIfPresent().orElse(null);
+        if (wire == null) {
+            return message.getPayload() instanceof byte[] bytes && bytes.length == 0 && isJsonRequest(message);
+        }
+        var data = wire.getData();
+        // rawJson carries a JsonNode type even for zero bytes. Unlike untyped proxy JSON,
+        // it would otherwise be decoded as a required value.
+        if ("application/json".equals(data.getFormat())) {
+            if (!JsonNode.class.getName().equals(data.getType())) {
+                return false;
+            }
+        } else if (!WebUtils.isJsonContentType(data.getFormat())) {
+            return false;
+        }
+        var view = data.byteArrayView();
+        if (view != null) {
+            return view.length() == 0 && isJsonRequest(message);
+        }
+        byte[] bytes = data.getValue();
+        return bytes != null && bytes.length == 0 && isJsonRequest(message);
+    }
+
+    private static boolean isJsonRequest(HasMessage message) {
+        return !HttpRequestMethod.isWebsocket(message.getMetadata().get(WebRequest.methodKey))
+               && WebUtils.isJsonContentType(DefaultWebRequestContext.contentType(message));
     }
 
     boolean shouldBindFormPayload(DeserializingMessage message, Parameter parameter) {

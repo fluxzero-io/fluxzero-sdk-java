@@ -96,6 +96,12 @@ data class RegisterFolioRequest(
 )
 ```
 
+With default binding, a zero-byte HTTP body gives a DTO parameter the value `null` for `application/json`,
+including parameters such as `charset=utf-8`, and for media types ending in `+json`.
+`STRICT` requires a JSON value, so an absent body returns HTTP 400 while an explicit JSON `null` passes
+the syntax check. `EXACT` rejects both.
+Put role requirements on the handler if they must also apply when there is no DTO to authorize.
+
 For a selected route, malformed JSON or a value that cannot be read as the body DTO (for example an invalid date) produces HTTP 400 without invoking the endpoint. This also applies when a `UserProvider` is registered: body conversion is not a reason to discard a matching route. The default response contains a safe request-format message; the original deserialization cause remains available internally. Verify raw invalid bodies through routed HTTP tests, including asynchronous tracking, rather than calling the handler directly.
 
 The request is a whole-body DTO, so its properties have validation annotations, not `@BodyParam`/`@QueryParam`.

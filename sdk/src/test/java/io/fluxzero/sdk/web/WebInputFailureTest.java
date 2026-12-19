@@ -51,6 +51,37 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 class WebInputFailureTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void emptyJsonBodyBinding(boolean async) {
+        var endpoint = new Object() {
+            @HandlePost("/ordinary")
+            String ordinary(Input input) {
+                return input == null ? "absent" : "value";
+            }
+
+            @HandlePost(value = "/strict", strictBody = true)
+            String strict(Input input) {
+                return ordinary(input);
+            }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        try (var app = fixture.getFluxzero()) {
+            for (String type : List.of("application/json", "application/json; charset=utf-8", "application/problem+json")) {
+                fixture.whenWebRequest(WebRequest.post("/ordinary").contentType(type).build())
+                        .expectWebResponse(r -> r.getStatus() == 200 && "absent".equals(r.getPayload())).andThen();
+                fixture.whenWebRequest(WebRequest.post("/ordinary").contentType(type).rawJson("").build())
+                        .expectWebResponse(r -> r.getStatus() == 200 && "absent".equals(r.getPayload())).andThen();
+                fixture.whenWebRequest(WebRequest.post("/strict").contentType(type).rawJson("").build())
+                        .expectError(DeserializationException.class).expectWebResponse(r -> r.getStatus() == 400).andThen();
+                fixture.whenWebRequest(WebRequest.post("/strict").contentType(type).build())
+                        .expectError(DeserializationException.class).expectWebResponse(r -> r.getStatus() == 400).andThen();
+                fixture.whenWebRequest(WebRequest.post("/strict").contentType(type).rawJson("null").build())
+                        .expectWebResponse(r -> r.getStatus() == 200 && "absent".equals(r.getPayload())).andThen();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void strictSocketBindingUsesTheDecoderBehindADelegatingSerializer(boolean inheritDefaults) {
         var jackson = new JacksonSerializer();
         var wrapper = (Serializer) Proxy.newProxyInstance(Serializer.class.getClassLoader(),

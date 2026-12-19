@@ -219,7 +219,7 @@ record WebBodyPolicy(BodyBinding binding, int maxBytes) {
         }
     }
 
-    private static boolean isAbsentBody(Data<byte[]> data) {
+    static boolean isAbsentBody(Data<byte[]> data) {
         // The SDK serializes an absent payload as Void. An explicit JSON null still counts as four bytes.
         if (!Void.class.getName().equals(data.getType()) || !WebUtils.isJsonContentType(data.getFormat())) {
             return false;
