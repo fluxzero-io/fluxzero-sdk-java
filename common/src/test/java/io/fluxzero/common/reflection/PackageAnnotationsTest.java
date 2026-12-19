@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -62,13 +63,57 @@ class PackageAnnotationsTest {
         assertParentAnnotation(jar.toUri().toURL());
     }
 
-    private void assertParentAnnotation(URL... fixtures) throws Exception {
+    @Test
+    void retriesLinkageErrorsAndSeesPackagesDefinedAfterACachedMiss() throws Exception {
+        Path childFile = directory.resolve(ROOT.replace('.', '/') + "/child/Child.class");
+        Files.createDirectories(childFile.getParent());
+        Files.write(childFile, classBytes(ROOT + ".child.Child"));
+        class CountingLoader extends URLClassLoader {
+            int probes;
+
+            CountingLoader(URL[] urls) {
+                super(urls, ClassLoader.getPlatformClassLoader());
+            }
+
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                if (name.equals(ROOT + ".package-info") && ++probes == 1) {
+                    throw new LinkageError("Temporary failure");
+                }
+                return super.findClass(name);
+            }
+
+            Package defineParent() {
+                return definePackage(ROOT, null, null, null, null, null, null, null);
+            }
+        }
+        try (var loader = new CountingLoader(classPath(directory.toUri().toURL()))) {
+            Package child = loader.loadClass(ROOT + ".child.Child").getPackage();
+            var lookup = loader.loadClass(ReflectionUtils.class.getName())
+                    .getMethod("getPackageAndParentPackages", Package.class);
+            lookup.invoke(null, child);
+            assertEquals(1, loader.probes);
+            lookup.invoke(null, child);
+            assertEquals(2, loader.probes);
+            lookup.invoke(null, child);
+            assertEquals(2, loader.probes);
+            Package parent = loader.defineParent();
+            assertEquals(parent, ((List<?>) lookup.invoke(null, child)).get(1));
+            assertEquals(2, loader.probes);
+        }
+    }
+
+    private URL[] classPath(URL... fixtures) throws Exception {
         var urls = new LinkedHashSet<>(Arrays.asList(fixtures));
         for (String entry : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
             URL url = Path.of(entry).toUri().toURL();
             if (!url.equals(getClass().getProtectionDomain().getCodeSource().getLocation())) urls.add(url);
         }
-        try (var loader = new URLClassLoader(urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader())) {
+        return urls.toArray(URL[]::new);
+    }
+
+    private void assertParentAnnotation(URL... fixtures) throws Exception {
+        try (var loader = new URLClassLoader(classPath(fixtures), ClassLoader.getPlatformClassLoader())) {
             Class<?> child = loader.loadClass(ROOT + ".child.Child");
             assertNull(loader.getDefinedPackage(ROOT), "The parent package must still be cold");
             Class<?> reflection = loader.loadClass(ReflectionUtils.class.getName());

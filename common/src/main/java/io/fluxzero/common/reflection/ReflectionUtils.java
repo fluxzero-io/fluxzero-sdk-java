@@ -151,6 +151,7 @@ public class ReflectionUtils {
                     .flatMap(Optional::stream)
                     .toList());
     private static final ConcurrentHashMap<String, ClassLookup> classForNameCache = new ConcurrentHashMap<>();
+    private static final Set<String> missingPackageInfoNames = ConcurrentHashMap.newKeySet();
     private static final BiFunction<Package, Boolean, Collection<? extends Annotation>> packageAnnotationsCache =
             memoize(ReflectionUtils::computePackageAnnotations);
     private static final Function<Parameter, Boolean> isNullableCache = memoize(
@@ -1099,13 +1100,9 @@ public class ReflectionUtils {
     }
 
     static Package getFirstKnownAncestorPackage(String childPackageName) {
-        return getFirstKnownAncestorPackage(childPackageName, ReflectionUtils.class.getClassLoader());
-    }
-
-    private static Package getFirstKnownAncestorPackage(String childPackageName, ClassLoader loader) {
         for (String parentName = getParentPackageName(childPackageName); parentName != null;
                 parentName = getParentPackageName(parentName)) {
-            Package result = tryGetPackage(parentName, loader);
+            Package result = tryGetPackage(parentName);
             if (result != null) {
                 return result;
             }
@@ -1118,16 +1115,22 @@ public class ReflectionUtils {
         return lastIndex < 0 ? null : name.substring(0, lastIndex);
     }
 
-    private static Package tryGetPackage(String name, ClassLoader loader) {
+    private static Package tryGetPackage(String name) {
+        ClassLoader loader = ReflectionUtils.class.getClassLoader();
         Package definedPackage = loader == null ? null : loader.getDefinedPackage(name);
         if (definedPackage != null) {
             return definedPackage;
         }
-        try {
-            return Class.forName(name + ".package-info", false, loader).getPackage();
-        } catch (Throwable ignored) {
+        if (missingPackageInfoNames.contains(name)) {
             return null;
         }
+        try {
+            return Class.forName(name + ".package-info", false, loader).getPackage();
+        } catch (ClassNotFoundException ignored) {
+            missingPackageInfoNames.add(name);
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /**
