@@ -292,7 +292,7 @@ does ask for one.
 | Set up roles | `/docs/sdk/manuals/authorization` |
 | Filter content per user | `/docs/sdk/manuals/filter-content` |
 | Keep personal data out of the message log | `/docs/sdk/manuals/protected-data` |
-| Erase a Model and its personal data | `/docs/sdk/guides/erase-personal-data` |
+| Erase a Model and its personal data | `/docs/sdk/models/migration` |
 | Upcast stored data, downcast for older readers | `/docs/sdk/manuals/versioning` |
 | **Testing** | |
 | Test handlers | `/docs/sdk/manuals/test-fixture` |

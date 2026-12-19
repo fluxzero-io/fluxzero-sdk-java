@@ -74,8 +74,7 @@ the card number and throws it away. The Model is the same when it is loaded afte
 - **A protected field in a command with `@Apply`.** `@Apply` gets the value and the stored event has `null`.
   But `@Apply` runs again when the Model is loaded, and after the value is thrown away it gets `null` then: what
   the Model took from the value is lost. So put what may stay in an event of its own, as above, and do not
-  use the protected field in `@Apply`. A Model that must keep the value until it is erased is stored as a
-  document; see `/docs/sdk/guides/erase-personal-data`.
+  use the protected field in `@Apply`.
 - **What is copied is not protected.** A value that `@Apply` puts in the Model, that a handler puts in another
   message, a document or a log line, is stored there as it is. Only the annotated field is protected.
 - **A field inside a field.** Every step of the path needs `@ProtectData`: the field that holds the value object
@@ -108,4 +107,4 @@ import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 ## More
 
 `/docs/sdk/validation/protected-data` describes what happens when a value is missing, and erasing a Model with
-its personal data is in `/docs/sdk/guides/erase-personal-data`.
+its personal data is in `/docs/sdk/models/migration`.
