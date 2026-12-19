@@ -46,6 +46,50 @@ class ExternalHttpStubPayloadTest {
     static final String EXTERNAL = "https://dns.example.invalid/zones/records";
 
     @Test
+    void externalJsonDropsOnlyTheSendingTypesRoleRequirement() {
+        for (boolean async : new boolean[]{false, true}) {
+            var endpoint = new Object() {
+                @HandlePost(EXTERNAL)
+                String receive(WebRequest request, StubRecord body) {
+                    return request.getContentType() + " " + body.name();
+                }
+
+                @HandlePost("/internal")
+                String internal(DashboardDnsRequest body) {
+                    throw new AssertionError("Internal payload authorization was skipped");
+                }
+
+                @HandlePost(EXTERNAL + "/protected")
+                @RequiresAnyRole("dashboard")
+                String protectedStub(StubRecord body) {
+                    throw new AssertionError("Stub authorization was skipped");
+                }
+            };
+            var payload = new DashboardDnsRequest("www.example.com");
+            java.util.function.Supplier<TestFixture> create = () -> {
+                var builder = DefaultFluxzero.builder().registerUserProvider(new OperatorProvider());
+                return async ? TestFixture.createAsync(builder, endpoint) : TestFixture.create(builder, endpoint);
+            };
+            var fixture = create.get();
+            try (var app = fixture.getFluxzero()) {
+                for (String type : List.of("application/json", "application/json; charset=utf-8",
+                                           "application/problem+json")) {
+                    fixture.whenWebRequestByUser(OPERATOR.id(), WebRequest.post(EXTERNAL)
+                                    .contentType(type).payload(payload).build())
+                            .expectWebResult(r -> (type + " " + payload.name()).equals(r.getPayloadAs(String.class)));
+                }
+            }
+            for (String url : List.of("/internal", EXTERNAL + "/protected")) {
+                var denied = create.get();
+                try (var app = denied.getFluxzero()) {
+                    denied.whenWebRequestByUser(OPERATOR.id(), WebRequest.post(url).payload(payload).build())
+                            .expectWebResponse(r -> r.getStatus() == 401);
+                }
+            }
+        }
+    }
+
+    @Test
     void stubReceivesSerializedBodyWithoutTheRequestTypeOrItsAuthorization() {
         for (boolean async : new boolean[]{false, true}) {
             List<Received> received = new ArrayList<>();
