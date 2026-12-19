@@ -338,6 +338,11 @@ public class ValidationUtils {
             payloadClass -> Optional.ofNullable(getRequiredRoles(getTypeAnnotations(payloadClass)))
                     .orElseGet(() -> packageRequiredRolesCache.apply(payloadClass.getPackage(), payloadClass.getModule())));
 
+    private static final Function<Executable, Boolean> declaresAuthorizationCache = memoize(method -> {
+        RequiredRole[] roles = getRequiredRoles(Arrays.asList(method.getAnnotations()));
+        return roles != null && !containsNoUserRequired(roles);
+    });
+
     private static final BiFunction<Class<?>, Executable, RequiredRole[]> requiredRolesForMethodCache = memoize(
             (target, executable) -> Optional.ofNullable(getRequiredRoles(Arrays.asList(executable.getAnnotations())))
                     .or(() -> Optional.ofNullable(getRequiredRoles(getTypeAnnotations(target))))
@@ -478,6 +483,17 @@ public class ValidationUtils {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /**
+     * Returns whether the method itself declares who may invoke it, as opposed to inheriting that from its class or
+     * package. A method that declares {@link NoUserRequired} does not count.
+     *
+     * @param method the handler method
+     * @return whether an authorization annotation on the method restricts its callers
+     */
+    public static boolean declaresAuthorization(Executable method) {
+        return declaresAuthorizationCache.apply(method);
     }
 
     protected static boolean assertAuthorized(String action, @Nullable User user, RequiredRole[] requiredRoles) {
