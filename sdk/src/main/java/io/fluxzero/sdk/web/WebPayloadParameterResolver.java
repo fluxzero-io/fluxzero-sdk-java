@@ -62,6 +62,7 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  * </ul>
  *
  * A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.
+ * A nonempty body containing only JSON whitespace is invalid.
  * Body deserialization failures are reported during invocation rather than treated as a route mismatch.
  * The default web response mapper returns HTTP 413 for an exceeded body limit and HTTP 400 for malformed input.
  *
@@ -300,18 +301,18 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
 
     private static boolean emptyJsonBody(DeserializingMessage message) {
         if (message instanceof ChunkedDeserializingMessage chunks) {
-            // The first chunk alone cannot tell us whether the body is empty.
-            return chunks.getAggregatedPayloadBytes().length == 0 && isJsonRequest(message);
+            // The first chunk alone cannot tell us whether the body contains a value.
+            byte[] bytes = chunks.getAggregatedPayloadBytes();
+            return emptyJsonBody(message, bytes, 0, bytes.length);
         }
         var wire = message.getSerializedObjectIfPresent().orElse(null);
         if (wire == null) {
-            return message.getPayload() instanceof byte[] bytes && bytes.length == 0 && isJsonRequest(message);
+            return message.getPayload() instanceof byte[] bytes && emptyJsonBody(message, bytes, 0, bytes.length);
         }
         var data = wire.getData();
-        // rawJson carries a JsonNode type even for zero bytes. Unlike untyped proxy JSON,
-        // it would otherwise be decoded as a required value.
+        // Proxy JSON and rawJson can carry a tree type. Leave serialized Java objects to their decoder.
         if ("application/json".equals(data.getFormat())) {
-            if (!JsonNode.class.getName().equals(data.getType())) {
+            if (data.getType() != null && !JsonNode.class.getName().equals(data.getType())) {
                 return false;
             }
         } else if (!WebUtils.isJsonContentType(data.getFormat())) {
@@ -319,10 +320,27 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
         }
         var view = data.byteArrayView();
         if (view != null) {
-            return view.length() == 0 && isJsonRequest(message);
+            return emptyJsonBody(message, view.array(), view.offset(), view.length());
         }
         byte[] bytes = data.getValue();
-        return bytes != null && bytes.length == 0 && isJsonRequest(message);
+        return bytes != null && emptyJsonBody(message, bytes, 0, bytes.length);
+    }
+
+    private static boolean emptyJsonBody(DeserializingMessage message, byte[] bytes, int offset, int length) {
+        // Tree decoding can turn whitespace alone into the same missing value as a zero-byte request.
+        for (int i = offset, end = offset + length; i < end; i++) {
+            byte b = bytes[i];
+            if (b != ' ' && b != '\t' && b != '\r' && b != '\n') {
+                return false;
+            }
+        }
+        if (!isJsonRequest(message)) {
+            return false;
+        }
+        if (length > 0) {
+            throw new DeserializationException("Expected a JSON value in the request body");
+        }
+        return true;
     }
 
     private static boolean isJsonRequest(HasMessage message) {

@@ -66,6 +66,9 @@ class WebInputFailureTest {
         var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
         try (var app = fixture.getFluxzero()) {
             for (String type : List.of("application/json", "application/json; charset=utf-8", "application/problem+json")) {
+                fixture.whenWebRequest(WebRequest.post("/ordinary").contentType(type)
+                                               .rawJson(" \t\r\n").build())
+                        .expectError(DeserializationException.class).expectWebResponse(r -> r.getStatus() == 400).andThen();
                 fixture.whenWebRequest(WebRequest.post("/ordinary").contentType(type).build())
                         .expectWebResponse(r -> r.getStatus() == 200 && "absent".equals(r.getPayload())).andThen();
                 fixture.whenWebRequest(WebRequest.post("/ordinary").contentType(type).rawJson("").build())
@@ -232,7 +235,7 @@ class WebInputFailureTest {
             assertEquals(1, endpoint.invocations.get());
             var responses = new ArrayList<Object>();
             responses.add(WebResponse.builder().status(200).payload("accepted").build());
-            for (String body : List.of("{", "{\"date\":\"102026-01-20\",\"count\":1}",
+            for (String body : List.of("{", " \t\r\n", "{\"date\":\"102026-01-20\",\"count\":1}",
                                        "{\"date\":\"2026-01-20\",\"count\":\"invalid\"}")) {
                 responses.add(WebResponse.builder().status(400)
                                       .payload("The request could not be read. Please check its format.").build());

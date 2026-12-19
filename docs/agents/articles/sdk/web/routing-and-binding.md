@@ -98,6 +98,7 @@ data class RegisterFolioRequest(
 
 With default binding, a zero-byte HTTP body gives a DTO parameter the value `null` for `application/json`,
 including parameters such as `charset=utf-8`, and for media types ending in `+json`.
+A nonempty body containing only spaces, tabs or line breaks returns HTTP 400. Whitespace around a JSON value is allowed.
 `STRICT` requires a JSON value, so an absent body returns HTTP 400 while an explicit JSON `null` passes
 the syntax check. `EXACT` rejects both.
 Put role requirements on the handler if they must also apply when there is no DTO to authorize.

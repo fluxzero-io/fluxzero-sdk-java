@@ -295,9 +295,11 @@ class ProxyServerTest {
                 checkJsonBody(type, "/ordinary", "", 200, "absent");
                 checkJsonBody(type, "/ordinary", "null", 200, "absent");
                 checkJsonBody(type, "/ordinary", "{", 400, formatError);
-                if (!type.equals("application/json")) {
-                    checkJsonBody(type, "/ordinary", " ", 400, formatError);
-                }
+                checkJsonBody(type, "/ordinary", " ", 400, formatError);
+                checkJsonBody(type, "/ordinary", " \t\r\n", 400, formatError);
+                checkJsonBody(type, "/ordinary", " \t{}\r\n", 200, "value");
+                checkJsonBody(type, "/ordinary", " \tnull\r\n", 200, "absent");
+                checkJsonBody(type, "/bytes", " \t\r\n", 200, type.equals("application/json") ? "absent" : "length=4");
                 checkJsonBody(type, "/bytes", "\"AQI=\"", 200, type.equals("application/json") ? "length=2" : "length=6");
                 checkJsonBody(type, "/strict-empty", "", 400, formatError);
                 checkJsonBody(type, "/strict-empty", " ", 400, formatError);
