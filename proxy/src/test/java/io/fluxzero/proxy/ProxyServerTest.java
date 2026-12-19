@@ -138,6 +138,43 @@ class ProxyServerTest {
     class Basic {
 
         @Test
+        void emptyJsonBodyBinding() {
+            testFixture.registerHandlers(new Object() {
+                @HandlePost("/ordinary")
+                String ordinary(TypedWebInput input) {
+                    return input == null ? "absent" : "value";
+                }
+
+                @HandlePost("/bytes")
+                String bytes(byte[] input) {
+                    return input == null ? "absent" : "length=" + input.length;
+                }
+            });
+            String formatError = "The request could not be read. Please check its format.";
+            for (String type : List.of("application/json", "application/json; charset=utf-8", "application/problem+json")) {
+                checkJsonBody(type, "/ordinary", "", 200, "absent");
+                checkJsonBody(type, "/ordinary", "null", 200, "absent");
+                checkJsonBody(type, "/ordinary", "{", 400, formatError);
+                if (!type.equals("application/json")) {
+                    checkJsonBody(type, "/ordinary", " ", 400, formatError);
+                }
+                checkJsonBody(type, "/bytes", "\"AQI=\"", 200, type.equals("application/json") ? "length=2" : "length=6");
+            }
+        }
+
+        private void checkJsonBody(String type, String path, String body, int status, String expected) {
+            testFixture.whenApplying(fc -> httpClient.send(
+                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + path))
+                                    .header("Content-Type", type).timeout(Duration.ofSeconds(5))
+                                    .POST(body.isEmpty() ? BodyPublishers.noBody() : BodyPublishers.ofString(body)).build(),
+                            BodyHandlers.ofString()))
+                    .verifyResult(response -> {
+                        assertEquals(status, response.statusCode(), type + path + " [" + body + "]");
+                        assertEquals(expected, response.body());
+                    });
+        }
+
+        @Test
         void malformedTypedJsonReturnsBadRequestWithoutInvokingHandler() {
             var invocations = new java.util.concurrent.atomic.AtomicInteger();
             testFixture.registerHandlers(new Object() {

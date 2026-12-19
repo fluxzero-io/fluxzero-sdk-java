@@ -374,6 +374,11 @@ public class DeserializingMessage implements HasMessage {
         return message == null ? null : message.getPayloadClass().getName();
     }
 
+    /** Returns the existing wire message without triggering serialization of a local payload. */
+    public Optional<SerializedMessage> getSerializedObjectIfPresent() {
+        return Optional.ofNullable(delegate == null ? serializedMessage : delegate.getSerializedObject());
+    }
+
     public SerializedMessage getSerializedObject() {
         if (delegate != null) {
             return delegate.getSerializedObject();

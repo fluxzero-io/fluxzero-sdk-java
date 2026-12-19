@@ -44,6 +44,24 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class WebInputFailureTest {
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void emptyJsonBodyBinding(boolean async) {
+        var endpoint = new Object() {
+            @HandlePost("/ordinary")
+            String ordinary(Input input) {
+                return input == null ? "absent" : "value";
+            }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        try (var app = fixture.getFluxzero()) {
+            for (String type : List.of("application/json", "application/json; charset=utf-8", "application/problem+json")) {
+                fixture.whenWebRequest(WebRequest.post("/ordinary").contentType(type).build())
+                        .expectWebResponse(r -> r.getStatus() == 200 && "absent".equals(r.getPayload())).andThen();
+            }
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
     void malformedTypedInputReturnsBadRequestWithoutInvokingEndpoint(boolean async, boolean explicitUserProvider) {
         var processed = new AtomicReference<CompletableFuture<Void>>();

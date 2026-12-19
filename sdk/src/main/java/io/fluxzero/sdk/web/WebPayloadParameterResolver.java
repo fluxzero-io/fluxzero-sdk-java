@@ -20,6 +20,7 @@ import io.fluxzero.common.handling.PreparedParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
+import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
@@ -53,6 +54,7 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  *   <li>If {@code authoriseUser} is {@code true}, the current {@link User} must be authorized to execute the payload’s type via {@code assertAuthorized()}.</li>
  * </ul>
  *
+ * A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.
  * Body deserialization failures are reported during invocation rather than treated as a route mismatch.
  * The default web response mapper returns HTTP 400 without exposing internal deserialization details.
  *
@@ -143,6 +145,9 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
                 var formObject = DefaultWebRequestContext.getWebRequestContext(m).formObject();
                 return formObject.isEmpty() ? null : JsonUtils.convertValue(formObject, type);
             }
+            if (!isRaw(type) && message instanceof DeserializingMessage wire && emptyJsonBody(wire)) {
+                return null;
+            }
             return message.getPayloadAs(type);
         } catch (Exception e) {
             // Local and form binding use Jackson directly rather than the message serializer. Keep the same
@@ -153,6 +158,34 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             }
             throw e;
         }
+    }
+
+    private static boolean isRaw(Type type) {
+        return type == String.class || type == byte[].class
+               || type instanceof Class<?> c && InputStream.class.isAssignableFrom(c);
+    }
+
+    private static boolean emptyJsonBody(DeserializingMessage message) {
+        if (message instanceof ChunkedDeserializingMessage chunks) {
+            // The first chunk alone cannot tell us whether the body is empty.
+            return chunks.getAggregatedPayloadBytes().length == 0 && isJsonRequest(message);
+        }
+        var wire = message.getSerializedObjectIfPresent().orElse(null);
+        if (wire == null) {
+            return message.getPayload() instanceof byte[] bytes && bytes.length == 0 && isJsonRequest(message);
+        }
+        var data = wire.getData();
+        // The JSON decoder already handles absence. Other JSON media types arrive as raw bytes.
+        if ("application/json".equals(data.getFormat()) || !WebUtils.isJsonContentType(data.getFormat())) {
+            return false;
+        }
+        byte[] bytes = data.getValue();
+        return bytes != null && bytes.length == 0 && isJsonRequest(message);
+    }
+
+    private static boolean isJsonRequest(DeserializingMessage message) {
+        return !HttpRequestMethod.isWebsocket(message.getMetadata().get(WebRequest.methodKey))
+               && WebUtils.isJsonContentType(WebRequest.getHeader(message.getMetadata(), "Content-Type").orElse(null));
     }
 
     boolean shouldBindFormPayload(DeserializingMessage message, Parameter parameter) {
