@@ -83,7 +83,7 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
   not know. Old messages of the moved class are then no longer handled, and nothing fails.
 - **Rewrite stored documents.** An upcaster works each time a document is read; the stored document and what a
   search finds keep the old shape. A handler with `@HandleDocument` that returns the document stores it in the
-  current shape; see `/docs/sdk/search/document-lifecycle`.
+  current shape; see `/docs/sdk/guides/migrate-document-collection`.
 - **Registering.** In a Spring application an upcaster class is a bean. In a test it is passed to
   `TestFixture.create(...)` like a handler.
 - **A value type inside other types.** An upcaster works on a stored type as a whole. When a value type such as

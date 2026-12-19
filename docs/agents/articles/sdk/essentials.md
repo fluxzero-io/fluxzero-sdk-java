@@ -286,7 +286,7 @@ does ask for one.
 | Build a view with a stateful handler | `/docs/sdk/manuals/stateful` |
 | Connect domains with a stateful handler | `/docs/sdk/manuals/stateful` |
 | Wait for the answer of an outside system | `/docs/sdk/manuals/stateful` |
-| Migrate document collections | `/docs/sdk/operations/search-maintenance` |
+| Migrate document collections | `/docs/sdk/guides/migrate-document-collection` |
 | **Users and data** | |
 | Set up users and the user provider | `/docs/sdk/manuals/users` |
 | Set up roles | `/docs/sdk/manuals/authorization` |

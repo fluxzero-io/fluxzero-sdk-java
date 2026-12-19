@@ -8841,6 +8841,10 @@
         {
           "path": "/docs/sdk/guides/move-handler-between-consumers",
           "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
         }
       ]
     },
@@ -9927,6 +9931,10 @@
         {
           "path": "/docs/sdk/search/document-lifecycle",
           "description": "Document lifecycle"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
         }
       ]
     },
@@ -10555,6 +10563,44 @@
       ]
     },
     {
+      "path": "/docs/sdk/guides/migrate-document-collection",
+      "title": "Migrate a document collection",
+      "summary": "Guide for stored documents that get a new shape, with a revision, an upcaster and a @HandleDocument handler that stores them again, and for moving documents to another collection.",
+      "source": "articles/sdk/guides/migrate-document-collection.md",
+      "symbols": [
+        "@HandleDocument",
+        "@Revision",
+        "@Upcast",
+        "Search.move",
+        "DocumentStore.moveDocument",
+        "@Searchable",
+        "migrate documents",
+        "minIndex"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Search collections of your own"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Revisions and upcasters"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search maintenance operations"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/guides/move-handler-between-consumers",
       "title": "Move a handler to another consumer",
       "summary": "Guide for splitting a consumer or merging consumers at a fixed index without missing a message, and for running one handler in two consumers to fill a view again.",
@@ -10721,6 +10767,10 @@
         {
           "path": "/docs/sdk/operations/search-maintenance",
           "description": "Search Document And Collection Maintenance"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
         }
       ]
     },

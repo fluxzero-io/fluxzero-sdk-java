@@ -86,7 +86,7 @@ public class ReleaseNoteWatcher {
 
 The method gets the documents of a collection as they are stored, much like an event handler gets events. A
 method that returns a document changes the collection; that is how stored documents get a new shape, see
-`/docs/sdk/manuals/versioning`.
+`/docs/sdk/guides/migrate-document-collection`.
 
 ## Edge cases
 
