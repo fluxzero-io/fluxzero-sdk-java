@@ -8837,6 +8837,10 @@
         {
           "path": "/docs/sdk/guides/receive-webhooks",
           "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
         }
       ]
     },
@@ -9992,6 +9996,10 @@
         {
           "path": "/docs/sdk/tracking/error-policy",
           "description": "Error policy"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
         }
       ]
     },
@@ -10543,6 +10551,35 @@
         {
           "path": "/docs/sdk/manuals/errors",
           "description": "Errors"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/move-handler-between-consumers",
+      "title": "Move a handler to another consumer",
+      "summary": "Guide for splitting a consumer or merging consumers at a fixed index without missing a message, and for running one handler in two consumers to fill a view again.",
+      "source": "articles/sdk/guides/move-handler-between-consumers.md",
+      "symbols": [
+        "ConsumerConfiguration",
+        "addConsumerConfiguration",
+        "minIndex",
+        "maxIndexExclusive",
+        "exclusiveBeforeMinIndex",
+        "exclusiveAfterMaxIndex",
+        "exclusive",
+        "IndexUtils.indexFromTimestamp",
+        "split consumer",
+        "merge consumers",
+        "FluxzeroCustomizer"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
         }
       ]
     },

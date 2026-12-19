@@ -104,5 +104,6 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 
 ## More
 
-All settings of a consumer are in the Javadoc of `Consumer`. `/docs/sdk/tracking` describes tracking as a whole
+Moving a handler to another consumer without missing a message, and one handler in two consumers, are in
+`/docs/sdk/guides/move-handler-between-consumers`. All settings of a consumer are in the Javadoc of `Consumer`. `/docs/sdk/tracking` describes tracking as a whole
 and `/docs/sdk/tracking/error-policy` the choice of what happens after a failure.

@@ -268,8 +268,8 @@ does ask for one.
 | Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/manuals/consumers` |
 | Correct errors afterwards | `/docs/sdk/manuals/errors` |
 | Choose what happens when a handler fails | `/docs/sdk/manuals/consumers` |
-| Split a consumer, or merge two consumers | `/docs/sdk/tracking` |
-| Use one handler for live and historical events | `/docs/sdk/tracking` |
+| Split a consumer, or merge two consumers | `/docs/sdk/guides/move-handler-between-consumers` |
+| Use one handler for live and historical events | `/docs/sdk/guides/move-handler-between-consumers` |
 | Intercept messages | `/docs/sdk/manuals/interceptors` |
 | Add a custom handler parameter | `/docs/sdk/manuals/parameters` |
 | Publish and handle metrics | `/docs/sdk/manuals/metrics` |
