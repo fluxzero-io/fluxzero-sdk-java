@@ -574,6 +574,9 @@ Runtime replacement: keep externally visible effects replay-safe when an unconfi
 
 ## HTTP Status Mapping
 
+A matched route with an unreadable body returns HTTP 400 without invoking the endpoint, including with a configured UserProvider. The default deserialization response is a fixed request-format message; internal causes remain available for diagnosis.
+
+
 Fluxzero's `DefaultWebResponseMapper` automatically maps every endpoint handler result or exception to the outgoing
 HTTP response:
 
@@ -594,7 +597,8 @@ payload or parameter validation raises `ValidationException`; the client already
 Return a full `WebResponse` only when an endpoint needs a non-default status, payload, or headers. To change mapping
 rules application-wide, use `replaceWebResponseMapper(...)`; in Spring, provide a `WebResponseMapper` bean.
 
-Exceptions mapped to 400, 401, or 403 expose their message. Timeouts use a fixed retry-later message, while unexpected
+Validation, authentication, authorization and other functional exceptions expose their public message.
+Deserialization failures use a fixed request-format message. Timeouts use a fixed retry-later message, while unexpected
 exceptions produce a generic 500 response without exposing internal details.
 
 Automatically mapped web responses also perform best-effort content negotiation from the request `Accept` header:

@@ -132,8 +132,87 @@ class ProxyServerTest {
         }
     }
 
+    record TypedWebInput(java.time.LocalDate date, int count) {}
+
     @Nested
     class Basic {
+
+        @Test
+        void emptyJsonBodyBinding() {
+            testFixture.registerHandlers(new Object() {
+                @HandlePost("/ordinary")
+                String ordinary(TypedWebInput input) {
+                    return input == null ? "absent" : "value";
+                }
+
+                @HandlePost("/bytes")
+                String bytes(byte[] input) {
+                    return input == null ? "absent" : "length=" + input.length;
+                }
+            });
+            String formatError = "The request could not be read. Please check its format.";
+            for (String type : List.of("application/json", "application/json; charset=utf-8", "application/problem+json")) {
+                checkJsonBody(type, "/ordinary", "", 200, "absent");
+                checkJsonBody(type, "/ordinary", "null", 200, "absent");
+                checkJsonBody(type, "/ordinary", "{", 400, formatError);
+                checkJsonBody(type, "/ordinary", " ", 400, formatError);
+                checkJsonBody(type, "/ordinary", " \t\r\n", 400, formatError);
+                checkJsonBody(type, "/ordinary", " \t{}\r\n", 200, "value");
+                checkJsonBody(type, "/ordinary", " \tnull\r\n", 200, "absent");
+                checkJsonBody(type, "/bytes", " \t\r\n", 200, type.equals("application/json") ? "absent" : "length=4");
+                checkJsonBody(type, "/bytes", "\"AQI=\"", 200, type.equals("application/json") ? "length=2" : "length=6");
+            }
+        }
+
+        private void checkJsonBody(String type, String path, String body, int status, String expected) {
+            testFixture.whenApplying(fc -> httpClient.send(
+                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + path))
+                                    .header("Content-Type", type).timeout(Duration.ofSeconds(5))
+                                    .POST(body.isEmpty() ? BodyPublishers.noBody() : BodyPublishers.ofString(body)).build(),
+                            BodyHandlers.ofString()))
+                    .verifyResult(response -> {
+                        assertEquals(status, response.statusCode(), type + path + " [" + body + "]");
+                        assertEquals(expected, response.body());
+                    });
+        }
+
+        @Test
+        void malformedTypedJsonReturnsBadRequestWithoutInvokingHandler() {
+            var invocations = new java.util.concurrent.atomic.AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost("/typed-input")
+                String post(TypedWebInput input) {
+                    invocations.incrementAndGet();
+                    return "accepted";
+                }
+            });
+            for (String body : List.of("{", "{\"date\":\"102026-01-20\",\"count\":1}",
+                                       "{\"date\":\"2026-01-20\",\"count\":\"invalid\"}")) {
+                testFixture.whenApplying(fc -> httpClient.send(
+                                newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/typed-input"))
+                                        .header("Content-Type", "application/json")
+                                        .timeout(Duration.ofSeconds(5)).POST(BodyPublishers.ofString(body)).build(),
+                                BodyHandlers.ofString()))
+                        .verifyResult(response -> {
+                            assertEquals(400, response.statusCode());
+                            assertEquals("The request could not be read. Please check its format.", response.body());
+                        });
+                assertEquals(0, invocations.get());
+            }
+            testFixture.whenApplying(fc -> httpClient.send(
+                            newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/typed-input"))
+                                    .header("Content-Type", "application/json")
+                                    .timeout(Duration.ofSeconds(5))
+                                    .POST(BodyPublishers.ofString("{\"date\":\"2026-01-20\",\"count\":1}")).build(),
+                            BodyHandlers.ofString()))
+                    .verifyResult(response -> {
+                        assertEquals(200, response.statusCode());
+                        assertEquals("accepted", response.body());
+                    });
+            assertEquals(1, invocations.get());
+        }
+
+
 
         @Test
         void httpOnlyProxyCannotShareAnOccupiedLoopbackPort() throws Exception {
