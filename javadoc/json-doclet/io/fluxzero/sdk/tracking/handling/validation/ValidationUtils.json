@@ -13,6 +13,14 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "declaresAuthorizationCache",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.declaresAuthorizationCache",
+    "type" : "java.util.function.Function<java.lang.reflect.Executable,java.lang.Boolean>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "defaultValidator",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.defaultValidator",
     "type" : "io.fluxzero.sdk.tracking.handling.validation.Validator",
@@ -352,6 +360,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns the validator configured on the current {@link Fluxzero} instance, falling back to the SDK default when no\n configured validator can be found.\n"
+  }, {
+    "name" : "declaresAuthorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#declaresAuthorization",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the method itself declares who may invoke it, as opposed to inheriting that from its class or\n package. A method that declares {@link NoUserRequired} does not count.\n\n @param method the handler method\n @return whether an authorization annotation on the method restricts its callers\n"
   }, {
     "name" : "getConstraintViolations",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#getConstraintViolations",
