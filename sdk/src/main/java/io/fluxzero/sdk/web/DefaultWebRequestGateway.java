@@ -59,6 +59,8 @@ import static java.lang.Thread.currentThread;
 public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGateway>
         implements WebRequestGateway {
     static final String MAX_CONCURRENT_PER_ORIGIN_PROPERTY = "fluxzero.web.native.maxConcurrentPerOrigin";
+    static final String HONOR_RETRY_AFTER_PROPERTY = "fluxzero.web.native.honorRetryAfter";
+    private static final LocalDate RETRY_AFTER_DEFAULTS_VERSION = LocalDate.of(2026, 12, 17);
     static final String DEFAULT_REDIRECT_POLICY_PROPERTY = "fluxzero.web.defaultRedirectPolicy";
     static final LocalDate SAME_ORIGIN_DEFAULTS_VERSION = LocalDate.of(2026, 8, 26);
 
@@ -95,7 +97,7 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
      *
      * @param delegate       gateway used for proxy-routed requests
      * @param serializer     serializer used to encode native HTTP request bodies
-     * @param propertySource application property source used to resolve the versioned redirect default
+     * @param propertySource application property source for native HTTP settings and versioned defaults
      * @param metricsGateway metrics gateway, or {@code null} when automatic metrics are globally disabled
      */
     public DefaultWebRequestGateway(GenericGateway delegate, Serializer serializer, PropertySource propertySource,
@@ -142,7 +144,20 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
         if (limit < 0) {
             throw new IllegalArgumentException(MAX_CONCURRENT_PER_ORIGIN_PROPERTY + " must be >= 0");
         }
-        return () -> new NativeWebRequestClient(serializer, limit);
+        boolean honorRetryAfter = resolveHonorRetryAfter(source);
+        return () -> new NativeWebRequestClient(serializer, limit, honorRetryAfter);
+    }
+
+    static boolean resolveHonorRetryAfter(PropertySource source) {
+        String configured = source.get(HONOR_RETRY_AFTER_PROPERTY);
+        if (configured == null) {
+            return ApplicationProperties.defaultsVersionAtLeast(source, RETRY_AFTER_DEFAULTS_VERSION);
+        }
+        return switch (configured.trim().toLowerCase(Locale.ROOT)) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException(HONOR_RETRY_AFTER_PROPERTY + " must be true or false");
+        };
     }
 
     static RedirectPolicy resolveDefaultRedirectPolicy(PropertySource propertySource) {
@@ -302,11 +317,11 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            if (!super.cancel(mayInterruptIfRunning)) {
-                return false;
+            // Public completion callbacks can run inline and resume a pending retry.
+            if (!isDone()) {
+                requestFuture.cancel(mayInterruptIfRunning);
             }
-            requestFuture.cancel(mayInterruptIfRunning);
-            return true;
+            return super.cancel(mayInterruptIfRunning);
         }
     }
 

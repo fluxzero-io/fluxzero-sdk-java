@@ -3756,6 +3756,8 @@
         "WebRequestSettings",
         "RetryPolicy.SAFE",
         "retryJitter",
+        "WebResponse.retryAfter",
+        "Retry-After",
         "maxConcurrentPerOrigin",
         "Fluxzero.sendWebRequestAndWait",
         "sendWebRequestAndWait",
