@@ -311,9 +311,8 @@ independently.
 
 ## Isolate outbound failures without changing existing configurations
 
-The additional resilience controls are opt-in on both supported SDK lines. Existing applications retain
-`retryPolicy(LEGACY)`, fixed retry delays and no per-origin concurrency limit; no defaults-version threshold changes
-these settings.
+Retries are disabled by default. When you enable them, the default method policy is `retryPolicy(LEGACY)`.
+Jitter and per-origin concurrency limits are opt-in.
 
 Use `retryPolicy(RetryPolicy.SAFE)` for configured retries of GET, HEAD, PUT, DELETE, OPTIONS and TRACE, or of a
 request with exactly one nonblank `Idempotency-Key` header. For POST/PATCH, use a stable key supported by the upstream's
@@ -338,10 +337,31 @@ val settings = WebRequestSettings.builder()
     .build()
 ```
 
-With jitter enabled, each retry waits a randomized duration between half and all of `retryDelay`. All attempts,
+With jitter enabled, the local delay varies between half and all of `retryDelay`. All attempts,
 redirects and retry waits still consume the same timeout budget; retries do not reset it. Fixture retries enforce
 the same safety policy without actual retry waits. A new SDK publishes `maxRetries=0` for disallowed SAFE retries,
 so an older proxy also refrains from retrying them. Jitter requires an updated proxy on the proxy route.
+
+### Respect Retry-After on native HTTP requests
+
+If a service responds with HTTP 503 and `Retry-After: 10`, an eligible native retry waits at least ten seconds.
+A longer local delay still wins. The server minimum applies after jitter. If the delay reaches the remaining
+timeout or the server requests more than both one minute and the configured local delay, the client returns
+the last response immediately.
+
+`fluxzero.web.native.honorRetryAfter` (`FLUXZERO_WEB_NATIVE_HONOR_RETRY_AFTER`) defaults to `true` from
+`fluxzero.defaults.version=2026.12.17`. Set it explicitly to enable the behavior on older defaults or disable
+it on newer ones. This affects requests using `useNativeHttpClient(true)`. The proxy keeps its local retry policy.
+You still need a positive `maxRetries` and an eligible method and status. Add 429 to `retryableStatusCodes`
+if you want to retry that status.
+
+You can also read the delay with retries disabled. Pass the receipt time for HTTP dates.
+A single value in seconds or an HTTP date yields a nonnegative duration. Missing, invalid or repeated
+values yield an empty optional. An expired date yields zero.
+
+Use `WebResponse.retryAfter(Instant now)` to read the header independently of automatic retries.
+
+### Limit concurrent requests per origin
 
 Configure concurrency limits through the normal property infrastructure:
 
