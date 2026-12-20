@@ -563,6 +563,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "awaitForcedShutdown",
+    "qualifiedName" : "io.fluxzero.proxy.ProxyServer#awaitForcedShutdown",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "backendShutdown",
+      "type" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "cancel",
     "qualifiedName" : "io.fluxzero.proxy.ProxyServer#cancel",
     "returnType" : "void",
@@ -948,6 +964,37 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "rollbackStartup",
+    "qualifiedName" : "io.fluxzero.proxy.ProxyServer#rollbackStartup",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "forwarder",
+      "type" : "io.fluxzero.proxy.ForwardProxyConsumer.Lifecycle",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "io.fluxzero.proxy.ProxyRequestHandler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "closeClient",
+      "type" : "java.lang.Runnable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "failure",
+      "type" : "java.lang.Throwable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "start",
     "qualifiedName" : "io.fluxzero.proxy.ProxyServer#start",
     "returnType" : "io.fluxzero.proxy.ProxyServer",
@@ -1246,6 +1293,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Uses a caller-owned Jetty pool for isolated allocation tests and benchmarks. "
+  }, {
+    "name" : "stopBackend",
+    "qualifiedName" : "io.fluxzero.proxy.ProxyServer#stopBackend",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "registration",
+      "type" : "io.fluxzero.common.Registration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "writeReadiness",
     "qualifiedName" : "io.fluxzero.proxy.ProxyServer#writeReadiness",

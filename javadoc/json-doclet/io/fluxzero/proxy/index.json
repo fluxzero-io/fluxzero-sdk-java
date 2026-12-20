@@ -10,11 +10,6 @@
     "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer",
     "kind" : "class"
   }, {
-    "file" : "ForwardProxyConsumer.ActiveRequest.json",
-    "name" : "ForwardProxyConsumer.ActiveRequest",
-    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$ActiveRequest",
-    "kind" : "record"
-  }, {
     "file" : "ForwardProxyConsumer.CancellableResponseFuture.json",
     "name" : "ForwardProxyConsumer.CancellableResponseFuture",
     "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$CancellableResponseFuture",

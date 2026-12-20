@@ -1319,7 +1319,7 @@
   }, {
     "name" : "handleAsync",
     "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer#handleAsync",
-    "returnType" : "io.fluxzero.proxy.ForwardProxyConsumer.ActiveRequest",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -1339,8 +1339,24 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "scheduledRequest",
-      "type" : "io.fluxzero.proxy.ForwardProxyConsumer.ScheduledRequest",
+      "name" : "execution",
+      "type" : "io.fluxzero.proxy.ForwardProxyConsumer.CancellableResponseFuture",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "handoff",
+    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer#handoff",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "requeued",
+      "type" : "java.util.List<io.fluxzero.proxy.ForwardProxyConsumer.ScheduledRequest>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1743,8 +1759,8 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "client",
-      "type" : "java.net.http.HttpClient",
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.RedirectPolicy",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -1919,12 +1935,6 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
-    "name" : "ActiveRequest",
-    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$ActiveRequest",
-    "kind" : "record",
-    "modifiers" : [ "final", "private", "static" ],
-    "annotations" : [ ]
-  }, {
     "name" : "CancellableResponseFuture",
     "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$CancellableResponseFuture",
     "kind" : "class",
