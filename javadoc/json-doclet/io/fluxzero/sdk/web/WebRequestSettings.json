@@ -16,7 +16,7 @@
     "annotationType" : "lombok.extern.jackson.Jacksonized",
     "values" : {}
   } ],
-  "documentation" : " Configuration settings for a {@link WebRequest} sent via the {@link WebRequestGateway}.\n <p>\n By default, requests are published as Fluxzero messages and forwarded by the Fluxzero proxy. Applications can opt\n into execution by the SDK's native HTTP client instead. Retries after transport failures or configured HTTP response\n statuses apply within the configured overall timeout.\n\n <p><strong>Example usage:</strong></p>\n <pre>{@code\n WebRequestSettings settings = WebRequestSettings.builder()\n     .httpVersion(HttpVersion.HTTP_2)\n     .timeout(Duration.ofSeconds(30))\n     .consumer(\"google-traffic\")\n     .maxRetries(2)\n     .retryDelay(Duration.ofMillis(250))\n     .retryableStatusCodes(Set.of(502, 503, 504))\n     .build();\n }</pre>\n\n @see WebRequestGateway#sendAndWait(WebRequest, WebRequestSettings)\n",
+  "documentation" : " Configuration settings for a {@link WebRequest} sent via the {@link WebRequestGateway}.\n <p>\n By default, requests are published as Fluxzero messages and forwarded by the Fluxzero proxy. Applications can opt\n into execution by the SDK's native HTTP client instead. Retries after transport failures or configured HTTP response\n statuses apply within the configured overall timeout.\n\n <p><strong>Example usage:</strong></p>\n <pre>{@code\n WebRequestSettings settings = WebRequestSettings.builder()\n     .httpVersion(HttpVersion.HTTP_2)\n     .timeout(Duration.ofSeconds(30))\n     .consumer(\"google-traffic\")\n     .maxRetries(2)\n     .retryPolicy(RetryPolicy.SAFE)\n     .retryDelay(Duration.ofMillis(250))\n     .retryableStatusCodes(Set.of(502, 503, 504))\n     .build();\n }</pre>\n\n @see WebRequestGateway#sendAndWait(WebRequest, WebRequestSettings)\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
@@ -79,7 +79,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " Fixed delay before each retry. Defaults to one second. The delay counts toward {@link #timeout}; no new attempt\n starts when the delay no longer fits before the request deadline. Negative values are treated as zero.\n",
+    "documentation" : " Local delay before each retry. Defaults to one second. Negative values are treated as zero.\n On the native HTTP client, a valid {@code Retry-After} sets a minimum after {@link #retryJitter}\n when {@code fluxzero.web.native.honorRetryAfter} is enabled (from defaults version {@code 2026.12.17}).\n If the delay reaches the remaining {@link #timeout}, the last response is returned. Native HTTP also\n returns it when the server asks for more than both one minute and the configured local delay.\n Proxy requests retain their local retry delay.\n",
     "constantValue" : null
   }, {
     "name" : "retryJitter",
@@ -90,7 +90,7 @@
       "annotationType" : "lombok.Builder.Default",
       "values" : {}
     } ],
-    "documentation" : " Randomize each retry delay uniformly between half and all of retryDelay, within the existing timeout budget.\n Disabled by default to preserve fixed-delay configurations. Does not change fixture execution time.\n",
+    "documentation" : " Randomize the local delay uniformly between half and all of {@link #retryDelay} before applying any\n {@code Retry-After} minimum.\n Disabled by default to preserve fixed-delay configurations. Does not change fixture execution time.\n",
     "constantValue" : null
   }, {
     "name" : "retryPolicy",
@@ -118,7 +118,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " HTTP response statuses that may trigger a retry when {@link #maxRetries} is positive. Defaults to common\n transient server failures: 500, 502, 503, and 504. Configure an empty set to retry transport failures only, or\n provide a custom set for destination-specific response statuses. Other responses are returned immediately.\n",
+    "documentation" : " HTTP statuses eligible for retries with a positive {@link #maxRetries}. A custom set replaces the defaults\n (500, 502, 503 and 504). Include 429 explicitly to retry it. An empty set allows only transport retries.\n",
     "constantValue" : null
   }, {
     "name" : "timeout",
@@ -155,6 +155,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "nextHttpRetryDelay",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequestSettings#nextHttpRetryDelay",
+    "returnType" : "java.time.Duration",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "response",
+      "type" : "io.fluxzero.sdk.web.WebResponse",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Selects the delay for an eligible HTTP retry, honoring a single {@code Retry-After} value in seconds or\n as an HTTP date. Missing or invalid values leave the local delay unchanged. Callers must still check the\n remaining timeout before scheduling the retry.\n"
+  }, {
     "name" : "nextRetryDelay",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequestSettings#nextRetryDelay",
     "returnType" : "java.time.Duration",
@@ -164,7 +180,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Selects the next nonnegative retry delay; callers must still check their remaining timeout budget. "
+    "documentation" : "Selects the nonnegative local retry delay. Callers must still check their remaining timeout budget. "
   }, {
     "name" : "nextRetryDelay",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequestSettings#nextRetryDelay",
