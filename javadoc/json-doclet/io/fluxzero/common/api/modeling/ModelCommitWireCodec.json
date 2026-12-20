@@ -50,6 +50,14 @@
     "documentation" : null,
     "constantValue" : 268435456
   }, {
+    "name" : "PROTECTED_KEYS",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitWireCodec.PROTECTED_KEYS",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 4
+  }, {
     "name" : "READ_TARGET_ONLY",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitWireCodec.READ_TARGET_ONLY",
     "type" : "int",
@@ -500,6 +508,22 @@
     "parameters" : [ {
       "name" : "value",
       "type" : "io.fluxzero.common.api.RequestResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "singleStepKeys",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitWireCodec#singleStepKeys",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "commit",
+      "type" : "io.fluxzero.common.api.modeling.CommitModels",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

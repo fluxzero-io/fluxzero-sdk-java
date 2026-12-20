@@ -48,6 +48,19 @@
     "documentation" : " Required deletion scope.\n",
     "constantValue" : null
   }, {
+    "name" : "dropProtectedData",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.PlanModelDeletion.dropProtectedData",
+    "type" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_DEFAULT"
+      }
+    } ],
+    "documentation" : "Whether to erase managed values losing their last Model reference in this deletion. ",
+    "constantValue" : null
+  }, {
     "name" : "maxDepth",
     "qualifiedName" : "io.fluxzero.common.api.modeling.PlanModelDeletion.maxDepth",
     "type" : "int",
@@ -100,6 +113,66 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "PlanModelDeletion",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.PlanModelDeletion#PlanModelDeletion",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Plans a deletion with the default selection bounds and an explicit value policy. "
+  }, {
+    "name" : "PlanModelDeletion",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.PlanModelDeletion#PlanModelDeletion",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxDepth",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxModels",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxSampleSize",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Plans a deletion retaining protected values, as in the original protocol. "
   } ],
   "methods" : [ {
     "name" : "toMetric",

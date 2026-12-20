@@ -251,6 +251,27 @@
     "varArgs" : false,
     "documentation" : "Runs interceptors and immediate assertions without applying or committing. "
   }, {
+    "name" : "automaticHandler",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#automaticHandler",
+    "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "decorator",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "automaticHandlerTarget",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#automaticHandlerTarget",
     "returnType" : "java.lang.Class<?>",
@@ -483,7 +504,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Applies one existing globally published event without republishing it. "
+    "documentation" : " Applies one existing globally published event without republishing it. Call from the matching event\n tracker batch or supply the original message ID and metadata outside event tracking. The SDK needs\n the original protected keys and their namespace to link them to the new Models.\n"
   }, {
     "name" : "pipeline",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#pipeline",

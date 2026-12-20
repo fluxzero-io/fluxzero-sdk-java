@@ -96,6 +96,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "hasProtectedKeys",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitWireCodec$RequestBatchDescriptor#hasProtectedKeys",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "hashCode",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelCommitWireCodec$RequestBatchDescriptor#hashCode",
     "returnType" : "int",

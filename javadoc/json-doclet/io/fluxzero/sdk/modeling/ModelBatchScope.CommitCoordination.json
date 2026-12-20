@@ -565,7 +565,7 @@
   }, {
     "name" : "submit",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelBatchScope$CommitCoordination#submit",
-    "returnType" : "void",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Object>",
     "modifiers" : [ ],
     "annotations" : [ ],
     "typeParameters" : [ ],

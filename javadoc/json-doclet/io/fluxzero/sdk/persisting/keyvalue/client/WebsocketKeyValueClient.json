@@ -77,6 +77,30 @@
     "documentation" : " Constructs a new WebsocketKeyValueClient instance.\n\n @param endpointUri the URI of the WebSocket server endpoint to connect to.\n @param client      the WebSocketClient instance used for handling the WebSocket connection.\n @param sendMetrics a flag indicating whether to enable metrics collection for this client. If true, metrics will\n                    be sent.\n"
   } ],
   "methods" : [ {
+    "name" : "adaptRequestForSession",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.WebsocketKeyValueClient#adaptRequestForSession",
+    "returnType" : "io.fluxzero.common.api.Request",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.Request",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "session",
+      "type" : "io.fluxzero.sdk.common.websocket.WebsocketSession",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "deleteValue",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.WebsocketKeyValueClient#deleteValue",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
@@ -113,6 +137,35 @@
     "parameters" : [ {
       "name" : "key",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "putProtectedValue",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.WebsocketKeyValueClient#putProtectedValue",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "value",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -169,6 +222,44 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "releaseProtectedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.WebsocketKeyValueClient#releaseProtectedValues",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "keys",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "supportsProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.WebsocketKeyValueClient#supportsProtectedValueErasure",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

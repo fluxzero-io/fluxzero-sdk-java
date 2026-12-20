@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "created",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$PreparedProtection.created",
+    "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.EventValues",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "input",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$PreparedProtection.input",
     "type" : "io.fluxzero.common.api.Data<byte[]>",
@@ -94,6 +102,11 @@
       "type" : "io.fluxzero.common.api.Metadata",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "created",
+      "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.EventValues",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -112,6 +125,17 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "created",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$PreparedProtection#created",
+    "returnType" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.EventValues",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -248,6 +272,11 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
+    "name" : "created",
+    "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.EventValues",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
     "name" : "input",
     "type" : "io.fluxzero.common.api.Data<byte[]>",
     "annotations" : [ ],

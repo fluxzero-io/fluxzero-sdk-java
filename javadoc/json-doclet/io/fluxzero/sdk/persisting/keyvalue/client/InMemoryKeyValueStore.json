@@ -10,6 +10,30 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient" ],
   "fields" : [ {
+    "name" : "models",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore.models",
+    "type" : "java.util.Map<java.lang.String,java.util.Set<java.lang.String>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "owners",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore.owners",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "references",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore.references",
+    "type" : "java.util.Map<java.lang.String,java.util.Set<java.lang.String>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "values",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore.values",
     "type" : "java.util.Map<java.lang.String,io.fluxzero.common.api.Data<byte[]>>",
@@ -62,7 +86,7 @@
     "name" : "deleteValue",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#deleteValue",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
-    "modifiers" : [ "public" ],
+    "modifiers" : [ "public", "synchronized" ],
     "annotations" : [ {
       "annotationType" : "java.lang.Override",
       "values" : {}
@@ -83,6 +107,43 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "detach",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#detach",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "erase",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#erase",
+    "returnType" : "void",
+    "modifiers" : [ "public", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "selected",
+      "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Unlinks selected Models. A retained last value also loses automatic command ownership. "
+  }, {
     "name" : "getValue",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#getValue",
     "returnType" : "io.fluxzero.common.api.Data<byte[]>",
@@ -102,10 +163,55 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "link",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#link",
+    "returnType" : "void",
+    "modifiers" : [ "public", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "commit",
+      "type" : "io.fluxzero.common.api.modeling.CommitModels",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Called under the namespace's Model commit lock, after acceptance. "
+  }, {
+    "name" : "putProtectedValue",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#putProtectedValue",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public", "synchronized" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "value",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "putValue",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#putValue",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
-    "modifiers" : [ "public" ],
+    "modifiers" : [ "public", "synchronized" ],
     "annotations" : [ {
       "annotationType" : "java.lang.Override",
       "values" : {}
@@ -154,6 +260,70 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "releaseProtectedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#releaseProtectedValues",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public", "synchronized" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "keys",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "supportsProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#supportsProtectedValueErasure",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "verifyProtectedValue",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore#verifyProtectedValue",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "value",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Checks a transport retry without inserting a missing key. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

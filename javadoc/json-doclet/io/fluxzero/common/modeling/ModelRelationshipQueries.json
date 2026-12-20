@@ -79,6 +79,37 @@
     "varArgs" : false,
     "documentation" : "Stable fingerprint for one ordered hard-deletion selection. "
   }, {
+    "name" : "deletionFingerprint",
+    "qualifiedName" : "io.fluxzero.common.modeling.ModelRelationshipQueries#deletionFingerprint",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "rootId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "orderedIds",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Bind the value policy to confirmation, retaining legacy fingerprints for non-dropping plans. "
+  }, {
     "name" : "descendantLineage",
     "qualifiedName" : "io.fluxzero.common.modeling.ModelRelationshipQueries#descendantLineage",
     "returnType" : "java.util.Set<java.lang.String>",

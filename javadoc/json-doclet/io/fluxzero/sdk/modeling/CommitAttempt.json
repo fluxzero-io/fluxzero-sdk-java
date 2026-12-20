@@ -2185,7 +2185,7 @@
   }, {
     "name" : "submit",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#submit",
-    "returnType" : "void",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Object>",
     "modifiers" : [ ],
     "annotations" : [ ],
     "typeParameters" : [ ],

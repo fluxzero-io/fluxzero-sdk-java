@@ -76,6 +76,38 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.@lombok.NonNull Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.@lombok.NonNull ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Deletes one Model with an explicit value policy. Descendants require a confirmed plan. "
+  }, {
+    "name" : "deleteModel",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelRepository#deleteModel",
+    "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.modeling.ModelDeletionResult>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
       "name" : "deletionId",
       "type" : "java.lang.@lombok.NonNull String",
       "varArgs" : false,
@@ -130,6 +162,46 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Executes or resumes an exact-model hard deletion using an explicit durable idempotency key.\n Descendant deletion still requires a confirmed plan.\n"
+  }, {
+    "name" : "deleteModel",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelRepository#deleteModel",
+    "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.modeling.ModelDeletionResult>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "deletionId",
+      "type" : "java.lang.@lombok.NonNull String",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "modelId",
+      "type" : "java.lang.@lombok.NonNull Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.@lombok.NonNull ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Executes or resumes one deletion. Retries must use the same value policy. "
   }, {
     "name" : "diagnostics",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelRepository#diagnostics",
@@ -920,6 +992,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Creates a bounded, non-mutating plan for an explicit model hard deletion.\n <p>\n A descendant cascade must be planned and confirmed before execution. The returned published-event count makes\n clear that globally published events are outside the model-stream erasure boundary.\n Descendants include retained deleted-parent lineage after nested logical cascades, but not earlier ordinary\n detachments or moves. Inspect the plan before confirming it: upgrading cannot reconstruct missing lineage\n markers written by older store implementations.\n"
+  }, {
+    "name" : "planDeletion",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelRepository#planDeletion",
+    "returnType" : "io.fluxzero.common.api.modeling.ModelDeletionPlan",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.@lombok.NonNull Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.@lombok.NonNull ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Plans deletion with an explicit choice overriding {@code fluxzero.protectedData.dropOnModelDeletion}.\n False unlinks the selected Models but leaves values in storage, unreachable via those Models.\n True deletes a value only when its last Model reference disappears. Confirmation uses the planned choice.\n"
   }, {
     "name" : "registerGraphProjection",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelRepository#registerGraphProjection",

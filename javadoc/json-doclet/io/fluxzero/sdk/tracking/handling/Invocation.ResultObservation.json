@@ -146,6 +146,17 @@
     "varArgs" : false,
     "documentation" : "Invokes a handler inside an existing {@link Invocation} and exposes its deferred result, if any. "
   }, {
+    "name" : "observesCleanup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation$ResultObservation#observesCleanup",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether a retry must share the original protected input's final outcome. "
+  }, {
     "name" : "observesDeferredResult",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation$ResultObservation#observesDeferredResult",
     "returnType" : "boolean",

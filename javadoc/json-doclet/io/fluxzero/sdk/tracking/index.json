@@ -130,6 +130,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker",
     "kind" : "class"
   }, {
+    "file" : "Tracker.PositionAction.json",
+    "name" : "Tracker.PositionAction",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker$PositionAction",
+    "kind" : "record"
+  }, {
     "file" : "Tracking.json",
     "name" : "Tracking",
     "qualifiedName" : "io.fluxzero.sdk.tracking.Tracking",

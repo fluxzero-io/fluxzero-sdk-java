@@ -607,6 +607,22 @@
     "varArgs" : false,
     "documentation" : " Resolves the configured order for the given component.\n <p>\n This first checks Fluxzero's own {@link Order} annotation and then falls back to Spring's\n {@code org.springframework.core.annotation.Order} when present on the classpath.\n\n @param component the component to inspect\n @return the configured order value, or {@code 0} if no order annotation is present\n"
   }, {
+    "name" : "protectedNamespace",
+    "qualifiedName" : "io.fluxzero.sdk.common.ClientUtils#protectedNamespace",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.configuration.client.Client",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the concrete namespace used for protected references, including the default WebSocket namespace. "
+  }, {
     "name" : "readOrderValue",
     "qualifiedName" : "io.fluxzero.sdk.common.ClientUtils#readOrderValue",
     "returnType" : "java.util.Optional<java.lang.Integer>",

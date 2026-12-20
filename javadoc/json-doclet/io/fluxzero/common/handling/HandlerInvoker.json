@@ -261,6 +261,22 @@
     "varArgs" : false,
     "documentation" : " Wraps a {@link ThrowingRunnable} in a {@code HandlerInvoker}.\n\n @param task the task to run\n @return a {@code HandlerInvoker} that runs the given task\n"
   }, {
+    "name" : "unwrap",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInvoker#unwrap",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "invoker",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the original invoker beneath any standard delegating invokers. "
+  }, {
     "name" : "wasSkipped",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInvoker#wasSkipped",
     "returnType" : "boolean",

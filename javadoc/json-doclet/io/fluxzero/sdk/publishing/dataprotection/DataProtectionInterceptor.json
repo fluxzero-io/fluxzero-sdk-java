@@ -8,7 +8,7 @@
     "annotationType" : "lombok.extern.slf4j.Slf4j",
     "values" : {}
   } ],
-  "documentation" : " A {@link DispatchInterceptor} and {@link HandlerInterceptor} that supports secure transmission of sensitive data\n fields by removing them from the payload before dispatch and restoring them during handling.\n\n <p>This interceptor works in two phases:\n <ul>\n   <li><strong>Dispatch phase:</strong>\n     <ul>\n       <li>Scans the payload for fields annotated with {@link ProtectData}.</li>\n       <li>Each such field receives a generated key. Values are stored securely when the message is externally\n       published; values used only by a local handler remain in memory.</li>\n       <li>The payload is cloned and sensitive fields are removed (set to {@code null}).</li>\n       <li>The generated key references and their dispatch namespace are stored in the message metadata under\n       {@link #METADATA_KEY} and {@link #NAMESPACE_METADATA_KEY}.</li>\n     </ul>\n   </li>\n   <li><strong>Handling phase:</strong>\n     <ul>\n       <li>Looks for protected data references in the message metadata.</li>\n       <li>If present, retrieves the original values from memory or the store using the generated keys.</li>\n       <li>Injects the retrieved values back into the message payload before invocation.</li>\n       <li>If the target method is annotated with {@link DropProtectedData}, the retained values are removed after\n       injection.</li>\n     </ul>\n   </li>\n </ul>\n\n <p>This strategy is useful for preventing sensitive or private data from being persisted to the message log,\n while still allowing handlers to receive full context during execution.\n\n <h2>Example</h2>\n <pre>{@code\n public class MyHandler {\n   @HandleCommand\n   public void handle(@ProtectData String ssn, ...) {\n     ...\n   }\n\n   @HandleCommand\n   @DropProtectedData\n   public void auditSensitive(@ProtectData String secretField, ...) {\n     ...\n     // After invocation, the secret is permanently removed\n   }\n }\n }\n </pre>\n\n <p>Note: The payload is cloned via (de)serialization to ensure the original object remains unmodified.\n\n @see ProtectData\n @see DropProtectedData\n @see DispatchInterceptor\n @see HandlerInterceptor\n",
+  "documentation" : " A {@link DispatchInterceptor} and {@link HandlerInterceptor} that supports secure transmission of sensitive data\n fields by removing them from the payload before dispatch and restoring them during handling.\n\n <p>This interceptor works in two phases:\n <ul>\n   <li><strong>Dispatch phase:</strong>\n     <ul>\n       <li>Scans the payload for fields annotated with {@link ProtectData}.</li>\n       <li>Each such field receives a generated key. Values are stored securely when the message is externally\n       published; values used only by a local handler remain in memory.</li>\n       <li>The payload is cloned and sensitive fields are removed (set to {@code null}).</li>\n       <li>The generated key references and their dispatch namespace are stored in the message metadata under\n       {@link #METADATA_KEY} and {@link #NAMESPACE_METADATA_KEY}.</li>\n     </ul>\n   </li>\n   <li><strong>Handling phase:</strong>\n     <ul>\n       <li>Looks for protected data references in the message metadata.</li>\n       <li>If present, retrieves the original values from memory or the store using the generated keys.</li>\n       <li>Injects the retrieved values back into the message payload before invocation.</li>\n       <li>Applies {@link DropProtectedData} after handling, including asynchronous completion or failure.</li>\n     </ul>\n   </li>\n </ul>\n\n <p>This strategy is useful for preventing sensitive or private data from being persisted to the message log,\n while still allowing handlers to receive full context during execution.\n\n <h2>Example</h2>\n <pre>{@code\n public class MyHandler {\n   @HandleCommand\n   public void handle(@ProtectData String ssn, ...) {\n     ...\n   }\n\n   @HandleCommand\n   @DropProtectedData\n   public void auditSensitive(@ProtectData String secretField, ...) {\n     ...\n     // The stored secret is removed after this invocation.\n   }\n }\n }\n </pre>\n\n <p>Note: The payload is cloned via (de)serialization to ensure the original object remains unmodified.\n\n @see ProtectData\n @see DropProtectedData\n @see DispatchInterceptor\n @see HandlerInterceptor\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.publishing.DispatchInterceptor", "io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor", "io.fluxzero.sdk.tracking.handling.HandlerInterceptor" ],
@@ -29,9 +29,25 @@
     "documentation" : null,
     "constantValue" : "$protectedDataNamespace"
   }, {
+    "name" : "OWNER_METADATA_KEY",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.OWNER_METADATA_KEY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Original owner of managed command values, even when dispatch rewrites the envelope ID. ",
+    "constantValue" : "$protectedDataOwner"
+  }, {
     "name" : "keyValueStore",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.keyValueStore",
     "type" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "managedProtection",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.managedProtection",
+    "type" : "boolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -49,6 +65,14 @@
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.pendingValues",
     "type" : "java.util.concurrent.ConcurrentMap<java.lang.String,io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData>",
     "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "preparationScope",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.preparationScope",
+    "type" : "java.lang.ScopedValue<io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.EventPreparation>",
+    "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -144,8 +168,59 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Creates an interceptor with an application-wide missing protected data policy.\n\n @param keyValueStore store containing protected values\n @param serializer serializer used to sanitize and restore payloads\n @param onMissingProtectedData application-wide fallback policy\n @param trackingMetricsEnabled whether skipped handlers should publish ignore-message metrics\n"
+  }, {
+    "name" : "DataProtectionInterceptor",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#DataProtectionInterceptor",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "keyValueStore",
+      "type" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "serializer",
+      "type" : "io.fluxzero.sdk.common.serialization.Serializer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onMissingProtectedData",
+      "type" : "io.fluxzero.sdk.publishing.dataprotection.MissingProtectedDataPolicy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "trackingMetricsEnabled",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "managedProtection",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Enables message-owned storage for commands and Model events when the application opts in. "
   } ],
   "methods" : [ {
+    "name" : "alreadyCompleted",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#alreadyCompleted",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "stage",
+      "type" : "java.util.concurrent.CompletionStage<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "beforeExternalDispatch",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#beforeExternalDispatch",
     "returnType" : "void",
@@ -220,6 +295,53 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "drop",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#drop",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "restored",
+      "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.RestoredMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "keys",
+      "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "failure",
+      "type" : "java.lang.Throwable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "dropsAfterHandling",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#dropsAfterHandling",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "invoker",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether a custom handler consumes the restored references at the end of this invocation. "
+  }, {
     "name" : "getPendingProtectedData",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#getPendingProtectedData",
     "returnType" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
@@ -255,7 +377,7 @@
     "name" : "getProtectedDataReferences",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#getProtectedDataReferences",
     "returnType" : "java.util.Set<java.lang.String>",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ {
       "annotationType" : "java.lang.SuppressWarnings",
       "values" : {
@@ -500,6 +622,32 @@
     "varArgs" : false,
     "documentation" : " Leaves a Model event unchanged, so the Model applies the update with its protected values, as it does when it\n is reconstructed. The values are replaced in the serialized form by\n {@link #modifySerializedMessage(SerializedMessage, DeserializingMessage, MessageType, String, String)}, which\n reuses the references of the applied update.\n"
   }, {
+    "name" : "invokeRestored",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#invokeRestored",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "restored",
+      "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.RestoredMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "invoker",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "java.util.function.Supplier<java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "isProtectedPath",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#isProtectedPath",
     "returnType" : "boolean",
@@ -519,6 +667,70 @@
     }, {
       "name" : "path",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "managedKeys",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#managedKeys",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "metadata",
+      "type" : "io.fluxzero.common.api.Metadata",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the distinct managed references from the final event or command. "
+  }, {
+    "name" : "managedKeys",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#managedKeys",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the managed keys actually referenced by this event, independent of the Model namespace. "
+  }, {
+    "name" : "managedStore",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#managedStore",
+    "returnType" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "manages",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#manages",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "io.fluxzero.common.MessageType",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -604,6 +816,38 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "passiveConsumer",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#passiveConsumer",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "pendingData",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#pendingData",
+    "returnType" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "references",
+      "type" : "java.lang.Iterable<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "prepareLocalDispatch",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#prepareLocalDispatch",
     "returnType" : "io.fluxzero.sdk.publishing.PreparedLocalDispatch",
@@ -622,6 +866,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "prepareModelEvents",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#prepareModelEvents",
+    "returnType" : "T",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "prepare",
+      "type" : "java.util.function.Supplier<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Tracks newly allocated Model event keys until synchronous preparation completes. An exception here\n proves the attempt was never submitted. Submitted attempts use the separate commit outcome protocol.\n"
   }, {
     "name" : "preserveLocalDispatchState",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#preserveLocalDispatchState",
@@ -692,6 +952,11 @@
     }, {
       "name" : "deferStorage",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageType",
+      "type" : "io.fluxzero.common.MessageType",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -808,6 +1073,43 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "releasesAutomaticCommand",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#releasesAutomaticCommand",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether automatic lifecycle management may release this command's unused managed references. "
+  }, {
+    "name" : "remove",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#remove",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "restored",
+      "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.RestoredMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "requireMatchingProtectedRepresentation",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor#requireMatchingProtectedRepresentation",
     "returnType" : "void",
@@ -883,7 +1185,7 @@
     } ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "m",
+      "name" : "input",
       "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
       "varArgs" : false,
       "annotations" : [ ]
@@ -919,11 +1221,6 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "key",
-      "type" : "java.lang.String",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
       "name" : "protectedValues",
       "type" : "java.util.Map<java.lang.String,java.lang.Object>",
       "varArgs" : false,
@@ -931,21 +1228,6 @@
     }, {
       "name" : "failedFields",
       "type" : "java.util.Set<java.lang.String>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "dropProtectedData",
-      "type" : "boolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "store",
-      "type" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "pending",
-      "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1119,6 +1401,33 @@
   "nestedTypes" : [ {
     "name" : "DataProtectionPlanKey",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$DataProtectionPlanKey",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "DiscardedEventValues",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$DiscardedEventValues",
+    "kind" : "class",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "DropObserver",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$DropObserver",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "static" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.FunctionalInterface",
+      "values" : {}
+    } ]
+  }, {
+    "name" : "EventPreparation",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$EventPreparation",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "EventValues",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$EventValues",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]

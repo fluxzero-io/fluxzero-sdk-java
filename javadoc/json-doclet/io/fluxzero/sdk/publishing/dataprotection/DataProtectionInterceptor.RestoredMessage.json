@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "keys",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage.keys",
+    "type" : "java.util.Collection<java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "message",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage.message",
     "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
@@ -18,9 +26,25 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "pending",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage.pending",
+    "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "skip",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage.skip",
     "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "store",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage.store",
+    "type" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -40,6 +64,21 @@
     }, {
       "name" : "skip",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "keys",
+      "type" : "java.util.Collection<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "store",
+      "type" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "pending",
+      "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -75,6 +114,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "keys",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage#keys",
+    "returnType" : "java.util.Collection<java.lang.String>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "message",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage#message",
     "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
@@ -86,9 +136,31 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "pending",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage#pending",
+    "returnType" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "skip",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage#skip",
     "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "store",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$RestoredMessage#store",
+    "returnType" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -110,13 +182,28 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
+    "name" : "keys",
+    "type" : "java.util.Collection<java.lang.String>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
     "name" : "message",
     "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
     "annotations" : [ ],
     "documentation" : null
   }, {
+    "name" : "pending",
+    "type" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.PendingProtectedData",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
     "name" : "skip",
     "type" : "boolean",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "store",
+    "type" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
     "annotations" : [ ],
     "documentation" : null
   } ],

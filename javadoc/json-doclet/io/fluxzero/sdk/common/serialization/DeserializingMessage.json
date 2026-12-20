@@ -1021,6 +1021,17 @@
     "varArgs" : false,
     "documentation" : " Returns whether the message already has a deserialized representation.\n"
   }, {
+    "name" : "isSplitCommand",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#isSplitCommand",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether this tracked command shares its position with another part after upcasting. "
+  }, {
     "name" : "putContext",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#putContext",
     "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
@@ -1299,6 +1310,12 @@
     "name" : "RestoredPayloadMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$RestoredPayloadMessage",
     "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "SplitCommand",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$SplitCommand",
+    "kind" : "enum",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {

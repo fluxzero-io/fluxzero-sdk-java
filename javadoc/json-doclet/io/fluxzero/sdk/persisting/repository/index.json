@@ -70,6 +70,11 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$InterceptedEvent",
     "kind" : "record"
   }, {
+    "file" : "DefaultModelRepository.Commit.ObservedCommit.json",
+    "name" : "DefaultModelRepository.Commit.ObservedCommit",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$ObservedCommit",
+    "kind" : "record"
+  }, {
     "file" : "DefaultModelRepository.Commit.Outcome.json",
     "name" : "DefaultModelRepository.Commit.Outcome",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$Outcome",
@@ -79,6 +84,11 @@
     "name" : "DefaultModelRepository.Commit.RelationshipUpdate",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$RelationshipUpdate",
     "kind" : "record"
+  }, {
+    "file" : "DefaultModelRepository.Commit.SubmissionObserver.json",
+    "name" : "DefaultModelRepository.Commit.SubmissionObserver",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$SubmissionObserver",
+    "kind" : "interface"
   }, {
     "file" : "DefaultModelRepository.CommittedRevision.json",
     "name" : "DefaultModelRepository.CommittedRevision",

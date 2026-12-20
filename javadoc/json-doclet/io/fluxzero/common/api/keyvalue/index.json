@@ -30,6 +30,21 @@
     "qualifiedName" : "io.fluxzero.common.api.keyvalue.KeyValuePair",
     "kind" : "class"
   }, {
+    "file" : "ProtectedValueKeys.json",
+    "name" : "ProtectedValueKeys",
+    "qualifiedName" : "io.fluxzero.common.api.keyvalue.ProtectedValueKeys",
+    "kind" : "class"
+  }, {
+    "file" : "ReleaseProtectedValues.json",
+    "name" : "ReleaseProtectedValues",
+    "qualifiedName" : "io.fluxzero.common.api.keyvalue.ReleaseProtectedValues",
+    "kind" : "class"
+  }, {
+    "file" : "StoreProtectedValue.json",
+    "name" : "StoreProtectedValue",
+    "qualifiedName" : "io.fluxzero.common.api.keyvalue.StoreProtectedValue",
+    "kind" : "class"
+  }, {
     "file" : "StoreValueIfAbsent.json",
     "name" : "StoreValueIfAbsent",
     "qualifiedName" : "io.fluxzero.common.api.keyvalue.StoreValueIfAbsent",

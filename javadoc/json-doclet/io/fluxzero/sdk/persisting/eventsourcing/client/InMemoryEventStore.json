@@ -100,7 +100,7 @@
   }, {
     "name" : "modelDeletions",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.modelDeletions",
-    "type" : "java.util.Map<java.lang.String,io.fluxzero.common.api.modeling.ModelDeletionResult>",
+    "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.CompletedDeletion>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -370,6 +370,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "protectedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.protectedValues",
+    "type" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "relationshipReadPositions",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.relationshipReadPositions",
     "type" : "java.util.Map<io.fluxzero.common.api.modeling.ModelRelationshipRead,java.lang.Long>",
@@ -621,6 +629,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "configureProtectedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore#configureProtectedValues",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "store",
+      "type" : "io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Binds this namespace's in-memory key-value store to its Model lifecycle. "
   }, {
     "name" : "currentParentIds",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore#currentParentIds",
@@ -1867,6 +1891,20 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "supportsProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore#supportsProtectedValueErasure",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "takeCompletedModelGraphProjectionWaiters",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore#takeCompletedModelGraphProjectionWaiters",
     "returnType" : "java.util.List<io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore.ModelGraphProjectionWaiterCompletion>",
@@ -2053,6 +2091,12 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "CompletedDeletion",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore$CompletedDeletion",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "ModelCommitMaterializer",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore$ModelCommitMaterializer",
     "kind" : "interface",

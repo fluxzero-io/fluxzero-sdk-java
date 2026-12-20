@@ -850,7 +850,7 @@
   }, {
     "name" : "storePositionSynchronously",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#storePositionSynchronously",
-    "returnType" : "void",
+    "returnType" : "boolean",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],

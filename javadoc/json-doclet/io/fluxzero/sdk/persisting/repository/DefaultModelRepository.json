@@ -122,10 +122,26 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "dropOnDeletion",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.dropOnDeletion",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "entityHelper",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.entityHelper",
     "type" : "io.fluxzero.sdk.modeling.EntityHelper",
     "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "explicitDropPolicy",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.explicitDropPolicy",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -242,6 +258,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "protectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.protectedValueErasure",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "publicationNamespace",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.publicationNamespace",
     "type" : "java.lang.String",
@@ -309,6 +333,14 @@
     "name" : "sourceCollections",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.sourceCollections",
     "type" : "java.util.concurrent.ConcurrentHashMap<java.lang.Class<?>,java.util.Optional<java.lang.String>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "warnedAboutRetainedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.warnedAboutRetainedValues",
+    "type" : "java.util.concurrent.atomic.AtomicBoolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -1047,6 +1079,32 @@
     "varArgs" : false,
     "documentation" : " Binds background cache replay to this repository's owning application, including namespace views. Builders\n configure this before exposing the repository. Standalone repositories do not infer ownership from callers.\n"
   }, {
+    "name" : "configureProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#configureProtectedValueErasure",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "enabled",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "dropOnDeletion",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "explicitDropPolicy",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Configures erasure of newly managed protected values before this repository is used. "
+  }, {
     "name" : "configureReplayRestoration",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#configureReplayRestoration",
     "returnType" : "void",
@@ -1142,6 +1200,17 @@
     "varArgs" : false,
     "documentation" : " Shares one deliberately current Graph per Model within a message. The Graph resolved first is handed out again\n until this instance starts a mutation, commits or deletes a Model, has a commit rejected, or until its tracker\n has observed a newer Model update. Without a message or a healthy tracker there is nothing to notice such a\n change with, and every call loads.\n"
   }, {
+    "name" : "defaultDropOnDeletion",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#defaultDropOnDeletion",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "deleteModel",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#deleteModel",
     "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.modeling.ModelDeletionResult>",
@@ -1257,6 +1326,49 @@
         "annotationType" : "lombok.NonNull",
         "values" : {}
       } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "deleteModel",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#deleteModel",
+    "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.modeling.ModelDeletionResult>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "deletionId",
+      "type" : "java.lang.@lombok.NonNull String",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "modelId",
+      "type" : "java.lang.@lombok.NonNull Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.@lombok.NonNull ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -3166,6 +3278,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "managesProtectedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#managesProtectedValues",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether automatic Model commands use the managed protected value lifecycle. "
+  }, {
     "name" : "messageBatchNamespace",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#messageBatchNamespace",
     "returnType" : "java.lang.String",
@@ -3325,6 +3448,41 @@
         "annotationType" : "lombok.NonNull",
         "values" : {}
       } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "planDeletion",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#planDeletion",
+    "returnType" : "io.fluxzero.common.api.modeling.ModelDeletionPlan",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.@lombok.NonNull Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.@lombok.NonNull ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "dropProtectedData",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,

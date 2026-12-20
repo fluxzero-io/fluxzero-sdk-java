@@ -7,6 +7,9 @@
   "annotations" : [ {
     "annotationType" : "lombok.Value",
     "values" : {}
+  }, {
+    "annotationType" : "lombok.AllArgsConstructor",
+    "values" : {}
   } ],
   "documentation" : " Bounded dry-run result for one explicit independent-model hard deletion.\n <p>\n The sample is diagnostic only. {@link #fingerprint} commits to the complete ordered selection and is required when\n executing a descendant cascade.\n",
   "typeParameters" : [ ],
@@ -19,6 +22,19 @@
     "modifiers" : [ ],
     "annotations" : [ ],
     "documentation" : " Planned deletion scope.\n",
+    "constantValue" : null
+  }, {
+    "name" : "dropProtectedData",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.ModelDeletionPlan.dropProtectedData",
+    "type" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_DEFAULT"
+      }
+    } ],
+    "documentation" : "Whether to erase managed values losing their last Model reference in this deletion. ",
     "constantValue" : null
   }, {
     "name" : "externallySharedModelCount",
@@ -123,10 +139,70 @@
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "requestId",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascade",
+      "type" : "io.fluxzero.common.api.modeling.ModelDeletionCascade",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxDepth",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxModels",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "fingerprint",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelCount",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "externallySharedModelCount",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "storedEventMembershipCount",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "publishedEventCount",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "sampleModelIds",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "Original plan shape. A missing choice retains protected values. "
   } ],
   "methods" : [ {
     "name" : "toMetric",

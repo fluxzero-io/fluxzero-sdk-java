@@ -69,6 +69,22 @@
     "documentation" : " Whether this commit id may already have been stored. {@code false} is a proof supplied by the SDK for the first\n transport attempt of a freshly handled source message; {@code true} requests a durable duplicate lookup.\n",
     "constantValue" : null
   }, {
+    "name" : "protectedValueKeys",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels.protectedValueKeys",
+    "type" : "java.util.List<java.util.List<java.lang.String>>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.experimental.NonFinal",
+      "values" : {}
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_EMPTY"
+      }
+    } ],
+    "documentation" : " Protected value keys in event order, one list per substep when present. Empty on ordinary commits.\n Each key belongs to the commit namespace and is linked to every target of that step.\n",
+    "constantValue" : null
+  }, {
     "name" : "readModelIds",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels.readModelIds",
     "type" : "java.util.List<java.lang.String>",
@@ -317,7 +333,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Carries the per-read state indices of a commit over to a request derived from it. "
+    "documentation" : "Preserves read boundaries and explicit protected references on derived requests. "
   }, {
     "name" : "getAliasObservations",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#getAliasObservations",
@@ -516,6 +532,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Routes retries of the same commit consistently without choosing one target model as its owner.\n"
+  }, {
+    "name" : "setProtectedValueKeys",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#setProtectedValueKeys",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "keys",
+      "type" : "java.util.List<java.util.List<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Sets the protected references of this commit before submission. "
   }, {
     "name" : "setReadModelStateIndices",
     "qualifiedName" : "io.fluxzero.common.api.modeling.CommitModels#setReadModelStateIndices",

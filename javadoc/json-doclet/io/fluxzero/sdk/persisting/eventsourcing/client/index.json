@@ -15,6 +15,11 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore",
     "kind" : "class"
   }, {
+    "file" : "InMemoryEventStore.CompletedDeletion.json",
+    "name" : "InMemoryEventStore.CompletedDeletion",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore$CompletedDeletion",
+    "kind" : "record"
+  }, {
     "file" : "InMemoryEventStore.ModelCommitMaterializer.json",
     "name" : "InMemoryEventStore.ModelCommitMaterializer",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore$ModelCommitMaterializer",

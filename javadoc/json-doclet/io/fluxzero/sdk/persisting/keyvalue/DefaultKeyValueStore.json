@@ -69,6 +69,27 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "checkProtectedModelWrite",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#checkProtectedModelWrite",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "ownerNamespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelNamespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Check the Model destination before creating event copies that could never be submitted. "
+  }, {
     "name" : "createForNamespace",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#createForNamespace",
     "returnType" : "io.fluxzero.sdk.persisting.keyvalue.KeyValueStore",
@@ -131,6 +152,48 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "protectedNamespace",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#protectedNamespace",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Resolves the application-relative namespace before emitting managed references. "
+  }, {
+    "name" : "sameProtectedNamespace",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#sameProtectedNamespace",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "existing",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "target",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "allowNegotiation",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Uses the destination peer's namespace rules for managed references. "
+  }, {
     "name" : "store",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#store",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
@@ -183,6 +246,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "storeProtected",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#storeProtected",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Stores a new message-owned value with a durable acknowledgement before dispatch. "
   }, {
     "name" : "withDefaultGuarantee",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore#withDefaultGuarantee",

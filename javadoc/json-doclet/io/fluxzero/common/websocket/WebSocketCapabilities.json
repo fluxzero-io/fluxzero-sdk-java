@@ -66,6 +66,30 @@
     "documentation" : "Peer support for one read returning a Model snapshot and its event suffix. ",
     "constantValue" : "Fluxzero-Model-Reconstruction-Version"
   }, {
+    "name" : "PROTECTED_VALUE_ERASURE_HEADER",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Managed protected values, conditional release and last-Model erasure. ",
+    "constantValue" : "Fluxzero-Protected-Value-Erasure"
+  }, {
+    "name" : "PROTECTED_VALUE_ERASURE_VERSION",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_ERASURE_VERSION",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Version 2 carries explicit Model references, including in compact commit batches. ",
+    "constantValue" : "2"
+  }, {
+    "name" : "PROTECTED_VALUE_NAMESPACE_HEADER",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_NAMESPACE_HEADER",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Namespace comparison policy for protected references. Case-only aliases require a known policy for writes. ",
+    "constantValue" : "Fluxzero-Protected-Value-Namespace"
+  }, {
     "name" : "REPLACES_SESSION_ID_HEADER",
     "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.REPLACES_SESSION_ID_HEADER",
     "type" : "java.lang.String",
@@ -430,6 +454,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "requireProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#requireProtectedValueErasure",
+    "returnType" : "void",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "headers",
+      "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Reject operations requiring erasure when the current connection did not negotiate it. "
+  }, {
     "name" : "supportsConsumerFiltering",
     "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#supportsConsumerFiltering",
     "returnType" : "boolean",
@@ -494,6 +534,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "supportsProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#supportsProtectedValueErasure",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "headers",
+      "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "True only when the peer advertises the managed value protocol on this session. "
+  }, {
     "name" : "supportsRoutedEnvelopes",
     "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#supportsRoutedEnvelopes",
     "returnType" : "boolean",
@@ -509,6 +565,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Routed native envelopes are sent only after an explicit peer capability. Missing means v1. "
+  }, {
+    "name" : "usesExactProtectedNamespaces",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#usesExactProtectedNamespaces",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "headers",
+      "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the server confirms that namespace identifiers are case-sensitive. "
+  }, {
+    "name" : "usesLowercaseProtectedNamespaces",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#usesLowercaseProtectedNamespaces",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "headers",
+      "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the server normalizes namespace identifiers to lowercase before storage. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

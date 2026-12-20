@@ -15,6 +15,31 @@
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$DataProtectionPlanKey",
     "kind" : "record"
   }, {
+    "file" : "DataProtectionInterceptor.DiscardedEventValues.json",
+    "name" : "DataProtectionInterceptor.DiscardedEventValues",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$DiscardedEventValues",
+    "kind" : "class"
+  }, {
+    "file" : "DataProtectionInterceptor.DropObserver.json",
+    "name" : "DataProtectionInterceptor.DropObserver",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$DropObserver",
+    "kind" : "interface"
+  }, {
+    "file" : "DataProtectionInterceptor.EventPreparation.json",
+    "name" : "DataProtectionInterceptor.EventPreparation",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$EventPreparation",
+    "kind" : "class"
+  }, {
+    "file" : "DataProtectionInterceptor.EventPreparation.Copy.json",
+    "name" : "DataProtectionInterceptor.EventPreparation.Copy",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$EventPreparation$Copy",
+    "kind" : "record"
+  }, {
+    "file" : "DataProtectionInterceptor.EventValues.json",
+    "name" : "DataProtectionInterceptor.EventValues",
+    "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$EventValues",
+    "kind" : "record"
+  }, {
     "file" : "DataProtectionInterceptor.HandleAnnotation.json",
     "name" : "DataProtectionInterceptor.HandleAnnotation",
     "qualifiedName" : "io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor$HandleAnnotation",

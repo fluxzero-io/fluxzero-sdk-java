@@ -129,6 +129,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "attachProtectedKeys",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#attachProtectedKeys",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "commit",
+      "type" : "io.fluxzero.common.api.modeling.CommitModels",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "awaitGraphProjections",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#awaitGraphProjections",
     "returnType" : "java.util.concurrent.CompletableFuture<java.util.Optional<io.fluxzero.common.api.modeling.CommitModelsResult>>",
@@ -186,6 +202,57 @@
     "parameters" : [ {
       "name" : "value",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "buildCommit",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#buildCommit",
+    "returnType" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "commitId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "evaluation",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "conflictPolicy",
+      "type" : "io.fluxzero.common.api.modeling.ModelConflictPolicy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "migration",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "existingEvent",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventCreationTime",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventCause",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "rebase",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -293,6 +360,37 @@
     "varArgs" : false,
     "documentation" : " Submits a prepared commit directly or through a reserved batch slot and completes required result\n processing. A preparation without a commit returns an already-completed empty optional.\n"
   }, {
+    "name" : "commitPrepared",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#commitPrepared",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.util.Optional<io.fluxzero.common.api.modeling.CommitModelsResult>>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "prepared",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "batch",
+      "type" : "io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient.ModelCommitBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "batchSlot",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "observer",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.SubmissionObserver",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Submits a prepared commit with an optional observer for its store outcome. "
+  }, {
     "name" : "directDocument",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#directDocument",
     "returnType" : "io.fluxzero.common.api.modeling.ModelDocumentMutation",
@@ -363,6 +461,11 @@
     }, {
       "name" : "eventCause",
       "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.EventCause",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "rebase",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -505,6 +608,22 @@
     }, {
       "name" : "nextSequences",
       "type" : "java.util.Map<java.lang.String,java.lang.Long>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "originalEvent",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#originalEvent",
+    "returnType" : "io.fluxzero.common.api.SerializedMessage",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -754,6 +873,27 @@
     }, {
       "name" : "policy",
       "type" : "io.fluxzero.common.api.modeling.ModelConflictPolicy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "preserveShape",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit#preserveShape",
+    "returnType" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "original",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "rebased",
+      "type" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit.Outcome",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1209,6 +1349,12 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "ObservedCommit",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$ObservedCommit",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "Outcome",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$Outcome",
     "kind" : "class",
@@ -1219,6 +1365,12 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$RelationshipUpdate",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "SubmissionObserver",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository$Commit$SubmissionObserver",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "static" ],
     "annotations" : [ ]
   } ]
 }

@@ -90,6 +90,11 @@
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$RestoredPayloadMessage",
     "kind" : "class"
   }, {
+    "file" : "DeserializingMessage.SplitCommand.json",
+    "name" : "DeserializingMessage.SplitCommand",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$SplitCommand",
+    "kind" : "enum"
+  }, {
     "file" : "DeserializingMessage.TransportContext.json",
     "name" : "DeserializingMessage.TransportContext",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$TransportContext",

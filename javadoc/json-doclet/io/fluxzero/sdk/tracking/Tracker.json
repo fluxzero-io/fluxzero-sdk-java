@@ -34,9 +34,6 @@
     "type" : "io.fluxzero.common.api.tracking.MessageBatch",
     "modifiers" : [ ],
     "annotations" : [ {
-      "annotationType" : "lombok.With",
-      "values" : {}
-    }, {
       "annotationType" : "lombok.EqualsAndHashCode.Exclude",
       "values" : {}
     }, {
@@ -52,6 +49,28 @@
     "modifiers" : [ ],
     "annotations" : [ ],
     "documentation" : " The type of messages being consumed (e.g., {@code EVENT}, {@code COMMAND}).\n",
+    "constantValue" : null
+  }, {
+    "name" : "positionActions",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker.positionActions",
+    "type" : "java.util.List<io.fluxzero.sdk.tracking.Tracker.PositionAction>",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.experimental.NonFinal",
+      "values" : {}
+    }, {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    }, {
+      "annotationType" : "lombok.EqualsAndHashCode.Exclude",
+      "values" : {}
+    }, {
+      "annotationType" : "lombok.ToString.Exclude",
+      "values" : {}
+    } ],
+    "documentation" : null,
     "constantValue" : null
   }, {
     "name" : "topic",
@@ -76,12 +95,58 @@
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "trackerId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageType",
+      "type" : "io.fluxzero.common.MessageType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "topic",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "configuration",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageBatch",
+      "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "Constructs a tracker context. Post-commit actions belong to this particular batch only. "
   } ],
   "methods" : [ {
+    "name" : "afterPositionStored",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#afterPositionStored",
+    "returnType" : "void",
+    "modifiers" : [ "public", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "action",
+      "type" : "java.lang.Runnable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Registers work for a tracked input only after its position is durably acknowledged. "
+  }, {
     "name" : "canHandle",
     "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#canHandle",
     "returnType" : "boolean",
@@ -114,6 +179,17 @@
     "varArgs" : false,
     "documentation" : " Returns the current tracker instance, if any.\n"
   }, {
+    "name" : "discardPositionActions",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#discardPositionActions",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Discards callbacks from a failed batch before the error handler repeats its inputs. "
+  }, {
     "name" : "getName",
     "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#getName",
     "returnType" : "java.lang.String",
@@ -124,8 +200,78 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns the name of the consumer associated with this tracker.\n"
+  }, {
+    "name" : "originalMessage",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#originalMessage",
+    "returnType" : "io.fluxzero.common.api.SerializedMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Finds the original transport envelope before upcasting. Returns null when this batch has no matching\n index and message ID. The input ordinal can differ after a split upcast or client-side filtering.\n"
+  }, {
+    "name" : "positionStored",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#positionStored",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Completes work within the acknowledged prefix of the current batch. "
+  }, {
+    "name" : "requiresPositionAcknowledgement",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#requiresPositionAcknowledgement",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the batch needs a durable position acknowledgement. "
+  }, {
+    "name" : "withMessageBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker#withMessageBatch",
+    "returnType" : "io.fluxzero.sdk.tracking.Tracker",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "batch",
+      "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Opens a fresh batch context without copying pending position actions. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "PositionAction",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.Tracker$PositionAction",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  } ]
 }

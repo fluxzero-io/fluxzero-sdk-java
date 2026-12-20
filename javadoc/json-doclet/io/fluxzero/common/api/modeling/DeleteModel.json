@@ -37,6 +37,19 @@
     "documentation" : " Durable caller-selected idempotency key.\n",
     "constantValue" : null
   }, {
+    "name" : "dropProtectedData",
+    "qualifiedName" : "io.fluxzero.common.api.modeling.DeleteModel.dropProtectedData",
+    "type" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_DEFAULT"
+      }
+    } ],
+    "documentation" : "Remove managed values losing their last Model reference. Requires server support when true. ",
+    "constantValue" : null
+  }, {
     "name" : "guarantee",
     "qualifiedName" : "io.fluxzero.common.api.modeling.DeleteModel.guarantee",
     "type" : "io.fluxzero.common.Guarantee",

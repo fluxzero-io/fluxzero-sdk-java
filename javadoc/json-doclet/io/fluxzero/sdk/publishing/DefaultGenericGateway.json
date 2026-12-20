@@ -498,7 +498,7 @@
     "name" : "isLocalOnly",
     "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#isLocalOnly",
     "returnType" : "boolean",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "public", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -509,7 +509,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "Resolves the local-only policy of a payload type, including inherited package defaults. "
   }, {
     "name" : "localCandidate",
     "qualifiedName" : "io.fluxzero.sdk.publishing.DefaultGenericGateway#localCandidate",

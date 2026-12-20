@@ -79,6 +79,32 @@
     "varArgs" : false,
     "documentation" : " Returns the {@link Data} object associated with the given key. Returns {@code null} if there is no associated\n value.\n\n @param key The key associated with the value\n @return the value for the given key or null\n"
   }, {
+    "name" : "putProtectedValue",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient#putProtectedValue",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "value",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Stores a new message-owned value, eligible for last-Model erasure. An identical write is idempotent\n while the message owns the value. Callers must generate a fresh key for each new value.\n The store keeps no record of erased keys.\n"
+  }, {
     "name" : "putValue",
     "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient#putValue",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
@@ -125,6 +151,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Adds the given value in the key value store if the key is not already mapped to a value.\n\n @param key       The key associated with this value\n @param value     The value to store\n @return a handle that enables clients to wait until the value was sent or stored depending on the guarantee\n"
+  }, {
+    "name" : "releaseProtectedValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient#releaseProtectedValues",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "keys",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Releases only values still owned by this message and unused by Models. "
+  }, {
+    "name" : "supportsProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient#supportsProtectedValueErasure",
+    "returnType" : "boolean",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the current peer supports managed protected values. Older clients keep legacy behavior. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

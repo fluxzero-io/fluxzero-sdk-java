@@ -284,6 +284,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "initializeKeyValueClient",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.client.AbstractClient#initializeKeyValueClient",
+    "returnType" : "io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "knownNamespaces",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.AbstractClient#knownNamespaces",
     "returnType" : "java.util.List<java.lang.String>",

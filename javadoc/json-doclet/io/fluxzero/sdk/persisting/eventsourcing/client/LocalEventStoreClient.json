@@ -9,7 +9,15 @@
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.sdk.tracking.client.LocalTrackingClient",
   "interfaces" : [ "io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient" ],
-  "fields" : [ ],
+  "fields" : [ {
+    "name" : "initializeValues",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient.initializeValues",
+    "type" : "java.lang.Runnable",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
   "constructors" : [ {
     "name" : "LocalEventStoreClient",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient#LocalEventStoreClient",
@@ -45,6 +53,31 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Creates a local event store with a configurable look-back for consumers without a stored position.\n\n @param messageExpiration  retention duration for local events\n @param initialPositionLag duration subtracted from the current time for a new consumer\n"
+  }, {
+    "name" : "LocalEventStoreClient",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient#LocalEventStoreClient",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "messageExpiration",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "initialPositionLag",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "initializeValues",
+      "type" : "java.lang.Runnable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates a namespace client whose first capability check can initialize its lazy key-value store. "
   } ],
   "methods" : [ {
     "name" : "close",
@@ -93,6 +126,20 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "supportsProtectedValueErasure",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient#supportsProtectedValueErasure",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

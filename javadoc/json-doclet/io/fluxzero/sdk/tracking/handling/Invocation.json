@@ -29,6 +29,22 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "callbacksDone",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation.callbacksDone",
+    "type" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "transient" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    }, {
+      "annotationType" : "lombok.experimental.NonFinal",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "completedResultPublicationBarrier",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation.completedResultPublicationBarrier",
     "type" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
@@ -261,6 +277,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns this invocation's technical identifier, generating and retaining it on first access.\n"
+  }, {
+    "name" : "handlingCompletion",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation#handlingCompletion",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Observes completion checks and tracking's final result without changing deferred Model handling.\n A returned Throwable is a handled result. An error that escapes tracking's error handler\n leaves the input available for recovery, even when tracking does not await asynchronous results.\n"
   }, {
     "name" : "hasThreadLocalContext",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Invocation#hasThreadLocalContext",
