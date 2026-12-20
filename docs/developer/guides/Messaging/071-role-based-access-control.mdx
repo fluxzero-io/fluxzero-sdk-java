@@ -234,13 +234,12 @@ methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` 
 
 ### Local queries
 
-For a synchronous local query with role alternatives, Fluxzero can prepare the matching methods once.
-It checks the current sender on every call. By default, it resolves that sender from the message.
+For a synchronous local query, Fluxzero can prepare the matching methods once. By default, it checks
+the roles of the user selected at dispatch on every call.
 
-A `UserProvider` can return `true` from `canReuseUserForMethodSelection(user)` to check the dispatched
-user directly. Only do this when resolving the message would preserve the same identity and access,
-including role revocations. For example, leave the default in place if a lookup by ID can return
-updated roles. `requiresMessageBasedLocalResolution()` still takes precedence.
+If your `UserProvider` needs the complete message or looks up fresh permissions by ID, return `true`
+from `requiresMessageBasedLocalResolution()`. Fluxzero then resolves the sender from the message
+before choosing a method.
 
 ### Select across declarations
 

@@ -58,7 +58,7 @@
         "negative role",
         "role-specific query result",
         "fluxzero.auth.broadMethodSelection",
-        "canReuseUserForMethodSelection",
+        "requiresMessageBasedLocalResolution",
         "ForbidsRole",
         "UnauthenticatedException",
         "UnauthorizedException"

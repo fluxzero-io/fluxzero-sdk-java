@@ -47,10 +47,9 @@ separate consumer as a role fallback.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
 HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
 
-For synchronous local queries, reuse prepared methods and check the current sender on each call.
-Keep `UserProvider.canReuseUserForMethodSelection(user)` at its default of false unless the dispatched
-user and the sender resolved from the message always have equivalent identity and permissions.
-An ID match alone gives no such guarantee. A provider requiring message-based resolution keeps that path.
+Prepared local queries check the dispatched user's roles on each invocation. Return `true` from
+`UserProvider.requiresMessageBasedLocalResolution()` if the message can yield a different identity
+or different permissions, even for the same user ID.
 
 A decorator that needs the same invocation again should retain its matched invoker. An interceptor
 that re-enters authentication must satisfy the payload and method checks for the replacement sender.

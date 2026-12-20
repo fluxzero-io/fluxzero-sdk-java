@@ -26,14 +26,13 @@ import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
-import io.fluxzero.sdk.tracking.handling.authentication.User;
 
 import java.lang.management.ManagementFactory;
 
 /**
  * Cross-version local query benchmark. Run with the SDK test classpath. Swapping the two declarations
  * exposes both possible legacy winners. The checksum indicates which method actually answered.
- * Set {@code -DreuseUser=true} to measure an authoritative local sender with the same role check.
+ * Set {@code -DmessageBased=true} to require sender resolution from the completed message.
  */
 public class LocalRoleSelectionBenchmark {
     private static final int iterations = Integer.getInteger("iterations", 100_000);
@@ -60,10 +59,10 @@ public class LocalRoleSelectionBenchmark {
 
     public static void main(String[] args) {
         var admin = new MockUser("admin");
-        var provider = Boolean.getBoolean("reuseUser") ? new FixedUserProvider(admin) {
+        var provider = Boolean.getBoolean("messageBased") ? new FixedUserProvider(admin) {
             @Override
-            public boolean canReuseUserForMethodSelection(User user) {
-                return user == admin;
+            public boolean requiresMessageBasedLocalResolution() {
+                return true;
             }
         } : new FixedUserProvider(admin);
         for (Object target : new Object[]{new Ordinary(), new First(), new Second()}) {

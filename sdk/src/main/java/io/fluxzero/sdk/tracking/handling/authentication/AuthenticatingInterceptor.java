@@ -227,16 +227,6 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         };
     }
 
-    private User getLocalAuthorizingUser(LocalExecution input) {
-        var user = input.getUser(userProvider);
-        if (user == null || !userProvider.canReuseUserForMethodSelection(user)) {
-            user = getAuthorizingUser(input.getMessage(), true);
-            // The selected method, its arguments and its interceptors must see the same sender.
-            input.setUser(user);
-        }
-        return user;
-    }
-
     protected User getAuthorizingUser(DeserializingMessage m) {
         return getAuthorizingUser(m, false);
     }
@@ -547,8 +537,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                     HandlerMethodPlan<DeserializingMessage> plan = preparation.plan();
                     if (plan instanceof LocalRolePlan local) {
                         return localExecution && selection != null
-                                ? HandlerMethodPreparation.prepared(
-                                        local.authorize(AuthenticatingInterceptor.this::getLocalAuthorizingUser))
+                                ? HandlerMethodPreparation.prepared(local.authorize(userProvider))
                                 : HandlerMethodPreparation.unsupported();
                     }
                     if (selection != null && selection.hasAlternatives(plan.getMethod())) {

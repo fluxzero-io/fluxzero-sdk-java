@@ -19,6 +19,7 @@ import io.fluxzero.common.handling.HandlerInput;
 import io.fluxzero.common.handling.HandlerMethodPlan;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
+import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization;
 import lombok.AccessLevel;
@@ -40,7 +41,7 @@ import java.util.function.UnaryOperator;
 public final class LocalRolePlan implements HandlerMethodPlan<DeserializingMessage> {
     private final List<HandlerMethodPlan<DeserializingMessage>> methods;
     private final List<Function<User, Authorization>> checks;
-    private final Function<LocalExecution, User> sender;
+    private final UserProvider userProvider;
 
     /** The last method must be an unconditional fallback. Every method shares the same local dispatch policy. */
     public LocalRolePlan(List<HandlerMethodPlan<DeserializingMessage>> methods) {
@@ -53,10 +54,10 @@ public final class LocalRolePlan implements HandlerMethodPlan<DeserializingMessa
     }
 
     /** Binds the authentication boundary without resolving or retaining a user. */
-    public LocalRolePlan authorize(Function<LocalExecution, User> sender) {
+    public LocalRolePlan authorize(UserProvider userProvider) {
         var checks = methods.subList(0, methods.size() - 1).stream()
                 .map(m -> ValidationUtils.prepareAuthorization(m.getTargetClass(), m.getMethod())).toList();
-        return new LocalRolePlan(methods, checks, sender);
+        return new LocalRolePlan(methods, checks, userProvider);
     }
 
     LocalRolePlan map(UnaryOperator<HandlerMethodPlan<DeserializingMessage>> wrap) {
@@ -65,12 +66,12 @@ public final class LocalRolePlan implements HandlerMethodPlan<DeserializingMessa
             var prepared = wrap.apply(method);
             // An outer interceptor must also see a failed sender or role lookup. The regular
             // invocation path retains its failure descriptor and continuation in that case.
-            if (prepared == null || sender != null && prepared != method) {
+            if (prepared == null || userProvider != null && prepared != method) {
                 return null;
             }
             result.add(prepared);
         }
-        return new LocalRolePlan(result, checks, sender);
+        return new LocalRolePlan(result, checks, userProvider);
     }
 
     boolean requiresLogging(Predicate<HandlerDescriptor> logs) {
@@ -79,7 +80,7 @@ public final class LocalRolePlan implements HandlerMethodPlan<DeserializingMessa
 
     @Override
     public boolean isApplicable(HandlerInput<DeserializingMessage> input) {
-        if (sender == null || !(input instanceof LocalExecution) || input.getMessageIfAvailable() != null) {
+        if (userProvider == null || !(input instanceof LocalExecution) || input.getMessageIfAvailable() != null) {
             return false;
         }
         // Never retry ordinary matching after a role lookup.
@@ -93,8 +94,8 @@ public final class LocalRolePlan implements HandlerMethodPlan<DeserializingMessa
 
     @Override
     public Object invoke(HandlerInput<DeserializingMessage> input) {
-        // Resolve inside LocalExecution's completion boundary, including failed lookups.
-        User user = sender.apply((LocalExecution) input);
+        // Prepared dispatch already resolved the user for this invocation.
+        User user = ((LocalExecution) input).getUser(userProvider);
         for (int i = 0; i < checks.size(); i++) {
             if (checks.get(i).apply(user) == Authorization.ALLOWED) {
                 return methods.get(i).invoke(input);

@@ -48,27 +48,14 @@ public interface UserProvider {
      * providers, including implementations of {@link AbstractUserProvider}, where
      * {@code fromMessage(message)} returns the same user that {@link #addToMetadata(Metadata, User)} added.</p>
      *
-     * <p>Override this method to return {@code true} only if {@link #fromMessage(HasMessage)} can intentionally produce
-     * a different user, or if user resolution depends on other parts of the completed message. Local handling will
-     * then use the regular message-based path so that the provider retains exactly that behavior.</p>
+     * <p>This also applies when choosing between local handler methods by role. Return {@code true} if
+     * {@link #fromMessage(HasMessage)} can yield a different identity or different permissions, even for
+     * the same user ID, or if resolution depends on other parts of the completed message.</p>
      *
      * @return {@code true} to resolve the handling user from the completed local message; {@code false} to reuse the
      * user selected during dispatch
      */
     default boolean requiresMessageBasedLocalResolution() {
-        return false;
-    }
-
-    /**
-     * Whether a local choice between equally specific methods can check roles directly on the dispatched user.
-     * Opt in only if writing and resolving the sender always preserves the identity and authorization of this
-     * user, including revocations. The default resolves the sender from the message for each such choice.
-     * {@link #requiresMessageBasedLocalResolution()} takes precedence.
-     *
-     * @param user the user chosen for this local dispatch, including a possible system user
-     * @return whether the dispatched user is authoritative for method selection
-     */
-    default boolean canReuseUserForMethodSelection(User user) {
         return false;
     }
 

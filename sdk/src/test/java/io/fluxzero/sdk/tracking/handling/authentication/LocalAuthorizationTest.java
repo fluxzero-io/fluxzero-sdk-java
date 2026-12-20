@@ -188,16 +188,13 @@ class LocalAuthorizationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void dispatchUserCannotOverrideTheMessageSender(boolean requireMessage) {
+    void dispatchUserCannotOverrideTheMessageSender(boolean chained) {
         var sender = new MockUser("reader");
         var provider = new FixedUserProvider(new MockUser("admin")) {
             @Override public User fromMessage(HasMessage message) { return sender; }
-            @Override public boolean requiresMessageBasedLocalResolution() { return requireMessage; }
-            @Override public boolean canReuseUserForMethodSelection(User user) {
-                return requireMessage || super.canReuseUserForMethodSelection(user);
-            }
+            @Override public boolean requiresMessageBasedLocalResolution() { return true; }
         };
-        try (var fluxzero = localQueries(provider)) {
+        try (var fluxzero = localQueries(chained ? NoOpUserProvider.INSTANCE.andThen(provider) : provider)) {
             var gateway = fluxzero.queryGateway();
             assertSame(sender, gateway.sendAndWait(new Request()));
             assertSame(sender, gateway.sendAndWait(new Request()));
@@ -208,9 +205,29 @@ class LocalAuthorizationTest {
     }
 
     @Test
+    void preparedChoicesFollowTheDispatchedUserEvenWhenIdsMatch() {
+        var admin = new MockUser("admin");
+        var reader = new MockUser("reader");
+        assertEquals(admin.id(), reader.id());
+        try (var fluxzero = localQueries(new FixedUserProvider(() -> user))) {
+            var gateway = fluxzero.queryGateway();
+            var query = new Request();
+            user = admin;
+            assertSame(admin, gateway.sendAndWait(query));
+            user = reader;
+            assertSame(reader, gateway.sendAndWait(query));
+            user = admin;
+            assertSame(admin, gateway.sendAndWait(query));
+            assertEquals(List.of("admin", "read", "admin"), invocations);
+            assertNull(User.getCurrent());
+        }
+    }
+
+    @Test
     void senderLookupFailureCannotGrantTheActiveUsersRoles() {
         var failure = new IllegalStateException("user store unavailable");
         var provider = new FixedUserProvider(new MockUser("admin")) {
+            @Override public boolean requiresMessageBasedLocalResolution() { return true; }
             @Override public User fromMessage(HasMessage message) { throw failure; }
         };
         try (var fluxzero = localQueries(provider)) {
@@ -264,7 +281,6 @@ class LocalAuthorizationTest {
         var principal = new Principal();
         var provider = new FixedUserProvider(principal) {
             int lookups;
-            @Override public boolean canReuseUserForMethodSelection(User user) { return user == principal; }
             @Override public User fromMessage(HasMessage message) {
                 lookups++;
                 return principal;
