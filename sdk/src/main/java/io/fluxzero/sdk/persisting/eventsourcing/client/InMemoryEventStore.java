@@ -229,9 +229,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private ModelCommitMaterializer modelCommitMaterializer;
     private java.util.function.Consumer<Set<String>> modelErasureMaterializer = ignored -> { };
     private final Map<String, PendingModelErasure> pendingModelErasures = new ConcurrentHashMap<>();
-    private final Map<String, ModelDeletionResult>
-            modelDeletions =
-            new ConcurrentHashMap<>();
+    private record CompletedDeletion(String fingerprint, ModelDeletionResult result) {}
+    private final Map<String, CompletedDeletion> modelDeletions = new ConcurrentHashMap<>();
     private final Set<String> erasedModelTokens =
             ConcurrentHashMap.newKeySet();
     private final Map<String, Set<String>>
@@ -387,7 +386,12 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     }
 
     private volatile InMemoryKeyValueStore protectedValues;
-    private final Set<String> droppingDeletions = new java.util.HashSet<>();
+
+    @Override
+    public boolean supportsProtectedValueErasure() {
+        var store = protectedValues;
+        return store != null && store.supportsProtectedValueErasure();
+    }
 
     /** Binds this namespace's in-memory key-value store to its Model lifecycle. */
     public void configureProtectedValues(InMemoryKeyValueStore store) {
@@ -1105,18 +1109,16 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private synchronized CompletableFuture<ModelDeletionResult> deleteModelSynchronized(DeleteModel request) {
         try {
             ModelCommitValidator.validate(request);
-            ModelDeletionResult duplicate =
-                    modelDeletions.get(
-                            request.getDeletionId());
+            // Bind retries to the same selection and policy without retaining the erased Model ID.
+            String fingerprint = deletionFingerprint(request.getModelId(), request.getCascade(),
+                    List.of(Objects.toString(request.getPlanFingerprint(), ""), Integer.toString(request.getMaxDepth()),
+                            Integer.toString(request.getMaxModels()), Boolean.toString(request.isDropProtectedData())));
+            CompletedDeletion duplicate = modelDeletions.get(request.getDeletionId());
             if (duplicate != null) {
-                if (droppingDeletions.contains(request.getDeletionId()) != request.isDropProtectedData()) {
-                    throw new IllegalArgumentException("Deletion ID was already used with another protected value policy");
+                if (!duplicate.fingerprint().equals(fingerprint)) {
+                    throw new IllegalArgumentException("Deletion ID was already used for a different request");
                 }
-                return CompletableFuture
-                        .completedFuture(
-                                duplicate.forRequest(
-                                        request.getRequestId(),
-                                        true));
+                return CompletableFuture.completedFuture(duplicate.result().forRequest(request.getRequestId(), true));
             }
             ModelDeletionPlan plan =
                     planModelDeletion(
@@ -1280,10 +1282,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                             plan.getStoredEventMembershipCount(),
                             plan.getPublishedEventCount(),
                             false);
-            if (request.isDropProtectedData()) { droppingDeletions.add(request.getDeletionId()); }
-            modelDeletions.put(
-                    request.getDeletionId(),
-                    result);
+            modelDeletions.put(request.getDeletionId(), new CompletedDeletion(fingerprint, result));
             modelUpdates.add(
                     new ModelUpdate(
                             ModelUpdateKind.HARD_DELETE,

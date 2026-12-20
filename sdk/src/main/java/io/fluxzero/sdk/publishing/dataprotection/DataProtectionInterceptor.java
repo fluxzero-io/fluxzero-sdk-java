@@ -214,24 +214,18 @@ public class DataProtectionInterceptor
     @Override
     @SuppressWarnings("unchecked")
     public Message interceptDispatch(Message m, MessageType messageType, String topic, String namespace) {
-        return protectData(m, namespace, false, messageType, false);
+        return protectData(m, namespace, false, messageType);
     }
 
     @Override
     public Message interceptLocalDispatch(Message message, MessageType messageType, String topic, String namespace) {
-        return protectData(message, namespace, true, messageType, false);
-    }
-
-    /** Keeps a replacement of a local-only message in memory without negotiating a KV connection. */
-    public Message interceptLocalOnlyReplacement(Message replacement, MessageType messageType, String namespace) {
-        return protectData(replacement, namespace, true, messageType, true);
+        return protectData(message, namespace, true, messageType);
     }
 
     @Override
     public void beforeExternalDispatch(Message message, MessageType messageType, String topic) {
         Set<String> references = getProtectedDataReferences(message);
-        PendingProtectedData pending = references.stream().map(pendingValues::get)
-                .filter(Objects::nonNull).findFirst().orElse(null);
+        PendingProtectedData pending = pendingData(references);
         if (pending != null) {
             pending.externalize(keyValueStore, references);
         }
@@ -239,9 +233,12 @@ public class DataProtectionInterceptor
 
     @Override
     public void preserveLocalDispatchState(Message previousMessage, Message replacement) {
+        Set<String> previous = getProtectedDataReferences(previousMessage);
+        if (previous.isEmpty()) { return; }
         Set<String> retained = replacement == null ? Set.of() : getProtectedDataReferences(replacement);
-        getProtectedDataReferences(previousMessage).stream().filter(key -> !retained.contains(key))
-                .forEach(pendingValues::remove);
+        for (String key : previous) {
+            if (!retained.contains(key)) { pendingValues.remove(key); }
+        }
     }
 
     @Override
@@ -254,6 +251,12 @@ public class DataProtectionInterceptor
                                                      MessageType messageType, String topic) {
         try {
             beforeExternalDispatch(message, messageType, topic);
+            if (managedProtection && serializedMessage.metadataContainsKey(METADATA_KEY)) {
+                PendingProtectedData pending = pendingData(getProtectedDataReferences(message));
+                if (pending != null && pending.legacyKeys != null) {
+                    return serializedMessage.withMetadata(pending.resolveReferences(serializedMessage.getMetadata()));
+                }
+            }
             return serializedMessage;
         } finally {
             completeLocalDispatch(message);
@@ -324,7 +327,8 @@ public class DataProtectionInterceptor
                     }
                 }
             }
-            DefaultKeyValueStore managedStore = managedStore(targetNamespace);
+            DefaultKeyValueStore managedStore = values.isEmpty() && references.isEmpty()
+                    ? null : managedStore(targetNamespace);
             boolean managed = managedStore != null;
             PendingProtectedData additions = new PendingProtectedData(
                     targetNamespace, managed ? serialized.getMessageId() : null, false);
@@ -376,10 +380,13 @@ public class DataProtectionInterceptor
             if (created != null && keyValueStore instanceof DefaultKeyValueStore store) {
                 store.checkProtectedModelWrite(targetNamespace, namespace);
             }
-            additions.externalize(keyValueStore, Set.copyOf(references.values()));
             PreparedProtection prepared = new PreparedProtection(source, input.map(bytes -> bytes.clone()), metadata, namespace,
                                                                   safeData, safeMetadata, created);
-            previous.add(prepared);
+            // Register fresh copies before the first write. A later write or interceptor can still reject the event.
+            var preparation = created != null && preparationScope.isBound() ? preparationScope.get() : null;
+            if (preparation != null) { preparation.add(context, previous, prepared); }
+            additions.externalize(keyValueStore, Set.copyOf(references.values()));
+            if (preparation == null) { previous.add(prepared); }
             return prepared.apply(serialized);
         }
     }
@@ -592,8 +599,7 @@ public class DataProtectionInterceptor
     }
 
     @SuppressWarnings("unchecked")
-    private Message protectData(Message m, String namespace, boolean deferStorage, MessageType messageType,
-                                boolean localOnlyReplacement) {
+    private Message protectData(Message m, String namespace, boolean deferStorage, MessageType messageType) {
         Object payload = m.getPayload();
         if (payload == null || getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
             if (!m.getMetadata().containsKey(METADATA_KEY)
@@ -607,11 +613,9 @@ public class DataProtectionInterceptor
                 ? m.getMetadata().get(METADATA_KEY, Map.class) : Map.of();
         String existingNamespace = m.getMetadata().get(NAMESPACE_METADATA_KEY);
         String targetNamespace = namespace == null ? "" : namespace;
-        // Pure local dispatch must not negotiate a connection. A forced automatic handler may still
-        // persist this command as a Model event, so reserve managed keys and negotiate at that boundary.
+        // The gateway selects local handlers after interception. Only a real write needs a peer.
         boolean manageValues = manages(messageType);
-        boolean negotiateOnWrite = manageValues && deferStorage
-                && (localOnlyReplacement || DefaultGenericGateway.isLocalOnly(payload.getClass()));
+        boolean negotiateOnWrite = manageValues && deferStorage;
         boolean managed = negotiateOnWrite ? keyValueStore instanceof DefaultKeyValueStore
                 : manageValues && managedStore(namespace) != null;
         if (managed && keyValueStore instanceof DefaultKeyValueStore store) {
@@ -621,11 +625,15 @@ public class DataProtectionInterceptor
                 ? new PendingProtectedData(namespace, managed ? m.getMessageId() : null, negotiateOnWrite) : null;
         Map<String, String> protectedFields = getProtectedFields(payload, namespace, pending);
         if (protectedFields.isEmpty() && !existingFields.isEmpty() && existingNamespace != null) {
+            // The new pending owner is provisional. Historical references must not require capability
+            // headers from a legacy peer. Only existing managed keys need the peer's alias policy.
+            boolean managedReferences = existingFields.values().stream()
+                    .anyMatch(key -> key.startsWith(ProtectedValueKeys.PREFIX));
             if (existingNamespace.equals(targetNamespace)
-                || (managed || existingFields.values().stream().anyMatch(key -> key.startsWith(ProtectedValueKeys.PREFIX)))
-                   && keyValueStore instanceof DefaultKeyValueStore store
-                   && store.sameProtectedNamespace(existingNamespace.isEmpty() ? null : existingNamespace,
-                                                   namespace, !negotiateOnWrite)) {
+                || !managedReferences && existingNamespace.equals(namespace == null ? "" : namespace)
+                || managedReferences && keyValueStore instanceof DefaultKeyValueStore store
+                   && store.sameProtectedNamespace(existingNamespace.isEmpty() ? null : existingNamespace, namespace,
+                                                   !deferStorage || !DefaultGenericGateway.isLocalOnly(payload.getClass()))) {
                 protectedFields = existingFields;
                 targetNamespace = existingNamespace;
             }
@@ -843,11 +851,11 @@ public class DataProtectionInterceptor
         // The error handler may retry the same message. Only the current restore determines release safety.
         m.withoutContext(RestoreFailure.class);
         Object payload = m.getPayload();
-        PendingProtectedData pending = getPendingProtectedData(m);
+        Map<String, String> protectedFields = m.getMetadata().get(METADATA_KEY, Map.class);
+        PendingProtectedData pending = pendingData(protectedFields.values());
         boolean usePendingData = pending != null && !pending.isExternalized();
         KeyValueStore store = usePendingData ? null
                 : keyValueStore.forNamespace(getProtectedDataNamespace(m));
-        Map<String, String> protectedFields = m.getMetadata().get(METADATA_KEY, Map.class);
         Map<String, Object> protectedValues = new LinkedHashMap<>();
         Set<String> failedFields = new LinkedHashSet<>();
         protectedFields.forEach((fieldName, key) -> {
@@ -903,17 +911,31 @@ public class DataProtectionInterceptor
     }
 
     private PendingProtectedData getPendingProtectedData(DeserializingMessage message) {
-        return getProtectedDataReferences(message.toMessage()).stream().map(pendingValues::get)
-                .filter(Objects::nonNull).findFirst().orElse(null);
+        return pendingData(getProtectedDataReferences(message.toMessage()));
+    }
+
+    private PendingProtectedData pendingData(Iterable<String> references) {
+        for (String key : references) {
+            if (key == null) { continue; }
+            var pending = pendingValues.get(key);
+            if (pending != null) { return pending; }
+        }
+        return null;
     }
 
     @SuppressWarnings("unchecked")
-    private static Set<String> getProtectedDataReferences(Message message) {
+    private Set<String> getProtectedDataReferences(Message message) {
         if (!message.getMetadata().containsKey(METADATA_KEY)) {
             return Set.of();
         }
         Map<String, String> references = message.getMetadata().get(METADATA_KEY, Map.class);
-        return references.values().stream().filter(Objects::nonNull).collect(toCollection(LinkedHashSet::new));
+        if (references.size() == 1) {
+            String key = references.values().iterator().next();
+            return key == null ? Set.of() : Set.of(key);
+        }
+        var keys = new LinkedHashSet<>(references.values());
+        keys.remove(null);
+        return keys;
     }
 
     private String getProtectedDataNamespace(DeserializingMessage message) {
@@ -1047,12 +1069,16 @@ public class DataProtectionInterceptor
             this.namespace = namespace;
         }
 
-        @SuppressWarnings("unchecked")
         private DeserializingMessage resolveReferences(DeserializingMessage message) {
-            if (legacyKeys == null) { return message; }
-            Map<String, String> fields = new LinkedHashMap<>(message.getMetadata().get(METADATA_KEY, Map.class));
+            return legacyKeys == null ? message : message.withMetadata(resolveReferences(message.getMetadata()));
+        }
+
+        @SuppressWarnings("unchecked")
+        private Metadata resolveReferences(Metadata metadata) {
+            Map<String, String> fields = new LinkedHashMap<>(metadata.get(METADATA_KEY, Map.class));
             fields.replaceAll((field, key) -> legacyKeys.getOrDefault(key, key));
-            return message.withMetadata(message.getMetadata().without(OWNER_METADATA_KEY).with(METADATA_KEY, fields));
+            return metadata.without(OWNER_METADATA_KEY).with(METADATA_KEY, fields)
+                    .with(NAMESPACE_METADATA_KEY, namespace == null ? "" : namespace);
         }
 
         private synchronized void put(String key, Object value) {
@@ -1185,6 +1211,54 @@ public class DataProtectionInterceptor
                 }
             }
             return CompletableFuture.allOf(releases.toArray(CompletableFuture[]::new));
+        }
+    }
+
+    private static final ScopedValue<EventPreparation> preparationScope = ScopedValue.newInstance();
+
+    /**
+     * Tracks newly allocated Model event keys until synchronous preparation completes. An exception here
+     * proves the attempt was never submitted. Submitted attempts use the separate commit outcome protocol.
+     */
+    public static <T> T prepareModelEvents(Supplier<T> prepare) {
+        EventPreparation preparation = new EventPreparation();
+        try {
+            T result = ScopedValue.where(preparationScope, preparation).call(prepare::get);
+            preparation.publish();
+            return result;
+        } catch (RuntimeException | Error failure) {
+            preparation.abort();
+            throw failure;
+        }
+    }
+
+    private static final class EventPreparation {
+        private record Copy(ProtectionContext context, List<PreparedProtection> cache, PreparedProtection event) {}
+        private List<Copy> copies;
+
+        private void add(ProtectionContext context, List<PreparedProtection> cache, PreparedProtection event) {
+            if (copies == null) { copies = new ArrayList<>(); }
+            copies.add(new Copy(context, cache, event));
+        }
+
+        // Reusing a provisional cache entry from another preparation would let its failure erase our inputs.
+        private void publish() {
+            if (copies == null) { return; }
+            for (Copy copy : copies) {
+                synchronized (copy.context) { copy.cache.add(copy.event); }
+            }
+        }
+
+        private void abort() {
+            if (copies == null) { return; }
+            for (Copy copy : copies) {
+                EventValues created = copy.event.created;
+                try {
+                    AsyncCompletionScope.await(() -> created.store.releaseProtectedValues(created.owner, created.keys));
+                } catch (RuntimeException failure) {
+                    log.warn("Could not release unsubmitted Model event values ({})", failure.getClass().getSimpleName());
+                }
+            }
         }
     }
 

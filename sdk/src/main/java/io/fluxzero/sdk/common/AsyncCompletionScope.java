@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -46,7 +47,16 @@ public final class AsyncCompletionScope {
      * @param task the task that may register asynchronous completion work
      */
     public static void runAndAwait(Runnable task) {
-        runAndAwait(task, false);
+        runAndAwait(task, false, null);
+    }
+
+    /**
+     * As {@link #runAndAwait(Runnable)}, also reporting each failed registered future and completion callback
+     * individually to the supplied observer. This includes failures hidden by the primary exception.
+     * The optional observer must not throw. The task itself still reports its failure to the caller.
+     */
+    public static void runAndAwait(Runnable task, Consumer<Throwable> completionFailureObserver) {
+        runAndAwait(task, false, completionFailureObserver);
     }
 
     /**
@@ -59,10 +69,11 @@ public final class AsyncCompletionScope {
      * @param task task whose registered asynchronous work must complete successfully before progress is committed
      */
     public static void runAndAwaitBeforeCommit(Runnable task) {
-        runAndAwait(task, true);
+        runAndAwait(task, true, null);
     }
 
-    private static void runAndAwait(Runnable task, boolean beforeCommit) {
+    private static void runAndAwait(Runnable task, boolean beforeCommit,
+                                    Consumer<Throwable> completionFailureObserver) {
         Scope scope = new Scope();
         ScopeStack previous = scopes.get();
         scopes.set(new ScopeStack(scope, previous));
@@ -78,7 +89,7 @@ public final class AsyncCompletionScope {
                 scopes.set(previous);
             }
         }
-        Throwable waitFailure = scope.await();
+        Throwable waitFailure = scope.await(completionFailureObserver);
         if (beforeCommit && taskFailure != null && waitFailure != null) {
             CompletionException failure = new CompletionException("Asynchronous batch completion failed", waitFailure);
             failure.addSuppressed(taskFailure);
@@ -258,7 +269,7 @@ public final class AsyncCompletionScope {
             completions.add(new Completion(future, afterCompletion));
         }
 
-        Throwable await() {
+        Throwable await(Consumer<Throwable> failureObserver) {
             List<Runnable> callbacks = null;
             Throwable waitFailure = null;
             while (true) {
@@ -283,6 +294,15 @@ public final class AsyncCompletionScope {
                                                     .map(Completion::future)
                                                     .toArray(CompletableFuture[]::new)).join();
                 } catch (Throwable e) {
+                    if (failureObserver != null) {
+                        // allOf has settled every future. Inspect only the failing path, without changing
+                        // the exception chosen by allOf or the suppression order seen by the caller.
+                        for (var completion : snapshot) {
+                            if (completion.future().isCompletedExceptionally()) {
+                                completion.future().whenComplete((ignored, failure) -> failureObserver.accept(failure));
+                            }
+                        }
+                    }
                     if (waitFailure == null) {
                         waitFailure = e;
                     } else if (waitFailure != e) {
@@ -292,7 +312,7 @@ public final class AsyncCompletionScope {
                 // Framework workers may register publications before completing their registered invocation future.
                 // Drain those additions too, rather than committing after only the first snapshot has completed.
             }
-            Throwable callbackFailure = runCompletionCallbacks(callbacks);
+            Throwable callbackFailure = runCompletionCallbacks(callbacks, failureObserver);
             if (waitFailure != null) {
                 if (callbackFailure != null && callbackFailure != waitFailure) {
                     waitFailure.addSuppressed(callbackFailure);
@@ -302,7 +322,7 @@ public final class AsyncCompletionScope {
             return callbackFailure;
         }
 
-        private Throwable runCompletionCallbacks(List<Runnable> callbacks) {
+        private Throwable runCompletionCallbacks(List<Runnable> callbacks, Consumer<Throwable> failureObserver) {
             Throwable failure = null;
             if (callbacks == null) {
                 return null;
@@ -311,6 +331,7 @@ public final class AsyncCompletionScope {
                 try {
                     callback.run();
                 } catch (Throwable e) {
+                    if (failureObserver != null) { failureObserver.accept(e); }
                     if (failure == null) {
                         failure = e;
                     } else if (failure != e) {

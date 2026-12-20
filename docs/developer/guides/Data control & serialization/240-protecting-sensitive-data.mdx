@@ -23,7 +23,8 @@ For a minimal command and its final-use handler, follow
 <Jdoclink className="ProtectData" /> marks a payload field whose value is stored separately when the message is
 published. The stored payload contains a reference; handlers receive the restored value.
 
-A local-only invocation without message logging can pass the value in memory without writing the vault.
+A local handler with `@LocalHandler(logMessage = false)` can receive the value in memory even when
+the key-value store is offline.
 `@LocalOnly` does not suppress Model or document writes performed by your handler.
 
 ## @DropProtectedData: remove when done
@@ -121,9 +122,11 @@ A command that leaves the Model unchanged or updates a document without emitting
 protected inputs. Automatic handling releases unused values after success or final functional rejection.
 Tracked commands wait for the SDK to store the automatic handler’s position. This does not wait for
 other consumers of the command. They may already receive `null` on their first delivery.
-If an upcaster splits a command, automatic handling keeps its shared inputs because a sibling may
-still need them for a retry.
+A technical failure during completion or error handling keeps the input available for retry, even
+when the caller receives a functional rejection. If an upcaster splits a command, automatic handling
+keeps its shared inputs because a sibling may still need them for a retry.
 
+If preparation fails before submission, the SDK tries to remove the new copies created for that attempt.
 After a conflict, the SDK waits for the final commit outcome before releasing unused event copies
 from earlier attempts. This also covers a retry that makes no change and a confirmed duplicate.
 An uncertain outcome, manual position management, a failed cleanup or a crash can leave values behind.

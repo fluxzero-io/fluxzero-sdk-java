@@ -33,6 +33,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.Id;
+import io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.Consumer;
@@ -161,6 +162,26 @@ class DataProtectionInterceptorTest {
         };
         assertNull(replace.andThen(custom).interceptLocalDispatch(
                 new Message(new LocalCommand("secret")), MessageType.COMMAND, null, "tenant"));
+    }
+
+    @Test
+    void deferredRepublicationNegotiatesAliasesOnlyForExistingManagedReferences() {
+        var store = mock(DefaultKeyValueStore.class);
+        when(store.protectedNamespace("tenant")).thenReturn("tenant");
+        var interceptor = new DataProtectionInterceptor(
+                store, new JacksonSerializer(), MissingProtectedDataPolicy.HANDLE, true, true);
+        Metadata original = Metadata.of("$protectedDataNamespace", "Tenant")
+                .with("$protectedData", Map.of("sensitiveData", "legacy"));
+        Message ordinary = interceptor.interceptLocalDispatch(
+                new Message(new SomeEvent(null), original), MessageType.EVENT, null, "tenant");
+        assertFalse(ordinary.getMetadata().containsKey("$protectedData"));
+        verify(store, never()).sameProtectedNamespace("Tenant", "tenant", true);
+
+        when(store.sameProtectedNamespace("Tenant", "tenant", true)).thenReturn(true);
+        var managed = original.with("$protectedData", Map.of("sensitiveData", "fz-protected-1:existing"));
+        Message reused = interceptor.interceptLocalDispatch(
+                new Message(new SomeEvent(null), managed), MessageType.EVENT, null, "tenant");
+        assertEquals(managed.get("$protectedData"), reused.getMetadata().get("$protectedData"));
     }
 
     @Test

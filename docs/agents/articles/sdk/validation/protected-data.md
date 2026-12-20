@@ -32,8 +32,11 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
 - Success and final functional rejection release unused inputs. A no-op or a document write with
   `EventPublication.NEVER` can release all inputs. Position acknowledgement applies only to the automatic
   consumer. Other consumers can receive `null` even on first delivery. Crashes, manual positions and
-  unresolved failures can leave values behind. Split upcasts keep shared command inputs even when
-  one part succeeds. There is no expiry or backfill.
+  unresolved failures can leave values behind. A technical failure in any completion or error handler
+  blocks automatic release even when the caller receives a functional rejection.
+- The SDK takes ownership information from the original tracked command. A metadata upcaster can
+  remove a field without hiding its unused key from cleanup. Split upcasts keep shared command inputs
+  even when one part succeeds. There is no expiry or backfill.
 - With a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on
   that handler at last use. The event has its own references.
 
@@ -44,7 +47,8 @@ the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require r
 Use `false` to retain values and give up later erasure through that Model. A later migration can
 link a retained key to another Model in the same namespace. Logical deletion preserves links.
 The Runtime permanently reserves issued keys to prevent storage retries from restoring erased values.
-The SDK tracks new event copies across rejected attempts and confirmed duplicates. At completion,
+If preparation fails before submission, the SDK requests release of the new event copies for that
+attempt. It tracks new event copies across rejected attempts and confirmed duplicates. At completion,
 the SDK keeps references from the accepted or uncertain attempt. The store checks ownership and
 links before releasing unused copies. Cleanup failure does not invalidate an accepted commit.
 

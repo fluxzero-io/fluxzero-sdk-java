@@ -2785,17 +2785,29 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                              evaluation.steps().isEmpty() ? EventCreationTime.now().value()
                                      : evaluation.steps().getFirst().message().getContext(EventCreationTime.class)
                                              .orElseGet(EventCreationTime::now).value(),
-                             EventCause.current());
+                             EventCause.current(), null);
         }
 
         private Outcome doPrepare(
+                String commitId, CommitAttempt evaluation, ModelConflictPolicy conflictPolicy, boolean migration,
+                boolean existingEvent, Instant eventCreationTime, EventCause eventCause, Outcome rebase) {
+            if (protectedValueErasure) {
+                return DataProtectionInterceptor.prepareModelEvents(() -> buildCommit(
+                        commitId, evaluation, conflictPolicy, migration, existingEvent, eventCreationTime, eventCause, rebase));
+            }
+            return buildCommit(commitId, evaluation, conflictPolicy, migration, existingEvent, eventCreationTime,
+                               eventCause, rebase);
+        }
+
+        private Outcome buildCommit(
                 String commitId,
                 CommitAttempt evaluation,
                 ModelConflictPolicy conflictPolicy,
                 boolean migration,
                 boolean existingEvent,
                 Instant eventCreationTime,
-                EventCause eventCause) {
+                EventCause eventCause,
+                Outcome rebase) {
             Objects.requireNonNull(commitId, "commitId");
             if (commitId.isBlank()) {
                 throw new IllegalArgumentException("Model commit ID must not be blank");
@@ -2972,6 +2984,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             boolean possibleDuplicate = possibleDuplicate(evaluation, preparedChanges.values());
             if (protocolSteps.isEmpty()) {
+                if (rebase != null) { throw changedRebaseShape(); }
                 return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause);
             }
             CommitModels commit = new CommitModels(
@@ -3003,7 +3016,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (checkProtectedKeys) {
                 attachProtectedKeys(commit);
             }
-            return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+            var outcome = new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+            return rebase == null ? outcome : preserveShape(rebase, outcome);
         }
 
         // Interpret protected fields only in the SDK, after all serialized dispatch interceptors.
@@ -3042,18 +3056,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (tracker == null || tracker.getMessageType() != EVENT || tracker.getMessageBatch() == null) {
                 return event;
             }
-            List<SerializedMessage> messages = tracker.getMessageBatch().getMessages();
-            int low = 0, high = messages.size() - 1;
-            while (low <= high) {
-                int middle = (low + high) >>> 1;
-                SerializedMessage source = messages.get(middle);
-                if (source.getIndex() == null) { break; }
-                int order = Long.compare(source.getIndex(), event.getIndex());
-                if (order < 0) { low = middle + 1; }
-                else if (order > 0) { high = middle - 1; }
-                else { return Objects.equals(source.getMessageId(), event.getMessageId()) ? source : null; }
-            }
-            return null;
+            return tracker.originalMessage(event.getIndex(), event.getMessageId());
         }
 
         /**
@@ -3076,7 +3079,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         public Outcome prepareRetry(String commitId, Outcome original, CommitAttempt evaluation,
                                     ModelConflictPolicy policy) {
             return doPrepare(commitId, evaluation, policy, original.commit().isMigration(),
-                             original.existingEvent, original.eventCreationTime, original.eventCause);
+                             original.existingEvent, original.eventCreationTime, original.eventCause, null);
         }
 
         private Outcome prepareUpdated(String commitId, Outcome original, CommitAttempt evaluation,
@@ -3085,10 +3088,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 throw new IllegalArgumentException(
                         "Cannot rebase an empty model commit");
             }
-            Outcome rebased = doPrepare(
-                    commitId, evaluation, policy,
-                    original.commit().isMigration(), original.existingEvent, original.eventCreationTime,
-                    original.eventCause);
+            return doPrepare(commitId, evaluation, policy, original.commit().isMigration(), original.existingEvent,
+                             original.eventCreationTime, original.eventCause, original);
+        }
+
+        private Outcome preserveShape(Outcome original, Outcome rebased) {
             requireSameShape(original, rebased);
             CommitModels candidate = rebased.commit();
             CommitModels commit = new CommitModels(

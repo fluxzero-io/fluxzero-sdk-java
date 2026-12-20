@@ -40,7 +40,6 @@ import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
-import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.DiscardedEventValues;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import lombok.extern.slf4j.Slf4j;
@@ -1769,7 +1768,7 @@ final class ModelPipeline {
     }
 
     private ProtectedCommand protectedCommand(DeserializingMessage message) {
-        return repository.managesProtectedValues() && message.containsMetadata(DataProtectionInterceptor.METADATA_KEY)
+        return repository.managesProtectedValues()
                 ? message.getContext(ProtectedCommand.class).orElse(null) : null;
     }
 

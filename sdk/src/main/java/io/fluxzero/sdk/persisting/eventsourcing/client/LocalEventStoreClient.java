@@ -28,8 +28,11 @@ import java.time.Duration;
  */
 public class LocalEventStoreClient extends LocalTrackingClient implements EventStoreClient {
 
+    private final Runnable initializeValues;
+
     public LocalEventStoreClient(Duration messageExpiration) {
         super(new InMemoryEventStore(messageExpiration), MessageType.EVENT);
+        this.initializeValues = null;
     }
 
     /**
@@ -39,11 +42,20 @@ public class LocalEventStoreClient extends LocalTrackingClient implements EventS
      * @param initialPositionLag duration subtracted from the current time for a new consumer
      */
     public LocalEventStoreClient(Duration messageExpiration, Duration initialPositionLag) {
+        this(messageExpiration, initialPositionLag, null);
+    }
+
+    /** Creates a namespace client whose first capability check can initialize its lazy key-value store. */
+    public LocalEventStoreClient(Duration messageExpiration, Duration initialPositionLag, Runnable initializeValues) {
         super(new InMemoryEventStore(messageExpiration), MessageType.EVENT, null, initialPositionLag);
+        this.initializeValues = initializeValues;
     }
 
     @Override
-    public boolean supportsProtectedValueErasure() { return true; }
+    public boolean supportsProtectedValueErasure() {
+        if (initializeValues != null) { initializeValues.run(); }
+        return getMessageStore().supportsProtectedValueErasure();
+    }
 
     @Override
     public boolean supportsModelReconstruction(io.fluxzero.sdk.persisting.search.client.SearchClient source) {

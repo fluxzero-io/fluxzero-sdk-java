@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
@@ -52,6 +53,8 @@ import io.fluxzero.sdk.modeling.ModelPersistence;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
+import io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore;
+import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
 import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
@@ -61,6 +64,8 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.Invocation;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.Test;
@@ -70,7 +75,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -382,6 +389,9 @@ class ProtectedValueErasureTest {
         String key = key(app, EVENT);
         assertEquals(key(app, COMMAND), key);
         assertFalse(key.startsWith("fz-protected-1:"));
+        var metadata = client.getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast().getMetadata();
+        assertFalse(metadata.containsKey("$protectedDataOwner"));
+        assertEquals(client.namespace(), metadata.get("$protectedDataNamespace"));
         assertThrows(UnsupportedOperationException.class, () ->
                 app.modelRepository().planDeletion(id, ModelDeletionCascade.DESCENDANTS, true));
         var failure = assertThrows(java.util.concurrent.CompletionException.class, () ->
@@ -744,6 +754,221 @@ class ProtectedValueErasureTest {
         assertEquals(drop ? null : "secret", app.keyValueStore().get(command));
     }
 
+    @Test
+    void technicalFinalResultOutweighsFunctionalCompletionFailure() throws Exception {
+        var client = new ObservingClient();
+        var errors = new AtomicInteger();
+        var builder = enabled().configureDefaultConsumer(COMMAND, configuration -> configuration.toBuilder()
+                .errorHandler((error, description, retry) -> errors.incrementAndGet() == 1
+                        ? new IllegalStateException("Recovery failed") : error).build())
+                .addHandlerInterceptor((next, invoker) -> m -> {
+                    Object result = next.apply(m);
+                    if (m.getPayloadClass() == Change.class) {
+                        Invocation.validateOnHandlerCompletion(() -> {
+                            throw new IllegalCommandException("Rejected on completion");
+                        });
+                    }
+                    return result;
+                }, COMMAND);
+        var fixture = TestFixture.createAsync(builder, client);
+        var id = new ContactId("completion");
+        fixture.givenCommands(new Register(id, "first"))
+                .whenCommand(new Change(id, "first")).expectExceptionalResult(TechnicalException.class);
+        var app = fixture.getFluxzero();
+        String original = key(app, COMMAND);
+        fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
+        client.assertReleased(app);
+        assertEquals("first", app.keyValueStore().get(original));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"publication", "callback", "registered", "rejection"})
+    void technicalFailureBehindAFunctionalRejectionKeepsTheOriginal(String stage) throws Exception {
+        var client = new ObservingClient();
+        var fixture = TestFixture.createAsync(enabled().addHandlerInterceptor((next, invoker) -> m -> {
+            var result = next.apply(m);
+            if (m.getPayloadClass() == Change.class) {
+                var rejection = new IllegalCommandException("Rejected");
+                var technical = new IllegalStateException("Technical failure");
+                if (stage.equals("rejection")) {
+                    Invocation.validateOnHandlerCompletion(() -> { throw rejection; });
+                    Invocation.whenHandlerCompletes((value, error) -> {
+                        if (error != null) {
+                            AsyncCompletionScope.register(CompletableFuture.failedFuture(technical));
+                            throw new IllegalCommandException("Rejected again");
+                        }
+                    });
+                } else if (stage.equals("publication")) {
+                    Invocation.awaitBeforeResultPublication(m, CompletableFuture.failedFuture(rejection));
+                    Invocation.awaitBeforeResultPublication(m, CompletableFuture.failedFuture(technical));
+                } else {
+                    Invocation.whenHandlerCompletes((value, error) -> {
+                        if (error != null) { return; }
+                        if (stage.equals("callback")) {
+                            AsyncCompletionScope.register(CompletableFuture.failedFuture(technical));
+                            throw rejection;
+                        }
+                        AsyncCompletionScope.register(CompletableFuture.failedFuture(rejection));
+                        AsyncCompletionScope.register(CompletableFuture.failedFuture(technical));
+                    });
+                }
+            }
+            return result;
+        }, COMMAND), client);
+        var id = new ContactId(stage);
+        fixture.givenCommands(new Register(id, "first"))
+                .whenCommand(new Change(id, "first")).expectExceptionalResult(IllegalCommandException.class);
+        var app = fixture.getFluxzero();
+        String original = key(app, COMMAND);
+        fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
+        client.assertReleased(app);
+        assertEquals("first", app.keyValueStore().get(original));
+    }
+
+    @Test
+    void localHandlerNeedsNoStorageNegotiation() {
+        var client = new LocalClient(null) {
+            @Override
+            protected KeyValueClient createKeyValueClient() {
+                return new InMemoryKeyValueStore() {
+                    @Override public boolean supportsProtectedValueErasure() {
+                        throw new IllegalStateException("Offline");
+                    }
+                };
+            }
+        };
+        try (var app = enabled().build(client)) {
+            app.commandGateway().registerHandler(new OfflineHandler());
+            assertEquals("secret", app.commandGateway().sendAndWait(new Offline("secret")));
+            assertEquals("empty", app.commandGateway().sendAndWait(new Offline(null)));
+            app.commandGateway().registerHandler(Contact.class);
+            app.commandGateway().setSelfHandlerFilter(HandlerFilter.ALWAYS_HANDLE);
+            var id = new ContactId("empty");
+            app.execute(fc -> fc.commandGateway().sendAndWait(new Register(id, null)));
+            assertNotNull(app.modelRepository().load(id, Contact.class).get());
+        }
+    }
+
+    private record Offline(@ProtectData String secret) {}
+
+    @LocalHandler(logMessage = false)
+    private static class OfflineHandler {
+        @HandleCommand String handle(Offline command) { return command.secret == null ? "empty" : command.secret; }
+    }
+
+    @Test
+    void deletionIdBindsTheTargetAndPlan() {
+        var a = new ContactId("a");
+        var b = new ContactId("b");
+        var app = TestFixture.createAsync(enabled()).givenCommands(new Register(a, "first"), new Register(b, "second"))
+                .getFluxzero();
+        var repo = app.modelRepository();
+        var second = key(app, EVENT);
+        var plan = repo.planDeletion(a, ModelDeletionCascade.DESCENDANTS, true);
+        assertFalse(repo.deleteModel("plan", plan).join().isDuplicate());
+        assertTrue(repo.deleteModel("plan", plan).join().isDuplicate());
+        var changed = spy(plan);
+        doReturn("changed").when(changed).getFingerprint();
+        assertThrows(CompletionException.class, () -> repo.deleteModel("plan", changed).join());
+        assertFalse(repo.deleteModel("direct", "missing", ModelDeletionCascade.NONE, true).join().isDuplicate());
+        assertThrows(CompletionException.class, () -> repo.deleteModel("direct", b, ModelDeletionCascade.NONE, true).join());
+        assertEquals("second", app.keyValueStore().get(second));
+    }
+
+    @Test
+    void supportReflectsTheBoundStoreIncludingLazyLocalClients() throws Exception {
+        var client = LocalClient.newInstance();
+        try (var direct = new InMemoryEventStore(); var local = new LocalEventStoreClient(null)) {
+            assertFalse(direct.supportsProtectedValueErasure());
+            assertFalse(local.supportsProtectedValueErasure());
+            direct.configureProtectedValues(new InMemoryKeyValueStore());
+            local.getMessageStore().configureProtectedValues(new InMemoryKeyValueStore());
+            assertTrue(direct.supportsProtectedValueErasure());
+            assertTrue(local.supportsProtectedValueErasure());
+            assertTrue(client.getEventStoreClient().supportsProtectedValueErasure());
+        } finally {
+            client.shutDown();
+        }
+    }
+
+    @Test
+    void handlerMetadataReplacementDoesNotDetachCommitObservation() throws Exception {
+        var client = new ObservingClient();
+        var fixture = TestFixture.createAsync(enabled().addHandlerInterceptor((next, invoker) -> m ->
+                next.apply(m.getPayloadClass() == Change.class
+                                   ? m.withMetadata(m.getMetadata().without("$protectedData")) : m), COMMAND), client);
+        var id = new ContactId("metadata");
+        fixture.givenCommands(new Register(id, "first")).whenCommand(new Change(id, "first")).expectSuccessfulResult();
+        var app = fixture.getFluxzero();
+        String change = key(app, COMMAND);
+        fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
+        assertEquals(List.of(change), client.released.poll(3, TimeUnit.SECONDS));
+        client.assertReleased(app);
+        assertNull(app.keyValueStore().get(change));
+    }
+
+    @Test
+    void metadataUpcastCannotHideUnusedOriginalKeys() throws Exception {
+        var client = new ObservingClient();
+        var fixture = TestFixture.createAsync(enabled(), client).registerCasters(new RemoveCode());
+        var id = new ContactId("upcast");
+        fixture.givenCommands(new Register(id, "first"))
+                .whenCommand(new VerifyChange(id, "first", "secret")).expectSuccessfulResult();
+        var app = fixture.getFluxzero();
+        var original = client.getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast();
+        Map<?, ?> fields = original.getMetadata().get("$protectedData", Map.class);
+        fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
+        assertEquals(Set.copyOf(fields.values()), Set.copyOf(client.released.poll(3, TimeUnit.SECONDS)));
+        client.assertReleased(app);
+        assertNull(app.keyValueStore().get((String) fields.get("code")));
+        assertEquals("first", app.keyValueStore().get(key(app, EVENT)));
+    }
+
+    private static class RemoveCode {
+        @Upcast(type = "io.fluxzero.sdk.publishing.dataprotection.ProtectedValueErasureTest$VerifyChange", revision = 0)
+        public Metadata change(Metadata metadata) {
+            var fields = metadata.get("$protectedData", Map.class);
+            return metadata.with("$protectedData", Map.of("email", fields.get("email")));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void abortedPreparationReleasesNewCopiesAndRetryUsesLiveKeys(boolean partialWrite) {
+        var client = new ObservingClient();
+        if (partialWrite) { client.failWrite = 2; }
+        var intercepts = new AtomicInteger();
+        var builder = enabled().addDispatchInterceptor(new DispatchInterceptor() {
+            @Override public Message interceptDispatch(Message m, MessageType type, String topic) { return m; }
+
+            @Override
+            public SerializedMessage modifySerializedMessage(SerializedMessage serialized, Message message,
+                                                             MessageType type, String topic) {
+                if (!partialWrite && intercepts.incrementAndGet() == 1) {
+                    assertTrue(serialized.metadataContainsKey("$protectedData"));
+                    throw new IllegalCommandException("Not publishable");
+                }
+                return serialized;
+            }
+        }, EVENT);
+        var id = new ContactId("abort");
+        var message = new Message(new PairRegister(id, "first", "secret"));
+        try (var app = builder.build(client)) {
+            assertThrows(RuntimeException.class, () -> app.execute(fc -> fc.executeModelCommit(message).join()));
+            assertTrue(client.getTrackingClient(EVENT).readFromIndex(0L, 10).isEmpty());
+            assertEquals(partialWrite ? 1 : 2, client.stored.size());
+            client.stored.forEach(key -> assertNull(app.keyValueStore().get(key)));
+            app.execute(fc -> fc.executeModelCommit(message).join());
+            assertEquals("first", app.keyValueStore().get(key(app, EVENT)));
+            app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE, true).join();
+            client.stored.forEach(key -> assertNull(app.keyValueStore().get(key)));
+        }
+    }
+
+    private record PairRegister(ContactId id, @ProtectData String email, @ProtectData String name) {
+        @Apply Contact create() { return new Contact(id, email); }
+    }
+
     private static String key(Fluxzero app, MessageType type) {
         var message = app.client().getTrackingClient(type).readFromIndex(0L, 10).getLast();
         return (String) message.getMetadata().get("$protectedData", Map.class).get("email");
@@ -751,6 +976,7 @@ class ProtectedValueErasureTest {
 
     private static class ObservingClient extends LocalClient {
         private volatile boolean failRelease;
+        private int failWrite;
         private final LinkedBlockingQueue<String> stored = new LinkedBlockingQueue<>();
         private final LinkedBlockingQueue<List<String>> released = new LinkedBlockingQueue<>();
 
@@ -763,6 +989,9 @@ class ProtectedValueErasureTest {
             var values = new InMemoryKeyValueStore() {
                 @Override
                 public CompletableFuture<Void> putProtectedValue(String owner, String key, Data<byte[]> value) {
+                    if (failWrite > 0 && --failWrite == 0) {
+                        return CompletableFuture.failedFuture(new IllegalStateException("Write refused"));
+                    }
                     stored.add(key);
                     return super.putProtectedValue(owner, key, value);
                 }

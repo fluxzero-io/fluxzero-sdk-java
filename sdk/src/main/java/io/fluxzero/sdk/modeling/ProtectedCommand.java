@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
@@ -65,9 +66,7 @@ final class ProtectedCommand {
             @Override
             public HandlerInvoker getInvokerOrNull(DeserializingMessage message) {
                 HandlerInvoker invoker = delegate.getInvokerOrNull(message);
-                if (invoker == null || !message.containsMetadata(DataProtectionInterceptor.METADATA_KEY)) {
-                    return invoker;
-                }
+                if (invoker == null) { return null; }
                 ProtectedCommand command = prepare(message);
                 if (command == null) { return invoker; }
                 return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
@@ -93,8 +92,21 @@ final class ProtectedCommand {
     }
 
     private static ProtectedCommand prepare(DeserializingMessage message) {
-        List<String> keys = DataProtectionInterceptor.managedKeys(message.getMetadata());
-        String namespace = message.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
+        Long index = message.getIndex();
+        Tracker tracker = index == null ? null : Tracker.current.get();
+        if (index != null && (tracker == null || tracker.getMessageType() != MessageType.COMMAND
+                              || tracker.getConfiguration().storePositionManually())) {
+            // The SDK cannot establish a durable input boundary for manually acknowledged consumption.
+            return null;
+        }
+        // An upcaster may replace or drop references. Only the original input owns releasable keys.
+        var original = tracker == null ? null : tracker.originalMessage(index, message.getMessageId());
+        if (tracker != null && original == null) { return null; }
+        if (original == null ? !message.containsMetadata(DataProtectionInterceptor.METADATA_KEY)
+                : !original.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY)) { return null; }
+        var metadata = original == null ? message.getMetadata() : original.getMetadata();
+        List<String> keys = DataProtectionInterceptor.managedKeys(metadata);
+        String namespace = metadata.get(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
         if (keys.isEmpty() || namespace == null || message.isSplitCommand()) { return null; }
         var client = Fluxzero.get().client();
         var owner = client.forNamespace(namespace.isEmpty() ? null : namespace);
@@ -106,19 +118,13 @@ final class ProtectedCommand {
             || !events.supportsProtectedValueErasure() || !owner.getKeyValueClient().supportsProtectedValueErasure()) {
             return null;
         }
-        Long index = message.getIndex();
-        Tracker tracker = index == null ? null : Tracker.current.get();
-        if (index != null && (tracker == null || tracker.getConfiguration().storePositionManually())) {
-            // The SDK cannot establish a durable input boundary for manually acknowledged consumption.
-            return null;
-        }
         var position = new CompletableFuture<Void>();
         if (tracker == null) {
             position.complete(null);
         } else {
             tracker.afterPositionStored(index, () -> position.complete(null));
         }
-        String originalOwner = message.getMetadataValue(DataProtectionInterceptor.OWNER_METADATA_KEY);
+        String originalOwner = metadata.get(DataProtectionInterceptor.OWNER_METADATA_KEY);
         return new ProtectedCommand(originalOwner == null ? message.getMessageId() : originalOwner,
                                     owner.getKeyValueClient(), keys, position);
     }
@@ -160,7 +166,7 @@ final class ProtectedCommand {
                 .thenCombine(handled.handle((v, failure) -> definitive(failure)), (a, b) -> a && b)
                 .thenAccept(done -> {
                     if (done && !unused.isEmpty()) {
-                        position.thenCompose(ignored -> Invocation.resultPublicationBarrier(message))
+                        position.thenCompose(ignored -> Invocation.cleanupPublicationBarrier(message))
                                 .whenComplete((ignored, failure) -> {
                                     if (definitive(failure) && owner.currentAttempt == this
                                         && !DataProtectionInterceptor.restoreFailed(message)) {

@@ -140,7 +140,7 @@ public class LocalClient extends AbstractClient {
                           LocalClient applicationClient, Clock clock) {
         this.messageExpiration = messageExpiration;
         this.initialPositionLag = initialPositionLag;
-        this.eventStore = new LocalEventStoreClient(messageExpiration, initialPositionLag);
+        this.eventStore = new LocalEventStoreClient(messageExpiration, initialPositionLag, this::getKeyValueClient);
         this.scheduleStore = clock == null ? new LocalSchedulingClient(messageExpiration, initialPositionLag)
                 : new LocalSchedulingClient(messageExpiration, clock, initialPositionLag);
         this.clock = clock;

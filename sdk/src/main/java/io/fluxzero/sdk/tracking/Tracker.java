@@ -16,6 +16,7 @@ package io.fluxzero.sdk.tracking;
 
 import io.fluxzero.common.ConsistentHashing;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.common.ThreadLocalContext;
@@ -29,6 +30,7 @@ import lombok.experimental.NonFinal;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import static io.fluxzero.common.ConsistentHashing.fallsInRange;
@@ -107,6 +109,28 @@ public class Tracker {
     /** Opens a fresh batch context without copying pending position actions. */
     public Tracker withMessageBatch(MessageBatch batch) {
         return messageBatch == batch ? this : new Tracker(trackerId, messageType, topic, configuration, batch);
+    }
+
+    /**
+     * Finds the original transport envelope before upcasting. Returns null when this batch has no matching
+     * index and message ID. The input ordinal can differ after a split upcast or client-side filtering.
+     */
+    public SerializedMessage originalMessage(long index, String messageId) {
+        if (messageBatch == null) { return null; }
+        var messages = messageBatch.getMessages();
+        int ordinal = DeserializingMessage.getMessageBatchIndex();
+        int low = 0, high = messages.size() - 1;
+        int middle = ordinal >= 0 && ordinal <= high ? ordinal : (low + high) >>> 1;
+        while (low <= high) {
+            SerializedMessage source = messages.get(middle);
+            if (source.getIndex() == null) { break; }
+            int order = Long.compare(source.getIndex(), index);
+            if (order < 0) { low = middle + 1; }
+            else if (order > 0) { high = middle - 1; }
+            else { return Objects.equals(source.getMessageId(), messageId) ? source : null; }
+            middle = (low + high) >>> 1;
+        }
+        return null;
     }
 
     /** Registers work for a tracked input only after its position is durably acknowledged. */
