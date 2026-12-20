@@ -17,6 +17,9 @@
 package io.fluxzero.sdk.test;
 
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.exception.FluxzeroErrorReport;
+import io.fluxzero.sdk.common.exception.FluxzeroErrors;
+import io.fluxzero.sdk.common.exception.TechnicalException;
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Model;
@@ -25,9 +28,11 @@ import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleError;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import jakarta.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -107,6 +112,33 @@ class FixtureFailureDiagnosticsTest {
         assertTrue(message.startsWith("Published messages did not match\n"), message);
         assertTrue(message.contains("handler ErrorHandler"), message);
         assertTrue(message.contains("- EVENT ErrorSeen"), message);
+    }
+
+    @Test
+    void exceptionIsNamedInAFullErrorReport() {
+        String report = String.join(System.lineSeparator(),
+                "FluxzeroError FZ-SDK-0003: Handler failed while processing a message", "",
+                "What happened:", "  Handler `OrderHandler.handle` threw an exception while processing `CreateOrder`.",
+                "", "Context:", "  Handler: OrderHandler.handle", "  Message: CreateOrder",
+                "  Cause:   java.lang.IllegalStateException: stock is empty", "",
+                "Docs:", "  https://fluxzero.io/docs/errors#FZ-SDK-0003");
+        assertEquals("IllegalStateException: stock is empty",
+                     GivenWhenThenAssertionError.describeCause(new TechnicalException(report)));
+    }
+
+    @Test
+    void exceptionIsNamedInAShortenedErrorReport() {
+        // The SDK shortens a report once the same error has occurred often in a JVM. Render it until that happens,
+        // so that this test does not depend on the failures that other tests caused before it.
+        FluxzeroErrorReport report = FluxzeroErrors.handlerInvocationFailed(
+                "OrderHandler.handle", "CreateOrder", new IllegalStateException("stock is empty; Cause=unknown"));
+        String message = report.format();
+        for (int i = 0; i < 1000 && !message.contains("Full error details suppressed"); i++) {
+            message = report.format();
+        }
+        assertTrue(message.contains("Full error details suppressed"), message);
+        assertEquals("IllegalStateException: stock is empty; Cause=unknown",
+                     GivenWhenThenAssertionError.describeCause(new TechnicalException(message)));
     }
 
     record CreateOrder(String failure) {

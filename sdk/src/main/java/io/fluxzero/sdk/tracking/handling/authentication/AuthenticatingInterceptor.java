@@ -50,6 +50,7 @@ import static io.fluxzero.sdk.web.WebRequest.methodKey;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertAuthorized;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.canIgnoreSilently;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignoreSilently;
+import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.declaresAuthorization;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.requiresAuthorization;
 import static java.util.Optional.ofNullable;
 
@@ -365,8 +366,10 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         if (silentPayload && ignoreSilently(payloadClass, user)) {
                             return Optional.empty();
                         }
-                        if (Optional.ofNullable(payloadClass)
-                                .map(c -> i.getTargetClass().isAssignableFrom(c)).orElse(false)) {
+                        if (payloadClass != null && i.getTargetClass().isAssignableFrom(payloadClass)
+                            && !declaresAuthorization(i.getMethod())) {
+                            // The payload handles itself: its class and package were authorized as the payload.
+                            // Only a requirement on the handler method itself is left to check.
                             return Optional.of(i);
                         }
                         if (!silentPayload || AuthenticatingInterceptor.this.getClass() != AuthenticatingInterceptor.class) {
@@ -437,7 +440,8 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         return preparation;
                     }
                     HandlerMethodPlan<DeserializingMessage> plan = preparation.plan();
-                    if (!(payloadClass != null && plan.getTargetClass().isAssignableFrom(payloadClass))
+                    if ((!(payloadClass != null && plan.getTargetClass().isAssignableFrom(payloadClass))
+                         || declaresAuthorization(plan.getMethod()))
                         && requiresAuthorization(plan.getTargetClass(), plan.getMethod())) {
                         return HandlerMethodPreparation.unsupported();
                     }

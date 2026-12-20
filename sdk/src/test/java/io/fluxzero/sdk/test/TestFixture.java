@@ -195,6 +195,12 @@ import static java.util.stream.Stream.empty;
  * {@link io.fluxzero.sdk.web.WebRequestSettings} select native HTTP execution. This keeps registered mock endpoints
  * active. Native redirect policies are ignored rather than simulated. Configured retry counts and retryable response
  * statuses still apply, without waiting for the configured retry delay between fixture attempts.
+ * <p>
+ * A handler of an absolute URL with any scheme, such as {@code https://...} for a stub of an external service,
+ * receives the body as that service would: the serialized payload without its Java type, so requirements declared on the
+ * application's request type do not apply to it. Like an endpoint behind the proxy, it gets a JSON tree for an
+ * {@code application/json} content type and bytes otherwise; typed body parameters are read from the JSON. Web request
+ * expectations still compare the payload the application published.
  *
  * <p>
  * Handlers may be registered by class or by instance. In general:
@@ -486,6 +492,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 .addParameterResolver(beanParameterResolver)
                 .addDispatchInterceptor(dispatchInterceptor)
                 .addDispatchInterceptor(new UnprotectedPayloadInterceptor(this))
+                .addDispatchInterceptor(new SenderlessRequestInterceptor())
                 .replaceIdentityProvider(p -> p == IdentityProvider.defaultIdentityProvider
                         ? PredictableIdentityProvider.defaultPredictableIdentityProvider() : p)
                 .replaceTaskScheduler(clock -> {
@@ -3178,6 +3185,36 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
+    /**
+     * Sends a message without a sender when it is sent while handling a web request that was explicitly sent without
+     * a sender, such as {@code whenPostByUser(null, ...)}, as happens outside a test. Without this, the
+     * {@link TestUserProvider} would let the handler of that message see the system user.
+     * <p>
+     * It runs after the built-in interceptor that adds the sender, and leaves a message that has a sender alone.
+     */
+    private record SenderlessRequestInterceptor() implements DispatchInterceptor {
+        @Override
+        public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+            DeserializingMessage current = DeserializingMessage.getCurrent();
+            if (current == null || current.getMessageType() != MessageType.WEBREQUEST) {
+                return message;
+            }
+            switch (messageType) {
+                case COMMAND, QUERY, CUSTOM, SCHEDULE, WEBREQUEST -> {
+                }
+                default -> {
+                    return message;
+                }
+            }
+            UserProvider userProvider = Fluxzero.getOptionally().map(Fluxzero::userProvider).orElse(null);
+            if (userProvider instanceof TestUserProvider && userProvider.getActiveUser() == null
+                && !userProvider.containsUser(message.getMetadata())) {
+                return message.addUser(null);
+            }
+            return message;
+        }
+    }
+
     @Order(Order.LOWEST_PRECEDENCE)
     private static final class LowPriorityDispatchInterceptor implements DispatchInterceptor {
         private final GivenWhenThenInterceptor delegate;
@@ -3249,6 +3286,8 @@ public class TestFixture implements Given<TestFixture>, When {
 
         @Override
         public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
+            // Inside the fixture's own interception, outside every application interceptor
+            handler = ExternalWebRequests.deliverAsSent(handler);
             Handler<DeserializingMessage> intercepted = HandlerInterceptor.super.wrap(handler);
             TestFixture fixture = delegate.testFixture;
             if (!fixture.synchronous) {

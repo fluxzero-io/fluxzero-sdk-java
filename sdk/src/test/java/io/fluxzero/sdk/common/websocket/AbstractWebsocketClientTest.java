@@ -1400,7 +1400,10 @@ class AbstractWebsocketClientTest {
             });
 
             assertTrue(client.retryStarted.await(1, TimeUnit.SECONDS));
-            assertTrue(onCloseFuture.isDone());
+            // The retry is held until this test releases it, so a close callback that returns did not wait for it.
+            // The retry may start before the calling thread has returned, so wait for the return itself.
+            onCloseFuture.get(1, TimeUnit.SECONDS);
+            assertFalse(client.retryFinished.get());
             assertEquals("client123_runtime456", client.retrySessionId.get());
             assertNotEquals(onCloseThread.get(), client.retryThread.get());
             verify(backlog).shutDown();
@@ -2514,6 +2517,7 @@ class AbstractWebsocketClientTest {
         private final AtomicReference<String> retryThread = new AtomicReference<>();
         private final AtomicReference<String> retrySessionId = new AtomicReference<>();
         private final AtomicInteger retrySchedules = new AtomicInteger();
+        private final AtomicBoolean retryFinished = new AtomicBoolean();
         private final ExecutorService retryExecutor = Executors.newSingleThreadExecutor(new NamedThreadFactory());
 
         RetryObservingClient(WebsocketConnector container, WebSocketClient.ClientConfig clientConfig) {
@@ -2535,6 +2539,8 @@ class AbstractWebsocketClientTest {
                 allowRetryToFinish.await(1, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } finally {
+                retryFinished.set(true);
             }
         }
 
