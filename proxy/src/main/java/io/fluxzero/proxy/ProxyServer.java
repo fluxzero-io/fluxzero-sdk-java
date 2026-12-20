@@ -204,16 +204,16 @@ public class ProxyServer implements Registration {
 
         ForwardProxyConsumer.Lifecycle forwardProxy = ForwardProxyConsumer.startManaged(client);
         ProxyServer proxyServer;
+        ProxyRequestHandler handler = null;
         try {
+            handler = new ProxyRequestHandler(client);
             proxyServer = startHttpProxyOnly(
-                    getConfiguredPort(), new ProxyRequestHandler(client), forwardProxy, forwardProxy::force,
+                    getConfiguredPort(), handler, forwardProxy, forwardProxy::force,
                     Registration.noOp(), true, LifecycleState.STARTING,
                     config.healthEndpoint(), "0.0.0.0", client, forwardProxy, grace);
             proxyServer.probeRuntimeReadiness(client);
         } catch (RuntimeException | Error e) {
-            forwardProxy.force();
-            awaitForcedShutdown(stopBackend(forwardProxy));
-            fluxzero.close(true);
+            rollbackStartup(forwardProxy, handler, () -> fluxzero.close(true), e);
             throw e;
         }
         logStarted(proxyServer);
@@ -285,10 +285,12 @@ public class ProxyServer implements Registration {
 
     static ProxyServer start(ProxyServerConfig config, String host, Client client, Duration grace) {
         ForwardProxyConsumer.Lifecycle forwardProxyConsumer = null;
+        ProxyRequestHandler handler = null;
         try {
             forwardProxyConsumer = ForwardProxyConsumer.startManaged(client);
+            handler = new ProxyRequestHandler(client);
             ProxyServer proxyServer = startHttpProxyOnly(
-                    config.port(), new ProxyRequestHandler(client), forwardProxyConsumer,
+                    config.port(), handler, forwardProxyConsumer,
                     forwardProxyConsumer::force, idempotent(client::shutDown), config.gracefulShutdown(),
                     LifecycleState.STARTING, config.healthEndpoint(), host, client, forwardProxyConsumer,
                     grace);
@@ -296,15 +298,33 @@ public class ProxyServer implements Registration {
             logStarted(proxyServer);
             return proxyServer;
         } catch (RuntimeException | Error e) {
-            try {
-                if (forwardProxyConsumer != null) {
-                    forwardProxyConsumer.force();
-                    awaitForcedShutdown(stopBackend(forwardProxyConsumer));
-                }
-            } finally {
-                client.shutDown();
-            }
+            rollbackStartup(forwardProxyConsumer, handler, client::shutDown, e);
             throw e;
+        }
+    }
+
+    private static void rollbackStartup(ForwardProxyConsumer.Lifecycle forwarder, ProxyRequestHandler handler,
+                                        Runnable closeClient, Throwable failure) {
+        // The handler and forwarder share the request gateway. Keep it open for the bounded handoff.
+        try {
+            if (forwarder != null) {
+                forwarder.force();
+                awaitForcedShutdown(stopBackend(forwarder));
+            }
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+        try {
+            if (handler != null) {
+                handler.close(false);
+            }
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+        try {
+            closeClient.run();
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
         }
     }
 
@@ -411,9 +431,6 @@ public class ProxyServer implements Registration {
             server.start();
         } catch (Exception | Error e) {
             observed.cancel();
-            if (directional != null) {
-                try { proxyHandler.close(false); } catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
-            }
             try {
                 server.stop();
             } catch (Exception stopError) {

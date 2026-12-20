@@ -1029,6 +1029,54 @@ class ForwardProxyConsumerTest {
     }
 
     @Test
+    void blockedHttpSubmissionDoesNotDelayHandoffOfOtherSegments() throws Exception {
+        var client = mockForwardingClient();
+        var http = mock(HttpClient.class);
+        var active = new CompletableFuture<HttpResponse<byte[]>>();
+        var blocked = new CompletableFuture<HttpResponse<byte[]>>();
+        var entered = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        when(http.sendAsync(any(), any(HttpResponse.BodyHandler.class))).thenReturn(active).thenAnswer(call -> {
+            entered.complete(null);
+            release.get(10, TimeUnit.SECONDS);
+            return blocked;
+        });
+        var requests = client.getGatewayClient(MessageType.WEBREQUEST);
+        var batches = new LinkedBlockingQueue<List<String>>();
+        when(requests.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
+            var batch = (SerializedMessage[]) call.getRawArguments()[1];
+            batches.add(Stream.of(batch).map(SerializedMessage::getMessageId).toList());
+            return CompletableFuture.completedFuture(null);
+        });
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                                                new AtomicBoolean(), 2, 8, Duration.ZERO);
+        var independent = serializedRequest("independent", CONSUMER_NAME);
+        independent.setSegment(1);
+        var first = serializedRequest("first", CONSUMER_NAME);
+        first.setSegment(2);
+        var next = serializedRequest("next", CONSUMER_NAME);
+        next.setSegment(2);
+        next.setIndex(first.getIndex() + 1);
+        consumer.accept(List.of(independent));
+        var submitting = runAsync(() -> consumer.accept(List.of(first)));
+        try {
+            entered.get(5, TimeUnit.SECONDS);
+            consumer.accept(List.of(next));
+            consumer.forceActiveRequests();
+            assertEquals(List.of(independent.getMessageId()), batches.poll(5, TimeUnit.SECONDS));
+            assertTrue(active.isCancelled());
+        } finally {
+            release.complete(null);
+        }
+        submitting.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(first.getMessageId(), next.getMessageId()), batches.poll(5, TimeUnit.SECONDS));
+        consumer.awaitActiveRequests();
+        assertTrue(blocked.isCancelled());
+        verify(http, times(2)).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        verify(requests, times(2)).append(eq(STORED), any(SerializedMessage[].class));
+    }
+
+    @Test
     void hardStopRequeuesUnfinishedRequestsInOriginalSegmentOrder() throws Exception {
         Client client = mock(Client.class);
         GatewayClient responseGateway = mock(GatewayClient.class);
