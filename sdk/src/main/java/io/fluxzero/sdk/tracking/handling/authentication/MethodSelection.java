@@ -16,7 +16,6 @@ package io.fluxzero.sdk.tracking.handling.authentication;
 
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
-import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInspector;
 import io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher;
 import io.fluxzero.common.handling.HandlerInvoker;
@@ -90,6 +89,13 @@ public final class MethodSelection {
         return current != null;
     }
 
+    /** Carries the original sender across interceptor continuations, including registrations without a tie. */
+    public void requireSenderBinding() {
+        if (current == null) {
+            current = ScopedValue.newInstance();
+        }
+    }
+
     boolean hasSilentMethods() {
         return silentMethods;
     }
@@ -157,7 +163,7 @@ public final class MethodSelection {
         }
         // An interceptor can resume on another thread, even for a single method with a User parameter.
         if (current == null && injectsUser(methods)) {
-            current = ScopedValue.newInstance();
+            requireSenderBinding();
         }
         if (stateful && !restricted) {
             restricted = methods.stream().anyMatch(
@@ -178,8 +184,8 @@ public final class MethodSelection {
 
     /** A single root without alternatives already has an authorization boundary of its own. */
     public void includeMembers() {
-        if (restricted && current == null) {
-            current = ScopedValue.newInstance();
+        if (restricted) {
+            requireSenderBinding();
         }
     }
 
@@ -251,9 +257,7 @@ public final class MethodSelection {
             return;
         }
         result.put(method.getExecutable(), new Group(method, plan, http));
-        if (current == null) {
-            current = ScopedValue.newInstance();
-        }
+        requireSenderBinding();
         if (!warned && plan.methods.size() >= 10) {
             warned = true;
             log.warn("Selecting among {} handler methods on {}. Consider one handler with a role check.",
@@ -363,7 +367,25 @@ public final class MethodSelection {
             }
             boolean requestMessage = message.getMessageType().isRequest();
             boolean winnerAvailable = winner != null && !expired.test(message, winner);
-            boolean activeWinner = requestMessage && winnerAvailable && !winner.isPassive();
+            // The structural winner can be passive, for example because it takes extra context.
+            // Find an active peer before accepting a passive fallback or mapping a lookup failure.
+            HandlerInvoker answer = winnerAvailable ? winner : null;
+            int firstActive = -1;
+            if (requestMessage && (answer == null || answer.isPassive())) {
+                for (int i = 0; i < plan.methods.size(); i++) {
+                    var method = plan.methods.get(i);
+                    if (method == original || method.isPassive()) {
+                        continue;
+                    }
+                    var match = peer(method, target, message, winner);
+                    if (match != null) {
+                        firstActive = i;
+                        answer = match;
+                        break;
+                    }
+                }
+            }
+            boolean active = requestMessage && answer != null && !answer.isPassive();
             HandlerInvoker refused = null;
             Authorization refusal = null;
             int firstFallback = -1;
@@ -376,20 +398,25 @@ public final class MethodSelection {
                 }
                 var method = plan.methods.get(i);
                 // A passive fallback cannot answer a request or report an active method's denial.
-                boolean activeRefusal = requestMessage && refused != null && !refused.isPassive();
-                if (access != Access.OWN && method.isPassive() && (activeWinner || activeRefusal)) {
+                if (active && method.isPassive() && access != Access.OWN) {
                     continue;
                 }
-                var candidate = method == original ? winner : method.getInvokerOrNull(target, message);
-                if (method == original ? !winnerAvailable : candidate == null || expired.test(message, candidate)
-                        || !http && !original.hasSameSpecificity(method, message)) {
+                HandlerInvoker candidate;
+                if (method == original) {
+                    candidate = winnerAvailable ? winner : null;
+                } else if (requestMessage && !method.isPassive() && (!active || firstActive >= i)) {
+                    candidate = firstActive == i ? answer : null;
+                } else {
+                    candidate = peer(method, target, message, winner);
+                }
+                if (candidate == null) {
                     continue;
                 }
                 if (access != Access.OWN && firstFallback < 0) {
                     firstFallback = i;
                     // If filters excluded all restrictions, only a difference between the remaining
                     // policies can justify changing the ordinary order.
-                    if (refused == null && winnerAvailable) {
+                    if (refused == null && answer != null) {
                         pending = candidate;
                         continue;
                     }
@@ -400,34 +427,36 @@ public final class MethodSelection {
                     if (outcome == Authorization.ALLOWED || request.failure() != null) {
                         return request.pick(plan.methods.get(firstFallback), pending);
                     }
-                    if (requestMessage && !pending.isPassive() && candidate.isPassive()) {
-                        return request.refuse(pending, outcome);
-                    }
                     return request.pick(method, candidate);
                 }
                 Authorization outcome = request.check(candidate);
-                if (request.failure() != null && candidate.isPassive() && (activeWinner || activeRefusal)) {
-                    // Errors must reach the caller even when the lookup was for a passive candidate.
-                    return activeWinner ? winner : refused;
+                if (request.failure() != null && active && candidate.isPassive()) {
+                    return answer;
                 }
                 if (outcome == Authorization.ALLOWED || request.failure() != null) {
                     return request.pick(method, candidate);
                 }
-                // Prefer a descriptor that can report the refusal, then the ordinary winner.
-                if (activeRefusal && candidate.isPassive()) {
+                if (active && candidate.isPassive() && refused != null) {
                     continue;
                 }
-                if (refused == null || method == original
-                    || (requestMessage && refused.isPassive() && !candidate.isPassive())) {
+                if (refused == null || candidate == answer || (active && refused.isPassive())) {
                     refused = candidate;
                     refusal = outcome;
-                } else if (access == Access.INHERITED && refused != winner && winnerAvailable
-                           && !winner.isPassive() && !declaresAuthorization(winner.getMethod())) {
-                    refused = winner;
+                } else if (access == Access.INHERITED && answer != null && !declaresAuthorization(answer.getMethod())) {
+                    refused = answer;
                     refusal = outcome;
                 }
             }
-            return refused == null ? winner : request.refuse(refused, refusal);
+            return refused == null ? (answer == null ? winner : answer) : request.refuse(refused, refusal);
+        }
+
+        private HandlerInvoker peer(MethodHandlerMatcher<DeserializingMessage> method, Object target,
+                                    DeserializingMessage message, HandlerInvoker winner) {
+            var match = method.getInvokerOrNull(target, message);
+            if (match == null || expired.test(message, match)) {
+                return null;
+            }
+            return http || original.hasSameSpecificity(method, message, winner, match) ? match : null;
         }
     }
 
@@ -438,15 +467,6 @@ public final class MethodSelection {
     public Handler<DeserializingMessage> bind(Handler<DeserializingMessage> handler) {
         return withLookup(handler, message -> current.isBound()
                 ? handler.getInvoker(message).map(current.get()::bind) : Optional.empty());
-    }
-
-    /** Checks an inner interceptor's replacement when the ordinary matcher needs no sender binding. */
-    public HandlerInvoker rebind(HandlerDescriptor original, DeserializingMessage before,
-                                 DeserializingMessage after, Supplier<HandlerInvoker> matcher) {
-        boolean changed = MethodAuthorization.checkPayload(before, after);
-        var rebound = original instanceof HandlerInvoker i ? i.rebind(after, matcher) : matcher.get();
-        MethodAuthorization.checkMethod(original, rebound, changed && !stateful);
-        return rebound;
     }
 
     /** Keeps repeated lookups by a plain decorator local to one invocation. */

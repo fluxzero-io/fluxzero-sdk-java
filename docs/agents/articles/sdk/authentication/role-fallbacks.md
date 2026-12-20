@@ -45,10 +45,10 @@ or silent skip stands when none qualify. A sender or role lookup exception takes
 An unresolved sender ID rules out all alternatives, including `@NoUserRequired` and `@ForbidsUser`.
 Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
 separate consumer as a role fallback. Context such as `Metadata`, an explicit `@SenderId` or a
-matching `@Trigger` cannot make a broader payload equally specific. Check overloads with leading context
-when upgrading, even without authentication. A string now prefers `(CharSequence)` over `(Metadata, Object)`.
-The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
-HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
+matching `@Trigger` cannot make a broader payload equally specific. Rank restricted registrations by
+actual input bindings, including dynamic resolvers. Preserve ordinary ordering for unrestricted handlers.
+HTTP alternatives may have different parameters for identical route sets with the same passive setting
+and body policy, including eligible automatic HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
 
 Prepared local queries check the dispatched user's roles on each invocation. Return `true` from
 `UserProvider.requiresMessageBasedLocalResolution()` if the message can yield a different identity

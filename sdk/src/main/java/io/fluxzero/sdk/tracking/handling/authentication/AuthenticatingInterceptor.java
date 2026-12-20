@@ -52,7 +52,6 @@ import static io.fluxzero.sdk.web.HttpRequestMethod.WS_PONG;
 import static io.fluxzero.sdk.web.WebRequest.methodKey;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertAuthorized;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.canIgnoreSilently;
-import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignoreSilently;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.declaresAuthorization;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.requiresAuthorization;
 import static java.util.Optional.ofNullable;
@@ -135,8 +134,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 var request = descriptor instanceof SenderInvoker sender ? sender.request : null;
                 User user = request == null ? getCurrentUser(message) : request.user();
                 User.current.set(user);
-                if (message.getType() != null && !(request == null ? assertAuthorized(message.getPayloadClass(), user)
-                                                                    : request.authorizePayload(message.getPayloadClass()))) {
+                if (message.getType() != null && !authorizePayload(message, user, request)) {
                     if (skippable != null) {
                         skippable.skipped = true;
                     }
@@ -150,6 +148,23 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 User.current.set(previous);
             }
         };
+    }
+
+    private boolean authorizePayload(DeserializingMessage message, User sender, MethodAuthorization request) {
+        Class<?> type = message.getPayloadClass();
+        if (request == null) {
+            return assertAuthorized(type, sender);
+        }
+        if (!request.authorizePayload(type)) {
+            return false;
+        }
+        // An outer interceptor may defer execution. A fresh lookup can revoke payload access,
+        // but cannot replace the original sender or grant access that sender did not have.
+        if (requiresAuthorization(type)) {
+            User current = getCurrentUser(message);
+            return current == sender || assertAuthorized(type, current);
+        }
+        return true;
     }
 
     @Override
@@ -478,7 +493,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                     }
                 } else if (silentPayload) {
                     user = getCurrentUser(m);
-                    if (ignoreSilently(payloadClass, user)) {
+                    if (!assertAuthorized(payloadClass, user)) {
                         return null;
                     }
                 }
@@ -581,8 +596,9 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                     if (payloadClass == null || !canIgnoreSilently(payloadClass)) {
                         return preparation;
                     }
-                    return localExecution ? HandlerMethodPreparation.prepared(guardPayload(plan, payloadClass))
-                            : HandlerMethodPreparation.unsupported();
+                    // Silent payloads need per-invocation skip and failure reporting. A failed
+                    // role lookup during applicability must never be retried as a fresh decision.
+                    return HandlerMethodPreparation.unsupported();
                 }
 
                 @Override
@@ -593,56 +609,6 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 @Override
                 public boolean isNoMatchPayloadClassKey(HandlerInput<DeserializingMessage> input) {
                     return planner.isNoMatchPayloadClassKey(input);
-                }
-            };
-        }
-
-        private HandlerMethodPlan<DeserializingMessage> guardPayload(
-                HandlerMethodPlan<DeserializingMessage> plan, Class<?> payloadClass) {
-            return new HandlerMethodPlan<>() {
-                @Override
-                public boolean isApplicable(HandlerInput<DeserializingMessage> input) {
-                    if (!(input instanceof LocalExecution execution) || !plan.isApplicable(input)) {
-                        return false;
-                    }
-                    try {
-                        if (!assertAuthorized(payloadClass, execution.getUser(userProvider))) {
-                            return false;
-                        }
-                    } catch (Throwable ignored) {
-                        // Preserve ordinary invocation-time reporting for throwing authorization failures.
-                    }
-                    return true;
-                }
-
-                @Override
-                public Object invoke(HandlerInput<DeserializingMessage> input) {
-                    return plan.invoke(input);
-                }
-
-                @Override
-                public Class<?> getTargetClass() {
-                    return plan.getTargetClass();
-                }
-
-                @Override
-                public Executable getMethod() {
-                    return plan.getMethod();
-                }
-
-                @Override
-                public <A extends Annotation> A getMethodAnnotation() {
-                    return plan.getMethodAnnotation();
-                }
-
-                @Override
-                public boolean expectResult() {
-                    return plan.expectResult();
-                }
-
-                @Override
-                public boolean isPassive() {
-                    return plan.isPassive();
                 }
             };
         }

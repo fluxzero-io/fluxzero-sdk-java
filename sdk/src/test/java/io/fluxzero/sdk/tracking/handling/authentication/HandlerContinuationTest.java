@@ -248,6 +248,10 @@ class HandlerContinuationTest {
         assertThrows(UnsupportedOperationException.class,
                      () -> invoke(handler(new Distinct(), broad, customer, edit), new Read()));
         assertEquals("other", invoke(handler(new Distinct(), broad, customer, open), new Read()));
+        HandlerInterceptor promote = (next, i) -> message -> next.apply(message.withPayload(new Write())
+                .withMetadata(message.getMetadata().with("changed", "yes")));
+        assertThrows(UnsupportedOperationException.class, () -> invoke(
+                handler(new Distinct(), broad, customer, HandlerDecorator.noOp, promote), new Read()));
         HandlerInterceptor prepared = new HandlerInterceptor() {
             @Override public boolean supportsPreparation() { return true; }
             @Override public PreparedHandlerInterceptor prepare(HandlerDescriptor handler) {
@@ -299,5 +303,22 @@ class HandlerContinuationTest {
         assertEquals("view", invoke(handler, new Read()));
         var message = new DeserializingMessage(new Message(new Read()), MessageType.COMMAND, null);
         assertEquals("view", handler.getInvoker(message.putContext(String.class, "old")).orElseThrow().invoke());
+    }
+
+    @RequiresAnyRole("admin") record Restricted() {}
+
+    static class Single {
+        @HandleCommand User read(Read message) { return User.getCurrent(); }
+        @HandleCommand String edit(Restricted message) { throw new AssertionError(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ordinaryMethodsKeepTheirOriginalSenderAcrossInterceptors(boolean broad) {
+        var outer = handler(new Single(), broad, customer, HandlerDecorator.noOp, changeSender);
+        assertThrows(UnauthorizedException.class, () -> invoke(outer, new Restricted()));
+        HandlerInterceptor worker = (next, i) -> message -> CompletableFuture.supplyAsync(
+                () -> admin.apply(() -> next.apply(message)), Thread::startVirtualThread).join();
+        assertSame(customer, invoke(handler(new Single(), broad, customer, worker), new Read()));
     }
 }

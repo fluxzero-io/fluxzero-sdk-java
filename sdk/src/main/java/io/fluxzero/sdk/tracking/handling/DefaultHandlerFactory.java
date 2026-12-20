@@ -47,6 +47,7 @@ import io.fluxzero.sdk.tracking.TrackSelf;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
 import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import io.fluxzero.sdk.web.ApiReferenceEndpoint;
 import io.fluxzero.sdk.web.DefaultWebRequestContext;
 import io.fluxzero.sdk.web.HandleWeb;
@@ -218,6 +219,8 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                 ? split.restrict(messageFilter) : handlerFilter instanceof TrackedHandlerFilter tracked
                                 ? tracked.restrict(messageFilter) : messageFilter)
                         .methodInvocationValidator(methodInvocationValidator)
+                        .requiresResolvedInput(authentication == null ? (type, method) -> false
+                                : ValidationUtils::requiresAuthorization)
                         .describeParameterRoles(method -> (messageType == MessageType.EVENT
                                 || messageType == MessageType.NOTIFICATION)
                                 && GraphChangeHandlerDecorator.describesParameters(method)).build())
@@ -250,6 +253,9 @@ public class DefaultHandlerFactory implements HandlerFactory {
         }
         var original = expiry == null ? handler : expiry.wrap(handler);
         if (selection != null) {
+            if (HandlerDecorator.MergedDecorator.needsSenderBinding(decorator)) {
+                selection.requireSenderBinding();
+            }
             if (selection.active()) {
                 original = selection.bind(original);
             }

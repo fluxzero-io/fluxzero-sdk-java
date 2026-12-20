@@ -220,10 +220,10 @@ request fails or is silently skipped. An exception while resolving the sender or
 selection, even if the payload would otherwise be skipped. If the sender ID no longer resolves, the
 request fails before any fallback can run. A less specific handler cannot take over.
 
-When upgrading, check any overloads that take context before the payload. This affects ordinary
-handlers even when authentication is disabled. For a string, `read(CharSequence)` now wins over
-`read(Metadata, Object)`. The metadata supplies context. Likewise, a parameter annotated with
-`@Trigger` identifies the earlier message, even when both messages have the same type.
+When a handler has restricted methods, Fluxzero ranks overloads by their actual payload bindings.
+For example, `read(CharSequence)` takes precedence over `read(Metadata, Object)` for a string.
+A parameter supplied by a context resolver or `@Trigger` cannot make the general method equally
+specific. Handlers without restrictions keep their ordinary parameter order.
 
 A `User` parameter receives the same user as `User.getCurrent()`, even when an interceptor passes
 a copy of the message to the selected method. If the copy passes through authentication
@@ -237,7 +237,7 @@ restriction, the type must stay the same.
 
 By default, alternatives have the same declaring class, public visibility (both public or both non-public),
 parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
-if they declare the same set of routes. Static and instance methods stay separate, as do local and tracked
+if they declare the same set of routes, passive setting and body policy. Static and instance methods stay separate, as do local and tracked
 methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` keep their existing order.
 
 In either mode, Fluxzero checks each associated `@Stateful` member before the root runs, even if the

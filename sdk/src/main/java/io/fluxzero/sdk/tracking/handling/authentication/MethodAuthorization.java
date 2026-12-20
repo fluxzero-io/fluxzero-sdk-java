@@ -14,7 +14,6 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
-import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -177,29 +176,8 @@ final class MethodAuthorization {
         return refusal == null || refusal.enforce();
     }
 
-    private static boolean protectedType(Class<?> type) {
+    private boolean protectedType(Class<?> type) {
         return type != null && ValidationUtils.requiresAuthorization(type);
-    }
-
-    static boolean checkPayload(DeserializingMessage original, DeserializingMessage replacement) {
-        var before = original.getPayloadClass();
-        var after = replacement.getPayloadClass();
-        if (before != after && (protectedType(before) || protectedType(after))) {
-            throw new UnsupportedOperationException("Replacing a message cannot change its protected payload type");
-        }
-        return before != after;
-    }
-
-    static void checkMethod(HandlerDescriptor original, HandlerInvoker rebound, boolean allowOpen) {
-        if (rebound == null) {
-            return;
-        }
-        boolean sameMethod = Objects.equals(rebound.getMethod(), original.getMethod());
-        boolean publicDestination = allowOpen && rebound.getMethod() != null
-                && !ValidationUtils.requiresAuthorization(rebound.getTargetClass(), rebound.getMethod());
-        if (rebound.getTargetClass() != original.getTargetClass() || !(sameMethod || publicDestination)) {
-            throw new UnsupportedOperationException("Replacing a message cannot change the authorized method");
-        }
     }
 
     HandlerInvoker bind(HandlerInvoker invoker) {
@@ -207,7 +185,11 @@ final class MethodAuthorization {
             @Override
             public HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
                 var message = replacement instanceof DeserializingMessage m ? m : original;
-                boolean changedType = checkPayload(original, message);
+                Class<?> payloadType = original.getPayloadClass();
+                boolean changedType = payloadType != message.getPayloadClass();
+                if (changedType && (protectedType(payloadType) || protectedType(message.getPayloadClass()))) {
+                    throw new UnsupportedOperationException("Replacing a message cannot change its protected payload type");
+                }
                 var copy = new MethodAuthorization(scope, policies != null, MethodAuthorization.this::user, message);
                 copy.replacement = replacement;
                 copy.previous = previous;
@@ -219,7 +201,16 @@ final class MethodAuthorization {
                 if (!copy.enforce()) {
                     return null;
                 }
-                checkMethod(invoker, rebound, changedType && policies == null);
+                if (rebound == null) {
+                    return null;
+                }
+                // A continuation below authentication has no further method check.
+                boolean sameMethod = Objects.equals(rebound.getMethod(), getMethod());
+                boolean publicDestination = changedType && policies == null && rebound.getMethod() != null
+                        && !ValidationUtils.requiresAuthorization(rebound.getTargetClass(), rebound.getMethod());
+                if (rebound.getTargetClass() != getTargetClass() || !(sameMethod || publicDestination)) {
+                    throw new UnsupportedOperationException("Replacing a message cannot change the authorized method");
+                }
                 return rebound;
             }
 

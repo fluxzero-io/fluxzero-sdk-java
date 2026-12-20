@@ -610,17 +610,36 @@ class BroadMethodSelectionTest {
         @HandleQuery String reader(Greet query, Metadata metadata) { return "member"; }
     }
 
+    @RequiresAnyRole("member")
+    static class InheritedAnswerSwapped {
+        @HandleQuery(passive = true) @NoUserRequired void audit(Greet query, Metadata metadata) { throw new AssertionError(); }
+        @HandleQuery String reader(Greet query) { return "member"; }
+    }
+
+    static class MultipleAudits {
+        @HandleQuery(passive = true) @RequiresAnyRole("admin") void admin(Greet q, Metadata m) { throw new AssertionError(); }
+        @HandleQuery(passive = true) void audit(Greet q) { throw new AssertionError(); }
+        @HandleQuery String view(Greet q) { return "view"; }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void passiveOverrideCannotReplaceAnActiveInheritedAnswer(boolean sync) {
-        fixture(sync, new MockUser("member"), new InheritedAnswer()).whenQuery(new Greet()).expectResult("member");
-        fixture(sync, CUSTOMER, new InheritedAnswer()).whenQuery(new Greet())
-                .expectExceptionalResult(UnauthorizedException.class);
+        for (var target : List.of(new InheritedAnswer(), new InheritedAnswerSwapped())) {
+            fixture(sync, new MockUser("member"), target).whenQuery(new Greet()).expectResult("member");
+            fixture(sync, CUSTOMER, target).whenQuery(new Greet()).expectExceptionalResult(UnauthorizedException.class);
+        }
+        fixture(sync, CUSTOMER, new MultipleAudits()).whenQuery(new Greet()).expectResult("view");
     }
 
     static class FailingAudit {
         @HandleQuery(passive = true) @RequiresAnyRole("admin") void audit(Greet query) { throw new AssertionError(); }
         @HandleQuery String answer(Greet query, Metadata metadata) { return "answer"; }
+    }
+
+    static class FailingAuditSwapped {
+        @HandleQuery(passive = true) @RequiresAnyRole("admin") void audit(Greet query, Metadata m) { throw new AssertionError(); }
+        @HandleQuery String answer(Greet query) { return "answer"; }
     }
 
     @Test
@@ -634,11 +653,13 @@ class BroadMethodSelectionTest {
                 new AuthenticatingInterceptor(new FixedUserProvider(user), true),
                 List.of(new MetadataParameterResolver(), new PayloadParameterResolver()),
                 MethodInvocationValidator.noOp(), type -> null, null, false, null);
-        var handler = factory.createHandler(new FailingAudit(), (c, e) -> true, List.of()).orElseThrow();
-        var message = new DeserializingMessage(new Message(new Greet()), MessageType.QUERY, null);
-        var invoker = handler.getInvoker(message).orElseThrow();
-        assertFalse(invoker.isPassive());
-        assertSame(failure, assertThrows(IllegalStateException.class, invoker::invoke));
+        for (var target : List.of(new FailingAudit(), new FailingAuditSwapped())) {
+            var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
+            var message = new DeserializingMessage(new Message(new Greet()), MessageType.QUERY, null);
+            var invoker = handler.getInvoker(message).orElseThrow();
+            assertFalse(invoker.isPassive());
+            assertSame(failure, assertThrows(IllegalStateException.class, invoker::invoke));
+        }
     }
 
     static class AnyRoutes {
@@ -689,12 +710,71 @@ class BroadMethodSelectionTest {
     }
 
     @Test
-    void contextDoesNotOutrankThePayloadEvenWithoutAuthentication() {
-        var handler = new DefaultHandlerFactory(MessageType.QUERY, HandlerDecorator.noOp,
-                List.of(new MetadataParameterResolver(), new PayloadParameterResolver()),
-                MethodInvocationValidator.noOp(), type -> null, null, false, null)
-                .createHandler(new Plain(), (c, e) -> true, List.of()).orElseThrow();
-        var message = new DeserializingMessage(new Message("value"), MessageType.QUERY, null);
-        assertEquals("specific", handler.getInvoker(message).orElseThrow().invoke());
+    void unrestrictedOverloadsKeepTheirOriginalOrder() {
+        for (var decorator : List.of(HandlerDecorator.noOp, new AuthenticatingInterceptor(new FixedUserProvider(ADMIN)))) {
+            var handler = new DefaultHandlerFactory(MessageType.QUERY, decorator,
+                    List.of(new MetadataParameterResolver(), new PayloadParameterResolver()),
+                    MethodInvocationValidator.noOp(), type -> null, null, false, null)
+                    .createHandler(new Plain(), (c, e) -> true, List.of()).orElseThrow();
+            var message = new DeserializingMessage(new Message("value"), MessageType.QUERY, null);
+            assertEquals("general", handler.getInvoker(message).orElseThrow().invoke());
+        }
+    }
+
+    static class DynamicContext {
+        @HandleQuery @RequiresAnyRole("admin") String edit(Greet q, Object value) { return "admin"; }
+        @HandleQuery String general(Greet context, Object value) { throw new AssertionError(); }
+    }
+
+    static class SpecificLast {
+        @HandleQuery @RequiresAnyRole("admin") String edit(Object value, String q) { return "admin"; }
+        @HandleQuery String general(CharSequence q) { throw new AssertionError(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void onlyActualPayloadBindingsDetermineSpecificity(boolean broad) {
+        ParameterResolver<DeserializingMessage> context = (p, a) ->
+                p.getDeclaringExecutable().getName().equals("general") && p.getType() == Greet.class
+                        ? m -> new Greet() : null;
+        var factory = new DefaultHandlerFactory(MessageType.QUERY,
+                new AuthenticatingInterceptor(new FixedUserProvider(CUSTOMER), broad),
+                List.of(context, new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        for (Object target : List.of(new DynamicContext(), new SpecificLast())) {
+            var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
+            var input = new Message(target instanceof DynamicContext ? new Greet() : "hello");
+            var message = new DeserializingMessage(input, MessageType.QUERY, null);
+            assertThrows(UnauthorizedException.class, () -> handler.getInvoker(message).orElseThrow().invoke());
+        }
+    }
+
+    static class WebPassive {
+        @HandleGet("/view") String answer() { return "answer"; }
+        @HandleGet(value = "/view", passive = true) @RequiresAnyRole("admin") void audit() {}
+    }
+
+    static class WebPassiveSwapped {
+        @HandleGet(value = "/view", passive = true) @RequiresAnyRole("admin") void answer() {}
+        @HandleGet("/view") String audit() { return "answer"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void passiveHttpAttributesRequireBroadSelection(boolean broad) {
+        var request = WebRequest.builder().method(HttpRequestMethod.GET).url("/view").build();
+        var input = new DeserializingMessage(request, MessageType.WEBREQUEST, null);
+        var auth = new AuthenticatingInterceptor(new FixedUserProvider(ADMIN), broad);
+        for (var target : List.of(new WebPassive(), new WebPassiveSwapped())) {
+            boolean ordinary = passiveRoute(target, HandlerDecorator.noOp, input);
+            assertEquals(broad || ordinary, passiveRoute(target, auth, input));
+        }
+    }
+
+    private boolean passiveRoute(Object target, HandlerDecorator decorator, DeserializingMessage input) {
+        var factory = new DefaultHandlerFactory(MessageType.WEBREQUEST, decorator, List.of(new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        return factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow()
+                .getInvoker(input).orElseThrow().isPassive();
     }
 }

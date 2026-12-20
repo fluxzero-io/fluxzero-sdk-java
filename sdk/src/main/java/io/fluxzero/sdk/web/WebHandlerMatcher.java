@@ -339,15 +339,20 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     }
 
     private record Route(String method, String origin, String path) {}
+    private record Declaration(Route route, boolean passive, WebBodyPolicy body) {}
 
     private void groupRoutes(MethodSelection selection) {
-        Map<Executable, Set<Route>> declarations = new HashMap<>();
+        Map<Executable, Set<Declaration>> declarations = new HashMap<>();
         Map<Route, List<WebMethodMatcher>> byRoute = new HashMap<>();
         routes.values().distinct().forEach(m -> {
             WebPattern p = m.pattern;
             if (!isWebsocket(p.getMethod())) {
                 Route route = new Route(p.getMethod(), p.getOrigin(), p.getPath());
-                declarations.computeIfAbsent(m.matcher.getExecutable(), ignored -> new HashSet<>()).add(route);
+                if (!selection.broad()) {
+                    var method = m.matcher.getExecutable();
+                    declarations.computeIfAbsent(method, ignored -> new HashSet<>())
+                            .add(new Declaration(route, m.matcher.isPassive(), WebBodyPolicy.forHandler(method)));
+                }
                 byRoute.computeIfAbsent(route, ignored -> new ArrayList<>()).add(m);
             }
         });

@@ -198,6 +198,10 @@ class HandlerSelectionFailureTest {
         @HandleCommand String view(SilentPayload c) { return "view"; }
     }
 
+    static class SilentSingle {
+        @HandleCommand String view(SilentPayload c) { throw new AssertionError(); }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void silentPayloadCannotHideOrRetryLookupFailures(boolean broad) {
@@ -221,6 +225,13 @@ class HandlerSelectionFailureTest {
             var selected = handler.getInvoker(message).orElseThrow();
             assertSame(failure, assertThrows(IllegalStateException.class, () -> selected.invoke()));
             assertEquals(1, calls.get());
+            if (failingRole.equals("payload")) {
+                calls.set(0);
+                var single = factory.createHandler(new SilentSingle(), (c, e) -> true, List.of()).orElseThrow();
+                assertSame(failure, assertThrows(IllegalStateException.class,
+                        () -> single.getInvoker(message).orElseThrow().invoke()));
+                assertEquals(1, calls.get());
+            }
         }
     }
 

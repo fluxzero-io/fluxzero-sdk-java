@@ -16,8 +16,14 @@ package io.fluxzero.sdk.tracking.handling;
 
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
+import io.fluxzero.sdk.scheduling.SchedulingInterceptor;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
 import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
+import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
+import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
+import io.fluxzero.sdk.tracking.handling.validation.ValidatingInterceptor;
+import io.fluxzero.sdk.tracking.metrics.HandlerMonitor;
 import lombok.AllArgsConstructor;
 
 /**
@@ -111,6 +117,20 @@ public interface HandlerDecorator {
             return decorator != null && decorator.getClass() == type ? type.cast(decorator) : null;
         }
 
+        // Unknown decorators can replace a message or resume on a different worker on either side
+        // of authentication. Only the exact built-in implementations keep the original sender in place.
+        static boolean needsSenderBinding(HandlerDecorator decorator) {
+            var type = decorator.getClass();
+            if (type == MergedDecorator.class) {
+                var pair = (MergedDecorator) decorator;
+                return needsSenderBinding(pair.first) || needsSenderBinding(pair.second);
+            }
+            return decorator != noOp && type != AuthenticatingInterceptor.class && type != HandlerMonitor.class
+                   && type != RequestGraphResponseInterceptor.class && type != DataProtectionInterceptor.class
+                   && type != ContentFilterInterceptor.class && type != ValidatingInterceptor.class
+                   && type != SchedulingInterceptor.class && type != ErrorReportingInterceptor.class;
+        }
+
         // Bind the policy at the existing authentication boundary without rebuilding the decorator chain.
         static Handler<DeserializingMessage> wrap(HandlerDecorator decorator, Handler<DeserializingMessage> handler,
                                                    AuthenticatingInterceptor authentication, MethodSelection selection) {
@@ -123,19 +143,8 @@ public interface HandlerDecorator {
             if (decorator == authentication) {
                 return authentication.wrap(handler, selection);
             }
-            if (selection.active() && decorator != noOp && !(decorator instanceof HandlerInterceptor)) {
-                return selection.decorate(decorator, handler);
-            }
-            var wrapped = decorator.wrap(handler);
-            // Ordinary handlers need the guard only when an inner interceptor replaces its message.
-            if (!selection.active() && wrapped != handler) {
-                if (wrapped instanceof HandlerInterceptor.InterceptedHandler legacy) {
-                    legacy.replacementGuard = selection;
-                } else if (wrapped instanceof HandlerInterceptor.PreparedInterceptedHandler prepared) {
-                    prepared.replacementGuard = selection;
-                }
-            }
-            return wrapped;
+            return decorator == noOp || decorator instanceof HandlerInterceptor
+                    ? decorator.wrap(handler) : selection.decorate(decorator, handler);
         }
 
         @Override
