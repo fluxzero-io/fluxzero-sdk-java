@@ -730,9 +730,12 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
     private CompletableFuture<Void> sendResponseAsync(WebResponse response, SerializedMessage request,
                                                       Map<String, String> correlationData) {
         Metadata responseMetadata = response.getMetadata().addIfAbsent(correlationData);
+        // getPayload() can decode gzip. Forward the encoded bytes with their headers for the gateway to decode.
+        var body = response.getHeaders("Content-Encoding").isEmpty()
+                ? serializer.serialize(response.getPayload(), "application/octet-stream")
+                : response.serialize(serializer).getData().withFormat("application/octet-stream");
         SerializedMessage serializedResponse = new SerializedMessage(
-                serializer.serialize(response.getPayload()).withFormat("application/octet-stream"),
-                responseMetadata, response.getMessageId(), response.getTimestamp().toEpochMilli());
+                body, responseMetadata, response.getMessageId(), response.getTimestamp().toEpochMilli());
 
         serializedResponse.setRequestId(request.getRequestId());
         serializedResponse.setTarget(request.getSource());
