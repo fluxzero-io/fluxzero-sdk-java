@@ -70,9 +70,13 @@ final class MethodAuthorization {
         return result;
     }
 
+    boolean recheckMembers() {
+        return deferred && policies != null && !policies.isEmpty();
+    }
+
     boolean recheckMethods(HandlerDescriptor invoker) {
-        return deferred && (policies != null && !policies.isEmpty() || invoker.getMethod() != null
-                && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod()));
+        return recheckMembers() || deferred && invoker.getMethod() != null
+                && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod());
     }
 
     boolean authorizeMethods(HandlerDescriptor invoker) {

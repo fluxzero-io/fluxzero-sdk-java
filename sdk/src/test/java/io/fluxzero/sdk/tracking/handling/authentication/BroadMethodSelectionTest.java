@@ -38,6 +38,7 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.HandlerRepository;
 import io.fluxzero.sdk.modeling.Member;
+import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.RequestHandler;
 import io.fluxzero.sdk.publishing.correlation.DefaultCorrelationDataProvider;
 import io.fluxzero.sdk.test.TestFixture;
@@ -49,6 +50,8 @@ import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Stateful;
@@ -260,8 +263,9 @@ class BroadMethodSelectionTest {
         assertEquals(2, checks.get());
     }
 
-    @Test
-    void directMemberInvocationChecksEachPolicyOnce() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void checkMemberOnceUnlessDeferredAndPreserveSilentRefusal(boolean broad) {
         var checks = new AtomicInteger();
         var effects = new AtomicInteger();
         var user = new User() {
@@ -269,9 +273,10 @@ class BroadMethodSelectionTest {
             public boolean hasRole(String role) { return checks.incrementAndGet() == 1; }
         };
         record Item(@EntityId @Association String itemId, AtomicInteger effects) {
-            @HandleCommand @RequiresAnyRole("line") void edit(Add add) { effects.incrementAndGet(); }
+            @HandleCommand @RequiresAnyRole(value = "line", throwIfUnauthorized = false)
+            void edit(Add add) { effects.incrementAndGet(); }
         }
-        @Stateful record Cart(@EntityId @Association String id, @Member List<Item> items) {
+        @LocalHandler @Stateful record Cart(@EntityId @Association String id, @Member List<Item> items) {
             @HandleCommand void add(Add add) { items.getFirst().effects().incrementAndGet(); }
         }
         var entry = new Entry<Cart>() {
@@ -281,13 +286,34 @@ class BroadMethodSelectionTest {
         var repository = mock(HandlerRepository.class);
         doReturn(List.of(entry)).when(repository).findByAssociation(anyMap());
         var factory = new DefaultHandlerFactory(MessageType.COMMAND,
-                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                new AuthenticatingInterceptor(new FixedUserProvider(user), broad),
                 List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
                 type -> repository, null, false, null);
         var handler = factory.createHandler(Cart.class, (c, e) -> true, List.of()).orElseThrow();
         var message = new DeserializingMessage(new Message(new Add("c", "i")), MessageType.COMMAND, null);
         handler.getInvoker(message).orElseThrow().invoke();
         assertEquals(1, checks.get());
+        assertEquals(2, effects.get());
+
+        HandlerInterceptor defer = (next, i) -> next;
+        var deferred = factory.createHandler(Cart.class, (c, e) -> true, List.of(defer)).orElseThrow();
+        checks.set(0);
+        var invoker = deferred.getInvoker(message).orElseThrow();
+        invoker.invoke();
+        assertTrue(invoker.wasSkipped());
+        assertFalse(invoker.isSkipPending());
+        assertEquals(2, checks.get());
+        assertEquals(2, effects.get());
+
+        @LocalHandler class Alternative {
+            @HandleCommand String respond(Add add) { return "other"; }
+        }
+        checks.set(0);
+        var registry = new LocalHandlerRegistry(factory, DispatchInterceptor.noOp);
+        registry.registerHandler(deferred, (c, e) -> true);
+        registry.registerHandler(new Alternative(), (c, e) -> true);
+        assertEquals("other", registry.handle(message, false).orElseThrow().join());
+        assertEquals(2, checks.get());
         assertEquals(2, effects.get());
     }
 

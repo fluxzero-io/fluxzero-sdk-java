@@ -331,7 +331,9 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                     return null;
                 }
                 var request = binding == null ? null : binding.currentRequest();
+                // The first descriptor of a stateful call need not expose the member that may silently refuse.
                 if (payloadClass != null && canIgnoreSilently(payloadClass)
+                    || silentMethods && request != null && request.recheckMembers()
                     || silentMethods && invoker.getMethod() != null
                        && canIgnoreSilently(invoker.getTargetClass(), invoker.getMethod())) {
                     return new SkippableInvoker(invoker, request);
