@@ -18,15 +18,16 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ClientUtils;
-import io.fluxzero.sdk.common.exception.FunctionalException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
+import io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit;
 import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.Invocation;
@@ -37,19 +38,20 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiFunction;
 
 /** Short-lived ownership of the original automatic command, independent of speculative Model attempts. */
 @Slf4j
-final class ProtectedCommand {
+final class ProtectedCommand implements Commit.SubmissionObserver {
     private final String messageId;
     private final KeyValueClient store;
     private final Set<String> unused;
     private final CompletableFuture<Void> position;
-    private CompletableFuture<Object> commit;
-    private volatile ProtectedCommand currentAttempt;
+    private CompletableFuture<?> commits;
+    private int unanswered;
+    private int attempt;
+    private int evaluated;
 
     // Wrap only the automatic handler. The outer boundary also observes validation and authorization
     // failures before the Model pipeline starts, and registers the position barrier before async handoff.
@@ -72,18 +74,17 @@ final class ProtectedCommand {
                 return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
                     @Override
                     public Object invoke(BiFunction<Object, Object, Object> combiner) {
-                        var attempt = new ProtectedCommand(command.messageId, command.store, command.unused, command.position);
-                        command.currentAttempt = attempt;
-                        message.putContext(ProtectedCommand.class, attempt);
-                        var handled = Invocation.handlingCompletion();
+                        int attempt = command.begin();
+                        message.putContext(ProtectedCommand.class, command);
+                        var handled = Invocation.handlingCompletion(message);
                         Object result;
                         try {
                             result = delegate.invoke(combiner);
-                        } catch (RuntimeException failure) {
-                            attempt.finish(command, message, CompletableFuture.failedFuture(failure), handled);
+                        } catch (Throwable failure) {
+                            command.finish(attempt, message, failure, handled);
                             throw failure;
                         }
-                        attempt.finish(command, message, result, handled);
+                        command.finish(attempt, message, result, handled);
                         return result;
                     }
                 };
@@ -137,58 +138,75 @@ final class ProtectedCommand {
         this.position = position;
     }
 
-    void retain(CommitModels accepted) {
-        // A foreign Model cannot register a link in this store. Still retain its reused input.
-        for (var step : accepted.getSubsteps()) {
-            unused.removeAll(DataProtectionInterceptor.managedKeys(step.getEvent()));
-            if (unused.isEmpty()) { break; }
+    private synchronized int begin() {
+        return ++attempt;
+    }
+
+    // Every handler retry and every Model conflict retry shares this ownership record.
+    @Override
+    public synchronized void submitting() {
+        unanswered++;
+    }
+
+    @Override
+    public synchronized void confirmed(CommitModels submitted, CommitModelsResult result) {
+        if (result.isAccepted() && !result.isDuplicate()) {
+            // A foreign Model cannot register a link in this store. Still retain its reused input.
+            for (var step : submitted.getSubsteps()) {
+                unused.removeAll(DataProtectionInterceptor.managedKeys(step.getEvent()));
+                if (unused.isEmpty()) { break; }
+            }
         }
+        unanswered--;
     }
 
-    void observeCommit(CompletableFuture<Object> completion) {
-        commit = completion;
+    synchronized void evaluating() {
+        evaluated = attempt;
     }
 
-    private void finish(ProtectedCommand owner, DeserializingMessage message, Object result,
-                        CompletableFuture<Void> handled) {
-        if (DataProtectionInterceptor.restoreFailed(message)) { return; }
-        // The interceptor chain may still fail after the Model has committed. A handler-level retry
-        // supersedes this attempt even if its own commit had already completed.
+    synchronized void observeCommit(CompletableFuture<Object> completion) {
+        commits = commits == null || commits.isDone() ? completion : CompletableFuture.allOf(commits, completion);
+    }
+
+    private void finish(int number, DeserializingMessage message, Object result, CompletableFuture<Void> handled) {
         CompletionStage<?> outer = result instanceof CompletionStage<?> stage
                 ? stage : CompletableFuture.completedFuture(result);
-        var durable = commit;
-        var returned = outer.handle((value, error) -> {
-            Throwable failure = error == null && value instanceof Throwable t ? t : error;
-            return (durable != null || failure != null) && definitive(failure);
-        });
-        var committed = durable == null ? CompletableFuture.completedFuture(true)
-                : durable.handle((value, failure) -> definitive(failure));
-        returned.thenCombine(committed, (a, b) -> a && b)
-                .thenCombine(handled.handle((v, failure) -> definitive(failure)), (a, b) -> a && b)
-                .thenAccept(done -> {
-                    if (done && !unused.isEmpty()) {
-                        position.thenCompose(ignored -> Invocation.cleanupPublicationBarrier(message))
-                                .whenComplete((ignored, failure) -> {
-                                    if (definitive(failure) && owner.currentAttempt == this
-                                        && !DataProtectionInterceptor.restoreFailed(message)) {
-                                        release();
-                                    }
-                                });
+        var returned = outer.handle((value, error) -> error != null || value instanceof Throwable);
+        returned.thenCombine(handled, (failed, ignored) -> failed)
+                .thenCombine(position, (failed, ignored) -> failed)
+                .thenAccept(failed -> {
+                    CompletableFuture<?> work;
+                    synchronized (this) {
+                        // A skipped invocation has neither a Model evaluation nor a rejection.
+                        if (attempt != number || !failed && evaluated != number) { return; }
+                        work = commits;
                     }
+                    var publication = Invocation.resultPublicationBarrier(message);
+                    var settled = work == null ? publication : CompletableFuture.allOf(work, publication);
+                    settled.whenComplete((ignored, failure) -> release(number));
                 });
     }
 
-    private static boolean definitive(Throwable failure) {
-        while (failure instanceof CompletionException && failure.getCause() != null) { failure = failure.getCause(); }
-        return failure == null || failure instanceof FunctionalException;
+    private void release(int number) {
+        List<String> keys;
+        synchronized (this) {
+            // A failed evaluation is final once handled. A failed submission may have reached the store.
+            if (attempt != number || unanswered != 0 || unused.isEmpty()) { return; }
+            keys = List.copyOf(unused);
+        }
+        try {
+            // Late recovery can finish on the very worker that must process the release acknowledgement.
+            AsyncCompletionScope.takeOwnership(() -> store.releaseProtectedValues(messageId, keys))
+                    .whenComplete((ignored, failure) -> {
+                        if (failure != null) { logReleaseFailure(failure); }
+                    });
+        } catch (RuntimeException e) {
+            logReleaseFailure(e);
+        }
     }
 
-    private void release() {
-        try {
-            AsyncCompletionScope.await(() -> store.releaseProtectedValues(messageId, List.copyOf(unused)));
-        } catch (RuntimeException e) {
-            // The input has finished. Never repeat business processing because cleanup failed.
-            log.warn("Could not release unused protected command values ({})", e.getClass().getSimpleName());
-        }
+    private static void logReleaseFailure(Throwable failure) {
+        // The input has finished. Never repeat business processing because cleanup failed.
+        log.warn("Could not release unused protected command values ({})", failure.getClass().getSimpleName());
     }
 }

@@ -879,8 +879,6 @@ public class DataProtectionInterceptor
         DeserializingMessage m = input.getIndex() == null
                 ? input.getContext(PendingProtectedData.class).map(local -> local.resolveReferences(input)).orElse(input)
                 : input;
-        // The error handler may retry the same message. Only the current restore determines release safety.
-        m.withoutContext(RestoreFailure.class);
         Object payload = m.getPayload();
         Map<String, String> protectedFields = m.getMetadata().get(METADATA_KEY, Map.class);
         PendingProtectedData pending = pendingData(protectedFields.values());
@@ -894,7 +892,6 @@ public class DataProtectionInterceptor
                 protectedValues.put(fieldName, usePendingData ? pending.get(key) : store.get(key));
             } catch (Exception e) {
                 failedFields.add(fieldName);
-                m.putContext(RestoreFailure.class, RestoreFailure.INSTANCE);
                 log.warn("Failed to obtain protected field {}", fieldName, e);
             }
         });
@@ -925,14 +922,14 @@ public class DataProtectionInterceptor
         if (payload != null && payload.getClass().isRecord()) {
             JsonNode payloadTree = serializer.convert(payload, JsonNode.class);
             protectedFields.keySet().forEach(field -> restoreProtectedField(
-                    m, payload, payloadTree, field, protectedValues, failedFields));
+                    payload, payloadTree, field, protectedValues, failedFields));
             return new RestoredMessage(m.withPayload(serializer.convert(payloadTree, payload.getClass())),
                                        false, protectedFields.values(), store, pending);
         }
         Object target = payload != null && pending != null ? pending.getOrCreateRestoredPayload(
                 () -> serializer.deserialize(serializer.serialize(payload))) : payload;
         protectedFields.keySet().forEach(field -> restoreProtectedField(
-                m, payload, target, field, protectedValues, failedFields));
+                payload, target, field, protectedValues, failedFields));
         return new RestoredMessage(target == payload ? m : m.withPayload(target),
                                    false, protectedFields.values(), store, pending);
     }
@@ -983,20 +980,12 @@ public class DataProtectionInterceptor
         return consumerPolicy == MissingProtectedDataPolicy.DEFAULT ? onMissingProtectedData : consumerPolicy;
     }
 
-    /** True when a technical failure prevented a reliable restore during automatic processing. */
-    public static boolean restoreFailed(DeserializingMessage message) {
-        return message.getContext(RestoreFailure.class).isPresent();
-    }
-
-    private enum RestoreFailure { INSTANCE }
-
-    private void restoreProtectedField(DeserializingMessage message, Object logicalPayload, Object payload,
+    private void restoreProtectedField(Object logicalPayload, Object payload,
                                        String fieldName, Map<String, Object> protectedValues, Set<String> failedFields) {
         if (!failedFields.contains(fieldName)) {
             try {
                 writeProtectedProperty(logicalPayload, payload, fieldName, protectedValues.get(fieldName));
             } catch (Exception e) {
-                message.putContext(RestoreFailure.class, RestoreFailure.INSTANCE);
                 log.warn("Failed to set protected field {}", fieldName, e);
             }
         }

@@ -2475,6 +2475,24 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         Outcome prepared,
                         ModelCommitBatchingClient.ModelCommitBatch batch,
                         int batchSlot) {
+            return commitPrepared(prepared, batch, batchSlot, null);
+        }
+
+        /** Observes the store boundary independently of deadline registration and local result processing. */
+        public interface SubmissionObserver {
+            /** A request is about to be handed to the store or its transport batch. */
+            void submitting();
+
+            /** The store returned an authoritative result. */
+            void confirmed(CommitModels request, CommitModelsResult result);
+        }
+
+        private record ObservedCommit(Outcome prepared, SubmissionObserver observer) {}
+
+        /** Submits a prepared commit with an optional observer for its store outcome. */
+        public CompletableFuture<Optional<CommitModelsResult>> commitPrepared(
+                Outcome prepared, ModelCommitBatchingClient.ModelCommitBatch batch, int batchSlot,
+                SubmissionObserver observer) {
             if (prepared.commit() == null) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
@@ -2484,6 +2502,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             .registerDeadlineCommit(prepared.commit().getDeadlineUpdates()) : null;
             CompletableFuture<CommitModelsResult> committed;
             try {
+                if (observer != null) { observer.submitting(); }
                 committed =
                     io.fluxzero.sdk.common.AsyncCompletionScope.takeOwnership(() -> batch == null
                     ? eventStoreClient.commitModels(prepared.commit())
@@ -2491,7 +2510,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             batchSlot,
                             prepared.commit(),
                             new ModelCommitBatchingClient.ModelCommitCompletion(
-                                    prepared,
+                                    observer == null ? prepared : new ObservedCommit(prepared, observer),
                                     resultProcessor)));
             } catch (RuntimeException | Error failure) {
                 if (deadlineCompletion != null) { deadlineCompletion.accept(null); }
@@ -2499,10 +2518,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             CompletableFuture<Optional<CommitModelsResult>> completion = batch != null
                     ? committed.thenApply(result -> processed(prepared, result))
-                    : committed.thenCompose(result -> result.isAccepted()
-                            ? processCommits(List.of(prepared.accepted(result)))
-                                    .thenApply(ignored -> processed(prepared, result))
-                            : CompletableFuture.completedFuture(Optional.of(rejected(result))));
+                    : committed.thenCompose(result -> {
+                        if (observer != null) { observer.confirmed(prepared.commit(), result); }
+                        return result.isAccepted()
+                                ? processCommits(List.of(prepared.accepted(result)))
+                                        .thenApply(ignored -> processed(prepared, result))
+                                : CompletableFuture.completedFuture(Optional.of(rejected(result)));
+                    });
             var localEventHandlers = DefaultModelRepository.this.localEventHandlers;
             if (localEventHandlers != null && localEventHandlers.hasLocalHandlers()
                 && prepared.commit().getSubsteps().stream().anyMatch(ModelCommitStep::isPublishEvent)) {
@@ -2583,6 +2605,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             List<Outcome> committed = new ArrayList<>(results.size());
             for (int index = 0; index < results.size(); index++) {
                 Object context = contexts.get(index);
+                if (context instanceof ObservedCommit observed) {
+                    observed.observer().confirmed(observed.prepared().commit(), results.get(index));
+                    context = observed.prepared();
+                }
                 if (!(context instanceof Outcome prepared)) {
                     return CompletableFuture.failedFuture(
                             new IllegalArgumentException(

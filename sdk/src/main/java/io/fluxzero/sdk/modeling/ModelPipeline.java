@@ -380,13 +380,14 @@ final class ModelPipeline {
     private CompletableFuture<Object> execute(
             ExecutionRequest request,
             ModelCommitPolicy policy) {
-        return execute(request, policy, null);
+        return execute(request, policy, null, null);
     }
 
     private CompletableFuture<Object> execute(
             ExecutionRequest request,
             ModelCommitPolicy policy,
-            ModelBatchScope.CommitCoordination preparedEntry) {
+            ModelBatchScope.CommitCoordination preparedEntry,
+            ProtectedCommand protection) {
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, request.message(), policy, batchLifecycle)
                 : preparedEntry;
@@ -416,7 +417,7 @@ final class ModelPipeline {
                 ModelBatchScope.stage(ModelBatchScope.namespace(request.message()), entry);
             }
             entry.initialize(attempt.orderingModelIds());
-            entry.submit(dependent -> {
+            var execution = entry.submit(dependent -> {
                 CompletableFuture<CommitAttempt> ready = dependent
                         ? entry.afterDependencies(
                                 () -> context.supply(() -> ModelBatchScope.withDependency(
@@ -438,6 +439,9 @@ final class ModelPipeline {
                             request.mode() == Mode.REPLAY || request.mode() == Mode.MIGRATE);
                 }));
             });
+            // An interceptor can cancel Fluxzero.commit() or the deferred handler result mid-retry.
+            // Neither cancels the actual execution, which can still submit and reuse the input.
+            if (protection != null) { protection.observeCommit(execution); }
         } catch (Throwable failure) {
             entry.fail(failure);
         }
@@ -681,12 +685,12 @@ final class ModelPipeline {
             String namespace, ProtectedCommand protection, DiscardedEventValues previous) {
         if (previous != null) { previous.submitting(prepared.commit()); }
         CompletableFuture<Optional<CommitModelsResult>> submission = admissionSession == null
-                ? repositoryCommit.commitPrepared(prepared, batch, batchSlot)
+                ? repositoryCommit.commitPrepared(prepared, batch, batchSlot, protection)
                 : admissionSession.submit(
                         () -> admissionScope(namespace, evaluation, prepared),
                         batch, batchSlot,
                         (effectiveBatch, effectiveSlot) -> context.supply(() -> repositoryCommit.commitPrepared(
-                                prepared, effectiveBatch, effectiveSlot)));
+                                prepared, effectiveBatch, effectiveSlot, protection)));
         return submission
                 .thenCompose(optional -> {
                     if (optional.isEmpty()) {
@@ -694,7 +698,6 @@ final class ModelPipeline {
                     }
                     CommitModelsResult result = optional.get();
                     if (result.isAccepted() && !result.isDuplicate()) {
-                        if (protection != null) { protection.retain(prepared.commit()); }
                         return CompletableFuture.completedFuture(optional);
                     }
                     var discarded = discardedValues(previous, evaluation, prepared, result);
@@ -1785,10 +1788,8 @@ final class ModelPipeline {
             entry.handledCompletion = Invocation.observeDeferredResult(entry.attempt().completion(), entry::commitCurrent);
         }
         ProtectedCommand protection = protectedCommand(message);
-        CompletableFuture<Object> completion = execute(request, commitPolicy, entry);
-        if (protection != null) {
-            protection.observeCommit(completion);
-        }
+        if (protection != null) { protection.evaluating(); }
+        CompletableFuture<Object> completion = execute(request, commitPolicy, entry, protection);
         if (commitPolicy.awaitAfterBatch()) {
             if (awaitAfterHandlerCommitsBeforeResults && entry.handledCompletion == null) {
                 Invocation.awaitBeforeResultPublication(message, completion);

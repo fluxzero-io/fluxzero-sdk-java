@@ -22,7 +22,6 @@ import io.fluxzero.common.handling.HandlerMethod;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.ThreadLocalContext;
-import io.fluxzero.sdk.common.exception.FunctionalException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -35,7 +34,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
 
@@ -245,19 +243,20 @@ public class Invocation {
 
     /**
      * Observes completion checks and tracking's final result without changing deferred Model handling.
-     * Functional failures are definitive for cleanup. A technical failure in either stage prevents cleanup,
-     * including a returned Throwable when tracking chose to continue.
+     * A returned Throwable is a handled result. An error that escapes tracking's error handler
+     * leaves the input available for recovery, even when tracking does not await asynchronous results.
      */
-    public static CompletableFuture<Void> handlingCompletion() {
+    public static CompletableFuture<Void> handlingCompletion(DeserializingMessage message) {
         Invocation invocation = getCurrent();
         if (invocation == null) { return completedResultPublicationBarrier; }
         if (invocation.callbacksDone == null) { invocation.callbacksDone = new CompletableFuture<>(); }
         ResultObservation observation = invocation.resultObservation;
-        if (observation == null || observation.message != DeserializingMessage.getCurrent()) {
+        // An error handler may call retry on a worker without the original thread-local context.
+        if (observation == null || observation.message != message) {
             return invocation.callbacksDone;
         }
-        if (observation.owner.cleanup == null) { observation.owner.cleanup = new CompletableFuture<>(); }
-        return CompletableFuture.allOf(invocation.callbacksDone, observation.owner.cleanup);
+        if (observation.owner.handled == null) { observation.owner.handled = new CompletableFuture<>(); }
+        return CompletableFuture.allOf(invocation.callbacksDone, observation.owner.handled);
     }
 
     /**
@@ -284,7 +283,6 @@ public class Invocation {
         private final DeserializingMessage message;
         private CompletableFuture<Object> deferred;
         private volatile CompletableFuture<Void> handled;
-        private CompletableFuture<Void> cleanup;
         private Object result;
         private volatile boolean resultObserved;
         private Runnable progress;
@@ -307,7 +305,7 @@ public class Invocation {
 
         /** Whether a retry must share the original protected input's final outcome. */
         public boolean observesCleanup() {
-            return owner.cleanup != null;
+            return owner.handled != null;
         }
 
         /** Invokes a handler inside an existing {@link Invocation} and exposes its deferred result, if any. */
@@ -347,18 +345,7 @@ public class Invocation {
             if (handled != null) {
                 settle(result);
             }
-            if (cleanup != null) { settleCleanup(result); }
             return result;
-        }
-
-        private void settleCleanup(Object result) {
-            if (result instanceof CompletionStage<?> stage) {
-                stage.whenComplete((value, failure) -> settleCleanup(failure == null ? value : failure));
-            } else if (result instanceof Throwable failure) {
-                completeCleanup(cleanup, failure);
-            } else {
-                cleanup.complete(null);
-            }
         }
 
         private void settle(Object result) {
@@ -507,45 +494,17 @@ public class Invocation {
                 .orElse(completedResultPublicationBarrier);
     }
 
-    /**
-     * Waits for publication prerequisites, ignoring functional rejections only for cleanup. The caller-facing
-     * barrier still reports the original failure even if another prerequisite failed technically.
-     */
-    public static CompletableFuture<Void> cleanupPublicationBarrier(DeserializingMessage message) {
-        return message.getContext(ResultPublicationBarrier.class)
-                .map(ResultPublicationBarrier::cleanupCompletion)
-                .orElse(completedResultPublicationBarrier);
-    }
-
-    // Classify each failure before allOf can mask one of two exceptional completions.
-    private static void completeCleanup(CompletableFuture<Void> completion, Throwable failure) {
-        failOnTechnicalError(completion, failure);
-        if (!completion.isDone()) { completion.complete(null); }
-    }
-
-    private static void failOnTechnicalError(CompletableFuture<Void> completion, Throwable failure) {
-        while (failure instanceof CompletionException && failure.getCause() != null) { failure = failure.getCause(); }
-        if (failure != null && !(failure instanceof FunctionalException)) {
-            completion.completeExceptionally(failure);
-        }
-    }
-
     private void complete(Object result, Throwable error) {
         if (callbacks != null) {
             try {
-                AsyncCompletionScope.runAndAwait(() -> callbacks.forEach(c -> c.accept(result, error)),
-                        callbacksDone == null ? null : failure -> failOnTechnicalError(callbacksDone, failure));
+                AsyncCompletionScope.runAndAwait(() -> callbacks.forEach(c -> c.accept(result, error)));
             } catch (Throwable failure) {
-                if (callbacksDone != null) {
-                    // performInvocation reruns completion with the failure. A functional rejection must
-                    // not authorize cleanup until those error callbacks have also finished.
-                    failOnTechnicalError(callbacksDone, failure);
-                    if (error != null) { completeCleanup(callbacksDone, error); }
-                }
+                // A failed success callback triggers a second pass with the error. Wait for that pass too.
+                if (error != null && callbacksDone != null) { callbacksDone.complete(null); }
                 throw failure;
             }
         }
-        if (callbacksDone != null) { completeCleanup(callbacksDone, error); }
+        if (callbacksDone != null) { callbacksDone.complete(null); }
     }
 
     void completeLocal(Object result, Throwable error) {
@@ -557,7 +516,7 @@ public class Invocation {
                 && callbacks.getFirst() instanceof CompletionChecks checks && !checks.passed) {
                 complete(null, failure);
             } else if (callbacksDone != null) {
-                completeCleanup(callbacksDone, failure);
+                callbacksDone.complete(null);
             }
             throw failure;
         }
@@ -568,16 +527,6 @@ public class Invocation {
 
         private synchronized void add(CompletableFuture<?> completion) {
             completions.add(completion);
-        }
-
-        private synchronized CompletableFuture<Void> cleanupCompletion() {
-            var checks = new CompletableFuture<?>[completions.size()];
-            for (int i = 0; i < completions.size(); i++) {
-                var check = new CompletableFuture<Void>();
-                completions.get(i).whenComplete((value, error) -> completeCleanup(check, error));
-                checks[i] = check;
-            }
-            return CompletableFuture.allOf(checks);
         }
 
         private synchronized CompletableFuture<Void> completion() {

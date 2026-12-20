@@ -59,7 +59,8 @@ import java.lang.annotation.Target;
  * Older peers retain ordinary storage and version-derived deletions keep the values. An explicit
  * deletion setting of true requires support. Upgrade all writing SDKs and Runtime nodes before enabling
  * producers. The SDK reports same-namespace keys explicitly, including already managed keys on replay.
- * Automatic Model commands release unused inputs after success or final functional rejection.
+ * Automatic Model commands release unused inputs after final handling, including handled technical errors.
+ * Tracked commands wait for position acknowledgement. An unresolved Model submission prevents release.
  * Other command consumers may then receive null. Explicit handlers control their own last use with
  * {@link DropProtectedData}. Existing unmarked values are unaffected.</p>
  *

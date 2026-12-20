@@ -29,11 +29,12 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
   as opaque. An upgraded writer reports reused managed keys even with new registration disabled.
   For a case-only alias, the peer must confirm whether it uses lowercase or exact names.
   A foreign reference permits the commit and provides no retention or cleanup guarantee.
-- Success and final functional rejection release unused inputs. A no-op or a document write with
-  `EventPublication.NEVER` can release all inputs. Position acknowledgement applies only to the automatic
-  consumer. Other consumers can receive `null` even on first delivery. Crashes, manual positions and
-  unresolved failures can leave values behind. A technical failure in any completion or error handler
-  blocks automatic release even when the caller receives a functional rejection.
+- Automatic handling releases unused inputs after final processing, including technical errors that the
+  error handler returns. A no-op or a document write with `EventPublication.NEVER` can release all inputs.
+  Wait for retries, callbacks, asynchronous recovery, publication prerequisites and tracker position
+  acknowledgement. If recovery throws or a submitted Model commit has no confirmed outcome, retain inputs.
+  Crashes and manual positions can also leave values behind. The automatic consumer does not wait for
+  other consumers. They can receive `null` even on first delivery.
 - The SDK takes ownership information from the original tracked command. A metadata upcaster can
   remove a field without hiding its unused key from cleanup. Split upcasts keep shared command inputs
   even when one part succeeds. There is no expiry or backfill.

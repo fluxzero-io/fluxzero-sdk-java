@@ -30,6 +30,7 @@ import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelCommitStep;
 import io.fluxzero.common.api.modeling.ModelCommitTarget;
 import io.fluxzero.common.api.modeling.ModelDeletionCascade;
+import io.fluxzero.common.caching.AdaptiveObjectCache;
 import io.fluxzero.common.handling.HandlerFilter;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.Fluxzero;
@@ -61,6 +62,8 @@ import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalOnly;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.Tracker;
+import io.fluxzero.sdk.tracking.client.TrackingClient;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -76,6 +79,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
@@ -83,6 +87,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -90,6 +95,8 @@ import static io.fluxzero.common.MessageType.COMMAND;
 import static io.fluxzero.common.MessageType.EVENT;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
@@ -453,13 +460,29 @@ class ProtectedValueErasureTest {
         assertEquals("first", app.keyValueStore().get(key));
     }
 
-    @Test
-    void finalEventRetainsOnlyTheFieldsItReuses() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void finalEventRetainsOnlyTheFieldsItReuses(boolean failAfterAcceptance) throws Exception {
         var client = new ObservingClient();
-        var fixture = TestFixture.createAsync(enabled(), client);
+        var builder = enabled();
+        if (failAfterAcceptance) {
+            builder.addPropertySource(name -> "fluxzero.model.commitPolicy".equals(name) ? "SYNC_AFTER_HANDLER" : null)
+                    .withModelCache(new AdaptiveObjectCache(100) {
+                        @Override
+                        public <T> T compute(Object id, BiFunction<? super Object, ? super T, ? extends T> mapping) {
+                            if (!client.getTrackingClient(EVENT).readFromIndex(0L, 1).isEmpty()) {
+                                throw new IllegalStateException("Local cache update failed");
+                            }
+                            return super.compute(id, mapping);
+                        }
+                    });
+        }
+        var fixture = TestFixture.createAsync(builder, client);
         var app = fixture.getFluxzero();
         var id = new ContactId("partial");
-        fixture.givenCommands(new Verified(id, "kept", "consumed"));
+        var result = fixture.whenCommand(new Verified(id, "kept", "consumed"));
+        if (failAfterAcceptance) { result.expectExceptionalResult(TechnicalException.class); }
+        else { result.expectSuccessfulResult(); }
         var command = app.client().getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast();
         String code = (String) command.getMetadata().get("$protectedData", Map.class).get("code");
         assertEquals(List.of(code), client.released.poll(3, TimeUnit.SECONDS));
@@ -517,7 +540,7 @@ class ProtectedValueErasureTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"read", "interceptor", "completion", "returned", "barrier"})
-    void restoreAndOuterHandlerFailuresPreserveInputs(String failurePoint) throws Exception {
+    void finalizedRestoreAndOuterHandlerFailuresReleaseInputs(String failurePoint) throws Exception {
         boolean readFailure = failurePoint.equals("read");
         var client = new ObservingClient();
         var fixture = TestFixture.createAsync(enabled().addHandlerInterceptor((next, invoker) -> m -> {
@@ -548,10 +571,10 @@ class ProtectedValueErasureTest {
             fixture.whenCommand(new Change(id, "first")).expectExceptionalResult(TechnicalException.class);
         }
         String protectedKey = key(app, COMMAND);
-        // Wait for a later release by the same consumer rather than relying on a delay.
+        client.assertReleased(app);
         fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
         client.assertReleased(app);
-        assertEquals("first", app.keyValueStore().get(protectedKey));
+        assertNull(app.keyValueStore().get(protectedKey));
     }
 
     @ParameterizedTest
@@ -630,9 +653,10 @@ class ProtectedValueErasureTest {
         assertEquals(2, attempts.get());
         assertEquals(asynchronous, retryReturned.get());
         String key = key(app, COMMAND);
+        client.assertReleased(app);
         fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
         client.assertReleased(app);
-        assertEquals("second", app.keyValueStore().get(key));
+        assertNull(app.keyValueStore().get(key));
     }
 
     @Test
@@ -685,8 +709,7 @@ class ProtectedValueErasureTest {
         var client = new ObservingClient();
         var fixture = TestFixture.createAsync(enabled(), client);
         var id = new ContactId("republish");
-        fixture.givenCommands(new Register(id, "first"))
-                .whenCommand(new Fail(id, "first")).expectExceptionalResult(TechnicalException.class);
+        fixture.givenCommands(new Register(id, "first"), new KeepInput(id, "first"));
         var original = client.getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast();
         var app = fixture.getFluxzero();
         String key = key(app, COMMAND);
@@ -699,14 +722,188 @@ class ProtectedValueErasureTest {
     }
 
     @Test
-    void technicalFailureKeepsTheOriginalReferenceForRetry() {
+    void technicalFailureDropsUnusedInputAfterFinalHandling() throws Exception {
         var client = new ObservingClient();
         var fixture = TestFixture.createAsync(enabled(), client);
         var id = new ContactId("retry");
         fixture.givenCommands(new Register(id, "first"))
                 .whenCommand(new Fail(id, "retry-input")).expectExceptionalResult(TechnicalException.class);
         var app = fixture.getFluxzero();
-        assertEquals("retry-input", app.keyValueStore().get(key(app, COMMAND)));
+        client.assertReleased(app);
+        assertEquals("first", app.keyValueStore().get(key(app, EVENT)));
+    }
+
+    @Test
+    void technicalFailureWaitsForPositionAcknowledgement() throws Exception {
+        var storing = new CompletableFuture<Void>();
+        var acknowledge = new CompletableFuture<Void>();
+        ObservingClient client = new ObservingClient() {
+            @Override
+            protected TrackingClient createTrackingClient(MessageType type, String topic) {
+                var tracking = super.createTrackingClient(type, topic);
+                if (type != COMMAND) { return tracking; }
+                var controlled = spy(tracking);
+                doAnswer(call -> {
+                    storing.complete(null);
+                    return acknowledge.thenCompose(ignored -> tracking.storePosition(
+                            call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+                }).when(controlled).storePosition(anyString(), any(), anyLong());
+                return controlled;
+            }
+        };
+        var fixture = TestFixture.createAsync(enabled().addHandlerInterceptor((next, invoker) -> m -> {
+            throw new IllegalStateException("Before evaluation");
+        }, COMMAND), client);
+        var app = fixture.getFluxzero();
+        try {
+            app.commandGateway().sendAndForget(Guarantee.STORED, new Register(new ContactId("position"), "input")).join();
+            storing.get(3, TimeUnit.SECONDS);
+            assertTrue(client.released.isEmpty());
+            assertEquals("input", app.keyValueStore().get(key(app, COMMAND)));
+        } finally {
+            acknowledge.complete(null);
+        }
+        client.assertReleased(app);
+    }
+
+    @Test
+    void technicalFailureWaitsForAsyncRecoveryEvenAfterPositionAcknowledgement() throws Exception {
+        var stored = new CompletableFuture<Void>();
+        var recovered = new CompletableFuture<Object>();
+        var retryAction = new CompletableFuture<Callable<?>>();
+        var client = new ObservingClient();
+        var builder = enabled().configureDefaultConsumer(COMMAND, configuration -> configuration.toBuilder()
+                .awaitAsyncResults(false).errorHandler((error, description, retry) -> {
+                    retryAction.complete(retry);
+                    return recovered;
+                }).build())
+                .addHandlerInterceptor((next, invoker) -> m -> {
+                    if (retryAction.isDone()) { throw new IllegalStateException("Retry failed"); }
+                    Tracker.current().orElseThrow().afterPositionStored(m.getIndex(), () -> stored.complete(null));
+                    throw new IllegalStateException("Recover asynchronously");
+                }, COMMAND);
+        var app = TestFixture.createAsync(builder, client).getFluxzero();
+        try {
+            app.commandGateway().sendAndForget(Guarantee.STORED, new Register(new ContactId("async"), "input")).join();
+            stored.get(3, TimeUnit.SECONDS);
+            // The error handler may run its retry on a worker without the original message context.
+            var retry = retryAction.get(3, TimeUnit.SECONDS);
+            assertEquals("Retry failed", assertThrows(IllegalStateException.class, retry::call).getMessage());
+            assertEquals("input", app.keyValueStore().get(key(app, COMMAND)));
+            assertTrue(client.released.isEmpty());
+        } finally {
+            // The same reply worker must remain free to complete the release request.
+            client.releaseResponse = new CompletableFuture<>();
+            try {
+                CompletableFuture.runAsync(() -> recovered.complete(new IllegalStateException("Handled")))
+                        .get(3, TimeUnit.SECONDS);
+            } finally {
+                client.releaseResponse.complete(null);
+            }
+        }
+        client.assertReleased(app);
+    }
+
+    @Test
+    void timingOutThePublicCommitCannotReleaseInputWhileConflictResolutionIsPending() throws Exception {
+        var storage = new ObservingClient();
+        var client = spy(storage);
+        var events = spy(storage.getEventStoreClient());
+        doReturn(events).when(client).getEventStoreClient();
+        var id = new ContactId("pending-retry");
+        var attempts = new AtomicInteger();
+        doAnswer(call -> {
+            CommitModels request = call.getArgument(0);
+            if (attempts.incrementAndGet() == 1) {
+                return CompletableFuture.completedFuture(CommitModelsResult.conflict(
+                        request.getRequestId(), request.getCommitId(),
+                        List.of(new ModelCommitConflict(id.toString(), -1L, -1L)), true));
+            }
+            return storage.getEventStoreClient().commitModels(request);
+        }).when(events).commitModels(any());
+        var resolving = new CompletableFuture<Void>();
+        var resume = new CompletableFuture<Void>();
+        var stored = new CompletableFuture<Void>();
+        var exposed = new CompletableFuture<CompletableFuture<Void>>();
+        var builder = enabled().configureModelConflictHandling(ModelConflictPolicy.RETRY, context -> {
+            resolving.complete(null);
+            resume.join();
+            return ModelConflictResolver.Resolution.RETRY;
+        }, 1).addHandlerInterceptor((next, invoker) -> m -> {
+            Tracker.current().orElseThrow().afterPositionStored(m.getIndex(), () -> stored.complete(null));
+            Object value = next.apply(m);
+            exposed.complete(Fluxzero.commit());
+            return value;
+        }, COMMAND);
+        var app = TestFixture.createAsync(builder, client).getFluxzero();
+        try {
+            app.commandGateway().sendAndForget(Guarantee.STORED, new Verified(id, "kept", "consumed")).join();
+            var commit = exposed.get(3, TimeUnit.SECONDS);
+            resolving.get(3, TimeUnit.SECONDS);
+            assertTrue(commit.completeExceptionally(new java.util.concurrent.TimeoutException()));
+            stored.get(3, TimeUnit.SECONDS);
+            assertTrue(storage.released.isEmpty());
+            assertEquals("kept", app.keyValueStore().get(key(app, COMMAND)));
+        } finally {
+            resume.complete(null);
+        }
+        var original = client.getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast();
+        var code = original.getMetadata().get("$protectedData", Map.class).get("code");
+        assertEquals(List.of(code), storage.released.poll(3, TimeUnit.SECONDS));
+        assertEquals(2, attempts.get());
+        assertEquals("kept", app.keyValueStore().get(key(app, EVENT)));
+    }
+
+    @Test
+    void lostCommitResponseStillBlocksCleanupAfterAnInHandlerRetry() throws Exception {
+        var storage = new ObservingClient();
+        var client = spy(storage);
+        var events = spy(storage.getEventStoreClient());
+        doReturn(events).when(client).getEventStoreClient();
+        var retries = new AtomicInteger();
+        var stored = new CompletableFuture<Void>();
+        var retryOutcome = new CompletableFuture<Void>();
+        var builder = enabled().addPropertySource(
+                name -> "fluxzero.model.commitPolicy".equals(name) ? "SYNC_AFTER_HANDLER" : null);
+        var fixture = TestFixture.createAsync(builder.addHandlerInterceptor((next, invoker) -> m -> {
+            if (m.getPayloadClass() == VerifyChange.class && retries.get() == 0) {
+                Tracker.current().orElseThrow().afterPositionStored(m.getIndex(), () -> stored.complete(null));
+            }
+            return next.apply(m);
+        }, COMMAND).configureDefaultConsumer(COMMAND, configuration ->
+                configuration.toBuilder().errorHandler((error, description, retry) -> {
+                    if (retries.getAndIncrement() == 0) {
+                        try {
+                            Object result = retry.call();
+                            retryOutcome.complete(null);
+                            return result;
+                        } catch (Exception failed) {
+                            retryOutcome.completeExceptionally(failed);
+                            return failed;
+                        }
+                    }
+                    return error;
+                }).build()), client);
+        var app = fixture.getFluxzero();
+        var id = new ContactId("uncertain");
+        fixture.givenCommands(new Register(id, "before"));
+        var responses = new AtomicInteger();
+        doAnswer(call -> storage.getEventStoreClient().commitModels(call.getArgument(0)).thenApply(result -> {
+            if (responses.getAndIncrement() == 0) { throw new IllegalStateException("Lost response"); }
+            return result;
+        })).when(events).commitModels(any());
+        var result = fixture.whenCommand(new VerifyChange(id, "after", "code"));
+        retryOutcome.get(3, TimeUnit.SECONDS);
+        result.expectSuccessfulResult();
+        stored.get(3, TimeUnit.SECONDS);
+        assertEquals(1, retries.get());
+        String email = key(app, COMMAND);
+        var original = client.getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast();
+        String code = (String) original.getMetadata().get("$protectedData", Map.class).get("code");
+        fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
+        storage.assertReleased(app);
+        assertEquals("code", app.keyValueStore().get(code));
+        assertEquals("after", app.keyValueStore().get(email));
     }
 
     @Test
@@ -816,7 +1013,7 @@ class ProtectedValueErasureTest {
     }
 
     @Test
-    void technicalFinalResultOutweighsFunctionalCompletionFailure() throws Exception {
+    void technicalFinalResultAlsoCompletesCleanupAfterFunctionalFailure() throws Exception {
         var client = new ObservingClient();
         var errors = new AtomicInteger();
         var builder = enabled().configureDefaultConsumer(COMMAND, configuration -> configuration.toBuilder()
@@ -837,14 +1034,15 @@ class ProtectedValueErasureTest {
                 .whenCommand(new Change(id, "first")).expectExceptionalResult(TechnicalException.class);
         var app = fixture.getFluxzero();
         String original = key(app, COMMAND);
+        client.assertReleased(app);
         fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
         client.assertReleased(app);
-        assertEquals("first", app.keyValueStore().get(original));
+        assertNull(app.keyValueStore().get(original));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"publication", "callback", "registered", "rejection"})
-    void technicalFailureBehindAFunctionalRejectionKeepsTheOriginal(String stage) throws Exception {
+    void technicalFailureBehindAFinalFunctionalRejectionReleasesUnusedInput(String stage) throws Exception {
         var client = new ObservingClient();
         var fixture = TestFixture.createAsync(enabled().addHandlerInterceptor((next, invoker) -> m -> {
             var result = next.apply(m);
@@ -881,9 +1079,10 @@ class ProtectedValueErasureTest {
                 .whenCommand(new Change(id, "first")).expectExceptionalResult(IllegalCommandException.class);
         var app = fixture.getFluxzero();
         String original = key(app, COMMAND);
+        client.assertReleased(app);
         fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
         client.assertReleased(app);
-        assertEquals("first", app.keyValueStore().get(original));
+        assertNull(app.keyValueStore().get(original));
     }
 
     @Test
@@ -1037,6 +1236,7 @@ class ProtectedValueErasureTest {
 
     private static class ObservingClient extends LocalClient {
         private volatile boolean failRelease;
+        private volatile CompletableFuture<Void> releaseResponse;
         private int failWrite;
         private final LinkedBlockingQueue<String> stored = new LinkedBlockingQueue<>();
         private final LinkedBlockingQueue<List<String>> released = new LinkedBlockingQueue<>();
@@ -1070,7 +1270,9 @@ class ProtectedValueErasureTest {
                         return AsyncCompletionScope.register(CompletableFuture.failedFuture(
                                 new IllegalStateException("Release failed")));
                     }
-                    return super.releaseProtectedValues(owner, keys).thenRun(() -> released.add(keys));
+                    var response = releaseResponse;
+                    var release = super.releaseProtectedValues(owner, keys).thenRun(() -> released.add(keys));
+                    return response == null ? release : release.thenCompose(ignored -> response);
                 }
             };
             return values;

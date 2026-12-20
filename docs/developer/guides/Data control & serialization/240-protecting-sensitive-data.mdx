@@ -144,12 +144,14 @@ still uses. Keep writers upgraded while managed values are in use.
 #### Other command consumers
 
 A command that leaves the Model unchanged or updates a document without emitting an event can still have
-protected inputs. Automatic handling releases unused values after success or final functional rejection.
-Tracked commands wait for the SDK to store the automatic handler’s position. This does not wait for
-other consumers of the command. They may already receive `null` on their first delivery.
-A technical failure during completion or error handling keeps the input available for retry, even
-when the caller receives a functional rejection. If an upcaster splits a command, automatic handling
-keeps its shared inputs because a sibling may still need them for a retry.
+protected inputs. Automatic handling releases unused values once processing is final, even if a technical
+error was returned to the caller. For example, if an apply method throws and the error handler decides
+to continue, the SDK waits for the tracker to store its position before releasing the values.
+Other consumers may then receive `null` even on their first delivery.
+
+Retries keep the values until error handling finishes. If the error handler throws, or a submitted
+Model commit has no confirmed outcome, the SDK retains the values. A split upcast also keeps shared
+inputs because a sibling may still need them for a retry.
 
 If preparation fails before submission, the SDK tries to remove the new copies created for that attempt.
 After a conflict, the SDK waits for the final commit outcome before releasing unused event copies
