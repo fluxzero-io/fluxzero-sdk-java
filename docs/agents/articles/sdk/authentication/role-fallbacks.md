@@ -58,6 +58,42 @@ class RenderingEndpoint {
 }
 ```
 
+One handler class may instead declare several methods that match a message equally well and that differ in who may
+call them: methods declared in the same class with the same visibility (both `public` or both not), the same
+parameter types and an equal handler annotation (same attributes), or methods for the same web routes (the same
+request method, origin and path pattern, spelled the same way). The caller gets a method whose own annotation the caller satisfies, otherwise a method without an
+authorization annotation of its own, regardless of declaration order. A caller that satisfies several annotated
+methods gets the first of those by method name, and so does a caller for which several methods without an annotation
+remain. A static and an instance method, or a `@LocalHandler` method and a tracked method, are not alternatives for
+each other: there the existing order applies (a local method handles the message where it is sent). The sender of a
+handled message is resolved once more than before for such a group, so keep `UserProvider.fromMessage` cheap. A method without its own annotation
+keeps the class- or package-level requirement, such as `@RequiresUser`; that requirement does not tell the methods
+apart. A method that matches
+less well, such as `handle(Object)` or one with other parameters, never takes over a message that the best matching
+method refuses. When the caller may call none of the equally matching methods, the denial of the selected method
+stands (its exception, or its silent skip). A role lookup that fails is reported and is not answered by another
+method. Inspection order still decides, as before, between methods that are declared in another way or in different types, in a
+`@Stateful` handler and its `@Member` handlers, and in a `@SocketEndpoint` or a class with WebSocket routes; branch
+on the role in one method there. A payload that handles itself follows the rule like any handler class, except a `@TrackSelf` payload with web routes.
+
+```java
+@HandleQuery
+@RequiresAnyRole("editor")
+String editor(RenderingChoice query) { return "editable"; }
+
+@HandleQuery
+String reader(RenderingChoice query) { return "read-only"; }
+```
+
+```kotlin
+@HandleQuery
+@RequiresAnyRole("editor")
+fun editor(query: RenderingChoice): String = "editable"
+
+@HandleQuery
+fun reader(query: RenderingChoice): String = "read-only"
+```
+
 These are alternative endpoint designs, not two components to register together. Add a positive base-role gate if
 roleless access is not permitted. Do not use independent consumers as an exclusive fallback chain: each group can
 process the request separately. Use a distinct, explicitly public route if anonymous behavior is part of the product.

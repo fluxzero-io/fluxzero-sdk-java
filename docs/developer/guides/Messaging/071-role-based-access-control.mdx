@@ -168,6 +168,49 @@ Authorization is evaluated for the current request's user, including when handle
 
 ---
 
+## One message, a method per role
+
+A handler class can also declare several methods for the same message that differ in who may call them. The sender gets a method with a role restriction that it may call, and otherwise the method without restriction:
+
+<Tabs>
+<TabItem value="Java" label="Java">
+
+```java
+@HandleQuery
+@RequiresAnyRole("admin")
+Dashboard forAdmins(GetDashboard query) { ... }
+
+@HandleQuery
+Dashboard forOthers(GetDashboard query) { ... }
+```
+
+</TabItem>
+<TabItem value="Kotlin" label="Kotlin">
+
+```kotlin
+@HandleQuery
+@RequiresAnyRole("admin")
+fun forAdmins(query: GetDashboard): Dashboard { ... }
+
+@HandleQuery
+fun forOthers(query: GetDashboard): Dashboard { ... }
+```
+
+</TabItem>
+</Tabs>
+
+This holds for methods that are declared in the same class and in the same way: both `public` or both not, with the same parameter types and the same handler annotation, or for the same web route (the same request method and the same path pattern). Their order in the class does not matter.
+
+Only an annotation on the method itself tells the methods apart. A method without one keeps the requirement of its class or package: with `@RequiresUser` on the class, `forOthers` in the example above still refuses a request without a user.
+
+A method that matches less well, such as one for a supertype of the payload, never takes over a message that the best matching method refuses. If the sender may call none of the equally matching methods, the message is refused as usual: with the exception of the selected method, or with its silent skip.
+
+If several methods remain for a sender, the first by method name handles the message.
+
+The sender has no say in a `@Stateful` handler, a `@SocketEndpoint` or a class with WebSocket routes, nor between a `@LocalHandler` method and a tracked method or between a static and an instance method. Use one method that branches on the role of the sender there.
+
+---
+
 ## Role annotations support nesting and overrides
 
 You can protect a command or query and the handler that processes it. For a separate command/query handler, **both checks must allow access**. Making one side public does not remove a requirement on the other side. These examples use the default throwing behavior on denial.
