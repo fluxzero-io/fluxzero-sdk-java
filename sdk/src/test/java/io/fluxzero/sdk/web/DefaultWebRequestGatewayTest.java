@@ -223,6 +223,34 @@ class DefaultWebRequestGatewayTest {
     }
 
     @Test
+    void cancellationCallbackCannotResumeNativeRetry() {
+        HttpClient http = mock(HttpClient.class);
+        var busy = response(503, "busy");
+        when(http.sendAsync(any(), anyByteArrayBodyHandler())).thenReturn(completedFuture(busy));
+        // Run the pending continuation inline to exercise a timer firing inside a user's cancellation callback.
+        var timer = new CompletableFuture<Void>() {
+            @Override
+            public <U> CompletableFuture<U> thenComposeAsync(
+                    Function<? super Void, ? extends java.util.concurrent.CompletionStage<U>> action,
+                    java.util.concurrent.Executor executor) {
+                return super.thenCompose(action);
+            }
+        };
+        var gateway = gateway(mock(GenericGateway.class), http, ignored -> timer);
+        try {
+            var response = gateway.send(WebRequest.get("https://example.com").build(),
+                    WebRequestSettings.builder().useNativeHttpClient(true).maxRetries(1).build());
+            var callback = response.handle((value, error) -> timer.complete(null));
+            assertTrue(response.cancel(true));
+            assertTrue(response.isCancelled());
+            assertTrue(callback.isDone());
+            verify(http).sendAsync(any(), anyByteArrayBodyHandler());
+        } finally {
+            gateway.close();
+        }
+    }
+
+    @Test
     void cancellingNativeSendDuringRetryDelayPreventsNextAttempt() {
         GenericGateway delegate = mock(GenericGateway.class);
         HttpClient httpClient = mock(HttpClient.class);
