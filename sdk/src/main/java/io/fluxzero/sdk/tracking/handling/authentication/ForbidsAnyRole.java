@@ -30,6 +30,17 @@ import java.lang.annotation.Target;
  * {@link UnauthenticatedException}; a user with a forbidden role causes {@link UnauthorizedException}.
  * With {@link #throwIfUnauthorized()} set to {@code false}, the handler or payload is skipped instead.
  * Other eligible handlers can respond, but a denied payload is not passed to any handler.
+ * <p>
+ * A handler class may declare several methods that match a message equally well and that differ in who may call
+ * them: methods of the same class, both public or both not, with the same parameter types and an equal handler
+ * annotation, or methods for the same web route. The sender then gets a method that itself declares who may call it and that the sender may call,
+ * otherwise a method without such a declaration, whatever their order in the class. A requirement that the methods
+ * inherit from their class or package does not tell them apart. A method that matches less well, such as one for a
+ * supertype of the payload, never takes over. If the sender may call none of the equally matching methods, the
+ * message is refused as usual. If several methods remain for a sender, the first by name handles the message. This
+ * does not apply to a stateful handler, a socket endpoint or a class with WebSocket routes: there the order in which
+ * the JVM lists the methods decides, as it does between methods that differ in another way, such as a static and an
+ * instance method or a local and a tracked method.
  *
  * <p>
  * This is useful in scenarios where certain roles (e.g. admins) should receive different behavior or be excluded from

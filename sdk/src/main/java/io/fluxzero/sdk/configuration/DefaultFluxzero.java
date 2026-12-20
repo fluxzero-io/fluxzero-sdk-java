@@ -370,6 +370,9 @@ public class DefaultFluxzero implements Fluxzero {
     @Getter
     @Accessors(fluent = true)
     public static class Builder implements FluxzeroBuilder {
+        private static final List<MessageType> AUTHORIZED_MESSAGE_TYPES =
+                List.of(CUSTOM, COMMAND, QUERY, SCHEDULE, WEBREQUEST);
+
         private static final String MAX_PUBLICATION_DEPTH_PROPERTY = "fluxzero.maxPublicationDepth";
         private static final int RELATIONSHIPS_CACHE_MAX_SIZE = 100_000;
         private static final LocalDate WEBREQUEST_ASYNC_HANDLING_DEFAULTS_VERSION = LocalDate.of(2026, 6, 20);
@@ -414,6 +417,8 @@ public class DefaultFluxzero implements Fluxzero {
         private Cache relationshipsCache;
         private DocumentStore runtimeDocumentStore;
         private ModelCommitHandlerRegistry modelCommitHandlerRegistry;
+        @Getter(AccessLevel.NONE)
+        private AuthenticatingInterceptor authenticatingInterceptor;
         private static final String MODEL_CONFLICT_POLICY_PROPERTY =
                 "fluxzero.model.conflictPolicy";
         private static final String MODEL_CONFLICT_MAX_RETRIES_PROPERTY =
@@ -984,9 +989,10 @@ public class DefaultFluxzero implements Fluxzero {
                                                                   (t, i) -> i.andThen(routingInterceptor)));
 
             //enable authentication
-            if (userProvider != null) {
-                AuthenticatingInterceptor interceptor = new AuthenticatingInterceptor(userProvider);
-                Stream.of(CUSTOM, COMMAND, QUERY, SCHEDULE, WEBREQUEST).forEach(type -> {
+            authenticatingInterceptor = userProvider == null ? null : new AuthenticatingInterceptor(userProvider);
+            if (authenticatingInterceptor != null) {
+                AuthenticatingInterceptor interceptor = authenticatingInterceptor;
+                AUTHORIZED_MESSAGE_TYPES.forEach(type -> {
                     dispatchChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor));
                     handlerChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor));
                 });
@@ -1331,6 +1337,7 @@ public class DefaultFluxzero implements Fluxzero {
                                         repositorySupplier,
                                         !disableTrackingMetrics,
                                         this.serializer);
+                        selectAuthorizedMethods(handlerFactory, m);
                         if (m == COMMAND) {
                             handlerFactory.withFallback(
                                     modelCommitHandlerRegistry);
@@ -1830,6 +1837,7 @@ public class DefaultFluxzero implements Fluxzero {
                     methodInvocationValidator(messageType),
                     handlerRepositorySupplier, repositoryProvider,
                     !disableTrackingMetrics, this.serializer);
+            selectAuthorizedMethods(handlerFactory, messageType);
             if (messageType == WEBREQUEST) {
                 handlerFactory.withModelGraphTypes(
                         modelCommitHandlerRegistry::knownModelTypes);
@@ -1843,6 +1851,16 @@ public class DefaultFluxzero implements Fluxzero {
                         !disableTrackingMetrics, this.serializer), dispatchInterceptors.get(EVENT)));
             }
             return result;
+        }
+
+        /*
+         * Lets the sender of a message decide between equally matching handler methods that differ in who may call
+         * them, for the message types that are authorized.
+         */
+        private void selectAuthorizedMethods(DefaultHandlerFactory handlerFactory, MessageType messageType) {
+            if (authenticatingInterceptor != null && AUTHORIZED_MESSAGE_TYPES.contains(messageType)) {
+                handlerFactory.withAuthorizedMethodPreference(authenticatingInterceptor);
+            }
         }
 
         protected MethodInvocationValidator<? super DeserializingMessage> methodInvocationValidator(

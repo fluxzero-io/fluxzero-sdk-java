@@ -36,6 +36,7 @@ import lombok.AllArgsConstructor;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
@@ -48,6 +49,7 @@ import static io.fluxzero.sdk.web.HttpRequestMethod.WS_MESSAGE;
 import static io.fluxzero.sdk.web.HttpRequestMethod.WS_PONG;
 import static io.fluxzero.sdk.web.WebRequest.methodKey;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertAuthorized;
+import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.isAuthorized;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.canIgnoreSilently;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignoreSilently;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.declaresAuthorization;
@@ -205,6 +207,40 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             case WS_MESSAGE, WS_PONG, WS_CLOSE -> true;
             case null, default -> false;
         };
+    }
+
+    /**
+     * Returns the index of the first of the given handler methods that the sender of the message may call, or
+     * {@code -1} if the sender may call none of them.
+     * <p>
+     * This lets the sender decide between handler methods that match a message equally well and that themselves
+     * declare who may call them. If it cannot be established whether the sender may call a method, for instance
+     * because its roles cannot be looked up, that method is returned, so that authorizing it reports the failure.
+     * <p>
+     * The result only expresses a preference. A method is still authorized when it handles the message.
+     *
+     * @param message     the message to handle
+     * @param targetClass the handler class
+     * @param methods     handler methods of the class
+     * @return the index in {@code methods} of the first method that the sender may call, or {@code -1}
+     */
+    public int firstAuthorized(DeserializingMessage message, Class<?> targetClass,
+                               List<? extends Executable> methods) {
+        try {
+            User user = getAuthorizingUser(message);
+            for (int i = 0; i < methods.size(); i++) {
+                try {
+                    if (isAuthorized(targetClass, methods.get(i), user)) {
+                        return i;
+                    }
+                } catch (Throwable e) {
+                    return i;
+                }
+            }
+            return -1;
+        } catch (Throwable e) {
+            return methods.isEmpty() ? -1 : 0;
+        }
     }
 
     protected User getAuthorizingUser(DeserializingMessage m) {

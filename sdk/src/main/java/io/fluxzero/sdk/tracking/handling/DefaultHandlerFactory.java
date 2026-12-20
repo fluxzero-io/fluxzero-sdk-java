@@ -41,6 +41,7 @@ import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.tracking.TrackSelf;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
 import io.fluxzero.sdk.web.ApiReferenceEndpoint;
 import io.fluxzero.sdk.web.DefaultWebRequestContext;
 import io.fluxzero.sdk.web.HandleWeb;
@@ -55,6 +56,7 @@ import lombok.NonNull;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Method;
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -139,6 +141,7 @@ public class DefaultHandlerFactory implements HandlerFactory {
     private final Serializer serializer;
     private volatile Predicate<Class<?>> registeredHandlerType = ignored -> false;
     private HandlerFactory fallbackFactory;
+    private AuthenticatingInterceptor methodAuthorization;
     private Supplier<? extends Collection<Class<?>>> modelGraphTypes = List::of;
 
     private final Set<StaticFileHandler> staticFileHandlers = ConcurrentHashMap.newKeySet();
@@ -212,16 +215,78 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                 || messageType == MessageType.NOTIFICATION)
                                 && GraphChangeHandlerDecorator.describesParameters(method)).build())
                 .filter(config -> isHandler(targetClass, config))
-                .map(config -> buildHandler(target, config))
-                .map(handler -> messageType.isRequest()
-                        ? new ExpiredRequestDecorator(trackingMetricsEnabled, handlerAnnotation).wrap(handler)
-                        : handler)
-                .map(handler -> GraphChangeHandlerDecorator.wrapGraphChanges(
-                        handlerDecorator.wrap(handler), messageType, handler));
+                .map(config -> createHandler(target, config, handlerDecorator));
         return result.isPresent() || fallbackFactory == null
                 ? result
                 : fallbackFactory.createHandler(
                         target, handlerFilter, extraInterceptors);
+    }
+
+    private Handler<DeserializingMessage> createHandler(Object target,
+                                                        HandlerConfiguration<DeserializingMessage> config,
+                                                        HandlerDecorator handlerDecorator) {
+        List<List<Method>> alternatives =
+                methodAuthorization == null || getClass() != DefaultHandlerFactory.class ? List.of()
+                        : AuthorizedMethodVariants.groups(target, config, messageType);
+        if (alternatives.isEmpty()) {
+            Handler<DeserializingMessage> handler = buildHandler(target, config);
+            return handler == null ? null : decorate(handler, handlerDecorator);
+        }
+        // The handler and its variants handle with the same instance of the class
+        Function<DeserializingMessage, ?> targetSupplier =
+                ifClass(target) instanceof Class<?> targetClass ? createTargetSupplier(targetClass) : m -> target;
+        Handler<DeserializingMessage> handler = buildHandler(target, config, targetSupplier);
+        int count = alternatives.stream().mapToInt(List::size).max().orElse(0);
+        List<Handler<DeserializingMessage>> variants = new ArrayList<>(count), selectors = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            HandlerConfiguration<DeserializingMessage> variantConfig = config.toBuilder()
+                    .handlerFilter(config.handlerFilter().and(AuthorizedMethodVariants.only(alternatives, i)))
+                    .build();
+            Handler<DeserializingMessage> variant = messageType == MessageType.WEBREQUEST
+                    ? createWebVariant(target, targetSupplier, variantConfig)
+                    : buildHandler(target, variantConfig, targetSupplier);
+            selectors.add(variant);
+            variants.add(decorate(variant, handlerDecorator));
+        }
+        return new AuthorizedMethodVariants(
+                decorate(handler, handlerDecorator), handler, alternatives, variants, selectors, methodAuthorization,
+                messageType.isRequest() ? new ExpiredRequestDecorator(false, handlerAnnotation) : null);
+    }
+
+    /*
+     * A handler of the class for the routes that the configuration lets through. It keeps those to itself: the
+     * shared registry knows the routes of the class, and the endpoints that come with them, from its handler.
+     */
+    private Handler<DeserializingMessage> createWebVariant(Object target,
+                                                           Function<DeserializingMessage, ?> targetSupplier,
+                                                           HandlerConfiguration<DeserializingMessage> config) {
+        Class<?> targetClass = asClass(target);
+        HandlerMatcher<Object, DeserializingMessage> matcher = WebHandlerMatcher.create(
+                target, parameterResolvers, config, WebHandlerMatcher.createRouteRegistry());
+        return ifClass(target) instanceof Class<?>
+                ? DefaultHandler.forPayloadTarget(targetClass, targetSupplier, matcher)
+                : DefaultHandler.forTarget(targetClass, target, matcher);
+    }
+
+    private Handler<DeserializingMessage> decorate(Handler<DeserializingMessage> handler,
+                                                   HandlerDecorator handlerDecorator) {
+        Handler<DeserializingMessage> result = messageType.isRequest()
+                ? new ExpiredRequestDecorator(trackingMetricsEnabled, handlerAnnotation).wrap(handler) : handler;
+        return GraphChangeHandlerDecorator.wrapGraphChanges(handlerDecorator.wrap(result), messageType, result);
+    }
+
+    /**
+     * Lets the sender of a message decide between handler methods of a class that match the message equally well
+     * and of which at least one declares who may call it. Without this, inspection order decides.
+     * <p>
+     * For a class with such methods the factory creates a handler per alternative, so a decorator wraps a handler
+     * of that class more than once.
+     *
+     * @param methodAuthorization the interceptor that authorizes the handler methods of this factory
+     */
+    public DefaultHandlerFactory withAuthorizedMethodPreference(AuthenticatingInterceptor methodAuthorization) {
+        this.methodAuthorization = Objects.requireNonNull(methodAuthorization);
+        return this;
     }
 
     @Override
@@ -299,6 +364,12 @@ public class DefaultHandlerFactory implements HandlerFactory {
 
     protected Handler<DeserializingMessage> buildHandler(@NonNull Object target,
                                                          HandlerConfiguration<DeserializingMessage> config) {
+        return buildHandler(target, config, null);
+    }
+
+    private Handler<DeserializingMessage> buildHandler(@NonNull Object target,
+                                                       HandlerConfiguration<DeserializingMessage> config,
+                                                       Function<DeserializingMessage, ?> sharedTargetSupplier) {
 
         if (ifClass(target) instanceof Class<?> targetClass) {
             {
@@ -363,7 +434,8 @@ public class DefaultHandlerFactory implements HandlerFactory {
                 }
             }
 
-            return createDefaultHandler(targetClass, createTargetSupplier(targetClass), config);
+            return createDefaultHandler(targetClass, sharedTargetSupplier == null
+                    ? createTargetSupplier(targetClass) : sharedTargetSupplier, config);
         }
         return createDefaultHandler(target, m -> target, config);
     }
