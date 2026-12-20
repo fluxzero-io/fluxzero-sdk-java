@@ -18,19 +18,6 @@ public record BookingHold(@EntityId HoldId holdId, Instant expiresAt, boolean co
 }
 ```
 
-```kotlin
-@Model
-data class BookingHold(
-    @field:EntityId val holdId: HoldId,
-    val expiresAt: Instant,
-    val confirmed: Boolean
-) {
-    @Deadline
-    fun expiry(): Schedule? =
-        if (confirmed) null else Schedule(ExpireBookingHold(holdId), expiresAt)
-}
-```
-
 The payload is sent as a command at `expiresAt`. Handle it like any other command:
 
 ```java

@@ -104,7 +104,8 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 
 ## More
 
-Moving a handler to another consumer without missing a message, and one handler in two consumers, are in
-`/docs/sdk/guides/move-handler-between-consumers`. All settings of a consumer are in the Javadoc of `Consumer`.
+Moving a handler to another consumer without missing a message is in
+`/docs/sdk/guides/move-handler-between-consumers`, and handling the past again while new messages go on in
+`/docs/sdk/guides/replay-while-live`. All settings of a consumer are in the Javadoc of `Consumer`.
 `/docs/sdk/tracking` describes tracking as a whole and `/docs/sdk/tracking/error-policy` the choice of what
 happens after a failure.

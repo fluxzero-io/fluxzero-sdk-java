@@ -8845,6 +8845,10 @@
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
           "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
         }
       ]
     },
@@ -10008,6 +10012,10 @@
         {
           "path": "/docs/sdk/guides/move-handler-between-consumers",
           "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
         }
       ]
     },
@@ -10603,16 +10611,16 @@
     {
       "path": "/docs/sdk/guides/move-handler-between-consumers",
       "title": "Move a handler to another consumer",
-      "summary": "Guide for splitting a consumer or merging consumers at a fixed index without missing a message, and for running one handler in two consumers to fill a view again.",
+      "summary": "Guide for moving a handler to a consumer of its own, or back into a shared consumer, at a fixed index without missing a message, with @Consumer on the class or with consumers on the builder.",
       "source": "articles/sdk/guides/move-handler-between-consumers.md",
       "symbols": [
+        "@Consumer",
         "ConsumerConfiguration",
         "addConsumerConfiguration",
         "minIndex",
         "maxIndexExclusive",
         "exclusiveBeforeMinIndex",
         "exclusiveAfterMaxIndex",
-        "exclusive",
         "IndexUtils.indexFromTimestamp",
         "split consumer",
         "merge consumers",
@@ -10626,6 +10634,43 @@
         {
           "path": "/docs/sdk/manuals/consumers",
           "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/replay-while-live",
+      "title": "Handle the past again while new messages go on",
+      "summary": "Guide for a handler that handles old messages again in a second, non-exclusive consumer while its own consumer goes on with new messages, and for when the simple way with a new consumer name is enough.",
+      "source": "articles/sdk/guides/replay-while-live.md",
+      "symbols": [
+        "@Consumer",
+        "exclusive",
+        "minIndex",
+        "maxIndexExclusive",
+        "replay",
+        "rebuild a view",
+        "IndexUtils.indexFromTimestamp"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
         }
       ]
     },
