@@ -41,6 +41,7 @@ import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
+import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.Trigger;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
@@ -444,6 +445,32 @@ class BroadMethodSelectionTest {
     void unrelatedInterfacesCannotMakeAnObjectFallbackEligible(boolean sync) {
         fixture(sync, CUSTOMER, new SpecificInterfaces()).whenCommand(new Both())
                 .expectExceptionalResult(UnauthorizedException.class);
+    }
+
+    static class PassiveObserver {
+        @HandleQuery @RequiresAnyRole("admin") String answer(Greet query) { return "admin"; }
+        @HandleQuery(passive = true) void audit(Greet query) { throw new AssertionError("no response"); }
+    }
+
+    @RequiresAnyRole("member")
+    static class PassiveWinner {
+        @HandleQuery(passive = true) @NoUserRequired
+        void audit(Greet query, Metadata metadata) { throw new AssertionError("no response"); }
+        @HandleQuery @RequiresAnyRole("admin") String answer(Greet query) { return "admin"; }
+        @HandleQuery String reader(Greet query) { return "member"; }
+    }
+
+    static class MixedObservers extends PassiveObserver {
+        @HandleQuery(passive = true) @RequiresAnyRole("auditor")
+        void aAudit(Greet query, Metadata metadata) { throw new AssertionError("not permitted"); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aPassiveFallbackCannotSwallowAnActiveQueryDenial(boolean sync) {
+        for (var target : List.of(new PassiveObserver(), new MixedObservers(), new PassiveWinner())) {
+            fixture(sync, CUSTOMER, target).whenQuery(new Greet()).expectExceptionalResult(UnauthorizedException.class);
+        }
     }
 
     @Test

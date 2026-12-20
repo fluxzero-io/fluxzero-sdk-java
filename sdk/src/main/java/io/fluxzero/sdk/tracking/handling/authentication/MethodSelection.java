@@ -25,6 +25,7 @@ import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.routing.RoutingKey;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
+import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +43,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -51,6 +53,8 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.decla
 /**
  * An internal selection policy for one handler registration. Structural candidates are shared. The sender,
  * decisions and failures live only for one call through the authenticating interceptor.
+ *
+ * @hidden
  */
 @Slf4j
 public final class MethodSelection {
@@ -303,6 +307,11 @@ public final class MethodSelection {
                     continue;
                 }
                 var method = plan.methods.get(i);
+                // A passive fallback cannot answer a request or report an active method's denial.
+                if (access != Access.OWN && refused != null && !refused.isPassive()
+                    && method.isPassive() && message.getMessageType().isRequest()) {
+                    continue;
+                }
                 var candidate = method == original ? winner : method.getInvokerOrNull(target, message);
                 if (candidate == null || expired.test(message, candidate)
                     || (!http && method != original && !original.hasSameSpecificity(method, message))) {
@@ -319,8 +328,12 @@ public final class MethodSelection {
                 }
                 if (pending != null) {
                     // The first fallback can only lose to a public override.
-                    if (request.check(pending) == Authorization.ALLOWED || request.failure() != null) {
+                    var outcome = request.check(pending);
+                    if (outcome == Authorization.ALLOWED || request.failure() != null) {
                         return request.pick(plan.methods.get(firstFallback), pending);
+                    }
+                    if (message.getMessageType().isRequest() && !pending.isPassive() && candidate.isPassive()) {
+                        return request.refuse(pending, outcome);
                     }
                     return request.pick(method, candidate);
                 }
@@ -328,12 +341,18 @@ public final class MethodSelection {
                 if (outcome == Authorization.ALLOWED || request.failure() != null) {
                     return request.pick(method, candidate);
                 }
-                if (method == original || refused == null) {
+                // Prefer a descriptor that can report the refusal, then the ordinary winner.
+                boolean activeRefusal = message.getMessageType().isRequest() && refused != null && !refused.isPassive();
+                if (activeRefusal && candidate.isPassive()) {
+                    continue;
+                }
+                if (refused == null || method == original
+                    || (message.getMessageType().isRequest() && refused.isPassive() && !candidate.isPassive())) {
                     refused = candidate;
                     refusal = outcome;
-                } else if (access == Access.INHERITED && refused != winner
-                           && winner != null && !expired.test(message, winner)) {
-                    // The original winner shares this denial, even if a different fallback sorted first.
+                } else if (access == Access.INHERITED && refused != winner && winner != null
+                           && !winner.isPassive() && !expired.test(message, winner)
+                           && !declaresAuthorization(winner.getMethod())) {
                     refused = winner;
                     refusal = outcome;
                 }
@@ -347,10 +366,26 @@ public final class MethodSelection {
      * on another thread, with a message that shares no context with the original.
      */
     public Handler<DeserializingMessage> bind(Handler<DeserializingMessage> handler) {
+        return withLookup(handler, message -> current.isBound()
+                ? handler.getInvoker(message).map(current.get()::bind) : Optional.empty());
+    }
+
+    /** Keeps repeated lookups by a plain decorator local to one invocation. */
+    public Handler<DeserializingMessage> decorate(HandlerDecorator decorator, Handler<DeserializingMessage> handler) {
+        var delegate = withLookup(handler, message ->
+                message instanceof DecoratorMessage view && view.owner == handler
+                        ? view.lookup() : handler.getInvoker(message));
+        var wrapped = decorator.wrap(delegate);
+        return wrapped == delegate ? handler : withLookup(wrapped, message ->
+                wrapped.getInvoker(new DecoratorMessage(message, handler, current.get())));
+    }
+
+    private static Handler<DeserializingMessage> withLookup(
+            Handler<DeserializingMessage> handler, Function<DeserializingMessage, Optional<HandlerInvoker>> lookup) {
         return new Handler.DelegatingHandler<>(handler) {
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
-                return delegate.getInvoker(message).map(current.get()::bind);
+                return lookup.apply(message);
             }
 
             @Override
@@ -372,8 +407,13 @@ public final class MethodSelection {
     MethodAuthorization request(DeserializingMessage message, Supplier<User> user) {
         // Only a continuation for this exact replacement may reuse an earlier decision.
         // A nested dispatch from a resolver or a role provider starts a new request.
-        return current.isBound() && current.get().resume(message)
-                ? current.get() : new MethodAuthorization(current, stateful, user, message);
+        if (current.isBound()) {
+            var resumed = current.get().resume(message, user);
+            if (resumed != null) {
+                return resumed;
+            }
+        }
+        return new MethodAuthorization(current, stateful, user, message);
     }
 
     // Repository lookup and tracker ownership must precede any sender or role lookup.

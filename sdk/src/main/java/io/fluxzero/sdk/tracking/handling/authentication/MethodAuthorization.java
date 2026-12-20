@@ -39,6 +39,7 @@ final class MethodAuthorization {
     private MethodHandlerMatcher<DeserializingMessage> selected;
     private final DeserializingMessage original;
     private Object replacement;
+    private MethodAuthorization previous;
     private Supplier<User> resolve;
     private User user;
     private Authorization refusal;
@@ -52,12 +53,30 @@ final class MethodAuthorization {
         this.original = original;
     }
 
-    boolean resume(DeserializingMessage message) {
+    MethodAuthorization resume(DeserializingMessage message, Supplier<User> sender) {
         if (message != replacement) {
-            return false;
+            return null;
         }
         replacement = null;
-        return true;
+        // Only a replacement above authentication reaches this boundary. A different sender must
+        // independently qualify for the same method. Do not equate principals by id or name.
+        // Even the same User instance can lose roles between selection and invocation.
+        var result = new MethodAuthorization(scope, policies != null, sender, message);
+        result.previous = this;
+        result.selected = selected;
+        return result;
+    }
+
+    boolean authorizePayload(Class<?> type) {
+        if (previous != null) {
+            if (!previous.authorizePayload(type)) {
+                return false;
+            }
+            if (previous.user() == user()) {
+                return true; // Just checked this instance, including any revocation.
+            }
+        }
+        return ValidationUtils.assertAuthorized(type, user());
     }
 
     User user() {
@@ -122,6 +141,12 @@ final class MethodAuthorization {
     }
 
     private Authorization evaluate(HandlerInvoker invoker) {
+        if (previous != null) {
+            var original = previous.evaluate(invoker);
+            if (original != Authorization.ALLOWED) {
+                return original;
+            }
+        }
         var target = invoker.getTargetClass();
         var method = invoker.getMethod();
         if (policies == null) {
@@ -140,7 +165,7 @@ final class MethodAuthorization {
         if (policies != null) {
             return policies.get(new Policy(invoker.getTargetClass(), invoker.getMethod())) == Authorization.ALLOWED;
         }
-        return selected != null && selected.getTargetClass() == invoker.getTargetClass()
+        return previous == null && selected != null && selected.getTargetClass() == invoker.getTargetClass()
                && selected.getExecutable().equals(invoker.getMethod());
     }
 
@@ -159,14 +184,16 @@ final class MethodAuthorization {
         return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
             @Override
             public HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
+                var message = replacement instanceof DeserializingMessage m ? m : original;
                 Class<?> payloadType = original.getPayloadClass();
-                if (replacement instanceof DeserializingMessage message && payloadType != message.getPayloadClass()
-                    && (protectedType(payloadType) || protectedType(message.getPayloadClass()))) {
+                boolean changedType = payloadType != message.getPayloadClass();
+                if (changedType && (protectedType(payloadType) || protectedType(message.getPayloadClass()))) {
                     throw new UnsupportedOperationException("Replacing a message cannot change its protected payload type");
                 }
-                var copy = new MethodAuthorization(scope, policies != null, MethodAuthorization.this::user, original);
+                var copy = new MethodAuthorization(scope, policies != null, MethodAuthorization.this::user, message);
                 copy.replacement = replacement;
-                copy.selected = selected;
+                copy.previous = previous;
+                copy.selected = changedType ? null : selected;
                 if (policies != null) {
                     copy.policies.putAll(policies);
                 }
@@ -174,8 +201,14 @@ final class MethodAuthorization {
                 if (!copy.enforce()) {
                     return null;
                 }
-                if (rebound != null && (rebound.getTargetClass() != getTargetClass()
-                                        || !Objects.equals(rebound.getMethod(), getMethod()))) {
+                if (rebound == null) {
+                    return null;
+                }
+                // A continuation below authentication has no further method check.
+                boolean sameMethod = Objects.equals(rebound.getMethod(), getMethod());
+                boolean publicDestination = changedType && policies == null && rebound.getMethod() != null
+                        && !ValidationUtils.requiresAuthorization(rebound.getTargetClass(), rebound.getMethod());
+                if (rebound.getTargetClass() != getTargetClass() || !(sameMethod || publicDestination)) {
                     throw new UnsupportedOperationException("Replacing a message cannot change the authorized method");
                 }
                 return rebound;

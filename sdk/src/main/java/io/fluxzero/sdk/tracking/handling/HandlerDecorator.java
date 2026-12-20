@@ -43,23 +43,20 @@ import lombok.AllArgsConstructor;
  * public class MetricsDecorator implements HandlerDecorator {
  *     @Override
  *     public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
- *         return new Handler<>() {
+ *         return new Handler.DelegatingHandler<>(handler) {
  *             @Override
  *             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
- *                 return handler.getInvoker(message);
- *             }
- *
- *             @Override
- *             public Class<?> getTargetClass() {
- *                 return handler.getTargetClass();
- *             }
- *
- *             @Override
- *             public Object invoke(BiFunction<Object, Object, Object> combiner) {
- *                 long start = System.nanoTime();
- *                 Object result = handler.getInvoker(message).orElseThrow().invoke(combiner);
- *                 metrics.recordLatency(System.nanoTime() - start);
- *                 return result;
+ *                 return handler.getInvoker(message).map(match -> new HandlerInvoker.DelegatingHandlerInvoker(match) {
+ *                     @Override
+ *                     public Object invoke(BiFunction<Object, Object, Object> combiner) {
+ *                         long start = System.nanoTime();
+ *                         try {
+ *                             return delegate.invoke(combiner);
+ *                         } finally {
+ *                             metrics.recordLatency(System.nanoTime() - start);
+ *                         }
+ *                     }
+ *                 });
  *             }
  *         };
  *     }
@@ -119,9 +116,15 @@ public interface HandlerDecorator {
                                                    AuthenticatingInterceptor authentication, MethodSelection selection) {
             if (decorator.getClass() == MergedDecorator.class) {
                 MergedDecorator pair = (MergedDecorator) decorator;
-                return wrap(pair.first, wrap(pair.second, handler, authentication, selection), authentication, selection);
+                var inner = wrap(pair.second, handler, authentication, selection);
+                return find(pair.second, AuthenticatingInterceptor.class) == authentication
+                        ? pair.first.wrap(inner) : wrap(pair.first, inner, authentication, selection);
             }
-            return decorator == authentication ? authentication.wrap(handler, selection) : decorator.wrap(handler);
+            if (decorator == authentication) {
+                return authentication.wrap(handler, selection);
+            }
+            return decorator == noOp || decorator instanceof HandlerInterceptor
+                    ? decorator.wrap(handler) : selection.decorate(decorator, handler);
         }
 
         @Override

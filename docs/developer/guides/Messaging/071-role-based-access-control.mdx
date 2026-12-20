@@ -218,9 +218,14 @@ wins. If no applicable method has its own restriction and all fallbacks share th
 Fluxzero keeps the ordinary match. If no method qualifies, the original match determines whether the
 request fails or is silently skipped. A role lookup failure stops selection, even if the payload would
 otherwise be skipped. A less specific handler cannot take over.
-When a handler has role-specific alternatives, an interceptor can replace the message only if it still
-matches the authorized method. If either payload type has an access restriction, the type must stay
-the same. Each candidate keeps its own expiration policy.
+
+An interceptor that copies a message keeps the selected method. If the copy passes through authentication
+again, its sender must also have access. Removing a role can therefore stop a call. Adding a role cannot
+promote a fallback to a restricted method. Each candidate keeps its own expiration policy.
+
+An interceptor may switch between unrestricted payload types and reach another public operation on the
+same stateless handler. The destination must allow anonymous access. If either payload type has an access
+restriction, the type must stay the same.
 
 By default, alternatives have the same declaring class, public visibility (both public or both non-public),
 parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
@@ -231,7 +236,8 @@ methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` 
 
 Set `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`) to include equally
 specific methods with different visibility, inherited methods, extra context parameters such as `User`,
-and different handler attributes such as `passive`. The chosen method keeps its own response policy.
+and different handler attributes such as `passive`. An explicitly selected passive method does not
+respond. A passive fallback cannot replace a denied active request handler and hide its refusal.
 
 The broader rule also applies to `@Stateful` handlers and their members after association lookup.
 Every participating member must allow the sender, even when it has just one method. A known refusal

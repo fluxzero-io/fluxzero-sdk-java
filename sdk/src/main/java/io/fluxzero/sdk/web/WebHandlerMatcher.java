@@ -145,11 +145,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     public static WebHandlerMatcher create(
             Object handler, List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
             HandlerConfiguration<DeserializingMessage> config, Object routeRegistry) {
-        if (!(routeRegistry instanceof WebRouteRegistry webRouteRegistry)) {
-            throw new IllegalArgumentException(
-                    "Route registry must be created by WebHandlerMatcher.createRouteRegistry()");
-        }
-        return create(handler, ReflectionUtils.asClass(handler), parameterResolvers, config, webRouteRegistry);
+        return create(handler, parameterResolvers, config, routeRegistry, null);
     }
 
     protected static WebHandlerMatcher create(Object handler, Class<?> type,
@@ -159,11 +155,17 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         return create(handler, type, parameterResolvers, config, routeRegistry, null);
     }
 
-    /** Registers the routes once and compiles any role choices against that same route table. */
+    /**
+     * Registers the routes once and compiles any role choices against that same route table.
+     * @hidden
+     */
     public static WebHandlerMatcher create(
             Object handler, List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
             HandlerConfiguration<DeserializingMessage> config, Object routeRegistry, MethodSelection selection) {
-        return create(handler, asClass(handler), parameterResolvers, config, (WebRouteRegistry) routeRegistry, selection);
+        if (!(routeRegistry instanceof WebRouteRegistry registry)) {
+            throw new IllegalArgumentException("Route registry must be created by WebHandlerMatcher.createRouteRegistry()");
+        }
+        return create(handler, asClass(handler), parameterResolvers, config, registry, selection);
     }
 
     private static WebHandlerMatcher create(Object handler, Class<?> type,

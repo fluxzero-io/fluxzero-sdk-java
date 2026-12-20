@@ -47,9 +47,15 @@ separate consumer as a role fallback.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
 HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
 
+A decorator that needs the same invocation again should retain its matched invoker. An interceptor
+that re-enters authentication must satisfy the payload and method checks for the replacement sender.
+Changing sender cannot upgrade the selected method. Switching to another method requires a different
+unrestricted payload, an unrestricted destination and the same stateless handler.
+
 With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`, default from
 `fluxzero.defaults.version=2026.12.20`), compare the specific input and priority across visibility,
-inheritance, passive attributes and context parameters. Include stateful roots and members after association
+inheritance, passive attributes and context parameters. A passive fallback cannot swallow an active
+request refusal. Include stateful roots and members after association
 lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false
 retains the narrow rule. Check the effective policy on each associated member, including members without
 alternatives and members added by the root. Expiration applies to each method separately. Socket endpoints and WebSocket frames keep their ordinary selection.

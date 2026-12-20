@@ -130,10 +130,11 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             }
             User previous = User.getCurrent();
             try {
-                User user = descriptor instanceof SenderInvoker sender && sender.request != null
-                        ? sender.request.user() : getCurrentUser(message);
+                var request = descriptor instanceof SenderInvoker sender ? sender.request : null;
+                User user = request == null ? getCurrentUser(message) : request.user();
                 User.current.set(user);
-                if (message.getType() != null && !assertAuthorized(message.getPayloadClass(), user)) {
+                if (message.getType() != null && !(request == null ? assertAuthorized(message.getPayloadClass(), user)
+                                                                    : request.authorizePayload(message.getPayloadClass()))) {
                     if (skippable != null) {
                         skippable.skipped = true;
                     }
@@ -269,7 +270,10 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         return wrap(handler, null);
     }
 
-    /** Binds a registration's method choices to this authorization boundary. */
+    /**
+     * Binds a registration's method choices to this authorization boundary.
+     * @hidden
+     */
     public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler, MethodSelection selection) {
         if (!usesDefaultInterception()) {
             // Custom interception owns its completion semantics; retain its existing wrapping contract.
@@ -422,7 +426,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                     return failed(i, m, request.failure());
                 }
                 try {
-                    if (silentPayload && !assertAuthorized(payloadClass, request.user())) {
+                    if (silentPayload && !request.authorizePayload(payloadClass)) {
                         return null;
                     }
                     if (request.decided(i)) {

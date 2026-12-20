@@ -503,6 +503,7 @@ public class ValidationUtils {
     /**
      * Evaluates the effective method policy once. Ordinary refusals can be compared without throwing.
      * Exceptions from the user or role provider propagate to the caller.
+     * @hidden
      */
     public static Authorization authorization(Class<?> target, Executable method, @Nullable User user) {
         return authorize(user, requiredRolesForMethodCache.apply(target, method));
@@ -553,7 +554,10 @@ public class ValidationUtils {
         return requiresRole ? Authorization.SKIPPED : Authorization.ALLOWED;
     }
 
-    /** Outcome of a policy check, including how the handler reports a refusal. */
+    /**
+     * Outcome of a policy check, including how the handler reports a refusal.
+     * @hidden
+     */
     public enum Authorization {
         ALLOWED, SKIPPED, FORBIDDEN_FOR_USERS, UNAUTHENTICATED, UNAUTHORIZED;
 
