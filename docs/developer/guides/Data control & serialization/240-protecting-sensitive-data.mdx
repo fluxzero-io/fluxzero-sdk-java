@@ -30,8 +30,8 @@ the key-value store is offline.
 ## @DropProtectedData: remove when done
 
 <Jdoclink className="DropProtectedData" /> marks a handler as the final use of its payload’s protected values.
-The values are restored for that invocation and their retained copies are deleted. Subsequent processing cannot
-recover them. Do not rely on the annotation to retain data for retries after handler failure.
+The SDK restores the values in memory and deletes their stored copies before validating the command.
+If validation fails, the handler body never runs and a retry cannot recover those values.
 
 Protection does not redact values you copy into logs, Model state, documents or snapshots. See
 [Model state and protection boundaries](/docs/guides/modeling-and-persistence/model-state-boundaries/).
@@ -82,7 +82,7 @@ remains available until that Model also releases it.
 With `fluxzero.defaults.version=2026.12.20` or later, both settings below default to true.
 Earlier or absent versions default to false. Set either independently.
 
-- `fluxzero.protectedData.erasure` (`FLUXZERO_PROTECTED_DATA_ERASURE`) enables registration and
+- `fluxzero.protectedData.manageLifecycle` (`FLUXZERO_PROTECTED_DATA_MANAGE_LIFECYCLE`) enables registration and
   automatic command cleanup. Set it on both producer and Model writer.
 - `fluxzero.protectedData.dropOnModelDeletion` (`FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION`)
   controls the default for permanent deletion. To override it, pass `true` or `false` as the third

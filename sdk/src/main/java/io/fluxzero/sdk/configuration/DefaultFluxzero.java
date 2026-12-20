@@ -998,7 +998,7 @@ public class DefaultFluxzero implements Fluxzero {
             };
             boolean managedProtection = !disableDataProtection
                     && ApplicationProperties.protectedDataDefault(
-                            propertySource, ApplicationProperties.PROTECTED_VALUE_ERASURE_PROPERTY);
+                            propertySource, ApplicationProperties.MANAGE_PROTECTED_DATA_LIFECYCLE_PROPERTY);
             boolean dropOnDeletion = ApplicationProperties.protectedDataDefault(
                     propertySource, ApplicationProperties.DROP_ON_MODEL_DELETION_PROPERTY);
             //enable data protection

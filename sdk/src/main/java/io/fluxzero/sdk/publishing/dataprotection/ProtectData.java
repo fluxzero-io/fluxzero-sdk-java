@@ -52,7 +52,7 @@ import java.lang.annotation.Target;
  * fail reconstruction. This does not redact values copied into Model state, documents or snapshots. Durable Model
  * updates require vault storage even when their commands are handled locally.</p>
  *
- * <p>Opt into {@code fluxzero.protectedData.erasure=true} ({@code FLUXZERO_PROTECTED_DATA_ERASURE})
+ * <p>Opt into {@code fluxzero.protectedData.manageLifecycle=true} ({@code FLUXZERO_PROTECTED_DATA_MANAGE_LIFECYCLE})
  * on producers and Model applications with a supporting Runtime. The independent deletion setting
  * {@code fluxzero.protectedData.dropOnModelDeletion} controls removal at the last Model reference.
  * Both default to true from defaults version 2026.12.20 and false earlier or without a version.

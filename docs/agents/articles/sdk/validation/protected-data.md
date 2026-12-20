@@ -17,7 +17,7 @@ writes inside the handler; those events still require protected references.
 
 ## Erase protected Model data
 
-Set `fluxzero.protectedData.erasure=true` (`FLUXZERO_PROTECTED_DATA_ERASURE`) on the producer and
+Set `fluxzero.protectedData.manageLifecycle=true` (`FLUXZERO_PROTECTED_DATA_MANAGE_LIFECYCLE`) on the producer and
 automatic Model handler. Both this setting and the independent deletion setting below default to true
 from `fluxzero.defaults.version=2026.12.20` and false with older or missing versions.
 
@@ -38,7 +38,8 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
   remove a field without hiding its unused key from cleanup. Split upcasts keep shared command inputs
   even when one part succeeds. There is no expiry or backfill.
 - With a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on
-  that handler at last use. The event has its own references.
+  that handler at last use. The SDK deletes the stored command values before payload validation, even
+  if validation prevents the handler from running. The event has its own references.
 
 ### Choose permanent erasure
 

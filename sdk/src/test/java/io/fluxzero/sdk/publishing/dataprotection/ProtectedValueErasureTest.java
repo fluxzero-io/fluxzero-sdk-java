@@ -97,7 +97,7 @@ import static org.mockito.Mockito.spy;
 class ProtectedValueErasureTest {
     private static FluxzeroBuilder enabled() {
         return DefaultFluxzero.builder().addPropertySource(
-                name -> ApplicationProperties.PROTECTED_VALUE_ERASURE_PROPERTY.equals(name)
+                name -> ApplicationProperties.MANAGE_PROTECTED_DATA_LIFECYCLE_PROPERTY.equals(name)
                         || ApplicationProperties.DROP_ON_MODEL_DELETION_PROPERTY.equals(name) ? "true" : null);
     }
 
@@ -560,7 +560,7 @@ class ProtectedValueErasureTest {
                                             boolean managed, boolean shouldDrop) {
         var builder = DefaultFluxzero.builder().replacePropertySource(existing -> name -> switch (name) {
             case ApplicationProperties.DEFAULTS_VERSION_PROPERTY -> version;
-            case ApplicationProperties.PROTECTED_VALUE_ERASURE_PROPERTY -> registration;
+            case ApplicationProperties.MANAGE_PROTECTED_DATA_LIFECYCLE_PROPERTY -> registration;
             case ApplicationProperties.DROP_ON_MODEL_DELETION_PROPERTY -> drop;
             default -> existing.get(name);
         });
@@ -752,6 +752,20 @@ class ProtectedValueErasureTest {
         app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE).join();
         assertNull(app.keyValueStore().get(event));
         assertEquals(drop ? null : "secret", app.keyValueStore().get(command));
+    }
+
+    @Test
+    void explicitDropConsumesCommandValueEvenWhenValidationRejectsIt() {
+        var handler = new Object() {
+            @HandleCommand @DropProtectedData
+            void handle(Change command) { fail("Validation should reject the command"); }
+        };
+        var builder = enabled().configureAutomaticModelHandling(AutomaticModelHandling.DISABLED);
+        var fixture = TestFixture.createAsync(builder, handler);
+        fixture.whenCommand(new Change(new ContactId("invalid"), " "))
+                .expectExceptionalResult(ValidationException.class);
+        var app = fixture.getFluxzero();
+        assertNull(app.keyValueStore().get(key(app, COMMAND)));
     }
 
     @Test

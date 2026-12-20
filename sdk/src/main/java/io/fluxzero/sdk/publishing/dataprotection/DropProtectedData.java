@@ -24,7 +24,8 @@ import java.lang.annotation.Target;
  * <p>
  * When a handler is annotated with {@code @DropProtectedData}, any {@link ProtectData}-annotated fields in the
  * payload are injected for this invocation and deleted from persistence before the handler body runs.
- * Even a failed handler cannot rely on retrieving them again. On a custom command handler applying the
+ * The SDK deletes the stored values even when payload validation rejects the command before invocation.
+ * On a custom command handler applying the
  * payload through {@code Fluxzero.assertAndApply(command)}, this annotation consumes the command reference.
  * The resulting event has its own protected references.
  * <p>
