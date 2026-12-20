@@ -21,6 +21,7 @@ import io.fluxzero.sdk.web.WebResponse;
 import lombok.experimental.Delegate;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -48,7 +49,7 @@ final class FixtureWebRequestGateway implements WebRequestGateway {
         WebRequestSettings fixtureSettings = fixtureSettings(settings);
         CompletableFuture<WebResponse> result = delegate.send(request, fixtureSettings);
         for (int i = 0; i < retries; i++) {
-            result = result.thenCompose(response -> settings.getRetryableStatusCodes().contains(response.getStatus())
+            result = result.thenCompose(response -> shouldRetry(request, settings, response)
                     ? delegate.send(request, fixtureSettings)
                     : CompletableFuture.completedFuture(response));
         }
@@ -60,10 +61,21 @@ final class FixtureWebRequestGateway implements WebRequestGateway {
         int retries = settings.retriesFor(request.getMethod(), request.getHeaders());
         WebRequestSettings fixtureSettings = fixtureSettings(settings);
         WebResponse result = delegate.sendAndWait(request, fixtureSettings);
-        while (retries-- > 0 && settings.getRetryableStatusCodes().contains(result.getStatus())) {
+        while (retries-- > 0 && shouldRetry(request, settings, result)) {
             result = delegate.sendAndWait(request, fixtureSettings);
         }
         return result;
+    }
+
+    private static boolean shouldRetry(WebRequest request, WebRequestSettings settings, WebResponse response) {
+        return settings.getRetryableStatusCodes().contains(response.getStatus())
+                && (!usesForwardProxy(request, settings) || response.retryAfter(Instant.now()).isEmpty());
+    }
+
+    private static boolean usesForwardProxy(WebRequest request, WebRequestSettings settings) {
+        String path = request.getPath();
+        return !settings.isUseNativeHttpClient()
+                && (path.regionMatches(true, 0, "http://", 0, 7) || path.regionMatches(true, 0, "https://", 0, 8));
     }
 
     @Override

@@ -59,6 +59,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -586,7 +587,7 @@ class ForwardProxyConsumerTest {
         WebRequest request = WebRequest.get("https://example.com").metadata(
                 Metadata.of("settings", settings)).build();
         SerializedMessage serializedRequest = request.serialize(ForwardProxyConsumer.serializer);
-        serializedRequest.setIndex(IndexUtils.indexForCurrentTime());
+        serializedRequest.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         serializedRequest.setRequestId(42);
         serializedRequest.setSource("requester");
         WebRequestSettings deserializedSettings = consumer.getSettings(serializedRequest);
@@ -596,6 +597,79 @@ class ForwardProxyConsumerTest {
         assertEquals(2, deserializedSettings.getMaxRetries());
         verify(httpClient, times(3)).sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
         verify(responseGateway).append(eq(STORED), any(SerializedMessage.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"429, 10", "503, 'Fri, 06 Nov 2099 08:49:37 GMT'"})
+    void returnsRetryAfterToCallerWithoutRepeatingHttpRequest(int status, String value) {
+        var attempts = new AtomicInteger();
+        byte[] body = "busy".getBytes(UTF_8);
+        serverContext.setHandler(exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Retry-After", value);
+                exchange.getResponseHeaders().set("X-Reason", "backoff");
+                exchange.sendResponseHeaders(attempts.incrementAndGet() == 1 ? status : 200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        var settings = proxySettings(RedirectPolicy.NEVER).toBuilder().maxRetries(1)
+                .retryableStatusCodes(Set.of(status)).retryDelay(Duration.ZERO).build();
+        // FixtureWebRequestGateway simulates retries itself. Exercise the proxy with the actual retry budget.
+        var request = WebRequest.get("http://127.0.0.1:" + port).metadata(Metadata.of("settings", settings))
+                .build().serialize(ForwardProxyConsumer.serializer);
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
+        request.setRequestId(42);
+        request.setSource("requester");
+        var client = mockForwardingClient();
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false);
+        consumer.accept(List.of(request));
+        consumer.awaitActiveRequests();
+
+        assertEquals(1, attempts.get());
+        var forwarded = ArgumentCaptor.forClass(SerializedMessage.class);
+        verify(client.getGatewayClient(MessageType.WEBRESPONSE)).append(eq(STORED), forwarded.capture());
+        var response = forwarded.getValue();
+        assertEquals(status, WebResponse.getStatusCode(response.getMetadata()));
+        var headers = WebResponse.getHeaders(response.getMetadata());
+        assertEquals(List.of(value), headers.get("Retry-After"));
+        assertEquals(List.of("backoff"), headers.get("X-Reason"));
+        assertArrayEquals(body, response.getData().getValue());
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryAfterValues")
+    void onlyUnusableRetryAfterAllowsLocalRetry(List<String> values, boolean expectRetry) {
+        var client = mockForwardingClient();
+        var http = mock(HttpClient.class);
+        var busy = httpResponse(503, "busy");
+        when(busy.headers()).thenReturn(HttpHeaders.of(Map.of("retry-after", values), (name, value) -> true));
+        var ok = httpResponse(200, "ok");
+        when(http.sendAsync(any(), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(CompletableFuture.completedFuture(busy), CompletableFuture.completedFuture(ok));
+        var delays = new ArrayList<Duration>();
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                                                new AtomicBoolean(), 1, delay -> {
+            delays.add(delay);
+            return CompletableFuture.completedFuture(null);
+        });
+        var settings = WebRequestSettings.builder().consumer(CONSUMER_NAME).maxRetries(1)
+                .retryDelay(Duration.ofSeconds(1)).build();
+        var request = serializedRequest("retry-after", settings);
+        consumer.handle(request, URI.create(WebRequest.getUrl(request.getMetadata())), settings);
+
+        assertEquals(expectRetry ? List.of(settings.getRetryDelay()) : List.of(), delays);
+        verify(http, times(expectRetry ? 2 : 1)).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        verify(client.getGatewayClient(MessageType.WEBRESPONSE)).append(eq(STORED), any(SerializedMessage.class));
+    }
+
+    private static Stream<Arguments> retryAfterValues() {
+        return Stream.of(Arguments.of(List.of("0"), false),
+                         Arguments.of(List.of("2"), false),
+                         Arguments.of(List.of("9223372036854775808"), false),
+                         Arguments.of(List.of("Sun, 06 Nov 1994 08:49:37 GMT"), false),
+                         Arguments.of(List.of("-1"), true),
+                         Arguments.of(List.of("3, 5"), true),
+                         Arguments.of(List.of("3", "3"), true));
     }
 
     @Test
@@ -627,7 +701,7 @@ class ForwardProxyConsumerTest {
         WebRequest request = WebRequest.get("https://example.com").metadata(
                 Metadata.of("settings", settings)).build();
         SerializedMessage serializedRequest = request.serialize(ForwardProxyConsumer.serializer);
-        serializedRequest.setIndex(IndexUtils.indexForCurrentTime());
+        serializedRequest.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         serializedRequest.setRequestId(42);
         serializedRequest.setSource("requester");
         WebRequestSettings deserializedSettings = consumer.getSettings(serializedRequest);
@@ -964,7 +1038,7 @@ class ForwardProxyConsumerTest {
         var settings = WebRequestSettings.builder().consumer(CONSUMER_NAME).maxRetries(1)
                 .redirectPolicy(RedirectPolicy.NEVER).build();
         var request = serializedRequest("retry", settings);
-        request.setIndex(IndexUtils.indexFromTimestamp(java.time.Instant.now()));
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         var waiting = new CompletableFuture<Void>();
         var requests = client.getGatewayClient(MessageType.WEBREQUEST);
         when(requests.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
@@ -1357,10 +1431,10 @@ class ForwardProxyConsumerTest {
         first.setSegment(1);
         var queued = serializedRequest("queued", CONSUMER_NAME);
         queued.setSegment(2);
-        queued.setIndex(IndexUtils.indexFromTimestamp(java.time.Instant.now().minusSeconds(2)));
+        queued.setIndex(IndexUtils.indexFromTimestamp(Instant.now().minusSeconds(2)));
         var other = WebRequest.get("https://other.example/healthy")
                 .metadata(requestSettingsMetadata).build().serialize(ForwardProxyConsumer.serializer);
-        other.setIndex(IndexUtils.indexForCurrentTime());
+        other.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         other.setSegment(3);
         other.setRequestId(3);
         other.setSource("requester");
@@ -1389,7 +1463,7 @@ class ForwardProxyConsumerTest {
                     .metadata(Metadata.of("settings", settings));
             if (withKey) { builder.header("Idempotency-Key", "stable-key"); }
             var request = builder.build().serialize(ForwardProxyConsumer.serializer);
-            request.setIndex(IndexUtils.indexForCurrentTime());
+            request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
             request.setRequestId(1);
             request.setSource("requester");
             consumer.handle(request, URI.create("https://example.com/write"), settings);
@@ -1462,7 +1536,8 @@ class ForwardProxyConsumerTest {
     private static SerializedMessage serializedRequest(String id, WebRequestSettings settings) {
         SerializedMessage request = WebRequest.get("https://example.com/" + id)
                 .metadata(Metadata.of("settings", settings)).build().serialize(ForwardProxyConsumer.serializer);
-        request.setIndex(IndexUtils.indexForCurrentTime());
+        // Proxy deadlines use wall time. The fixture clock can predate the first request by the entire setup time.
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
         request.setRequestId(id.hashCode());
         request.setSource("requester");
         return request;

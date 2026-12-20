@@ -342,6 +342,19 @@ redirects and retry waits still consume the same timeout budget; retries do not 
 the same safety policy without actual retry waits. A new SDK publishes `maxRetries=0` for disallowed SAFE retries,
 so an older proxy also refrains from retrying them. Jitter requires an updated proxy on the proxy route.
 
+### Handle Retry-After from the forward proxy
+
+After applying the redirect policy, the forward proxy returns a final response with a single valid `Retry-After`
+without waiting or retrying. This includes eligible statuses such as 429 or 503, even for zero seconds or a past
+HTTP date. Missing, malformed or repeated values leave the local retry policy in effect.
+
+Your handler can use `response.retryAfter(receivedAt)` to read the delay at receipt time. Before scheduling
+another attempt, check idempotency, the remaining deadline and the retry budget. Use a request that returns a
+response if you need to make this decision. A one-way request gives the sender no HTTP response.
+
+Upgrading the proxy can expose a throttling response sooner, even to older senders. An older proxy can still
+retry locally after the sender upgrades.
+
 ### Respect Retry-After on native HTTP requests
 
 If a service responds with HTTP 503 and `Retry-After: 10`, an eligible native retry waits at least ten seconds.
@@ -351,9 +364,11 @@ the last response immediately.
 
 `fluxzero.web.native.honorRetryAfter` (`FLUXZERO_WEB_NATIVE_HONOR_RETRY_AFTER`) defaults to `true` from
 `fluxzero.defaults.version=2026.12.17`. Set it explicitly to enable the behavior on older defaults or disable
-it on newer ones. This affects requests using `useNativeHttpClient(true)`. The proxy keeps its local retry policy.
+it on newer ones. This affects requests using `useNativeHttpClient(true)`.
 You still need a positive `maxRetries` and an eligible method and status. Add 429 to `retryableStatusCodes`
 if you want to retry that status.
+
+### Read the delay on either transport
 
 You can also read the delay with retries disabled. Pass the receipt time for HTTP dates.
 A single value in seconds or an HTTP date yields a nonnegative duration. Missing, invalid or repeated
