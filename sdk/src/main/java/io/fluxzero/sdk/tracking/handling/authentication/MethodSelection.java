@@ -231,6 +231,21 @@ public final class MethodSelection {
             return null;
         }
 
+        private boolean hasPublicOverride(Object target, DeserializingMessage message) {
+            if (ValidationUtils.requiresAuthorization(original.getTargetClass())) {
+                for (var method : methods) {
+                    if (method.getExecutable().isAnnotationPresent(NoUserRequired.class)) {
+                        var candidate = method.getInvokerOrNull(target, message);
+                        if (candidate != null && !expired.test(message, candidate)
+                            && (http || original.hasSameSpecificity(method, message))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
         private HandlerInvoker choose(Object target, DeserializingMessage message, HandlerInvoker winner) {
             Request request = current.get();
             if (request.failure != null || request.refusal != null) {
@@ -257,11 +272,10 @@ public final class MethodSelection {
                 // Restricted methods precede fallbacks. If filters excluded all restrictions,
                 // preserve the ordinary choice, including the preference for extra parameters.
                 if (!applicablePolicy) {
-                    if (hasPolicy(method) || ValidationUtils.requiresAuthorization(method.getTargetClass())) {
-                        applicablePolicy = true;
-                    } else {
+                    if (!hasPolicy(method) && !hasPublicOverride(target, message)) {
                         return winner;
                     }
+                    applicablePolicy = true;
                 }
                 Authorization outcome;
                 try {

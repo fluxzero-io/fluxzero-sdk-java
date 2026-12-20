@@ -366,10 +366,14 @@ class BroadMethodSelectionTest {
         @HandleGet("/trigger") String read() { return "reader"; }
     }
 
+    @RequiresUser
+    static class SignedIn extends Triggered {}
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void filteredRestrictionsCannotReorderOrHideTheApplicableMethods(boolean sync) {
         fixture(sync, ADMIN, new Topics()).whenCustom("reader", new Greet()).expectOnlyEvents("long");
+        fixture(sync, ADMIN, new SignedIn()).whenCommand(new Greet()).expectResult("long");
         var fixture = fixture(sync, ADMIN, new Triggered());
         fixture.whenCommand(new Greet()).expectResult("long");
         fixture.whenGet("/trigger").expectWebResponse(r -> "reader".equals(r.getPayloadAs(String.class)));
