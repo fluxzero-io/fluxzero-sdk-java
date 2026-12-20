@@ -79,7 +79,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " Local delay before each retry. Defaults to one second. Negative values are treated as zero.\n On the native HTTP client, a valid {@code Retry-After} sets a minimum after {@link #retryJitter}\n when {@code fluxzero.web.native.honorRetryAfter} is enabled (from defaults version {@code 2026.12.17}).\n If the delay reaches the remaining {@link #timeout}, the last response is returned. Native HTTP also\n returns it when the server asks for more than both one minute and the configured local delay.\n Proxy requests retain their local retry delay.\n",
+    "documentation" : " Local delay before each retry. Defaults to one second. Negative values are treated as zero.\n On the native HTTP client, a valid {@code Retry-After} sets a minimum after {@link #retryJitter}\n when {@code fluxzero.web.native.honorRetryAfter} is enabled (from defaults version {@code 2026.12.17}).\n If the delay reaches the remaining {@link #timeout}, the last response is returned. Native HTTP also\n returns it when the server asks for more than both one minute and the configured local delay.\n",
     "constantValue" : null
   }, {
     "name" : "retryJitter",
@@ -118,7 +118,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " HTTP statuses eligible for retries with a positive {@link #maxRetries}. A custom set replaces the defaults\n (500, 502, 503 and 504). Include 429 explicitly to retry it. An empty set allows only transport retries.\n",
+    "documentation" : " HTTP statuses eligible for retries with a positive {@link #maxRetries}. A custom set replaces the defaults\n (500, 502, 503 and 504). Include 429 explicitly to retry it. An empty set allows only transport retries.\n The forward proxy returns a final response with a single valid {@code Retry-After} without retrying,\n even if the delay is zero. The caller can use {@link WebResponse#retryAfter(java.time.Instant)} to decide\n when to try again.\n",
     "constantValue" : null
   }, {
     "name" : "timeout",
