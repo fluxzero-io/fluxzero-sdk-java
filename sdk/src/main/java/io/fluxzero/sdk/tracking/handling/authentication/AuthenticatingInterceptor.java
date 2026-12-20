@@ -321,9 +321,9 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
 
     // Keep the sender on the invocation, outside the cached interceptor plan.
     private static class SenderInvoker extends HandlerInvoker.DelegatingHandlerInvoker {
-        private final MethodSelection.Request request;
+        private final MethodAuthorization request;
 
-        private SenderInvoker(HandlerInvoker delegate, MethodSelection.Request request) {
+        private SenderInvoker(HandlerInvoker delegate, MethodAuthorization request) {
             super(delegate);
             this.request = request;
         }
@@ -339,7 +339,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         private volatile boolean skipPending = true;
         private CompletableFuture<Void> skipDecision;
 
-        private SkippableInvoker(HandlerInvoker delegate, MethodSelection.Request request) {
+        private SkippableInvoker(HandlerInvoker delegate, MethodAuthorization request) {
             super(delegate, request);
         }
 
@@ -412,18 +412,29 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             return invoker == null ? null : authorize(m, invoker, request);
         }
 
-        private HandlerInvoker authorize(DeserializingMessage m, HandlerInvoker i, MethodSelection.Request request) {
+        private HandlerInvoker authorize(DeserializingMessage m, HandlerInvoker i, MethodAuthorization request) {
             Class<?> payloadClass = m.getPayloadClass();
             boolean silentPayload = payloadClass != null && canIgnoreSilently(payloadClass);
-            User user = silentPayload ? (request == null ? getCurrentUser(m) : request.user()) : null;
-            if (silentPayload && ignoreSilently(payloadClass, user)) {
-                return null;
-            }
-            if (request != null && request.decided(i)) {
+            User user = null;
+            if (request != null) {
+                // A silent payload refusal cannot mask a lookup that already failed.
+                if (request.failure() != null) {
+                    return failed(i, m, request.failure());
+                }
                 try {
-                    return request.enforce() ? i : null;
+                    if (silentPayload && !assertAuthorized(payloadClass, request.user())) {
+                        return null;
+                    }
+                    if (request.decided(i)) {
+                        return request.enforce() ? i : null;
+                    }
                 } catch (Throwable failure) {
                     return failed(i, m, failure);
+                }
+            } else if (silentPayload) {
+                user = getCurrentUser(m);
+                if (ignoreSilently(payloadClass, user)) {
+                    return null;
                 }
             }
             if (payloadClass != null && i.getTargetClass().isAssignableFrom(payloadClass)
@@ -432,8 +443,10 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 // Only a requirement on the handler method itself is left to check.
                 return i;
             }
-            if (!silentPayload || AuthenticatingInterceptor.this.getClass() != AuthenticatingInterceptor.class) {
-                user = request == null ? getAuthorizingUser(m) : request.user();
+            if (request != null) {
+                user = request.user();
+            } else if (!silentPayload || AuthenticatingInterceptor.this.getClass() != AuthenticatingInterceptor.class) {
+                user = getAuthorizingUser(m);
             }
             try {
                 return assertAuthorized(i.getTargetClass(), i.getMethod(), user)

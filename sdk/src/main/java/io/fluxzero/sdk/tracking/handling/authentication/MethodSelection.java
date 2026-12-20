@@ -36,16 +36,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static io.fluxzero.common.ObjectUtils.rethrow;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.declaresAuthorization;
 
 /**
@@ -54,7 +54,7 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.decla
  */
 @Slf4j
 public final class MethodSelection {
-    private ScopedValue<Request> current;
+    private ScopedValue<MethodAuthorization> current;
     private Map<Executable, Group> choices = Map.of();
     private final BiPredicate<DeserializingMessage, HandlerInvoker> expired;
     private final boolean broad;
@@ -85,20 +85,48 @@ public final class MethodSelection {
 
     /** Whether the declarations warrant checking for a tie, before building any route index. */
     public static boolean mayHaveAlternatives(List<MethodHandlerMatcher<DeserializingMessage>> methods) {
-        if (methods.size() > 1) {
-            for (var method : methods) {
-                if (hasPolicy(method)) {
-                    return true;
-                }
+        if (methods.size() < 2) {
+            return false;
+        }
+        boolean open = false, inherited = false;
+        for (var method : methods) {
+            if (declaresAuthorization(method.getExecutable())) {
+                return true;
+            }
+            if (method.getExecutable().isAnnotationPresent(NoUserRequired.class)) {
+                open = true;
+            } else {
+                inherited = true;
             }
         }
-        return false;
+        return open && inherited && ValidationUtils.requiresAuthorization(methods.getFirst().getTargetClass());
     }
 
-    private static boolean hasPolicy(MethodHandlerMatcher<?> method) {
-        return declaresAuthorization(method.getExecutable())
-               || method.getExecutable().isAnnotationPresent(NoUserRequired.class)
-                  && ValidationUtils.requiresAuthorization(method.getTargetClass());
+    private static final Comparator<MethodHandlerMatcher<?>> preference =
+            Comparator.comparing((MethodHandlerMatcher<?> m) -> !declaresAuthorization(m.getExecutable()))
+                    .thenComparing(m -> m.getExecutable().getName())
+                    .thenComparing(m -> m.getExecutable().toString());
+
+    private enum Access { OWN, INHERITED, OPEN }
+
+    // One ordered plan per set of peers, shared by every possible structural winner.
+    private record Plan(List<MethodHandlerMatcher<DeserializingMessage>> methods, Access[] access,
+                        boolean hasAlternatives) {
+        static Plan compile(List<MethodHandlerMatcher<DeserializingMessage>> methods) {
+            boolean alternatives = false;
+            var access = new Access[methods.size()];
+            for (int i = 0; i < access.length; i++) {
+                var method = methods.get(i);
+                if (declaresAuthorization(method.getExecutable())) {
+                    access[i] = Access.OWN;
+                } else {
+                    access[i] = ValidationUtils.requiresAuthorization(method.getTargetClass(), method.getExecutable())
+                            ? Access.INHERITED : Access.OPEN;
+                }
+                alternatives |= access[i] == Access.OWN || access[i] != access[0];
+            }
+            return new Plan(methods, access, alternatives);
+        }
     }
 
     private record Key(Class<?> owner, boolean visible, boolean isStatic, Object local, Object routing,
@@ -137,7 +165,12 @@ public final class MethodSelection {
             if (broad) {
                 declaration = declaration instanceof HandleCustom custom ? custom.value() : null;
             }
-            Object type = broad || routes != null ? null : Arrays.asList(m.getParameterTypes());
+            // The common one-parameter declaration already has its type on the matcher.
+            Object type = broad || routes != null ? null : switch (matcher.getParameterCount()) {
+                case 0 -> List.of();
+                case 1 -> matcher.getParameters()[0].getType();
+                default -> Arrays.asList(m.getParameterTypes());
+            };
             var key = new Key(broad ? null : m.getDeclaringClass(), !broad && Modifier.isPublic(m.getModifiers()),
                               matcher.isStaticMethod(), ClientUtils.getLocalHandlerAnnotation(matcher.getTargetClass(), m),
                               stateful ? ReflectionUtils.getMethodAnnotation(m, RoutingKey.class) : null,
@@ -149,34 +182,24 @@ public final class MethodSelection {
             if (!mayHaveAlternatives(candidates)) {
                 continue;
             }
-            // Calling a superclass method reflectively still dispatches to its override. Its annotations
-            // cannot authorize that override, even when covariant returns leave both methods in the list.
-            if (candidates.stream().anyMatch(m -> m.getExecutable().getDeclaringClass() != m.getTargetClass())) {
-                var overridden = ReflectionUtils.getAllMethods(candidates.getFirst().getTargetClass()).stream()
-                        .filter(m -> candidates.stream().anyMatch(c -> c.getExecutable().getName().equals(m.getName())))
-                        .flatMap(m -> ReflectionUtils.getMethodOverrideHierarchy(m).skip(1)).toList();
-                candidates.removeIf(m -> overridden.contains(m.getExecutable()));
-                if (!mayHaveAlternatives(candidates)) {
-                    continue;
-                }
+            removeOverridden(candidates);
+            if (candidates.size() < 2) {
+                continue;
             }
-            candidates.sort(Comparator.comparing((MethodHandlerMatcher<?> m) -> !declaresAuthorization(m.getExecutable()))
-                                    .thenComparing(m -> m.getExecutable().getName())
-                                    .thenComparing(m -> m.getExecutable().toString()));
-            var alternatives = broad && routes == null ? HandlerInspector.potentialAlternatives(candidates) : null;
-            for (var method : candidates) {
-                var peers = alternatives == null ? candidates : alternatives.get(method.getExecutable());
-                if (peers == null || !mayHaveAlternatives(peers)) {
-                    continue;
+            candidates.sort(preference);
+            if (broad && routes == null) {
+                var alternatives = HandlerInspector.potentialAlternatives(candidates);
+                var plans = new IdentityHashMap<List<MethodHandlerMatcher<DeserializingMessage>>, Plan>(2);
+                for (var method : candidates) {
+                    var peers = alternatives.get(method.getExecutable());
+                    if (peers != null) {
+                        register(result, method, plans.computeIfAbsent(peers, Plan::compile), false);
+                    }
                 }
-                result.put(method.getExecutable(), new Group(method, peers, routes != null));
-                if (current == null) {
-                    current = ScopedValue.newInstance();
-                }
-                if (!warned && peers.size() >= 10) {
-                    warned = true;
-                    log.warn("Selecting among {} handler methods on {}. Consider one handler with a role check.",
-                             peers.size(), method.getTargetClass().getName());
+            } else {
+                var plan = Plan.compile(candidates);
+                for (var method : candidates) {
+                    register(result, method, plan, routes != null);
                 }
             }
         }
@@ -186,24 +209,51 @@ public final class MethodSelection {
         return result;
     }
 
+    private void register(Map<Executable, Group> result, MethodHandlerMatcher<DeserializingMessage> method,
+                          Plan plan, boolean http) {
+        if (!plan.hasAlternatives()) {
+            return;
+        }
+        result.put(method.getExecutable(), new Group(method, plan, http));
+        if (current == null) {
+            current = ScopedValue.newInstance();
+        }
+        if (!warned && plan.methods.size() >= 10) {
+            warned = true;
+            log.warn("Selecting among {} handler methods on {}. Consider one handler with a role check.",
+                     plan.methods.size(), method.getTargetClass().getName());
+        }
+    }
+
+    // Reflection still dispatches to an override. A superclass declaration must never authorize it.
+    private static void removeOverridden(List<MethodHandlerMatcher<DeserializingMessage>> candidates) {
+        for (var candidate : candidates) {
+            if (candidate.getExecutable().getDeclaringClass() != candidate.getTargetClass()) {
+                var names = candidates.stream().map(m -> m.getExecutable().getName()).collect(Collectors.toSet());
+                var overridden = ReflectionUtils.getAllMethods(candidate.getTargetClass()).stream()
+                        .filter(m -> names.contains(m.getName()))
+                        .flatMap(m -> ReflectionUtils.getMethodOverrideHierarchy(m).skip(1)).collect(Collectors.toSet());
+                candidates.removeIf(m -> overridden.contains(m.getExecutable()));
+                return;
+            }
+        }
+    }
+
     /** A single tie in an existing matcher. No additional handler or interceptor chain is created. */
     public final class Group {
         private final MethodHandlerMatcher<DeserializingMessage> original;
-        private final List<MethodHandlerMatcher<DeserializingMessage>> methods;
+        private final Plan plan;
         private final boolean http;
-        private final boolean originalHasPolicy;
 
-        private Group(MethodHandlerMatcher<DeserializingMessage> original,
-                      List<MethodHandlerMatcher<DeserializingMessage>> methods, boolean http) {
+        private Group(MethodHandlerMatcher<DeserializingMessage> original, Plan plan, boolean http) {
             this.original = original;
-            this.methods = methods;
+            this.plan = plan;
             this.http = http;
-            this.originalHasPolicy = hasPolicy(original);
         }
 
         /** All potential route matches, for association discovery without a sender lookup. */
         public Stream<Executable> matchingMethods(DeserializingMessage message) {
-            return methods.stream().flatMap(m -> m.matchingMethods(message));
+            return plan.methods.stream().flatMap(m -> m.matchingMethods(message));
         }
 
         /** Keeps the ordinary winner when no equally specific method admits the sender. */
@@ -220,89 +270,75 @@ public final class MethodSelection {
                 return new Pending(winner, this, target);
             }
             // The first HTTP route can be inapplicable because of a method filter.
-            for (var method : methods) {
+            for (var method : plan.methods) {
                 if (method != original) {
                     var match = method.getInvokerOrNull(target, message);
                     if (match != null) {
-                        return new Pending(match, new Group(method, methods, http), target);
+                        return new Pending(match, new Group(method, plan, http), target);
                     }
                 }
             }
             return null;
         }
 
-        private boolean hasPublicOverride(Object target, DeserializingMessage message) {
-            if (ValidationUtils.requiresAuthorization(original.getTargetClass())) {
-                for (var method : methods) {
-                    if (method.getExecutable().isAnnotationPresent(NoUserRequired.class)) {
-                        var candidate = method.getInvokerOrNull(target, message);
-                        if (candidate != null && !expired.test(message, candidate)
-                            && (http || original.hasSameSpecificity(method, message))) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        }
-
         private HandlerInvoker choose(Object target, DeserializingMessage message, HandlerInvoker winner) {
-            Request request = current.get();
-            if (request.failure != null || request.refusal != null) {
+            var request = current.get();
+            if (request.denied()) {
                 return winner;
             }
-            if (request.selected != null) {
+            var selected = request.selected();
+            if (selected != null) {
                 // A replacement may change parameter values, never the chosen method.
-                for (var method : methods) {
-                    if (method == request.selected) {
-                        return method == original ? winner : method.getInvokerOrNull(target, message);
-                    }
-                }
-                return winner;
+                return selected != original && plan.methods.contains(selected)
+                        ? selected.getInvokerOrNull(target, message) : winner;
             }
             HandlerInvoker refused = null;
             Authorization refusal = null;
-            boolean applicablePolicy = winner == null || originalHasPolicy || expired.test(message, winner);
-            for (var method : methods) {
+            int firstFallback = -1;
+            HandlerInvoker pending = null;
+            for (int i = 0; i < plan.access.length; i++) {
+                Access access = plan.access[i];
+                // All inherited fallbacks share one policy. All public overrides admit the sender.
+                if (firstFallback >= 0 && access == plan.access[firstFallback]) {
+                    continue;
+                }
+                var method = plan.methods.get(i);
                 var candidate = method == original ? winner : method.getInvokerOrNull(target, message);
                 if (candidate == null || expired.test(message, candidate)
                     || (!http && method != original && !original.hasSameSpecificity(method, message))) {
                     continue;
                 }
-                // Restricted methods precede fallbacks. If filters excluded all restrictions,
-                // preserve the ordinary choice, including the preference for extra parameters.
-                if (!applicablePolicy) {
-                    if (!hasPolicy(method) && !hasPublicOverride(target, message)) {
-                        return winner;
+                if (access != Access.OWN && firstFallback < 0) {
+                    firstFallback = i;
+                    // If filters excluded all restrictions, only a difference between the remaining
+                    // policies can justify changing the ordinary order.
+                    if (refused == null && winner != null && !expired.test(message, winner)) {
+                        pending = candidate;
+                        continue;
                     }
-                    applicablePolicy = true;
                 }
-                Authorization outcome;
-                try {
-                    outcome = request.check(candidate);
-                } catch (Throwable failure) {
-                    if (request.invoking) {
-                        throw failure;
+                if (pending != null) {
+                    // The first fallback can only lose to a public override.
+                    if (request.check(pending) == Authorization.ALLOWED || request.failure() != null) {
+                        return request.pick(plan.methods.get(firstFallback), pending);
                     }
-                    request.failure = failure;
-                    return candidate;
+                    return request.pick(method, candidate);
                 }
-                if (outcome == Authorization.ALLOWED) {
-                    if (!stateful) {
-                        request.selected = method;
-                    }
-                    return candidate;
+                Authorization outcome = request.check(candidate);
+                if (outcome == Authorization.ALLOWED || request.failure() != null) {
+                    return request.pick(method, candidate);
                 }
                 if (method == original || refused == null) {
                     refused = candidate;
                     refusal = outcome;
+                } else if (access == Access.INHERITED && refused != winner
+                           && winner != null && !expired.test(message, winner)) {
+                    // The original winner shares this denial, even if a different fallback sorted first.
+                    refused = winner;
+                    refusal = outcome;
                 }
             }
-            if (!stateful) {
-                request.refusal = refusal;
-            }
-            // If all candidates expired, the ordinary expiry decorator records the drop.
-            return refused == null ? winner : refused;
+            return refused == null ? winner : request.refuse(refused, refusal);
         }
     }
 
@@ -329,19 +365,15 @@ public final class MethodSelection {
         };
     }
 
-    Request currentRequest() {
+    MethodAuthorization currentRequest() {
         return current.get();
     }
 
-    Request request(DeserializingMessage message, Supplier<User> user) {
+    MethodAuthorization request(DeserializingMessage message, Supplier<User> user) {
         // Only a continuation for this exact replacement may reuse an earlier decision.
         // A nested dispatch from a resolver or a role provider starts a new request.
-        if (current.isBound() && current.get().replacement == message) {
-            Request request = current.get();
-            request.replacement = null;
-            return request;
-        }
-        return new Request(user, message);
+        return current.isBound() && current.get().resume(message)
+                ? current.get() : new MethodAuthorization(current, stateful, user, message);
     }
 
     // Repository lookup and tracker ownership must precede any sender or role lookup.
@@ -374,123 +406,6 @@ public final class MethodSelection {
         if (invoker == null || expired.test(message, invoker)) {
             return null;
         }
-        Request request = current.get();
-        if (request.failure != null || request.refusal != null) {
-            return invoker; // Keep a descriptor so the outer authorization boundary can report the failure.
-        }
-        if (request.invoking) {
-            return request.check(invoker).enforce() ? invoker : null;
-        }
-        try {
-            Authorization outcome = request.check(invoker);
-            if (outcome != Authorization.ALLOWED) {
-                request.refusal = outcome;
-            }
-        } catch (Throwable failure) {
-            request.failure = failure;
-        }
-        return invoker;
-    }
-
-    private record Policy(Class<?> target, Executable method) {}
-
-    final class Request {
-        private final Map<Policy, Authorization> policies = stateful ? new HashMap<>() : null;
-        private boolean invoking;
-        private MethodHandlerMatcher<DeserializingMessage> selected;
-        private final DeserializingMessage original;
-        private Object replacement;
-        private Supplier<User> resolve;
-        private User user;
-        private Authorization refusal;
-        private Throwable failure;
-
-        Request(Supplier<User> resolve, DeserializingMessage original) {
-            this.resolve = resolve;
-            this.original = original;
-        }
-
-        User user() {
-            if (resolve != null) {
-                user = resolve.get();
-                resolve = null;
-            }
-            return user;
-        }
-
-        <T> T select(Supplier<T> action) {
-            return ScopedValue.where(current, this).call(action::get);
-        }
-
-        Authorization check(HandlerInvoker invoker) {
-            var target = invoker.getTargetClass();
-            var method = invoker.getMethod();
-            if (!stateful) {
-                return ValidationUtils.authorization(target, method, user());
-            }
-            // Member discovery is repeated after the parent runs. Never repeat a successful or
-            // negative role lookup for the same declaration within this operation.
-            return policies.computeIfAbsent(new Policy(target, method),
-                    ignored -> ValidationUtils.authorization(target, method, user()));
-        }
-
-        boolean decided(HandlerInvoker invoker) {
-            if (failure != null || refusal != null) {
-                return true;
-            }
-            if (stateful) {
-                return policies.get(new Policy(invoker.getTargetClass(), invoker.getMethod())) == Authorization.ALLOWED;
-            }
-            return selected != null && selected.getTargetClass() == invoker.getTargetClass()
-                   && selected.getExecutable().equals(invoker.getMethod());
-        }
-
-        boolean enforce() {
-            if (failure != null) {
-                throw rethrow(failure);
-            }
-            return refusal == null || refusal.enforce();
-        }
-
-        private boolean protectedType(Class<?> type) {
-            return type != null && ValidationUtils.requiresAuthorization(type);
-        }
-
-        HandlerInvoker bind(HandlerInvoker invoker) {
-            return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
-                @Override
-                public HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
-                    Class<?> payloadType = original.getPayloadClass();
-                    if (replacement instanceof DeserializingMessage message && payloadType != message.getPayloadClass()
-                        && (protectedType(payloadType) || protectedType(message.getPayloadClass()))) {
-                        throw new UnsupportedOperationException("Replacing a message cannot change its protected payload type");
-                    }
-                    Request copy = new Request(Request.this::user, original);
-                    copy.replacement = replacement;
-                    copy.selected = selected;
-                    if (stateful) {
-                        copy.policies.putAll(policies);
-                    }
-                    HandlerInvoker rebound = copy.select(matcher);
-                    if (!copy.enforce()) {
-                        return null;
-                    }
-                    if (rebound != null && (rebound.getTargetClass() != getTargetClass()
-                                            || !Objects.equals(rebound.getMethod(), getMethod()))) {
-                        throw new UnsupportedOperationException("Replacing a message cannot change the authorized method");
-                    }
-                    return rebound;
-                }
-
-                @Override
-                public Object invoke(BiFunction<Object, Object, Object> combiner) {
-                    if (!stateful) {
-                        return delegate.invoke(combiner);
-                    }
-                    invoking = true;
-                    return select(() -> delegate.invoke(combiner));
-                }
-            };
-        }
+        return current.get().authorizeMember(invoker);
     }
 }

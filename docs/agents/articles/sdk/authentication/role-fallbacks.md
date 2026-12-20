@@ -39,9 +39,11 @@ class RestrictedRenderingEndpoint {
 When multiple methods in the same class handle the same input with identical parameters, visibility
 (public or non-public) and handler annotation, prefer an allowed method with its own restriction, then
 an allowed fallback. The fallback inherits class and package policy unless it overrides it with
-`@NoUserRequired`. Break ties by method name and then signature. The original denial or silent skip stands
-when none qualify. A role lookup failure stops selection. Keep the payload policy separate. Never use a
-less specific handler, an overridden declaration, or a separate consumer as a role fallback.
+`@NoUserRequired`. Break ties by method name and then signature. If no applicable method has its own
+restriction and the fallbacks share the same access policy, keep the ordinary match. The original denial
+or silent skip stands when none qualify. A lookup failure takes precedence over a silent payload refusal.
+Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
+separate consumer as a role fallback.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
 HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
 

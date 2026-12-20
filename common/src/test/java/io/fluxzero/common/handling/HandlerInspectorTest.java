@@ -17,12 +17,14 @@ package io.fluxzero.common.handling;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.annotation.Annotation;
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Parameter;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -64,6 +66,36 @@ class HandlerInspectorTest {
     static class Prioritized {
         @Priority(priority = 10) void specific(String message) {}
         @Priority(priority = 1) void fallback(String message) {}
+    }
+
+    @Test
+    void indexesEachMethodOncePerInputAndPreservesPreferenceAcrossInputs() {
+        class Overlap {
+            @Handle void both(String first, String second, Integer third) {}
+            @Handle void text(String message) {}
+            @Handle void number(Integer message) {}
+        }
+        ParameterResolver<Object> resolver = new ParameterResolver<>() {
+            @Override
+            public Function<Object, Object> resolve(Parameter parameter, Annotation annotation) {
+                return value -> value;
+            }
+
+            @Override
+            public boolean determinesSpecificity() {
+                return true;
+            }
+        };
+        var methods = HandlerInspector.inspectMethods(Overlap.class, List.of(resolver),
+                HandlerConfiguration.<Object>builder().methodAnnotation(Handle.class).build());
+        var peers = HandlerInspector.potentialAlternatives(methods);
+        assertEquals(3, peers.size());
+        for (var method : methods) {
+            var name = method.getExecutable().getName();
+            var expected = methods.stream().filter(m -> name.equals("both")
+                    || m.getExecutable().getName().equals("both") || m == method).toList();
+            assertEquals(expected, peers.get(method.getExecutable()));
+        }
     }
 
     @Test

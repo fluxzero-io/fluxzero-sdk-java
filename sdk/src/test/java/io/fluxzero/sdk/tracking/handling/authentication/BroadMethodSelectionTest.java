@@ -349,6 +349,24 @@ class BroadMethodSelectionTest {
         @HandleCommand String z(Greet input, Metadata metadata) { return "long"; }
     }
 
+    @RequiresUser
+    static class BothPublic {
+        @HandleCommand @NoUserRequired String a(Greet input) { return "short"; }
+        @HandleCommand @NoUserRequired String z(Greet input, Metadata metadata) { return "long"; }
+    }
+
+    @RequiresUser
+    static class FilteredMember extends BothPublic {
+        @HandleCommand @Trigger(consumer = "other") String member(Greet input) { return "member"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void keepsOrdinaryWinnerWhenAllApplicableMethodsOverrideTheClassPolicy(boolean sync) {
+        fixture(sync, null, new BothPublic()).whenCommand(new Greet()).expectResult("long");
+        fixture(sync, null, new FilteredMember()).whenCommand(new Greet()).expectResult("long");
+    }
+
     static class Topics {
         @HandleCustom("admin") @RequiresAnyRole("admin") void admin(Greet query) {}
         @HandleCustom("reader") void a(Greet query) { Fluxzero.publishEvent("short"); }

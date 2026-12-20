@@ -17,6 +17,8 @@
 package io.fluxzero.sdk.tracking.handling.authentication;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.handling.MessageFilter;
 import io.fluxzero.common.handling.MethodInvocationValidator;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
@@ -28,6 +30,7 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
+import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.PathParam;
@@ -35,11 +38,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.annotation.Annotation;
+import java.lang.reflect.Executable;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -179,6 +185,110 @@ class HandlerSelectionFailureTest {
     @ValueSource(booleans = {true, false})
     void publicOverrideIsEligibleEvenWithoutAnExplicitRole(boolean sync) {
         fixture(sync, null, new InheritedAndPublic()).whenCommand(new Greet()).expectResult("guest");
+    }
+
+    @RequiresAnyRole(value = "payload", throwIfUnauthorized = false)
+    @ForbidsAnyRole("blocked")
+    record SilentPayload() {}
+
+    static class SilentCommands {
+        @HandleCommand @RequiresAnyRole("admin") String edit(SilentPayload c) { return "edit"; }
+        @HandleCommand String view(SilentPayload c) { return "view"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void silentPayloadCannotHideOrRetryLookupFailures(boolean broad) {
+        for (String failingRole : List.of("admin", "payload")) {
+            var failure = new IllegalStateException("lookup failed");
+            var calls = new AtomicInteger();
+            User user = new User() {
+                public String id() { return "reader"; }
+                public boolean hasRole(String role) {
+                    if (!role.equals(failingRole)) return false;
+                    if (calls.incrementAndGet() == 1) throw failure;
+                    return true;
+                }
+            };
+            var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                    new AuthenticatingInterceptor(new FixedUserProvider(user), broad),
+                    List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                    type -> null, null, false, null);
+            var handler = factory.createHandler(new SilentCommands(), (c, e) -> true, List.of()).orElseThrow();
+            var message = new DeserializingMessage(new Message(new SilentPayload()), MessageType.COMMAND, null);
+            var selected = handler.getInvoker(message).orElseThrow();
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> selected.invoke()));
+            assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    void mixedPayloadPolicyCannotRetryAHardDenial() {
+        var checks = new AtomicInteger();
+        User user = new User() {
+            public String id() { return "reader"; }
+            public boolean hasRole(String role) {
+                return role.equals("payload") || role.equals("blocked") && checks.incrementAndGet() == 1;
+            }
+        };
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(user)),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        var handler = factory.createHandler(new SilentCommands(), (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message(new SilentPayload()), MessageType.COMMAND, null);
+        var selected = handler.getInvoker(message).orElseThrow();
+        assertThrows(UnauthorizedException.class, () -> selected.invoke());
+        assertEquals(1, checks.get());
+    }
+
+    @RequiresAnyRole("member")
+    static class Members {
+        @HandleCommand String a(Greet c, Metadata metadata) { return "member"; }
+        @HandleCommand String b(Greet c) { return "other member"; }
+        @HandleCommand @NoUserRequired String z(Greet c) { return "visitor"; }
+    }
+
+    @RequiresUser
+    static class SignedInReader {
+        @HandleCommand @RequiresAnyRole("admin") String a(Greet c, Metadata metadata) { return "admin"; }
+        @HandleCommand String b(Greet c) { return "reader"; }
+        @HandleCommand @NoUserRequired String z(Greet c) { return "visitor"; }
+    }
+
+    @Test
+    void checksInheritedRoleAndPublicFilterOnce() {
+        var checks = new AtomicInteger();
+        User user = new User() {
+            public String id() { return "guest"; }
+            public boolean hasRole(String role) { return checks.incrementAndGet() > 1; }
+        };
+        class CountingFilter extends PayloadParameterResolver implements MessageFilter<HasMessage> {
+            int visits;
+            @Override
+            public boolean test(HasMessage message, Executable method, Class<? extends Annotation> annotation,
+                                Class<?> targetClass) {
+                if (method.getName().equals("z")) visits++;
+                return true;
+            }
+        }
+        var filter = new CountingFilter();
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                List.of(new MetadataParameterResolver(), filter), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        var handler = factory.createHandler(new Members(), (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+        assertEquals("visitor", handler.getInvoker(message).orElseThrow().invoke());
+        assertEquals(1, checks.get());
+        assertEquals(1, filter.visits);
+
+        var signedIn = factory.createHandler(new SignedInReader(), (c, e) -> true, List.of()).orElseThrow();
+        checks.set(0);
+        filter.visits = 0;
+        assertEquals("reader", signedIn.getInvoker(message).orElseThrow().invoke());
+        assertEquals(1, checks.get());
+        assertEquals(0, filter.visits, "stop after the first permitted fallback");
     }
 
     static class Overloads {

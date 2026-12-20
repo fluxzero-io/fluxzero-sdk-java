@@ -214,8 +214,10 @@ to both methods.
 
 Fluxzero first selects the best match. Among equivalent methods, it prefers an allowed method with
 its own restriction, then an allowed method without one. Within each set, the first method by name
-wins. If none qualifies, the original match determines whether the request fails or is silently skipped.
-A role lookup failure stops selection. A less specific handler cannot take over.
+wins. If no applicable method has its own restriction and all fallbacks share the same access policy,
+Fluxzero keeps the ordinary match. If no method qualifies, the original match determines whether the
+request fails or is silently skipped. A role lookup failure stops selection, even if the payload would
+otherwise be skipped. A less specific handler cannot take over.
 When a handler has role-specific alternatives, an interceptor can replace the message only if it still
 matches the authorized method. If either payload type has an access restriction, the type must stay
 the same. Each candidate keeps its own expiration policy.

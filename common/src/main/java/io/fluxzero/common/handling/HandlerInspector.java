@@ -235,15 +235,16 @@ public class HandlerInspector {
             List<MethodHandlerMatcher<M>> methods) {
         Map<Class<?>, List<MethodHandlerMatcher<M>>> byInput = new HashMap<>();
         for (var method : methods) {
-            for (var type : method.possibleInputs()) {
-                byInput.computeIfAbsent(type, ignored -> new ArrayList<>()).add(method);
-            }
+            method.indexInputs(byInput);
         }
         Map<Executable, List<MethodHandlerMatcher<M>>> result = new HashMap<>();
         for (var matches : byInput.values()) {
             if (matches.size() > 1) {
                 for (var method : matches) {
                     result.merge(method.executable, matches, (left, right) -> {
+                        if (left.equals(right)) {
+                            return left;
+                        }
                         var union = new HashSet<>(left);
                         union.addAll(right);
                         return methods.stream().filter(union::contains).toList();
@@ -1187,23 +1188,28 @@ public class HandlerInspector {
                    && matchedInput(message).equals(other.matchedInput(message));
         }
 
-        private Set<Class<?>> possibleInputs() {
+        private void indexInputs(Map<Class<?>, List<MethodHandlerMatcher<M>>> byInput) {
             Class<?> constraint = messageFilter.getLeastSpecificAllowedClass(executable, methodAnnotationType)
                     .orElse(null);
-            Set<Class<?>> result = new HashSet<>();
+            boolean found = false;
             for (int i = 0; i < parameters.length; i++) {
                 for (var plan : parameterResolverPlans[i]) {
                     if (plan.resolver().determinesSpecificity()) {
                         Class<?> type = parameters[i].getType();
-                        result.add(constraint == null || constraint.isAssignableFrom(type) ? type : constraint);
+                        Class<?> input = constraint == null || constraint.isAssignableFrom(type) ? type : constraint;
+                        var matches = byInput.computeIfAbsent(input, ignored -> new ArrayList<>());
+                        // The same input can contribute to multiple parameters of this method.
+                        if (matches.isEmpty() || matches.getLast() != this) {
+                            matches.add(this);
+                        }
+                        found = true;
                         break;
                     }
                 }
             }
-            if (result.isEmpty()) {
-                result.add(constraint);
+            if (!found) {
+                byInput.computeIfAbsent(constraint, ignored -> new ArrayList<>()).add(this);
             }
-            return result;
         }
 
         private Specificity matchedInput(M message) {
