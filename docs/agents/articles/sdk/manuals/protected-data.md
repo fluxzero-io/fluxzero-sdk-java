@@ -70,6 +70,9 @@ the card number and throws it away. The Model is the same when it is loaded afte
 - **The value is deleted before the handler runs.** With `@DropProtectedData` the value is gone also when the
   handler fails. A second attempt gets `null`: a consumer that tries again gets the value the first time and
   `null` every time after. Do not build a retry on getting the value again.
+- **Nothing else removes the value.** A stored value stays until a handler with `@DropProtectedData` gets the
+  message. Deleting a Model does not remove it. So a command or query with a protected field always has a
+  dropping handler: the one that uses the value.
 - **Another handler of the same message.** A handler that runs after the dropping handler gets `null`.
 - **A protected field in a command with `@Apply`.** `@Apply` gets the value and the stored event has `null`.
   But `@Apply` runs again when the Model is loaded, and after the value is thrown away it gets `null` then: what
