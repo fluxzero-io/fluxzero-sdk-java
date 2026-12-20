@@ -28,6 +28,7 @@ import io.fluxzero.common.handling.HandlerMethodPlanner;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.BatchInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
@@ -38,6 +39,7 @@ import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Intercepts individual message handling operations, enabling cross-cutting behavior around handler invocation.
@@ -354,6 +356,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
      * Implementation of {@link Handler} that delegates to another handler and applies a {@code HandlerInterceptor}.
      */
     class InterceptedHandler implements Handler<DeserializingMessage> {
+        MethodSelection replacementGuard;
         private final Handler<DeserializingMessage> delegate;
         private final HandlerInterceptor interceptor;
 
@@ -378,8 +381,9 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 public Object invoke(BiFunction<Object, Object, Object> combiner) {
                     return interceptor.interceptHandling(m -> {
                         if (m != message) {
-                            HandlerInvoker changedInvoker = invoker.rebind(m,
-                                    () -> InterceptedHandler.this.delegate.getInvokerOrNull(m));
+                            Supplier<HandlerInvoker> lookup = () -> InterceptedHandler.this.delegate.getInvokerOrNull(m);
+                            HandlerInvoker changedInvoker = replacementGuard == null ? invoker.rebind(m, lookup)
+                                    : replacementGuard.rebind(invoker, message, m, lookup);
                             if (changedInvoker == null) {
                                 throw new UnsupportedOperationException(
                                         "Changing the payload type in a HandlerInterceptor is not supported.");
@@ -412,6 +416,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
      * Merged wrapper for interceptors that explicitly support method preparation.
      */
     class PreparedInterceptedHandler implements Handler<DeserializingMessage> {
+        MethodSelection replacementGuard;
         private final Handler<DeserializingMessage> delegate;
         private final List<HandlerInterceptor> interceptors;
         /*
@@ -639,13 +644,20 @@ public interface HandlerInterceptor extends HandlerDecorator {
         }
 
         private Object invokeChangedMessage(int nextInterceptor, HandlerDescriptor descriptor,
-                                            DeserializingMessage message,
+                                            DeserializingMessage before, DeserializingMessage message,
                                             BiFunction<Object, Object, Object> combiner) {
-            Handler<DeserializingMessage> remaining = nextInterceptor == interceptors.size()
-                    ? delegate : new PreparedInterceptedHandler(delegate, interceptors.subList(
-                            nextInterceptor, interceptors.size()));
-            HandlerInvoker invoker = descriptor instanceof HandlerInvoker original
-                    ? original.rebind(message, () -> remaining.getInvokerOrNull(message)) : remaining.getInvokerOrNull(message);
+            Supplier<HandlerInvoker> lookup = () -> {
+                if (nextInterceptor == interceptors.size()) {
+                    return delegate.getInvokerOrNull(message);
+                }
+                var remaining = new PreparedInterceptedHandler(delegate, interceptors.subList(
+                        nextInterceptor, interceptors.size()));
+                remaining.replacementGuard = replacementGuard;
+                return remaining.getInvokerOrNull(message);
+            };
+            HandlerInvoker invoker = replacementGuard != null
+                    ? replacementGuard.rebind(descriptor, before, message, lookup)
+                    : descriptor instanceof HandlerInvoker original ? original.rebind(message, lookup) : lookup.get();
             if (invoker == null) {
                 throw new UnsupportedOperationException(
                         "Changing the payload type in a HandlerInterceptor is not supported.");
@@ -698,7 +710,8 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 PreparedHandlerFunction next = (currentMessage, nextMessage, descriptor, combiner) ->
                         currentMessage == nextMessage
                                 ? remaining.apply(nextMessage, descriptor, combiner)
-                                : invokeChangedMessage(current.originalIndex() + 1, descriptor, nextMessage, combiner);
+                                : invokeChangedMessage(current.originalIndex() + 1, descriptor, currentMessage,
+                                                       nextMessage, combiner);
                 chain = (currentMessage, nextMessage, descriptor, combiner) ->
                         current.interceptor().interceptHandling(nextMessage, descriptor, combiner, next);
             }

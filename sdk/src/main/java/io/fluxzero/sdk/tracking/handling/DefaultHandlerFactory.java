@@ -249,8 +249,10 @@ public class DefaultHandlerFactory implements HandlerFactory {
             return null;
         }
         var original = expiry == null ? handler : expiry.wrap(handler);
-        if (selection != null && selection.active()) {
-            original = selection.bind(original);
+        if (selection != null) {
+            if (selection.active()) {
+                original = selection.bind(original);
+            }
             var decorated = HandlerDecorator.MergedDecorator.wrap(decorator, original, authentication, selection);
             return GraphChangeHandlerDecorator.wrapGraphChanges(decorated, messageType, original);
         }

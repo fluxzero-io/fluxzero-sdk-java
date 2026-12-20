@@ -123,8 +123,19 @@ public interface HandlerDecorator {
             if (decorator == authentication) {
                 return authentication.wrap(handler, selection);
             }
-            return decorator == noOp || decorator instanceof HandlerInterceptor
-                    ? decorator.wrap(handler) : selection.decorate(decorator, handler);
+            if (selection.active() && decorator != noOp && !(decorator instanceof HandlerInterceptor)) {
+                return selection.decorate(decorator, handler);
+            }
+            var wrapped = decorator.wrap(handler);
+            // Ordinary handlers need the guard only when an inner interceptor replaces its message.
+            if (!selection.active() && wrapped != handler) {
+                if (wrapped instanceof HandlerInterceptor.InterceptedHandler legacy) {
+                    legacy.replacementGuard = selection;
+                } else if (wrapped instanceof HandlerInterceptor.PreparedInterceptedHandler prepared) {
+                    prepared.replacementGuard = selection;
+                }
+            }
+            return wrapped;
         }
 
         @Override

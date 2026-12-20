@@ -44,8 +44,9 @@ restriction and the fallbacks share the same access policy, keep the ordinary ma
 or silent skip stands when none qualify. A sender or role lookup exception takes precedence over a silent payload refusal.
 An unresolved sender ID rules out all alternatives, including `@NoUserRequired` and `@ForbidsUser`.
 Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
-separate consumer as a role fallback. A prepared context parameter such as `Metadata` or an explicit
-`@SenderId` cannot make a broader payload equally specific.
+separate consumer as a role fallback. Context such as `Metadata`, an explicit `@SenderId` or a
+matching `@Trigger` cannot make a broader payload equally specific. Check overloads with leading context
+when upgrading, even without authentication. A string now prefers `(CharSequence)` over `(Metadata, Object)`.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
 HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
 
@@ -59,15 +60,16 @@ effective policy on each associated member before the root runs. Check newly add
 
 A decorator that needs the same invocation again should retain its matched invoker. An interceptor
 that re-enters authentication must satisfy the payload and method checks for the replacement sender.
-Changing sender cannot upgrade the selected method. Switching to another method requires a different
+A silent refusal on reentry skips the original invocation. Changing sender cannot upgrade the selected method. Switching to another method requires a different
 unrestricted payload, an unrestricted destination and the same stateless handler.
 
 With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`, default from
 `fluxzero.defaults.version=2026.12.20`), compare the specific input and priority across visibility,
-inheritance, passive attributes and context parameters. A passive fallback cannot swallow an active
-request refusal. Include stateful roots and members after association
+inheritance, passive attributes and context parameters. Preserve active answers and refusals when
+a passive fallback exists. Report a failed role lookup to the active caller, even for passive candidates. Include stateful roots and members after association
 lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false
-retains the narrow rule. Expiration applies to each method separately. Socket endpoints and WebSocket frames keep their ordinary selection.
+retains the narrow rule. Expiration applies to each method separately. Socket endpoints, WebSocket handshakes
+and frames keep their ordinary selection even on `ANY` routes.
 
 ```java
 record GetAccess() {}

@@ -460,7 +460,15 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         private MethodSelection.Group group, headGroup;
 
         private MethodSelection.Group groupFor(DeserializingMessage message) {
-            return headGroup != group && HEAD.equals(getWebRequestContext(message).getMethod()) ? headGroup : group;
+            if (group == null) {
+                return null;
+            }
+            // ANY also matches WebSocket traffic. Only HTTP requests participate in role selection.
+            var method = getWebRequestContext(message).getMethod();
+            if (isWebsocket(method)) {
+                return null;
+            }
+            return HEAD.equals(method) ? headGroup : group;
         }
 
         @Override

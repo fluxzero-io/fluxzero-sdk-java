@@ -220,10 +220,16 @@ request fails or is silently skipped. An exception while resolving the sender or
 selection, even if the payload would otherwise be skipped. If the sender ID no longer resolves, the
 request fails before any fallback can run. A less specific handler cannot take over.
 
+When upgrading, check any overloads that take context before the payload. This affects ordinary
+handlers even when authentication is disabled. For a string, `read(CharSequence)` now wins over
+`read(Metadata, Object)`. The metadata supplies context. Likewise, a parameter annotated with
+`@Trigger` identifies the earlier message, even when both messages have the same type.
+
 A `User` parameter receives the same user as `User.getCurrent()`, even when an interceptor passes
 a copy of the message to the selected method. If the copy passes through authentication
 again, its sender must also have access. Removing a role can therefore stop a call. Adding a role cannot
-promote a fallback to a restricted method. Each candidate keeps its own expiration policy.
+promote a fallback to a restricted method. A silent refusal on the copy skips the original invocation.
+Each candidate keeps its own expiration policy.
 
 An interceptor may switch between unrestricted payload types and reach another public operation on the
 same stateless handler. The destination must allow anonymous access. If either payload type has an access
@@ -252,11 +258,13 @@ before choosing a method.
 Set `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`) to include equally
 specific methods with different visibility, inherited methods, extra context parameters such as `User`,
 and different handler attributes such as `passive`. An explicitly selected passive method does not
-respond. A passive fallback cannot replace a denied active request handler and hide its refusal.
+respond. A passive fallback cannot replace an active answer or hide its refusal. A failed role lookup
+for a passive candidate still reaches the caller of an active request.
 
 The broader rule also applies to `@Stateful` handlers and their members after association lookup.
 HTTP selection uses the matched route, so two methods can share a GET route even if one also handles POST
-or the class has WebSocket routes. WebSocket frames and `@SocketEndpoint` keep their existing selection.
+or the class has WebSocket routes. WebSocket handshakes and frames keep their ordinary selection,
+including when they match an `ANY` route. The same applies to `@SocketEndpoint`.
 
 The broader rule is the default from `fluxzero.defaults.version=2026.12.20`. An explicit `false` keeps
 the narrower rule on newer defaults. Check each role before opting in, especially where a different

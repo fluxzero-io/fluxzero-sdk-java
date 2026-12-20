@@ -18,6 +18,7 @@ package io.fluxzero.sdk.tracking.handling.authentication;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.handling.Handler;
+import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.MethodInvocationValidator;
 import io.fluxzero.sdk.common.HasMessage;
@@ -38,11 +39,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HandlerContinuationTest {
     private static final User admin = new MockUser("admin"), customer = new MockUser("customer");
@@ -61,6 +65,11 @@ class HandlerContinuationTest {
     }
 
     private Handler<DeserializingMessage> handler(User sender, HandlerDecorator inner, HandlerInterceptor... outer) {
+        return handler(new Commands(), false, sender, inner, outer);
+    }
+
+    private Handler<DeserializingMessage> handler(Object target, boolean broad, User sender,
+                                                  HandlerDecorator inner, HandlerInterceptor... outer) {
         var users = new FixedUserProvider(sender) {
             @Override
             public User fromMessage(HasMessage message) {
@@ -68,9 +77,9 @@ class HandlerContinuationTest {
             }
         };
         var factory = new DefaultHandlerFactory(MessageType.COMMAND,
-                new AuthenticatingInterceptor(users).andThen(inner), List.of(new PayloadParameterResolver()),
+                new AuthenticatingInterceptor(users, broad).andThen(inner), List.of(new PayloadParameterResolver()),
                 MethodInvocationValidator.noOp(), type -> null, null, false, null);
-        return factory.createHandler(new Commands(), (c, e) -> true, List.of(outer)).orElseThrow();
+        return factory.createHandler(target, (c, e) -> true, List.of(outer)).orElseThrow();
     }
 
     private Object invoke(Handler<DeserializingMessage> handler, Object input) {
@@ -223,5 +232,72 @@ class HandlerContinuationTest {
         var handler = outer ? handler(customer, HandlerDecorator.noOp, replace) : handler(customer, replace);
         assertEquals("other", invoke(handler, new Alternative()));
         assertEquals("other", invoke(handler, new Read()));
+    }
+
+    static class Distinct {
+        @HandleCommand String view(Read input) { return "view"; }
+        @HandleCommand @RequiresAnyRole("admin") String edit(Write input) { throw new AssertionError(); }
+        @HandleCommand String other(Other input) { return "other"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void innerReplacementRespectsMethodAccessEvenWithoutAlternatives(boolean broad) {
+        HandlerInterceptor edit = (next, i) -> message -> next.apply(message.withPayload(new Write()));
+        HandlerInterceptor open = (next, i) -> message -> next.apply(message.withPayload(new Other()));
+        assertThrows(UnsupportedOperationException.class,
+                     () -> invoke(handler(new Distinct(), broad, customer, edit), new Read()));
+        assertEquals("other", invoke(handler(new Distinct(), broad, customer, open), new Read()));
+        HandlerInterceptor prepared = new HandlerInterceptor() {
+            @Override public boolean supportsPreparation() { return true; }
+            @Override public PreparedHandlerInterceptor prepare(HandlerDescriptor handler) {
+                return (m, d, combiner, next) -> next.apply(m, m.withPayload(new Write()), d, combiner);
+            }
+            @Override public Function<DeserializingMessage, Object> interceptHandling(
+                    Function<DeserializingMessage, Object> next, HandlerInvoker invoker) {
+                return prepare(invoker).interceptHandling(next, invoker);
+            }
+        };
+        assertThrows(UnsupportedOperationException.class,
+                     () -> invoke(handler(new Distinct(), broad, customer, prepared), new Read()));
+    }
+
+    static class Quiet {
+        @HandleCommand @RequiresAnyRole(value = "admin", throwIfUnauthorized = false)
+        String edit(Read input) { throw new AssertionError(); }
+        @HandleCommand String view(Read input) { throw new AssertionError(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void silentRefusalOnReentrySkipsTheOriginalInvocation(boolean broad) {
+        HandlerInterceptor copy = (next, i) -> message ->
+                next.apply(message.withMetadata(message.getMetadata().with("copy", "yes")));
+        var handler = handler(new Quiet(), broad, admin, HandlerDecorator.noOp, copy, changeSender);
+        var invoker = handler.getInvoker(new DeserializingMessage(new Message(new Read()), MessageType.COMMAND, null))
+                .orElseThrow();
+        assertTrue(invoker.maySkip());
+        assertNull(invoker.invoke());
+        assertTrue(invoker.wasSkipped());
+        assertFalse(invoker.isSkipPending());
+    }
+
+    @Test
+    void copiesSeeTheCurrentDecoratorContext() {
+        HandlerDecorator copying = inner -> new Handler.DelegatingHandler<>(inner) {
+            @Override
+            public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+                message.putContext(String.class, "new");
+                var copy = message.withMetadata(message.getMetadata().with("copy", "yes"));
+                message.withoutContext(String.class);
+                assertEquals(Optional.of("new"), copy.getContext(String.class));
+                assertTrue(message.withPayload(new Read()).getContext(String.class).isEmpty());
+                return inner.getInvoker(message);
+            }
+        };
+        var handler = handler(customer, copying);
+        assertEquals("view", invoke(handler, new Read()));
+        var message = new DeserializingMessage(new Message(new Read()), MessageType.COMMAND, null);
+        assertEquals("view", handler.getInvoker(message.putContext(String.class, "old")).orElseThrow().invoke());
     }
 }

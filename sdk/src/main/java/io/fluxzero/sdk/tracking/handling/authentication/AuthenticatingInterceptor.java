@@ -295,6 +295,8 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             // Custom interception owns its completion semantics; retain its existing wrapping contract.
             return new AuthorizingHandler(HandlerInterceptor.super.wrap(handler), null);
         }
+        boolean silentMethods = selection == null || selection.hasSilentMethods();
+        var binding = selection != null && selection.active() ? selection : null;
         Handler<DeserializingMessage> skippable = new Handler.DelegatingHandler<>(handler) {
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
@@ -308,8 +310,10 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 if (invoker == null) {
                     return null;
                 }
-                var request = selection == null ? null : selection.currentRequest();
-                if (payloadClass != null && canIgnoreSilently(payloadClass)) {
+                var request = binding == null ? null : binding.currentRequest();
+                if (payloadClass != null && canIgnoreSilently(payloadClass)
+                    || silentMethods && invoker.getMethod() != null
+                       && canIgnoreSilently(invoker.getTargetClass(), invoker.getMethod())) {
                     return new SkippableInvoker(invoker, request);
                 }
                 return request == null ? invoker : new SenderInvoker(invoker, request);
@@ -325,7 +329,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 return delegate.getConsumerFilter();
             }
         };
-        return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable), selection);
+        return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable), binding);
     }
 
     private boolean usesDefaultInterception() {
@@ -354,13 +358,33 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         }
     }
 
-    private static class SkippableInvoker extends SenderInvoker {
+    private final ScopedValue<Replacement> replacement = ScopedValue.newInstance();
+
+    private record Replacement(Object message, SkippableInvoker original) {}
+
+    private class SkippableInvoker extends SenderInvoker {
         private volatile boolean skipped;
         private volatile boolean skipPending = true;
         private CompletableFuture<Void> skipDecision;
 
         private SkippableInvoker(HandlerInvoker delegate, MethodAuthorization request) {
             super(delegate, request);
+        }
+
+        @Override
+        public HandlerInvoker rebind(Object message, Supplier<HandlerInvoker> matcher) {
+            var rebound = ScopedValue.where(replacement, new Replacement(message, this))
+                    .call(() -> delegate.rebind(message, matcher));
+            if (skipped || rebound == null || !rebound.maySkip()) {
+                completeSkipDecision();
+                return skipped ? HandlerInvoker.noOp() : rebound;
+            }
+            // A second outer interceptor may copy the message again on another thread.
+            rebound.onSkipDecision(() -> {
+                skipped = rebound.wasSkipped();
+                completeSkipDecision();
+            });
+            return rebound;
         }
 
         @Override
@@ -423,13 +447,17 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
 
         @Override
         public HandlerInvoker getInvokerOrNull(DeserializingMessage m) {
-            if (selection == null) {
-                HandlerInvoker invoker = delegate.getInvokerOrNull(m);
-                return invoker == null ? null : authorize(m, invoker, null);
+            var request = selection == null ? null : selection.request(m, () -> getAuthorizingUser(m));
+            var invoker = request == null ? delegate.getInvokerOrNull(m) : request.select(() -> delegate.getInvokerOrNull(m));
+            if (invoker == null) {
+                return null;
             }
-            var request = selection.request(m, () -> getAuthorizingUser(m));
-            var invoker = request.select(() -> delegate.getInvokerOrNull(m));
-            return invoker == null ? null : authorize(m, invoker, request);
+            var result = authorize(m, invoker, request);
+            if (result == null && replacement.isBound() && replacement.get().message == m) {
+                // A matched method was silently refused on reentry. A missing match still fails normally.
+                replacement.get().original.skipped = true;
+            }
+            return result;
         }
 
         private HandlerInvoker authorize(DeserializingMessage m, HandlerInvoker i, MethodAuthorization request) {

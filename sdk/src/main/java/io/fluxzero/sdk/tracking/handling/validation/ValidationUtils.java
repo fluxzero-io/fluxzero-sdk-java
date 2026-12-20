@@ -390,7 +390,15 @@ public class ValidationUtils {
      * @return whether the effective policy can silently reject a user
      */
     public static boolean canIgnoreSilently(Class<?> payloadType) {
-        RequiredRole[] roles = requiredRolesCache.apply(payloadType);
+        return canIgnoreSilently(requiredRolesCache.apply(payloadType));
+    }
+
+    /** Whether a refusal of this handler method can silently skip the invocation. */
+    public static boolean canIgnoreSilently(Class<?> target, Executable method) {
+        return canIgnoreSilently(requiredRolesForMethodCache.apply(target, method));
+    }
+
+    private static boolean canIgnoreSilently(RequiredRole[] roles) {
         if (roles == null || containsNoUserRequired(roles)) {
             return false;
         }

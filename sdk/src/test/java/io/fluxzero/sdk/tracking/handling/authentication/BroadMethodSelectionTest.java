@@ -35,6 +35,7 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.publishing.RequestHandler;
+import io.fluxzero.sdk.publishing.correlation.DefaultCorrelationDataProvider;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.handling.Association;
@@ -42,11 +43,12 @@ import io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
-import io.fluxzero.sdk.tracking.handling.Trigger;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Stateful;
+import io.fluxzero.sdk.tracking.handling.Trigger;
+import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.HandleSocketClose;
 import io.fluxzero.sdk.web.HandleSocketOpen;
@@ -68,6 +70,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
 import static io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFallbackTest.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -575,5 +579,122 @@ class BroadMethodSelectionTest {
         @HandleCommand @RequiresAnyRole("admin") String h(Greet message) { return "h"; }
         @HandleCommand @RequiresAnyRole("admin") String i(Greet message) { return "i"; }
         @HandleCommand @RequiresAnyRole("admin") String j(Greet message) { return "j"; }
+    }
+
+    static class TriggerContext {
+        @HandleCommand @RequiresAnyRole("admin") String edit(Greet input, Object payload) { return "edit"; }
+        @HandleCommand String read(@Trigger Greet cause, Object payload) { return "general"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void triggerOfTheSameTypeCannotMakeAGeneralMethodSpecific(boolean broad) {
+        var correlation = DefaultCorrelationDataProvider.INSTANCE;
+        var previous = new DeserializingMessage(new Message(new Greet()), MessageType.QUERY, null);
+        var metadata = Metadata.of(correlation.getTriggerKey(), Greet.class.getName())
+                .with(correlation.getCorrelationIdKey(), previous.getMessageId())
+                .with(correlation.getTriggerTypeKey(), MessageType.QUERY.name());
+        var message = new DeserializingMessage(new Message(new Greet(), metadata), MessageType.COMMAND, null);
+        previous.apply(m -> TriggerParameterResolver.rememberLocalTrigger(message));
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(CUSTOMER), broad),
+                List.of(new TriggerParameterResolver(null, null), new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        var handler = factory.createHandler(new TriggerContext(), (c, e) -> true, List.of()).orElseThrow();
+        assertThrows(UnauthorizedException.class, () -> handler.getInvoker(message).orElseThrow().invoke());
+    }
+
+    @RequiresAnyRole("member")
+    static class InheritedAnswer {
+        @HandleQuery(passive = true) @NoUserRequired void audit(Greet query) { throw new AssertionError(); }
+        @HandleQuery String reader(Greet query, Metadata metadata) { return "member"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void passiveOverrideCannotReplaceAnActiveInheritedAnswer(boolean sync) {
+        fixture(sync, new MockUser("member"), new InheritedAnswer()).whenQuery(new Greet()).expectResult("member");
+        fixture(sync, CUSTOMER, new InheritedAnswer()).whenQuery(new Greet())
+                .expectExceptionalResult(UnauthorizedException.class);
+    }
+
+    static class FailingAudit {
+        @HandleQuery(passive = true) @RequiresAnyRole("admin") void audit(Greet query) { throw new AssertionError(); }
+        @HandleQuery String answer(Greet query, Metadata metadata) { return "answer"; }
+    }
+
+    @Test
+    void failedPassiveRoleLookupKeepsAnActiveFailureDescriptor() {
+        var failure = new IllegalStateException("lookup");
+        var user = new User() {
+            @Override public String id() { return "reader"; }
+            @Override public boolean hasRole(String role) { throw failure; }
+        };
+        var factory = new DefaultHandlerFactory(MessageType.QUERY,
+                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                List.of(new MetadataParameterResolver(), new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        var handler = factory.createHandler(new FailingAudit(), (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Greet()), MessageType.QUERY, null);
+        var invoker = handler.getInvoker(message).orElseThrow();
+        assertFalse(invoker.isPassive());
+        assertSame(failure, assertThrows(IllegalStateException.class, invoker::invoke));
+    }
+
+    static class AnyRoutes {
+        @HandleWeb("/live") @RequiresAnyRole("admin") String first() { return "admin"; }
+        @HandleWeb("/live") String second() { return "open"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anyRoutesOnlySelectByRoleForHttp(boolean broad) {
+        var auth = new AuthenticatingInterceptor(new FixedUserProvider(CUSTOMER), broad);
+        var routes = new DefaultHandlerFactory(MessageType.WEBREQUEST, auth, List.of(new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null)
+                .createHandler(new AnyRoutes(), (c, e) -> true, List.of()).orElseThrow();
+        for (var method : List.of(HttpRequestMethod.GET, HttpRequestMethod.WS_MESSAGE, HttpRequestMethod.WS_HANDSHAKE)) {
+            var request = WebRequest.builder().method(method).url("/live").build();
+            var message = new DeserializingMessage(request, MessageType.WEBREQUEST, null);
+            var invoker = routes.getInvoker(message).orElseThrow();
+            if (method == HttpRequestMethod.GET) {
+                assertEquals("open", invoker.invoke());
+            } else {
+                assertThrows(UnauthorizedException.class, invoker::invoke);
+            }
+        }
+    }
+
+    static class Overlap {
+        @HandleCommand void one(Greet input, Object payload) {}
+        @HandleCommand void two(Greet input, Object payload) {}
+        @HandleCommand void other(Object payload) {}
+    }
+
+    @Test
+    void overlappingInputGroupsShareOneOrderedList() {
+        var methods = HandlerInspector.inspectMethods(Overlap.class,
+                List.<ParameterResolver<? super DeserializingMessage>>of(new PayloadParameterResolver()),
+                HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(HandleCommand.class).build());
+        var peers = HandlerInspector.potentialAlternatives(methods);
+        assertEquals(3, peers.size());
+        var first = peers.values().iterator().next();
+        assertEquals(methods, first);
+        peers.values().forEach(group -> assertSame(first, group));
+    }
+
+    static class Plain {
+        @HandleQuery String one(Metadata metadata, Object payload) { return "general"; }
+        @HandleQuery String two(CharSequence payload) { return "specific"; }
+    }
+
+    @Test
+    void contextDoesNotOutrankThePayloadEvenWithoutAuthentication() {
+        var handler = new DefaultHandlerFactory(MessageType.QUERY, HandlerDecorator.noOp,
+                List.of(new MetadataParameterResolver(), new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null)
+                .createHandler(new Plain(), (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message("value"), MessageType.QUERY, null);
+        assertEquals("specific", handler.getInvoker(message).orElseThrow().invoke());
     }
 }

@@ -241,15 +241,17 @@ public class HandlerInspector {
         Map<Executable, List<MethodHandlerMatcher<M>>> result = new HashMap<>();
         for (var matches : byInput.values()) {
             if (matches.size() > 1) {
+                // Methods that share multiple input types share their ordered union as well.
+                var unions = new IdentityHashMap<List<MethodHandlerMatcher<M>>, List<MethodHandlerMatcher<M>>>(2);
                 for (var method : matches) {
-                    result.merge(method.executable, matches, (left, right) -> {
-                        if (left.equals(right)) {
-                            return left;
-                        }
-                        var union = new HashSet<>(left);
+                    result.merge(method.executable, matches, (left, right) -> unions.computeIfAbsent(left, previous -> {
+                        var union = new HashSet<>(previous);
                         union.addAll(right);
-                        return methods.stream().filter(union::contains).toList();
-                    });
+                        if (union.size() == previous.size()) {
+                            return previous;
+                        }
+                        return union.size() == right.size() ? right : methods.stream().filter(union::contains).toList();
+                    }));
                 }
             }
         }
@@ -615,7 +617,7 @@ public class HandlerInspector {
                 for (ParameterResolver<? super M> resolver : parameterResolvers) {
                     Function<? super M, Object> preparedResolver = resolver.prepare(p, methodAnnotation);
                     plans.add(new ParameterResolverPlan<>(resolver, preparedResolver, p, methodAnnotation));
-                    if (preparedResolver != null) {
+                    if (preparedResolver != null || resolver.alwaysMatches(p, methodAnnotation)) {
                         break;
                     }
                 }

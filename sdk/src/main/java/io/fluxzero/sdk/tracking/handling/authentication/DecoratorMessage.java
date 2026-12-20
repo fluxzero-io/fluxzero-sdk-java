@@ -14,8 +14,11 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
+import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 
 import java.util.Optional;
@@ -51,6 +54,32 @@ final class DecoratorMessage extends DeserializingMessage {
             }
         });
         return match;
+    }
+
+    // Copy the live input, including its current context and any restored payload, without the continuation.
+    @Override
+    public DeserializingMessage withMetadata(Metadata metadata) {
+        return input.withMetadata(metadata);
+    }
+
+    @Override
+    public DeserializingMessage withPayload(Object payload) {
+        return input.withPayload(payload);
+    }
+
+    @Override
+    public DeserializingMessage withRestoredPayload(Object payload) {
+        return input.withRestoredPayload(payload);
+    }
+
+    @Override
+    public DeserializingMessage withMessage(Message message) {
+        return input.withMessage(message);
+    }
+
+    @Override
+    public DeserializingMessage withData(Data<byte[]> data) {
+        return input.withData(data);
     }
 
     // Context is lazily initialized and copy-on-write. Keep authentication and decorators on the same input.
