@@ -997,7 +997,10 @@ public class DefaultFluxzero implements Fluxzero {
                 throw new IllegalStateException("Protected schedule parent restoration is not configured");
             };
             boolean managedProtection = !disableDataProtection
-                    && propertySource.getBoolean(ApplicationProperties.PROTECTED_VALUE_ERASURE_PROPERTY);
+                    && ApplicationProperties.protectedDataDefault(
+                            propertySource, ApplicationProperties.PROTECTED_VALUE_ERASURE_PROPERTY);
+            boolean dropOnDeletion = ApplicationProperties.protectedDataDefault(
+                    propertySource, ApplicationProperties.DROP_ON_MODEL_DELETION_PROPERTY);
             //enable data protection
             if (!disableDataProtection) {
                 DataProtectionInterceptor interceptor = new DataProtectionInterceptor(
@@ -1225,7 +1228,7 @@ public class DefaultFluxzero implements Fluxzero {
                             runtimeParameterResolvers,
                             propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY), assertCurrentDefault,
                             ApplicationProperties.modelAliasTargets(propertySource));
-            commandModelRepository.configureProtectedValueErasure(managedProtection);
+            commandModelRepository.configureProtectedValueErasure(managedProtection, dropOnDeletion);
             commandModelRepository.configureReplayRestoration(modelReplayRestoration);
             commandModelRepository.configureLocalEventHandlers(storedEventLocalHandlers);
             commandModelRepository.configureGraphStrict(ApplicationProperties.graphStrict(propertySource));

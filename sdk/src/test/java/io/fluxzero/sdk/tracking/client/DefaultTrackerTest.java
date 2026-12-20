@@ -341,6 +341,8 @@ class DefaultTrackerTest {
         setRunning(worker, true);
         var first = new CompletableFuture<Void>();
         var next = new CompletableFuture<Void>();
+        context.afterPositionStored(42L, () -> org.junit.jupiter.api.Assertions.fail("Stale batch attempt"));
+        context.discardPositionActions();
         context.afterPositionStored(42L, () -> first.complete(null));
         context.afterPositionStored(43L, () -> next.complete(null));
         when(client.storePosition(eq("consumer"), any(), eq(42L))).thenReturn(

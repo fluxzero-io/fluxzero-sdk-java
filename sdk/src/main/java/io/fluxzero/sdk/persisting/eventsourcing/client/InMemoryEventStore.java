@@ -388,6 +388,13 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     }
 
     private volatile InMemoryKeyValueStore protectedValues;
+    private String protectedNamespace = "public";
+    private final Set<String> droppingDeletions = new java.util.HashSet<>();
+
+    /** Identifies this store when checking references recovered from stored events. */
+    public void configureProtectedNamespace(String namespace) {
+        protectedNamespace = namespace;
+    }
 
     /** Binds this namespace's in-memory key-value store to its Model lifecycle. */
     public void configureProtectedValues(InMemoryKeyValueStore store) {
@@ -429,9 +436,11 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             if (deadlineEffects && modelScheduleWriter == null) {
                 throw new UnsupportedOperationException("Model commit scheduling is not configured");
             }
+            ProtectedValueKeys.recoverMissing(commit, protectedNamespace, java.util.function.UnaryOperator.identity());
             Map<Long, SerializedMessage> existingEvents = existingEvents(commit);
             if (!existingEvents.isEmpty()) {
-                existingEvents.values().forEach(stored -> ProtectedValueKeys.restoreLinkedEvent(commit, stored));
+                existingEvents.values().forEach(stored -> ProtectedValueKeys.restoreLinkedEvent(
+                        commit, stored, protectedNamespace, java.util.function.UnaryOperator.identity()));
             }
             if (!commit.getProtectedValueKeys().isEmpty() && protectedValues == null) {
                 throw new UnsupportedOperationException("Protected value erasure unavailable");
@@ -1076,17 +1085,15 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 request.getMaxDepth(),
                 request.getMaxModels(),
                 boundary,
-                deletionFingerprint(
-                        request.getModelId(),
-                        request.getCascade(),
-                        ordered),
+                ModelRelationshipQueries.deletionFingerprint(
+                        request.getModelId(), request.getCascade(), ordered, request.isDropProtectedData()),
                 ordered.size(),
                 externallyShared,
                 memberships,
                 publishedEvents,
                 ordered.stream()
                         .limit(request.getMaxSampleSize())
-                        .toList());
+                        .toList(), request.isDropProtectedData());
     }
 
     @Override
@@ -1113,6 +1120,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                     modelDeletions.get(
                             request.getDeletionId());
             if (duplicate != null) {
+                if (droppingDeletions.contains(request.getDeletionId()) != request.isDropProtectedData()) {
+                    throw new IllegalArgumentException("Deletion ID was already used with another protected value policy");
+                }
                 return CompletableFuture
                         .completedFuture(
                                 duplicate.forRequest(
@@ -1126,7 +1136,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                     request.getCascade(),
                                     request.getMaxDepth(),
                                     request.getMaxModels(),
-                                    0));
+                                    0, request.isDropProtectedData()));
             if (request.getCascade()
                 == ModelDeletionCascade.DESCENDANTS
                 && !plan.getFingerprint()
@@ -1250,7 +1260,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             selected.forEach(modelNodeSchemaInvalidations::remove);
             modelNodeSchemaCompletions.values().forEach(nodes -> selected.forEach(nodes::remove));
             if (protectedValues != null) {
-                protectedValues.erase(selected);
+                protectedValues.erase(selected, request.isDropProtectedData());
             }
             selected.forEach(modelHeads::remove);
             selected.forEach(modelHeadHistory::remove);
@@ -1281,6 +1291,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                             plan.getStoredEventMembershipCount(),
                             plan.getPublishedEventCount(),
                             false);
+            if (request.isDropProtectedData()) { droppingDeletions.add(request.getDeletionId()); }
             modelDeletions.put(
                     request.getDeletionId(),
                     result);

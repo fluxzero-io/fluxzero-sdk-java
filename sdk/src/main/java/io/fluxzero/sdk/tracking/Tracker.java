@@ -115,6 +115,13 @@ public class Tracker {
         positionActions.add(new PositionAction(index, action));
     }
 
+    /** Discards callbacks from a failed batch before the error handler repeats its inputs. */
+    public void discardPositionActions() {
+        if (positionActions != null) {
+            synchronized (this) { positionActions = null; }
+        }
+    }
+
     /** Whether the batch needs a durable position acknowledgement. */
     public boolean requiresPositionAcknowledgement() {
         return positionActions != null;

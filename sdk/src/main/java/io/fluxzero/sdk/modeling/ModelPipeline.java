@@ -689,7 +689,7 @@ final class ModelPipeline {
                         return CompletableFuture.completedFuture(optional);
                     }
                     CommitModelsResult result = optional.get();
-                    if (protection != null && result.isAccepted()) {
+                    if (protection != null && result.isAccepted() && !result.isDuplicate()) {
                         protection.retain(prepared.commit());
                     }
                     if (result.getDeadlineReevaluationTime() != null) {
@@ -1762,7 +1762,7 @@ final class ModelPipeline {
         ProtectedCommand protection = protectedCommand(message);
         CompletableFuture<Object> completion = execute(request, commitPolicy, entry);
         if (protection != null) {
-            completion = protection.afterHandling(completion);
+            protection.observeCommit(completion);
         }
         if (commitPolicy.awaitAfterBatch()) {
             if (awaitAfterHandlerCommitsBeforeResults && entry.handledCompletion == null) {

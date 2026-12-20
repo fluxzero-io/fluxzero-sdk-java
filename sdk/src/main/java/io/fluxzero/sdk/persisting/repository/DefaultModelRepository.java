@@ -218,10 +218,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return resolveCurrentGraphIdentity(modelId, true, modelType, ModelBatchScope.Snapshot.EMPTY).entity().get().get();
     }
 
-    private boolean protectedValueErasure;
+    private boolean protectedValueErasure, dropOnDeletion;
 
     /** Configures erasure of newly managed protected values before this repository is used. */
-    public void configureProtectedValueErasure(boolean enabled) {
+    public void configureProtectedValueErasure(boolean enabled, boolean dropOnDeletion) {
+        this.dropOnDeletion = dropOnDeletion;
         protectedValueErasure = enabled;
     }
 
@@ -347,7 +348,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureAutomaticModelRouting(automaticModelRouting);
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
-        result.configureProtectedValueErasure(protectedValueErasure);
+        result.configureProtectedValueErasure(protectedValueErasure, dropOnDeletion);
         result.configureReplayRestoration(replayRestoration);
         result.configureLocalEventHandlers(localEventHandlers);
         return result;
@@ -501,11 +502,16 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public ModelDeletionPlan planDeletion(
             @NonNull Object modelId,
             @NonNull ModelDeletionCascade cascade) {
+        return planDeletion(modelId, cascade, dropOnDeletion);
+    }
+
+    @Override
+    public ModelDeletionPlan planDeletion(@NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
+                                          boolean dropProtectedData) {
         return client.getEventStoreClient()
                 .planModelDeletion(
                         new PlanModelDeletion(
-                                exactModelId(modelId),
-                                cascade));
+                                exactModelId(modelId), cascade, dropProtectedData));
     }
 
     @Override
@@ -522,8 +528,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             @NonNull String deletionId,
             @NonNull Object modelId,
             @NonNull ModelDeletionCascade cascade) {
-        if (cascade
-            != ModelDeletionCascade.NONE) {
+        return deleteModel(deletionId, modelId, cascade, dropOnDeletion);
+    }
+
+    @Override
+    public CompletableFuture<ModelDeletionResult> deleteModel(
+            @NonNull String deletionId, @NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
+            boolean dropProtectedData) {
+        if (cascade != ModelDeletionCascade.NONE) {
             return CompletableFuture.failedFuture(
                     new IllegalArgumentException(
                             "DESCENDANTS hard deletion requires a confirmed plan from planDeletion"));
@@ -531,7 +543,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         String exactId = exactModelId(modelId);
         return executeDeletion(
                 DeleteModel.builder()
-                        .requireProtectedValueErasure(protectedValueErasure)
+                        .dropProtectedData(dropProtectedData)
                         .deletionId(
                                 deletionId)
                         .modelId(exactId)
@@ -555,7 +567,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             @NonNull ModelDeletionPlan plan) {
         return executeDeletion(
                 DeleteModel.builder()
-                        .requireProtectedValueErasure(protectedValueErasure)
+                        .dropProtectedData(plan.isDropProtectedData())
                         .deletionId(deletionId)
                         .modelId(plan.getModelId())
                         .cascade(plan.getCascade())
@@ -2980,8 +2992,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 List<String> references = ProtectedValueKeys.from(event.getMetadata());
                 if (references.isEmpty()) { continue; }
                 String namespace = event.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
-                if (namespace == null || !Objects.equals(client.namespace(),
-                        client.forNamespace(namespace.isEmpty() ? null : namespace).namespace())) {
+                if (namespace == null || !ClientUtils.protectedNamespace(client).equals(
+                        ClientUtils.protectedNamespace(client.forNamespace(namespace.isEmpty() ? null : namespace)))) {
                     throw new UnsupportedOperationException("Protected Model references must share the Model namespace");
                 }
                 if (keys == null) {

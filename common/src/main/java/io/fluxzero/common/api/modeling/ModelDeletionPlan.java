@@ -30,6 +30,7 @@ import java.util.List;
  * executing a descendant cascade.
  */
 @Value
+@lombok.AllArgsConstructor
 public class ModelDeletionPlan extends AbstractRequestResult {
 
     /**
@@ -91,6 +92,20 @@ public class ModelDeletionPlan extends AbstractRequestResult {
      * Deterministic bounded prefix of selected IDs for operator review.
      */
     List<String> sampleModelIds;
+
+
+    /** Whether to erase managed values losing their last Model reference in this deletion. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    boolean dropProtectedData;
+
+    /** Original plan shape. A missing choice retains protected values. */
+    public ModelDeletionPlan(long requestId, String modelId, ModelDeletionCascade cascade, int maxDepth,
+                             int maxModels, long stateIndex, String fingerprint, int modelCount,
+                             int externallySharedModelCount, long storedEventMembershipCount,
+                             long publishedEventCount, List<String> sampleModelIds) {
+        this(requestId, modelId, cascade, maxDepth, maxModels, stateIndex, fingerprint, modelCount,
+             externallySharedModelCount, storedEventMembershipCount, publishedEventCount, sampleModelIds, false);
+    }
 
     /**
      * Observation timestamp.

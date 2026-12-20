@@ -53,8 +53,10 @@ import java.lang.annotation.Target;
  * updates require vault storage even when their commands are handled locally.</p>
  *
  * <p>Opt into {@code fluxzero.protectedData.erasure=true} ({@code FLUXZERO_PROTECTED_DATA_ERASURE})
- * on producers and Model applications with a supporting Runtime. Newly managed event values last until
- * the last referencing Model is permanently deleted. Automatic Model commands release unused inputs
+ * on producers and Model applications with a supporting Runtime. The independent deletion setting
+ * {@code fluxzero.protectedData.dropOnModelDeletion} controls removal at the last Model reference.
+ * Both default to true from defaults version 2026.12.20 and false earlier or without a version.
+ * Automatic Model commands release unused inputs
  * after success or final functional rejection. Explicit handlers control their own last use with
  * {@link DropProtectedData}. Existing unmarked values are unaffected.</p>
  *

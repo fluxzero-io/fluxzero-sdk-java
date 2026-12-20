@@ -145,6 +145,7 @@ public class LocalClient extends AbstractClient {
                 : new LocalSchedulingClient(messageExpiration, clock, initialPositionLag);
         this.clock = clock;
         this.namespace = namespace;
+        eventStore.getMessageStore().configureProtectedNamespace(namespace);
         this.applicationClient = applicationClient;
         this.scheduleStore.getMessageStore().configureParents(eventStore.getMessageStore(), metric ->
                 getGatewayClient(MessageType.METRICS).append(Guarantee.NONE,

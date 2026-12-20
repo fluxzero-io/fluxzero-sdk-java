@@ -216,7 +216,8 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
     protected io.fluxzero.common.api.Request adaptRequestForSession(
             io.fluxzero.common.api.Request request, WebsocketSession session) {
         if (request instanceof CommitModels commit && !commit.getProtectedValueKeys().isEmpty()
-            || request instanceof DeleteModel delete && delete.isRequireProtectedValueErasure()) {
+            || request instanceof PlanModelDeletion plan && plan.isDropProtectedData()
+            || request instanceof DeleteModel delete && delete.isDropProtectedData()) {
             WebSocketCapabilities.requireProtectedValueErasure(session.getHandshakeResponseHeaders());
         }
         if ((request instanceof io.fluxzero.common.api.modeling.GetModelEventsByIdentity

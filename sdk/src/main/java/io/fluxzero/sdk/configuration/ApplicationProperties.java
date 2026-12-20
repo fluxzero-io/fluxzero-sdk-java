@@ -74,11 +74,20 @@ import java.util.function.Supplier;
 @Slf4j
 public class ApplicationProperties {
     /**
-     * Enables managed Model event references and automatic command cleanup. Defaults to false.
+     * Enables managed Model event references and automatic command cleanup from defaults version 2026.12.20.
      * Environment variable: {@code FLUXZERO_PROTECTED_DATA_ERASURE}.
      */
     public static final String PROTECTED_VALUE_ERASURE_PROPERTY = "fluxzero.protectedData.erasure";
 
+    /** Default deletion choice. Environment variable {@code FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION}. */
+    public static final String DROP_ON_MODEL_DELETION_PROPERTY = "fluxzero.protectedData.dropOnModelDeletion";
+    private static final LocalDate PROTECTED_DATA_DEFAULTS_VERSION = LocalDate.of(2026, 12, 20);
+
+    static boolean protectedDataDefault(PropertySource source, String property) {
+        String configured = source.get(property);
+        return configured == null ? defaultsVersionAtLeast(source, PROTECTED_DATA_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
 
     /**
      * Identity of the platform task that hosts the application, configured by {@code fluxzero.task.id}. The environment name is
@@ -424,6 +433,13 @@ public class ApplicationProperties {
      *         <td>{@link #encryptValue(String)} fails when no encryption key is configured, instead of returning
      *         {@code encrypted|no-op|<value>} with the value in readable form. Existing values, including that form,
      *         stay readable. Set the property to false to retain the previous behavior.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.20}</td>
+     *         <td>{@code fluxzero.protectedData.erasure=true} and
+     *             {@code fluxzero.protectedData.dropOnModelDeletion=true}</td>
+     *         <td>Register managed references and release unused automatic command inputs. Independently
+     *         choose whether permanent deletion removes values losing their last reference.</td>
      *     </tr>
      * </table>
      * <p>

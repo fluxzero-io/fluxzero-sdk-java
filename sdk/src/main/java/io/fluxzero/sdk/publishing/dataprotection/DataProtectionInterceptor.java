@@ -353,7 +353,8 @@ public class DataProtectionInterceptor
             Metadata safeMetadata = withoutProtectedDataMetadata(metadata);
             if (!references.isEmpty()) {
                 safeMetadata = safeMetadata.with(METADATA_KEY, references)
-                        .with(NAMESPACE_METADATA_KEY, targetNamespace == null ? "" : targetNamespace);
+                        .with(NAMESPACE_METADATA_KEY, managedProtection && keyValueStore instanceof DefaultKeyValueStore store
+                                ? store.protectedNamespace(targetNamespace) : targetNamespace == null ? "" : targetNamespace);
             }
             // No durable references are published until every new value is stored successfully.
             additions.externalize(keyValueStore, Set.copyOf(references.values()));
@@ -564,12 +565,20 @@ public class DataProtectionInterceptor
         String existingNamespace = m.getMetadata().get(NAMESPACE_METADATA_KEY);
         String targetNamespace = namespace == null ? "" : namespace;
         boolean managed = managedProtection && (type == MessageType.COMMAND || type == MessageType.EVENT);
+        if (managed && keyValueStore instanceof DefaultKeyValueStore store) {
+            targetNamespace = store.protectedNamespace(namespace);
+        }
         PendingProtectedData pending = deferStorage || managed
                 ? new PendingProtectedData(namespace, managed ? m.getMessageId() : null) : null;
         Map<String, String> protectedFields = getProtectedFields(payload, namespace, pending);
-        if (protectedFields.isEmpty() && !existingFields.isEmpty()
-            && Objects.equals(existingNamespace, targetNamespace)) {
-            protectedFields = existingFields;
+        if (protectedFields.isEmpty() && !existingFields.isEmpty() && existingNamespace != null) {
+            if (existingNamespace.equals(targetNamespace)
+                || keyValueStore instanceof DefaultKeyValueStore store
+                   && store.protectedNamespace(existingNamespace.isEmpty() ? null : existingNamespace)
+                           .equals(store.protectedNamespace(namespace))) {
+                protectedFields = existingFields;
+                targetNamespace = existingNamespace;
+            }
         }
         Metadata metadata = withoutProtectedDataMetadata(m.getMetadata());
         if (!protectedFields.isEmpty()) {
@@ -780,6 +789,7 @@ public class DataProtectionInterceptor
                 protectedValues.put(fieldName, usePendingData ? pending.get(key) : store.get(key));
             } catch (Exception e) {
                 failedFields.add(fieldName);
+                m.putContext(RestoreFailure.class, RestoreFailure.INSTANCE);
                 log.warn("Failed to obtain protected field {}", fieldName, e);
             }
         });
@@ -811,18 +821,18 @@ public class DataProtectionInterceptor
         if (payload != null && payload.getClass().isRecord()) {
             JsonNode payloadTree = serializer.convert(payload, JsonNode.class);
             protectedFields.forEach((fieldName, key) -> restoreProtectedField(
-                    payload, payloadTree, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
+                    m, payload, payloadTree, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
             return new RestoredMessage(m.withPayload(serializer.convert(payloadTree, payload.getClass())), false);
         }
         if (payload != null && pending != null) {
             Object restoredPayload = pending.getOrCreateRestoredPayload(
                     () -> serializer.deserialize(serializer.serialize(payload)));
             protectedFields.forEach((fieldName, key) -> restoreProtectedField(
-                    payload, restoredPayload, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
+                    m, payload, restoredPayload, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
             return new RestoredMessage(m.withPayload(restoredPayload), false);
         }
         protectedFields.forEach((fieldName, key) -> restoreProtectedField(
-                payload, payload, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
+                m, payload, payload, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
         return new RestoredMessage(m, false);
     }
 
@@ -858,7 +868,14 @@ public class DataProtectionInterceptor
         return consumerPolicy == MissingProtectedDataPolicy.DEFAULT ? onMissingProtectedData : consumerPolicy;
     }
 
-    private void restoreProtectedField(Object logicalPayload, Object payload, String fieldName, String key,
+    /** True when a technical failure prevented a reliable restore during automatic processing. */
+    public static boolean restoreFailed(DeserializingMessage message) {
+        return message.getContext(RestoreFailure.class).isPresent();
+    }
+
+    private enum RestoreFailure { INSTANCE }
+
+    private void restoreProtectedField(DeserializingMessage message, Object logicalPayload, Object payload, String fieldName, String key,
                                         Map<String, Object> protectedValues, Set<String> failedFields,
                                         boolean dropProtectedData, KeyValueStore store,
                                         PendingProtectedData pending) {
@@ -866,6 +883,7 @@ public class DataProtectionInterceptor
             try {
                 writeProtectedProperty(logicalPayload, payload, fieldName, protectedValues.get(fieldName));
             } catch (Exception e) {
+                message.putContext(RestoreFailure.class, RestoreFailure.INSTANCE);
                 log.warn("Failed to set protected field {}", fieldName, e);
             }
         }

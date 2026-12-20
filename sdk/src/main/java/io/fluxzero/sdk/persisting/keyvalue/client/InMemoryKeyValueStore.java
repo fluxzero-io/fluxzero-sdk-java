@@ -80,8 +80,8 @@ public class InMemoryKeyValueStore implements KeyValueClient {
         }
     }
 
-    /** Drops only entries losing their last reference in this hard deletion. */
-    public synchronized void erase(Set<String> selected) {
+    /** Unlinks selected Models. A retained last value also loses automatic command ownership. */
+    public synchronized void erase(Set<String> selected, boolean dropProtectedData) {
         for (String id : selected) {
             Set<String> keys = references.remove(id);
             if (keys == null) { continue; }
@@ -91,7 +91,7 @@ public class InMemoryKeyValueStore implements KeyValueClient {
                 if (remaining.isEmpty()) {
                     models.remove(key);
                     owners.remove(key);
-                    values.remove(key);
+                    if (dropProtectedData) { values.remove(key); }
                 }
             }
         }

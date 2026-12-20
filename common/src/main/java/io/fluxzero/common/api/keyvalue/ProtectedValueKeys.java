@@ -39,13 +39,45 @@ public final class ProtectedValueKeys {
                 .filter(key -> key.startsWith(PREFIX)).distinct().toList();
     }
 
+    /** Recover managed references omitted by an older writer, without decoding ordinary event payloads. */
+    public static void recoverMissing(CommitModels commit, String namespace, java.util.function.UnaryOperator<String> normalize) {
+        var supplied = commit.getProtectedValueKeys();
+        List<List<String>> keys = null;
+        var steps = commit.getSubsteps();
+        for (int i = 0; i < steps.size(); i++) {
+            SerializedMessage event = steps.get(i).getEvent();
+            if (event == null || event.getIndex() != null || !event.metadataContainsKey("$protectedData")) { continue; }
+            List<String> references = localKeys(event, namespace, normalize);
+            if (!references.isEmpty()) {
+                if (!supplied.isEmpty() && supplied.get(i).equals(references)) { continue; }
+                if (keys == null) {
+                    keys = supplied.isEmpty() ? new ArrayList<>(Collections.nCopies(steps.size(), List.of()))
+                            : new ArrayList<>(supplied);
+                }
+                keys.set(i, references);
+            }
+        }
+        if (keys != null) { commit.setProtectedValueKeys(keys); }
+    }
+
+    private static List<String> localKeys(SerializedMessage event, String namespace,
+                                          java.util.function.UnaryOperator<String> normalize) {
+        List<String> keys = from(event.getMetadata());
+        String owner = event.getMetadataValue("$protectedDataNamespace");
+        if (!keys.isEmpty() && (owner == null || owner.isBlank() || !normalize.apply(owner).equals(namespace))) {
+            throw new IllegalArgumentException("Cannot verify protected event namespace");
+        }
+        return keys;
+    }
+
     /**
      * A migration may originate from an older client. The event already loaded by the store is authoritative
      * for the single existing-event step, even when the submitted copy lacks its original metadata.
      */
-    public static void restoreLinkedEvent(CommitModels commit, SerializedMessage stored) {
+    public static void restoreLinkedEvent(CommitModels commit, SerializedMessage stored, String namespace,
+                                          java.util.function.UnaryOperator<String> normalize) {
         if (stored == null) { return; }
-        List<String> keys = stored.metadataContainsKey("$protectedData") ? from(stored.getMetadata()) : List.of();
+        List<String> keys = stored.metadataContainsKey("$protectedData") ? localKeys(stored, namespace, normalize) : List.of();
         if (keys.isEmpty() && commit.getProtectedValueKeys().isEmpty()) { return; }
         for (int i = 0; i < commit.getSubsteps().size(); i++) {
             var step = commit.getSubsteps().get(i);

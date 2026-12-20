@@ -93,6 +93,9 @@ public class Invocation {
     @Getter(AccessLevel.NONE)
     @NonFinal
     transient ResultObservation resultObservation;
+    @Getter(AccessLevel.NONE)
+    @NonFinal
+    transient CompletableFuture<Void> callbacksDone;
 
     private Invocation(String handler) {
         this.handler = handler;
@@ -239,6 +242,22 @@ public class Invocation {
     }
 
     /**
+     * Observes completion checks and tracking's final result without changing deferred Model handling.
+     * A returned Throwable is also a failure for cleanup, even when tracking chose to continue.
+     */
+    public static CompletableFuture<Void> handlingCompletion() {
+        Invocation invocation = getCurrent();
+        if (invocation == null) { return completedResultPublicationBarrier; }
+        if (invocation.callbacksDone == null) { invocation.callbacksDone = new CompletableFuture<>(); }
+        ResultObservation observation = invocation.resultObservation;
+        if (observation == null || observation.message != DeserializingMessage.getCurrent()) {
+            return invocation.callbacksDone;
+        }
+        if (observation.owner.cleanup == null) { observation.owner.cleanup = new CompletableFuture<>(); }
+        return CompletableFuture.allOf(invocation.callbacksDone, observation.owner.cleanup);
+    }
+
+    /**
      * Returns the deferred result that an automatic handler transferred to the active tracking invocation of the
      * current message, see {@link #observeDeferredResult(CompletableFuture, Runnable)}. A handler interceptor can use
      * it after its handler returned to learn how the handling ends, for example to report a Model change that was
@@ -262,6 +281,7 @@ public class Invocation {
         private final DeserializingMessage message;
         private CompletableFuture<Object> deferred;
         private volatile CompletableFuture<Void> handled;
+        private CompletableFuture<Void> cleanup;
         private Object result;
         private volatile boolean resultObserved;
         private Runnable progress;
@@ -280,6 +300,11 @@ public class Invocation {
         /** Whether this invocation has transferred a deferred result to tracking. */
         public boolean observesDeferredResult() {
             return deferred != null;
+        }
+
+        /** Whether a retry must share the original protected input's final outcome. */
+        public boolean observesCleanup() {
+            return owner.cleanup != null;
         }
 
         /** Invokes a handler inside an existing {@link Invocation} and exposes its deferred result, if any. */
@@ -319,7 +344,18 @@ public class Invocation {
             if (handled != null) {
                 settle(result);
             }
+            if (cleanup != null) { settleCleanup(result); }
             return result;
+        }
+
+        private void settleCleanup(Object result) {
+            if (result instanceof CompletionStage<?> stage) {
+                stage.whenComplete((value, failure) -> settleCleanup(failure == null ? value : failure));
+            } else if (result instanceof Throwable failure) {
+                cleanup.completeExceptionally(failure);
+            } else {
+                cleanup.complete(null);
+            }
         }
 
         private void settle(Object result) {
@@ -470,7 +506,18 @@ public class Invocation {
 
     private void complete(Object result, Throwable error) {
         if (callbacks != null) {
-            AsyncCompletionScope.runAndAwait(() -> callbacks.forEach(c -> c.accept(result, error)));
+            try {
+                AsyncCompletionScope.runAndAwait(() -> callbacks.forEach(c -> c.accept(result, error)));
+            } catch (Throwable failure) {
+                if (callbacksDone != null) { callbacksDone.completeExceptionally(failure); }
+                throw failure;
+            }
+        }
+        if (callbacksDone != null) {
+            if (error == null || error instanceof io.fluxzero.sdk.common.exception.FunctionalException) {
+                callbacksDone.complete(null);
+            }
+            else { callbacksDone.completeExceptionally(error); }
         }
     }
 

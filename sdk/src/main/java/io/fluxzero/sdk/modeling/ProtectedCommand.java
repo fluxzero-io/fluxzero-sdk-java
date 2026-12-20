@@ -29,15 +29,16 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
+import io.fluxzero.sdk.tracking.handling.Invocation;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.function.BiFunction;
 
 /** Short-lived ownership of the original automatic command, independent of speculative Model attempts. */
@@ -47,7 +48,8 @@ final class ProtectedCommand {
     private final KeyValueClient store;
     private final Set<String> unused;
     private final CompletableFuture<Void> position;
-    private volatile CompletableFuture<Object> outcome;
+    private CompletableFuture<Object> commit;
+    private volatile ProtectedCommand currentAttempt;
 
     // Wrap only the automatic handler. The outer boundary also observes validation and authorization
     // failures before the Model pipeline starts, and registers the position barrier before async handoff.
@@ -72,16 +74,19 @@ final class ProtectedCommand {
                 return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
                     @Override
                     public Object invoke(BiFunction<Object, Object, Object> combiner) {
-                        command.outcome = null;
-                        message.putContext(ProtectedCommand.class, command);
+                        var attempt = new ProtectedCommand(command.messageId, command.store, command.unused, command.position);
+                        command.currentAttempt = attempt;
+                        message.putContext(ProtectedCommand.class, attempt);
+                        var handled = Invocation.handlingCompletion();
+                        Object result;
                         try {
-                            return delegate.invoke(combiner);
+                            result = delegate.invoke(combiner);
                         } catch (RuntimeException failure) {
-                            if (command.outcome == null) {
-                                command.afterHandling(CompletableFuture.failedFuture(failure));
-                            }
+                            attempt.finish(command, message, CompletableFuture.failedFuture(failure), handled);
                             throw failure;
                         }
+                        attempt.finish(command, message, result, handled);
+                        return result;
                     }
                 };
             }
@@ -94,7 +99,8 @@ final class ProtectedCommand {
         if (keys.isEmpty() || namespace == null) { return null; }
         var client = Fluxzero.get().client();
         var owner = client.forNamespace(namespace.isEmpty() ? null : namespace);
-        if (!Objects.equals(owner.namespace(), client.forNamespace(ClientUtils.getConsumerNamespace(message)).namespace())) {
+        if (!ClientUtils.protectedNamespace(owner).equals(
+                ClientUtils.protectedNamespace(client.forNamespace(ClientUtils.getConsumerNamespace(message))))) {
             return null;
         }
         Long index = message.getIndex();
@@ -112,7 +118,7 @@ final class ProtectedCommand {
         return new ProtectedCommand(message.getMessageId(), owner.getKeyValueClient(), keys, position);
     }
 
-    private ProtectedCommand(String messageId, KeyValueClient store, List<String> keys, CompletableFuture<Void> position) {
+    private ProtectedCommand(String messageId, KeyValueClient store, java.util.Collection<String> keys, CompletableFuture<Void> position) {
         this.messageId = messageId;
         this.store = store;
         unused = new HashSet<>(keys);
@@ -125,21 +131,45 @@ final class ProtectedCommand {
         }
     }
 
-    CompletableFuture<Object> afterHandling(CompletableFuture<Object> completion) {
-        outcome = completion;
-        return completion.whenComplete((result, error) -> {
-            if (!unused.isEmpty()) {
-                position.thenRun(() -> {
-                    // A retry can replace a failed attempt before its position is acknowledged.
-                    if (outcome == completion) { release(error); }
-                });
-            }
-        });
+    void observeCommit(CompletableFuture<Object> completion) {
+        commit = completion;
     }
 
-    private void release(Throwable failure) {
+    private void finish(ProtectedCommand owner, DeserializingMessage message, Object result,
+                        CompletableFuture<Void> handled) {
+        if (DataProtectionInterceptor.restoreFailed(message)) { return; }
+        // The interceptor chain may still fail after the Model has committed. A handler-level retry
+        // supersedes this attempt even if its own commit had already completed.
+        CompletionStage<?> outer = result instanceof CompletionStage<?> stage
+                ? stage : CompletableFuture.completedFuture(result);
+        var durable = commit;
+        var returned = outer.handle((value, error) -> {
+            Throwable failure = error == null && value instanceof Throwable t ? t : error;
+            return (durable != null || failure != null) && definitive(failure);
+        });
+        var committed = durable == null ? CompletableFuture.completedFuture(true)
+                : durable.handle((value, failure) -> definitive(failure));
+        returned.thenCombine(committed, (a, b) -> a && b)
+                .thenCombine(handled.handle((v, failure) -> definitive(failure)), (a, b) -> a && b)
+                .thenAccept(done -> {
+                    if (done && !unused.isEmpty()) {
+                        position.thenCompose(ignored -> Invocation.resultPublicationBarrier(message))
+                                .whenComplete((ignored, failure) -> {
+                                    if (definitive(failure) && owner.currentAttempt == this
+                                        && !DataProtectionInterceptor.restoreFailed(message)) {
+                                        release();
+                                    }
+                                });
+                    }
+                });
+    }
+
+    private static boolean definitive(Throwable failure) {
         while (failure instanceof CompletionException && failure.getCause() != null) { failure = failure.getCause(); }
-        if (unused.isEmpty() || failure != null && !(failure instanceof FunctionalException)) { return; }
+        return failure == null || failure instanceof FunctionalException;
+    }
+
+    private void release() {
         try {
             AsyncCompletionScope.await(() -> store.releaseProtectedValues(messageId, List.copyOf(unused)));
         } catch (RuntimeException e) {

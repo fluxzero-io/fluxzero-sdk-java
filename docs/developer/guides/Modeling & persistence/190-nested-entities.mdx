@@ -621,5 +621,10 @@ Fluxzero.get().modelRepository().deleteModel(plan).join()
 </TabItem>
 </Tabs>
 
+The plan freezes the choice to erase protected values along with the selection. Check
+`plan.isDropProtectedData()` before confirming. Pass a third boolean to `planDeletion` to override
+`fluxzero.protectedData.dropOnModelDeletion`. With `false`, the values remain and the deleted Models lose
+their links to them. With `true`, values are removed only when their last Model link disappears.
+
 Detached descendants retain enough former-parent information for lifecycle and GDPR cleanup even after their parent
 has been deleted. Globally published audit events are outside the model-stream hard-delete boundary.

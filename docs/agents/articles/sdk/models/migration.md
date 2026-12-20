@@ -9,10 +9,11 @@ This contract applies to both Java and Kotlin applications.
   `deleteOnParentDeletion = true`. This follows pathless relations and shared descendants too; a shared descendant is
   deleted when any owning parent disappears. Moving a child away in the same atomic commit preserves it.
 - `modelRepository().deleteModel(id, NONE)` physically erases that model's stream, current document, snapshots and
-  cache state while leaving the global event log untouched. With `fluxzero.protectedData.erasure=true`,
+  cache state while leaving the global event log untouched. With `fluxzero.protectedData.dropOnModelDeletion=true`,
   the last referencing Model also releases newly managed event values. Older unmarked values remain.
 - Physical descendant erasure remains a separate destructive operation and requires `planDeletion(...)` followed by
-  confirmation/execution of that exact plan.
+  confirmation/execution of that exact plan. The optional third boolean overrides the deletion property.
+  Check `plan.isDropProtectedData()`. False unlinks without erasing and prevents later cleanup through that Model.
 - Erasure fences prevent delayed document, snapshot or projection writes from resurrecting deleted data.
 - Relations closed by parent deletion remain discoverable for later descendant erasure, including nested logical
   cascades. Earlier ordinary detachments or moves are not added back to the deleted tree.

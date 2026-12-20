@@ -51,6 +51,11 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
         return namespacedClient == client ? this : new DefaultKeyValueStore(namespacedClient, serializer).withDefaultGuarantee(defaultGuarantee);
     }
 
+    /** Resolves the application-relative namespace before emitting managed references. */
+    public String protectedNamespace(String namespace) {
+        return io.fluxzero.sdk.common.ClientUtils.protectedNamespace(client.forNamespace(namespace));
+    }
+
     /** Stores a new message-owned value with a durable acknowledgement before dispatch. */
     public CompletableFuture<Void> storeProtected(String messageId, String key, Object value) {
         return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(

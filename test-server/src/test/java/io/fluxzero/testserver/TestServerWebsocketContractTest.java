@@ -163,11 +163,12 @@ class TestServerWebsocketContractTest {
         }
     }
 
-    @Test
-    void protectedModelErasureOverWebsocket() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void protectedModelErasureOverWebsocket(boolean named) {
         var builder = DefaultFluxzero.builder().addPropertySource(name ->
-                "fluxzero.protectedData.erasure".equals(name) ? "true" : null);
-        try (var app = builder.build(client("protected", UUID.randomUUID().toString()))) {
+                "fluxzero.protectedData.erasure".equals(name) || "fluxzero.protectedData.dropOnModelDeletion".equals(name) ? "true" : null);
+        try (var app = builder.build(client("protected", named ? UUID.randomUUID().toString() : null))) {
             app.apply(fc -> fc.executeModelCommit(new Message(new AddSecret("id", "value"))).join());
             var event = app.client().getTrackingClient(EVENT).readFromIndex(0, 10).getFirst();
             String key = (String) event.getMetadata().get("$protectedData", Map.class).get("secret");

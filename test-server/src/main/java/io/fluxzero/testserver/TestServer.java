@@ -369,8 +369,12 @@ public class TestServer {
         private ServerState(Duration initialPositionLag) {
             Duration messageExpiration = mapProperty("fluxzero.log.retention", Duration::parse,
                     () -> Duration.ofMinutes(2), "FLUXZERO_LOG_RETENTION");
-            clients = memoize(namespace -> new TestServerProject(
-                    LocalClient.newInstance(messageExpiration, initialPositionLag)));
+            clients = memoize(namespace -> {
+                var client = LocalClient.newInstance(messageExpiration, initialPositionLag);
+                ((io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient) client.getEventStoreClient())
+                        .getMessageStore().configureProtectedNamespace(namespace);
+                return new TestServerProject(client);
+            });
             metricsLogSupplier = memoize(
                     namespace -> new DefaultMetricsLog(getMessageStore(namespace, METRICS)));
         }
