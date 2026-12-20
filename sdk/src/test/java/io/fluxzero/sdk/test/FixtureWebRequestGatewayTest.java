@@ -25,6 +25,8 @@ import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebRequestSettings;
 import io.fluxzero.sdk.web.WebResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Duration;
 import java.util.Set;
@@ -99,6 +101,29 @@ class FixtureWebRequestGatewayTest {
                 assertEquals(withKey ? 2 : 1, endpoint.attempts.get());
             }
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false, " + ENDPOINT + ", 10, 1", "true, false, " + ENDPOINT + ", 10, 1",
+                "false, false, " + ENDPOINT + ", invalid, 2", "true, true, " + ENDPOINT + ", 10, 2",
+                "false, false, /local, 10, 2"})
+    void onlyProxyRequestsStopRetryingOnValidRetryAfter(boolean async, boolean nativeClient, String url,
+                                                       String header, int expectedAttempts) {
+        var attempts = new AtomicInteger();
+        var endpoint = new Object() {
+            @HandleGet({ENDPOINT, "/local"})
+            WebResponse handle() {
+                attempts.incrementAndGet();
+                return WebResponse.builder().status(429).header("Retry-After", header).build();
+            }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        var settings = retrySettings().toBuilder().useNativeHttpClient(nativeClient).build();
+        var request = WebRequest.get(url).build();
+        fixture.whenApplying(fc -> async ? fc.webRequestGateway().send(request, settings).join()
+                                         : fc.webRequestGateway().sendAndWait(request, settings))
+                .<WebResponse>expectResult(r -> r.getStatus() == 429 && header.equals(r.getHeader("Retry-After")));
+        assertEquals(expectedAttempts, attempts.get());
     }
 
     private static WebRequestSettings retrySettings() {

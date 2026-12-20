@@ -22,6 +22,7 @@ import lombok.Value;
 import lombok.extern.jackson.Jacksonized;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,6 +43,7 @@ import java.util.random.RandomGenerator;
  *     .timeout(Duration.ofSeconds(30))
  *     .consumer("google-traffic")
  *     .maxRetries(2)
+ *     .retryPolicy(RetryPolicy.SAFE)
  *     .retryDelay(Duration.ofMillis(250))
  *     .retryableStatusCodes(Set.of(502, 503, 504))
  *     .build();
@@ -101,17 +103,22 @@ public class WebRequestSettings {
     int maxRetries = 0;
 
     /**
-     * Fixed delay before each retry. Defaults to one second. The delay counts toward {@link #timeout}; no new attempt
-     * starts when the delay no longer fits before the request deadline. Negative values are treated as zero.
+     * Local delay before each retry. Defaults to one second. Negative values are treated as zero.
+     * On the native HTTP client, a valid {@code Retry-After} sets a minimum after {@link #retryJitter}
+     * when {@code fluxzero.web.native.honorRetryAfter} is enabled (from defaults version {@code 2026.12.17}).
+     * If the delay reaches the remaining {@link #timeout}, the last response is returned. Native HTTP also
+     * returns it when the server asks for more than both one minute and the configured local delay.
      */
     @Default
     @NonNull
     Duration retryDelay = Duration.ofSeconds(1);
 
     /**
-     * HTTP response statuses that may trigger a retry when {@link #maxRetries} is positive. Defaults to common
-     * transient server failures: 500, 502, 503, and 504. Configure an empty set to retry transport failures only, or
-     * provide a custom set for destination-specific response statuses. Other responses are returned immediately.
+     * HTTP statuses eligible for retries with a positive {@link #maxRetries}. A custom set replaces the defaults
+     * (500, 502, 503 and 504). Include 429 explicitly to retry it. An empty set allows only transport retries.
+     * The forward proxy returns a final response with a single valid {@code Retry-After} without retrying,
+     * even if the delay is zero. The caller can use {@link WebResponse#retryAfter(java.time.Instant)} to decide
+     * when to try again.
      */
     @Default
     @NonNull
@@ -127,7 +134,8 @@ public class WebRequestSettings {
     RetryPolicy retryPolicy = RetryPolicy.LEGACY;
 
     /**
-     * Randomize each retry delay uniformly between half and all of retryDelay, within the existing timeout budget.
+     * Randomize the local delay uniformly between half and all of {@link #retryDelay} before applying any
+     * {@code Retry-After} minimum.
      * Disabled by default to preserve fixed-delay configurations. Does not change fixture execution time.
      */
     @Default
@@ -148,7 +156,18 @@ public class WebRequestSettings {
         return keys.size() == 1 && keys.getFirst() != null && !keys.getFirst().isBlank() ? maxRetries : 0;
     }
 
-    /** Selects the next nonnegative retry delay; callers must still check their remaining timeout budget. */
+    /**
+     * Selects the delay for an eligible HTTP retry, honoring a single {@code Retry-After} value in seconds or
+     * as an HTTP date. Missing or invalid values leave the local delay unchanged. Callers must still check the
+     * remaining timeout before scheduling the retry.
+     */
+    public Duration nextHttpRetryDelay(WebResponse response) {
+        Duration local = nextRetryDelay();
+        Duration minimum = RetryAfter.delay(response, Instant::now).orElse(Duration.ZERO);
+        return minimum.compareTo(local) > 0 ? minimum : local;
+    }
+
+    /** Selects the nonnegative local retry delay. Callers must still check their remaining timeout budget. */
     public Duration nextRetryDelay() {
         return nextRetryDelay(ThreadLocalRandom.current());
     }
