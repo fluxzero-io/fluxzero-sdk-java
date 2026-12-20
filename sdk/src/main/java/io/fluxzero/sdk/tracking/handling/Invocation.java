@@ -93,6 +93,9 @@ public class Invocation {
     @Getter(AccessLevel.NONE)
     @NonFinal
     transient ResultObservation resultObservation;
+    @Getter(AccessLevel.NONE)
+    @NonFinal
+    transient CompletableFuture<Void> callbacksDone;
 
     private Invocation(String handler) {
         this.handler = handler;
@@ -239,6 +242,24 @@ public class Invocation {
     }
 
     /**
+     * Observes completion checks and tracking's final result without changing deferred Model handling.
+     * A returned Throwable is a handled result. An error that escapes tracking's error handler
+     * leaves the input available for recovery, even when tracking does not await asynchronous results.
+     */
+    public static CompletableFuture<Void> handlingCompletion(DeserializingMessage message) {
+        Invocation invocation = getCurrent();
+        if (invocation == null) { return completedResultPublicationBarrier; }
+        if (invocation.callbacksDone == null) { invocation.callbacksDone = new CompletableFuture<>(); }
+        ResultObservation observation = invocation.resultObservation;
+        // An error handler may call retry on a worker without the original thread-local context.
+        if (observation == null || observation.message != message) {
+            return invocation.callbacksDone;
+        }
+        if (observation.owner.handled == null) { observation.owner.handled = new CompletableFuture<>(); }
+        return CompletableFuture.allOf(invocation.callbacksDone, observation.owner.handled);
+    }
+
+    /**
      * Returns the deferred result that an automatic handler transferred to the active tracking invocation of the
      * current message, see {@link #observeDeferredResult(CompletableFuture, Runnable)}. A handler interceptor can use
      * it after its handler returned to learn how the handling ends, for example to report a Model change that was
@@ -280,6 +301,11 @@ public class Invocation {
         /** Whether this invocation has transferred a deferred result to tracking. */
         public boolean observesDeferredResult() {
             return deferred != null;
+        }
+
+        /** Whether a retry must share the original protected input's final outcome. */
+        public boolean observesCleanup() {
+            return owner.handled != null;
         }
 
         /** Invokes a handler inside an existing {@link Invocation} and exposes its deferred result, if any. */
@@ -470,8 +496,15 @@ public class Invocation {
 
     private void complete(Object result, Throwable error) {
         if (callbacks != null) {
-            AsyncCompletionScope.runAndAwait(() -> callbacks.forEach(c -> c.accept(result, error)));
+            try {
+                AsyncCompletionScope.runAndAwait(() -> callbacks.forEach(c -> c.accept(result, error)));
+            } catch (Throwable failure) {
+                // A failed success callback triggers a second pass with the error. Wait for that pass too.
+                if (error != null && callbacksDone != null) { callbacksDone.complete(null); }
+                throw failure;
+            }
         }
+        if (callbacksDone != null) { callbacksDone.complete(null); }
     }
 
     void completeLocal(Object result, Throwable error) {
@@ -482,6 +515,8 @@ public class Invocation {
             if (error == null && !callbacks.isEmpty()
                 && callbacks.getFirst() instanceof CompletionChecks checks && !checks.passed) {
                 complete(null, failure);
+            } else if (callbacksDone != null) {
+                callbacksDone.complete(null);
             }
             throw failure;
         }

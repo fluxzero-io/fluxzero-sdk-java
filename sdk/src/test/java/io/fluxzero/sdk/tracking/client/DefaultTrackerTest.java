@@ -333,6 +333,39 @@ class DefaultTrackerTest {
     }
 
     @Test
+    void failedPositionCannotReleaseProtectedInputsAndOnlyAcknowledgedPrefixIsReleased() throws Exception {
+        TrackingClient client = trackingClient();
+        var config = ConsumerConfiguration.builder().name("consumer").build();
+        var context = new Tracker("trackerId", MessageType.COMMAND, null, config, null);
+        var worker = createTracker(client, config, context);
+        setRunning(worker, true);
+        var first = new CompletableFuture<Void>();
+        var next = new CompletableFuture<Void>();
+        context.afterPositionStored(42L, () -> org.junit.jupiter.api.Assertions.fail("Stale batch attempt"));
+        context.discardPositionActions();
+        context.afterPositionStored(42L, () -> first.complete(null));
+        context.afterPositionStored(43L, () -> next.complete(null));
+        when(client.storePosition(eq("consumer"), any(), eq(42L))).thenReturn(
+                new InterruptingFuture(), CompletableFuture.completedFuture(null));
+        Method method = DefaultTracker.class.getDeclaredMethod("storePosition", Long.class, int[].class);
+        method.setAccessible(true);
+        Tracker previous = Tracker.current.get();
+        Tracker.current.set(context);
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(InvocationTargetException.class,
+                    () -> method.invoke(worker, 42L, new int[]{0, 128}));
+            assertTrue(Thread.interrupted());
+            assertFalse(first.isDone());
+            method.invoke(worker, 42L, new int[]{0, 128});
+            assertTrue(first.isDone());
+            assertFalse(next.isDone());
+        } finally {
+            Thread.interrupted();
+            if (previous == null) { Tracker.current.remove(); } else { Tracker.current.set(previous); }
+        }
+    }
+
+    @Test
     void storePositionPreservesInterruptAndDoesNotRetryInterruptedWait() throws Exception {
         TrackingClient trackingClient = trackingClient();
         ConsumerConfiguration config = ConsumerConfiguration.builder().name("consumer").build();

@@ -52,6 +52,39 @@ public final class WebSocketCapabilities {
     public static final String RUNTIME_SESSION_ID_HEADER = "Fluxzero-Runtime-Session-Id";
     public static final String RUNTIME_VERSION_HEADER = "Fluxzero-Runtime-Version";
 
+    /** Managed protected values, conditional release and last-Model erasure. */
+    public static final String PROTECTED_VALUE_ERASURE_HEADER = "Fluxzero-Protected-Value-Erasure";
+
+    /** Version 2 carries explicit Model references, including in compact commit batches. */
+    public static final String PROTECTED_VALUE_ERASURE_VERSION = "2";
+
+    /** Namespace comparison policy for protected references. Case-only aliases require a known policy for writes. */
+    public static final String PROTECTED_VALUE_NAMESPACE_HEADER = "Fluxzero-Protected-Value-Namespace";
+
+    /** True only when the peer advertises the managed value protocol on this session. */
+    public static boolean supportsProtectedValueErasure(Map<String, List<String>> headers) {
+        return headers != null && headers.entrySet().stream().anyMatch(entry ->
+                PROTECTED_VALUE_ERASURE_HEADER.equalsIgnoreCase(entry.getKey())
+                && entry.getValue() != null && entry.getValue().contains(PROTECTED_VALUE_ERASURE_VERSION));
+    }
+
+    /** Whether the server normalizes namespace identifiers to lowercase before storage. */
+    public static boolean usesLowercaseProtectedNamespaces(Map<String, List<String>> headers) {
+        return getHeaderValue(headers, PROTECTED_VALUE_NAMESPACE_HEADER).filter("lowercase"::equals).isPresent();
+    }
+
+    /** Whether the server confirms that namespace identifiers are case-sensitive. */
+    public static boolean usesExactProtectedNamespaces(Map<String, List<String>> headers) {
+        return getHeaderValue(headers, PROTECTED_VALUE_NAMESPACE_HEADER).filter("exact"::equals).isPresent();
+    }
+
+    /** Reject operations requiring erasure when the current connection did not negotiate it. */
+    public static void requireProtectedValueErasure(Map<String, List<String>> headers) {
+        if (!supportsProtectedValueErasure(headers)) {
+            throw new UnsupportedOperationException("This Runtime does not support protected value erasure");
+        }
+    }
+
     /** Published-event replay can materialize directly into its configured Model collections. */
     public static final String LIVE_MODEL_MIGRATION_VERSION_HEADER = "Fluxzero-Live-Model-Migration-Version";
 

@@ -3059,8 +3059,8 @@ public class TestFixture implements Given<TestFixture>, When {
                     activeHandlers.push(activeHandler);
                 }
                 try {
-                    if (m.containsMetadata(DataProtectionInterceptor.METADATA_KEY) && invoker.getMethod().isAnnotationPresent(DropProtectedData.class)) {
-                        testFixture.droppedProtectedData.add(m.getMessageId());
+                    if (m.containsMetadata(DataProtectionInterceptor.METADATA_KEY)) {
+                        m.putContext(DataProtectionInterceptor.DropObserver.class, testFixture.droppedProtectedData::add);
                     }
                     testFixture.recordObservation(TestFixtureObservation.handling(m, invoker));
                     var traceScope = testFixture.fixtureResult.getTrace().beginHandling(m, invoker);
@@ -3360,6 +3360,19 @@ public class TestFixture implements Given<TestFixture>, When {
                 }
             }
             Function<DeserializingMessage, Object> intercepted = handling;
+            if (configuration != null && configuration.passive()
+                && message.containsMetadata(DataProtectionInterceptor.METADATA_KEY)) {
+                // A synchronous tracking stand-in has no current Tracker. Scope the consumer to this handler.
+                var previous = message.getContext(ConsumerConfiguration.class);
+                message.putContext(ConsumerConfiguration.class, configuration);
+                try {
+                    return AdhocDispatchInterceptor.runWithAdhocInterceptors(
+                            () -> intercepted.apply(message), dispatchInterceptors);
+                } finally {
+                    message.withoutContext(ConsumerConfiguration.class);
+                    previous.ifPresent(value -> message.putContext(ConsumerConfiguration.class, value));
+                }
+            }
             return AdhocDispatchInterceptor.runWithAdhocInterceptors(
                     () -> intercepted.apply(message), dispatchInterceptors);
         };

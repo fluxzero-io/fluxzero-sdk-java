@@ -503,8 +503,15 @@ public final class ModelRelationshipQueries {
             String rootId,
             ModelDeletionCascade cascade,
             List<String> orderedIds) {
+        return deletionFingerprint(rootId, cascade, orderedIds, false);
+    }
+
+    /** Bind the value policy to confirmation, retaining legacy fingerprints for non-dropping plans. */
+    public static String deletionFingerprint(String rootId, ModelDeletionCascade cascade,
+                                             List<String> orderedIds, boolean dropProtectedData) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            if (dropProtectedData) { digest.update((byte) 0xff); }
             updateDigest(digest, rootId);
             updateDigest(digest, cascade.name());
             orderedIds.forEach(value -> updateDigest(digest, value));

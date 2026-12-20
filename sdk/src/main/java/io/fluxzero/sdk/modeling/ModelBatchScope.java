@@ -840,12 +840,12 @@ public final class ModelBatchScope {
             }
         }
 
-        void submit(Function<Boolean, CompletableFuture<Object>> action) {
+        CompletableFuture<Object> submit(Function<Boolean, CompletableFuture<Object>> action) {
             claimed = true;
             if (progressRequested) {
                 requestProgress(List.of(this));
             }
-            attempt.submit(() -> execute(action));
+            return attempt.submit(() -> execute(action));
         }
 
         @Override

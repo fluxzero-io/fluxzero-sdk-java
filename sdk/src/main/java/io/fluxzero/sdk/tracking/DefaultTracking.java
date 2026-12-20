@@ -844,8 +844,12 @@ public class DefaultTracking implements Tracking {
             } catch (Throwable e) {
                 config.getErrorHandler().handleError(
                         e, format("Failed to handle batch of consumer %s", config.getName()),
-                        () -> handleBatch(readConsumerMessages(serializedMessages, topic, trackingClient,
-                                                              activeChunkedMessages, config), handlers, config, false));
+                        () -> {
+                            Tracker current = Tracker.current.get();
+                            if (current != null) { current.discardPositionActions(); }
+                            handleBatch(readConsumerMessages(serializedMessages, topic, trackingClient,
+                                                             activeChunkedMessages, config), handlers, config, false);
+                        });
             }
         };
     }
@@ -1355,7 +1359,7 @@ public class DefaultTracking implements Tracking {
             }
             if (result instanceof CompletionStage<?>) {
                 var context = message.captureContext();
-                result = observation.observesDeferredResult()
+                result = observation.observesDeferredResult() || observation.observesCleanup()
                         ? ((CompletionStage<Object>) result).exceptionallyAsync(
                                 context.wrap(e -> processError(e, message, h, handler, config, retry)),
                                 messageHandlerExecutor)

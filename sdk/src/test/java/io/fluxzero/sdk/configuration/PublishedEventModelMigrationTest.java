@@ -17,9 +17,14 @@
 package io.fluxzero.sdk.configuration;
 
 import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.modeling.EntityId;
@@ -31,7 +36,9 @@ import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import java.util.function.BooleanSupplier;
 
 import static io.fluxzero.common.MessageType.EVENT;
@@ -145,6 +152,40 @@ class PublishedEventModelMigrationTest {
             assertFalse(client.getTrackingClient(EVENT)
                                 .getPosition(migration.name())
                                 .isNew(new int[]{0, MAX_SEGMENT}));
+        }
+    }
+
+    @Test
+    @Timeout(value = 5, unit = TimeUnit.SECONDS)
+    void migrationUsesOnlyLocalKeysFromTheStoredEnvelopeEvenWhenTheSerializerReplacesMetadata() throws Exception {
+        LocalClient client = LocalClient.newInstance(null);
+        JacksonSerializer serializer = new JacksonSerializer() {
+            @Override
+            public Stream<DeserializingMessage> deserializeMessages(
+                    Stream<SerializedMessage> messages, MessageType type, String topic) {
+                return super.deserializeMessages(messages, type, topic).map(m -> m.withMetadata(Metadata.empty()));
+            }
+        };
+        var values = client.getKeyValueClient();
+        String local = "fz-protected-1:local", foreign = "fz-protected-1:foreign";
+        values.putProtectedValue("first", local, serializer.serialize("one")).join();
+        values.putProtectedValue("second", foreign, serializer.serialize("two")).join();
+        try (var migration = PublishedEventModelMigration.builder().name("protected-replay").client(client)
+                .serializer(serializer).modelTypes(LegacyModel.class).build()) {
+            migration.replay();
+            client.getGatewayClient(EVENT).append(Guarantee.STORED,
+                    new Message(new LegacyIncrement("legacy", 1), Metadata.of(
+                            "$protectedData", Map.of("name", local), "$protectedDataNamespace", "public"))
+                            .serialize(serializer),
+                    new Message(new LegacyIncrement("legacy", 2), Metadata.of(
+                            "$protectedData", Map.of("name", foreign), "$protectedDataNamespace", "PUBLIC"))
+                            .serialize(serializer)).join();
+            await(() -> !client.getTrackingClient(EVENT).getPosition(migration.name()).isNew(new int[]{0, MAX_SEGMENT})
+                        && migration.repository().load("legacy", LegacyModel.class)
+                           .map(LegacyModel.class::cast).map(model -> model.value() == 3).orElse(false));
+            migration.repository().deleteModel("legacy", ModelDeletionCascade.NONE, true).join();
+            assertNull(values.getValue(local));
+            assertEquals(serializer.serialize("two"), values.getValue(foreign));
         }
     }
 

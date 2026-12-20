@@ -59,6 +59,21 @@ public class PlanModelDeletion extends Request {
      */
     int maxSampleSize;
 
+
+    /** Whether to erase managed values losing their last Model reference in this deletion. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    boolean dropProtectedData;
+
+    /** Plans a deletion retaining protected values, as in the original protocol. */
+    public PlanModelDeletion(String modelId, ModelDeletionCascade cascade, int maxDepth, int maxModels, int maxSampleSize) {
+        this(modelId, cascade, maxDepth, maxModels, maxSampleSize, false);
+    }
+
+    /** Plans a deletion with the default selection bounds and an explicit value policy. */
+    public PlanModelDeletion(String modelId, ModelDeletionCascade cascade, boolean dropProtectedData) {
+        this(modelId, cascade, DEFAULT_MAX_DEPTH, DEFAULT_MAX_MODELS, DEFAULT_SAMPLE_SIZE, dropProtectedData);
+    }
+
     public PlanModelDeletion(
             String modelId,
             ModelDeletionCascade cascade) {

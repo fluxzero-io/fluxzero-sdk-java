@@ -119,6 +119,15 @@ public class ClientUtils {
      */
     public static final Marker ignoreMarker = MarkerFactory.getMarker("ignoreError");
 
+    /** Returns the concrete namespace used for protected references, including the default WebSocket namespace. */
+    public static String protectedNamespace(Client client) {
+        String namespace = client.namespace();
+        if (namespace != null && namespace.isBlank()) {
+            throw new IllegalArgumentException("Protected values require a non-blank namespace");
+        }
+        return namespace == null ? "public" : namespace;
+    }
+
     /**
      * Returns whether the supplied client addresses the namespace configured for the application itself.
      * <p>

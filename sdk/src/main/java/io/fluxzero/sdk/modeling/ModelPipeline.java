@@ -40,6 +40,7 @@ import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.DiscardedEventValues;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import lombok.extern.slf4j.Slf4j;
 
@@ -203,7 +204,7 @@ final class ModelPipeline {
                     message.getMessageId(), evaluation, ModelConflictPolicy.FAIL));
             var captured = ThreadLocalContext.capture();
             return repositoryCommit.trackLocalCommit(evaluation, message, false,
-                    () -> commitAtomicPrepared(evaluation, prepared, captured)).thenAccept(result -> {
+                    () -> commitAtomicPrepared(evaluation, prepared, captured, null)).thenAccept(result -> {
                 CommitModelsResult committed = result.orElseThrow(() ->
                         new IllegalStateException("An atomic Graph update must submit a checked revision"));
                 if (!committed.isAccepted()) {
@@ -221,17 +222,20 @@ final class ModelPipeline {
 
     private CompletableFuture<Optional<CommitModelsResult>> commitAtomicPrepared(
             CommitAttempt evaluation, java.util.concurrent.atomic.AtomicReference<Commit.Outcome> prepared,
-            ThreadLocalContext.Snapshot context) {
-        return repositoryCommit.commitPrepared(prepared.get(), null, -1).thenCompose(result -> {
-            if (result.isEmpty() || result.get().getDeadlineReevaluationTime() == null) {
-                return CompletableFuture.completedFuture(result);
-            }
-            return invoke(context, () -> {
+            ThreadLocalContext.Snapshot context, DiscardedEventValues previous) {
+        Commit.Outcome attempt = prepared.get();
+        if (previous != null) { previous.submitting(attempt.commit()); }
+        return repositoryCommit.commitPrepared(attempt, null, -1).thenCompose(result -> {
+            if (result.isEmpty()) { return CompletableFuture.completedFuture(result); }
+            var discarded = discardedValues(previous, evaluation, attempt, result.get());
+            var completion = result.get().getDeadlineReevaluationTime() == null
+                    ? CompletableFuture.completedFuture(result) : invoke(context, () -> {
                 evaluation.reevaluateDeadlines(result.get().getDeadlineReevaluationTime());
                 prepared.set(repositoryCommit.prepareDeadlineReevaluation(
                         prepared.get().commit().getCommitId(), prepared.get(), evaluation));
-                return commitAtomicPrepared(evaluation, prepared, context);
+                return commitAtomicPrepared(evaluation, prepared, context, discarded);
             }, "Atomic deadline reevaluation returned null", !localHandlingEnabled.getAsBoolean());
+            return previous == null && discarded != null ? discarded.finish(completion) : completion;
         });
     }
 
@@ -376,13 +380,14 @@ final class ModelPipeline {
     private CompletableFuture<Object> execute(
             ExecutionRequest request,
             ModelCommitPolicy policy) {
-        return execute(request, policy, null);
+        return execute(request, policy, null, null);
     }
 
     private CompletableFuture<Object> execute(
             ExecutionRequest request,
             ModelCommitPolicy policy,
-            ModelBatchScope.CommitCoordination preparedEntry) {
+            ModelBatchScope.CommitCoordination preparedEntry,
+            ProtectedCommand protection) {
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, request.message(), policy, batchLifecycle)
                 : preparedEntry;
@@ -412,7 +417,7 @@ final class ModelPipeline {
                 ModelBatchScope.stage(ModelBatchScope.namespace(request.message()), entry);
             }
             entry.initialize(attempt.orderingModelIds());
-            entry.submit(dependent -> {
+            var execution = entry.submit(dependent -> {
                 CompletableFuture<CommitAttempt> ready = dependent
                         ? entry.afterDependencies(
                                 () -> context.supply(() -> ModelBatchScope.withDependency(
@@ -434,6 +439,9 @@ final class ModelPipeline {
                             request.mode() == Mode.REPLAY || request.mode() == Mode.MIGRATE);
                 }));
             });
+            // An interceptor can cancel Fluxzero.commit() or the deferred handler result mid-retry.
+            // Neither cancels the actual execution, which can still submit and reuse the input.
+            if (protection != null) { protection.observeCommit(execution); }
         } catch (Throwable failure) {
             entry.fail(failure);
         }
@@ -610,7 +618,8 @@ final class ModelPipeline {
                                     migration, existingEvent, transportBatch, transportSlot,
                                     !localHandlingEnabled.getAsBoolean(),
                                     admissionSession,
-                                    ModelBatchScope.namespace(message)),
+                                    ModelBatchScope.namespace(message),
+                                    protectedCommand(message)),
                             () -> commitAdmission.release(admissionSession)),
                     "Tracked model commit returned null");
         } catch (Throwable failure) {
@@ -633,7 +642,7 @@ final class ModelPipeline {
         return commit(
                 repositoryCommit, commitId, evaluation, conflictPolicy,
                 retry, false, false, batch, batchSlot,
-                asynchronousReevaluation, null, null);
+                asynchronousReevaluation, null, null, null);
     }
 
     private static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -648,7 +657,7 @@ final class ModelPipeline {
             int batchSlot,
             boolean asynchronousReevaluation,
             ModelCommitAdmission.Session admissionSession,
-            String namespace) {
+            String namespace, ProtectedCommand protection) {
         Objects.requireNonNull(retry, "retry");
         Commit.Outcome original = repositoryCommit.prepare(
                 commitId, evaluation, conflictPolicy, migration, existingEvent);
@@ -656,7 +665,7 @@ final class ModelPipeline {
                 repositoryCommit, commitId, evaluation, conflictPolicy,
                 original, original, retry,
                 ThreadLocalContext.capture(), evaluation.preparationRetries(), batch, batchSlot,
-                asynchronousReevaluation, admissionSession, namespace);
+                asynchronousReevaluation, admissionSession, namespace, protection, null);
     }
 
     private static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -673,76 +682,100 @@ final class ModelPipeline {
             int batchSlot,
             boolean asynchronousReevaluation,
             ModelCommitAdmission.Session admissionSession,
-            String namespace) {
+            String namespace, ProtectedCommand protection, DiscardedEventValues previous) {
+        if (previous != null) { previous.submitting(prepared.commit()); }
         CompletableFuture<Optional<CommitModelsResult>> submission = admissionSession == null
-                ? repositoryCommit.commitPrepared(prepared, batch, batchSlot)
+                ? repositoryCommit.commitPrepared(prepared, batch, batchSlot, protection)
                 : admissionSession.submit(
                         () -> admissionScope(namespace, evaluation, prepared),
                         batch, batchSlot,
                         (effectiveBatch, effectiveSlot) -> context.supply(() -> repositoryCommit.commitPrepared(
-                                prepared, effectiveBatch, effectiveSlot)));
+                                prepared, effectiveBatch, effectiveSlot, protection)));
         return submission
                 .thenCompose(optional -> {
                     if (optional.isEmpty()) {
                         return CompletableFuture.completedFuture(optional);
                     }
                     CommitModelsResult result = optional.get();
-                    if (result.getDeadlineReevaluationTime() != null) {
-                        return invoke(context, () -> {
-                            evaluation.reevaluateDeadlines(result.getDeadlineReevaluationTime());
-                            Commit.Outcome recalculated = repositoryCommit.prepareDeadlineReevaluation(
-                                    commitId, prepared, evaluation);
-                            return commit(repositoryCommit, commitId, evaluation, conflictPolicy,
-                                    original, recalculated, retry, context, attempts, null, -1,
-                                    asynchronousReevaluation, admissionSession, namespace);
-                        }, "Deadline reevaluation returned null", asynchronousReevaluation);
-                    }
-                    if (retry.accepting()) {
-                        if (!result.isRebaseRequired()) {
-                            return result.isAccepted() ? CompletableFuture.completedFuture(optional)
-                                    : CompletableFuture.failedFuture(new ModelCommitConflictException(result));
-                        }
-                        if (attempts >= retry.maxAttempts()) {
-                            return CompletableFuture.failedFuture(new IllegalStateException(
-                                    "Model commit '%s' remained stale after %d apply-only rebases"
-                                            .formatted(commitId, retry.maxAttempts())));
-                        }
-                    } else if (result.isAccepted()) {
+                    if (result.isAccepted() && !result.isDuplicate()) {
                         return CompletableFuture.completedFuture(optional);
                     }
-                    return retryDecision(result, attempts, retry, context, asynchronousReevaluation)
-                            .thenCompose(ignored -> invoke(
-                                    context,
-                                    () -> retry.evaluator().reevaluate(
-                                            result, evaluation),
-                                    "Model commit reevaluation returned null",
-                                    asynchronousReevaluation))
-                            .thenCompose(context.wrap(next -> {
-                                if (retry.accepting()
-                                    && !validRebaseBoundary(
-                                            evaluation, result.getRebaseStateIndex(),
-                                            next.readStateIndex())) {
-                                    return CompletableFuture.failedFuture(new IllegalStateException(
-                                            "Model commit '%s' rebase loaded state index %d instead of requested %d"
-                                                    .formatted(
-                                                            commitId, next.readStateIndex(),
-                                                            result.getRebaseStateIndex())));
-                                }
-                                Commit.Outcome nextPrepared =
-                                        retry.accepting()
-                                        && !original.hasCascadedDeletion()
-                                        && evaluation.cascadeRootIds().isEmpty()
-                                                ? repositoryCommit.prepareRebased(commitId, original, next)
-                                                : repositoryCommit.prepareRetry(
-                                                        commitId, original, next, conflictPolicy);
-                                return commit(
-                                        repositoryCommit, commitId, next, conflictPolicy,
-                                        original, nextPrepared, retry,
-                                        context, attempts + 1, null, -1,
-                                        asynchronousReevaluation,
-                                        admissionSession, namespace);
-                            }));
+                    var discarded = discardedValues(previous, evaluation, prepared, result);
+                    var completion = result.isAccepted() ? CompletableFuture.completedFuture(optional)
+                            : retryCommit(repositoryCommit, commitId, evaluation, conflictPolicy, original, prepared,
+                                          retry, context, attempts, asynchronousReevaluation, admissionSession,
+                                          namespace, protection, discarded, result);
+                    return previous == null && discarded != null ? discarded.finish(completion) : completion;
                 });
+    }
+
+    private static DiscardedEventValues discardedValues(DiscardedEventValues previous, CommitAttempt evaluation,
+                                                         Commit.Outcome prepared, CommitModelsResult result) {
+        if (result.isAccepted() && !result.isDuplicate()) { return previous; }
+        if (previous == null && prepared.commit().getProtectedValueKeys().isEmpty()) { return null; }
+        var discarded = previous == null ? new DiscardedEventValues() : previous;
+        discarded.collect(evaluation.steps().stream().map(CommitAttempt.Step::message), prepared.commit());
+        return discarded;
+    }
+
+    private static CompletableFuture<Optional<CommitModelsResult>> retryCommit(
+            Commit repositoryCommit, String commitId, CommitAttempt evaluation, ModelConflictPolicy conflictPolicy,
+            Commit.Outcome original, Commit.Outcome prepared, Retry retry, ThreadLocalContext.Snapshot context,
+            int attempts, boolean asynchronousReevaluation, ModelCommitAdmission.Session admissionSession,
+            String namespace, ProtectedCommand protection, DiscardedEventValues discarded,
+            CommitModelsResult result) {
+        if (result.getDeadlineReevaluationTime() != null) {
+            return invoke(context, () -> {
+                evaluation.reevaluateDeadlines(result.getDeadlineReevaluationTime());
+                Commit.Outcome recalculated = repositoryCommit.prepareDeadlineReevaluation(
+                        commitId, prepared, evaluation);
+                return commit(repositoryCommit, commitId, evaluation, conflictPolicy,
+                        original, recalculated, retry, context, attempts, null, -1,
+                        asynchronousReevaluation, admissionSession, namespace, protection, discarded);
+            }, "Deadline reevaluation returned null", asynchronousReevaluation);
+        }
+        if (retry.accepting()) {
+            if (!result.isRebaseRequired()) {
+                return CompletableFuture.failedFuture(new ModelCommitConflictException(result));
+            }
+            if (attempts >= retry.maxAttempts()) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "Model commit '%s' remained stale after %d apply-only rebases"
+                                .formatted(commitId, retry.maxAttempts())));
+            }
+        }
+        return retryDecision(result, attempts, retry, context, asynchronousReevaluation)
+                .thenCompose(ignored -> invoke(
+                        context,
+                        () -> retry.evaluator().reevaluate(
+                                result, evaluation),
+                        "Model commit reevaluation returned null",
+                        asynchronousReevaluation))
+                .thenCompose(context.wrap(next -> {
+                    if (retry.accepting()
+                        && !validRebaseBoundary(
+                                evaluation, result.getRebaseStateIndex(),
+                                next.readStateIndex())) {
+                        return CompletableFuture.failedFuture(new IllegalStateException(
+                                "Model commit '%s' rebase loaded state index %d instead of requested %d"
+                                        .formatted(
+                                                commitId, next.readStateIndex(),
+                                                result.getRebaseStateIndex())));
+                    }
+                    Commit.Outcome nextPrepared =
+                            retry.accepting()
+                            && !original.hasCascadedDeletion()
+                            && evaluation.cascadeRootIds().isEmpty()
+                                    ? repositoryCommit.prepareRebased(commitId, original, next)
+                                    : repositoryCommit.prepareRetry(
+                                            commitId, original, next, conflictPolicy);
+                    return commit(
+                            repositoryCommit, commitId, next, conflictPolicy,
+                            original, nextPrepared, retry,
+                            context, attempts + 1, null, -1,
+                            asynchronousReevaluation,
+                            admissionSession, namespace, protection, discarded);
+                }));
     }
 
     private static ModelCommitAdmission.Scope admissionScope(
@@ -1737,6 +1770,11 @@ final class ModelPipeline {
         }
     }
 
+    private ProtectedCommand protectedCommand(DeserializingMessage message) {
+        return repository.managesProtectedValues()
+                ? message.getContext(ProtectedCommand.class).orElse(null) : null;
+    }
+
     private Object executeAutomatic(
             DeserializingMessage message,
             ModelCommitPolicy commitPolicy,
@@ -1749,7 +1787,9 @@ final class ModelPipeline {
         if (commitPolicy.awaitAfterBatch() && awaitAfterHandlerCommitsBeforeResults) {
             entry.handledCompletion = Invocation.observeDeferredResult(entry.attempt().completion(), entry::commitCurrent);
         }
-        CompletableFuture<Object> completion = execute(request, commitPolicy, entry);
+        ProtectedCommand protection = protectedCommand(message);
+        if (protection != null) { protection.evaluating(); }
+        CompletableFuture<Object> completion = execute(request, commitPolicy, entry, protection);
         if (commitPolicy.awaitAfterBatch()) {
             if (awaitAfterHandlerCommitsBeforeResults && entry.handledCompletion == null) {
                 Invocation.awaitBeforeResultPublication(message, completion);

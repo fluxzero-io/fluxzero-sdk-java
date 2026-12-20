@@ -24,6 +24,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface KeyValueClient extends AutoCloseable {
 
+    /** Whether the current peer supports managed protected values. Older clients keep legacy behavior. */
+    default boolean supportsProtectedValueErasure() { return false; }
+
     /**
      * Adds or replaces the given value in the key value store.
      *
@@ -69,6 +72,20 @@ public interface KeyValueClient extends AutoCloseable {
      * @return a handle that enables clients to wait until the command was safely sent to the store
      */
     CompletableFuture<Void> deleteValue(String key, Guarantee guarantee);
+
+    /**
+     * Stores a new message-owned value, eligible for last-Model erasure. An identical write is idempotent
+     * while the message owns the value. Callers must generate a fresh key for each new value.
+     * The store keeps no record of erased keys.
+     */
+    default CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Protected value erasure unavailable"));
+    }
+
+    /** Releases only values still owned by this message and unused by Models. */
+    default CompletableFuture<Void> releaseProtectedValues(String messageId, java.util.List<String> keys) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Protected value erasure unavailable"));
+    }
 
     @Override
     void close();

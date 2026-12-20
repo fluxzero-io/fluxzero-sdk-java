@@ -416,6 +416,13 @@ public class DeserializingMessage implements HasMessage {
         return message == null ? null : message.getMessageId();
     }
 
+    private enum SplitCommand { INSTANCE }
+
+    /** Whether this tracked command shares its position with another part after upcasting. */
+    public boolean isSplitCommand() {
+        return getContext(SplitCommand.class).isPresent();
+    }
+
     /**
      * Returns the stored message index, or a schedule deadline converted to an index for a locally constructed
      * schedule; other local messages return null.
@@ -751,6 +758,16 @@ public class DeserializingMessage implements HasMessage {
         try {
             for (int i = 0; i < messages.size(); i++) {
                 DeserializingMessage message = messages.get(i);
+                // A split upcast yields consecutive messages for the same transport index. Establish
+                // this before the first part can be handed to an asynchronous handler.
+                if (message.messageType == MessageType.COMMAND && i + 1 < messages.size()) {
+                    Long index = message.getIndex();
+                    DeserializingMessage next = messages.get(i + 1);
+                    if (index != null && index.equals(next.getIndex())) {
+                        message.putContext(SplitCommand.class, SplitCommand.INSTANCE);
+                        next.putContext(SplitCommand.class, SplitCommand.INSTANCE);
+                    }
+                }
                 if (ownsBatch) {
                     activateMessageBatch(
                             message, sharedResources, i);

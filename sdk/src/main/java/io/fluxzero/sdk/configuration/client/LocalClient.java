@@ -140,7 +140,7 @@ public class LocalClient extends AbstractClient {
                           LocalClient applicationClient, Clock clock) {
         this.messageExpiration = messageExpiration;
         this.initialPositionLag = initialPositionLag;
-        this.eventStore = new LocalEventStoreClient(messageExpiration, initialPositionLag);
+        this.eventStore = new LocalEventStoreClient(messageExpiration, initialPositionLag, this::getKeyValueClient);
         this.scheduleStore = clock == null ? new LocalSchedulingClient(messageExpiration, initialPositionLag)
                 : new LocalSchedulingClient(messageExpiration, clock, initialPositionLag);
         this.clock = clock;
@@ -243,7 +243,20 @@ public class LocalClient extends AbstractClient {
 
     @Override
     protected KeyValueClient createKeyValueClient() {
-        return new InMemoryKeyValueStore();
+        // An override may wrap the returned store in a delegating client.
+        InMemoryKeyValueStore values = new InMemoryKeyValueStore();
+        eventStore.getMessageStore().configureProtectedValues(values);
+        return values;
+    }
+
+    @Override
+    KeyValueClient initializeKeyValueClient() {
+        // Bind the store returned by the extension point, including custom in-memory implementations.
+        KeyValueClient client = createKeyValueClient();
+        if (client instanceof InMemoryKeyValueStore values) {
+            eventStore.getMessageStore().configureProtectedValues(values);
+        }
+        return client;
     }
 
     @Override

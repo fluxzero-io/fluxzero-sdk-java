@@ -65,6 +65,24 @@ public class CommitModels extends Command implements RetryAwareRequest {
     List<ModelCommitStep> substeps;
 
     /**
+     * Protected value keys in event order, one list per substep when present. Empty on ordinary commits.
+     * Each key belongs to the commit namespace and is linked to every target of that step.
+     */
+    @NonFinal
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    List<List<String>> protectedValueKeys = List.of();
+
+    /** Sets the protected references of this commit before submission. */
+    public void setProtectedValueKeys(List<List<String>> keys) {
+        if (keys == null || keys.isEmpty()
+            || substeps != null && keys.size() == substeps.size() && keys.stream().allMatch(List::isEmpty)) {
+            protectedValueKeys = List.of();
+        } else {
+            protectedValueKeys = keys.stream().map(List::copyOf).toList();
+        }
+    }
+
+    /**
      * Behavior when one of the commit-scoped model heads advanced after {@link #readStateIndex}.
      * A missing value is interpreted as {@link ModelConflictPolicy#ACCEPT}.
      */
@@ -173,8 +191,9 @@ public class CommitModels extends Command implements RetryAwareRequest {
         readRelationshipStateIndices = stateIndices == null ? List.of() : List.copyOf(stateIndices);
     }
 
-    /** Carries the per-read state indices of a commit over to a request derived from it. */
+    /** Preserves read boundaries and explicit protected references on derived requests. */
     protected final void copyReadStateIndices(CommitModels source) {
+        protectedValueKeys = source.protectedValueKeys;
         readModelStateIndices = source.readModelStateIndices;
         if (getReadRelationships().equals(source.getReadRelationships())) {
             readRelationshipStateIndices = source.readRelationshipStateIndices;
