@@ -25,9 +25,13 @@ import java.lang.annotation.Target;
  * When a handler is annotated with {@code @DropProtectedData}, any {@link ProtectData}-annotated fields in the
  * payload are injected for this invocation and deleted from persistence before the handler body runs.
  * The SDK deletes the stored values even when payload validation rejects the command before invocation.
- * On a custom command handler applying the
- * payload through {@code Fluxzero.assertAndApply(command)}, this annotation consumes the command reference.
- * The resulting event has its own protected references.
+ * On a custom handler calling {@code Fluxzero.assertAndApply(command)}, this annotation consumes the
+ * command reference. The resulting event has its own protected references.
+ * <p>
+ * A passive command handler drops values only when explicitly annotated with {@code @DropProtectedData}.
+ * It does not inherit a drop from the command type or its package. An explicit drop also affects other
+ * consumers of the same key. Conversely, an active handler can remove the value before the passive
+ * handler receives the command, even on its first delivery.
  * <p>
  * This annotation is useful to ensure that sensitive data does not linger longer than needed, satisfying
  * data minimization principles and privacy requirements (e.g. GDPR).
