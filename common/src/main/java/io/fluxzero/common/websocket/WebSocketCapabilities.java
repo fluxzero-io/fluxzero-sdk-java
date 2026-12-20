@@ -58,7 +58,7 @@ public final class WebSocketCapabilities {
     /** Version 2 carries explicit Model references, including in compact commit batches. */
     public static final String PROTECTED_VALUE_ERASURE_VERSION = "2";
 
-    /** Optional namespace comparison policy for protected references. Unspecified names match exactly. */
+    /** Namespace comparison policy for protected references. Case-only aliases require a known policy for writes. */
     public static final String PROTECTED_VALUE_NAMESPACE_HEADER = "Fluxzero-Protected-Value-Namespace";
 
     /** True only when the peer advertises the managed value protocol on this session. */
@@ -71,6 +71,11 @@ public final class WebSocketCapabilities {
     /** Whether the server normalizes namespace identifiers to lowercase before storage. */
     public static boolean usesLowercaseProtectedNamespaces(Map<String, List<String>> headers) {
         return getHeaderValue(headers, PROTECTED_VALUE_NAMESPACE_HEADER).filter("lowercase"::equals).isPresent();
+    }
+
+    /** Whether the server confirms that namespace identifiers are case-sensitive. */
+    public static boolean usesExactProtectedNamespaces(Map<String, List<String>> headers) {
+        return getHeaderValue(headers, PROTECTED_VALUE_NAMESPACE_HEADER).filter("exact"::equals).isPresent();
     }
 
     /** Reject operations requiring erasure when the current connection did not negotiate it. */

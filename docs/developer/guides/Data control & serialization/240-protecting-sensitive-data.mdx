@@ -106,7 +106,10 @@ support and fails on an older peer.
 Before producers start creating managed keys, upgrade **every Model writer** (including replay and
 migration applications) and all Runtime nodes, including deletion workers. The SDK sends the keys to
 link with each event. Disabling registration stops creating managed keys and releasing unused inputs.
-An upgraded SDK still links existing managed keys when it reuses them.
+An upgraded SDK still links existing managed keys when it reuses them. If the KV endpoint supports
+managed values but the event store cannot link them, the SDK rejects a Model commit that would
+leave a managed value unlinked in the same namespace. When two names differ only in case,
+the SDK requires the server to confirm its namespace rules before writing a managed reference.
 
 An older writer can store an event without reporting its keys. A later delete then misses those values.
 If the command is redelivered and becomes a no-op, automatic cleanup can also erase a key that event
@@ -118,9 +121,12 @@ A command that leaves the Model unchanged or updates a document without emitting
 protected inputs. Automatic handling releases unused values after success or final functional rejection.
 Tracked commands wait for the SDK to store the automatic handler’s position. This does not wait for
 other consumers of the command. They may already receive `null` on their first delivery.
-After a successful retry, the SDK releases unused inputs. For a confirmed duplicate Model commit,
-it also requests cleanup of newly stored event values that have no links. An uncertain outcome,
-manual position management, a failed cleanup or a crash before release can leave values behind.
+If an upcaster splits a command, automatic handling keeps its shared inputs because a sibling may
+still need them for a retry.
+
+After a conflict, the SDK waits for the final commit outcome before releasing unused event copies
+from earlier attempts. This also covers a retry that makes no change and a confirmed duplicate.
+An uncertain outcome, manual position management, a failed cleanup or a crash can leave values behind.
 There is no expiry or backfill.
 
 If you write your own `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData`

@@ -56,6 +56,23 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
         return io.fluxzero.sdk.common.ClientUtils.protectedNamespace(client.forNamespace(namespace));
     }
 
+    /** Uses the destination peer's namespace rules for managed references. */
+    public boolean sameProtectedNamespace(String existing, String target, boolean allowNegotiation) {
+        String owner = protectedNamespace(existing);
+        String destination = protectedNamespace(target);
+        return owner.equals(destination) || allowNegotiation && client.forNamespace(target).getEventStoreClient()
+                .sameProtectedNamespaceForWrite(owner, destination);
+    }
+
+    /** Check the Model destination before creating event copies that could never be submitted. */
+    public void checkProtectedModelWrite(String ownerNamespace, String modelNamespace) {
+        var events = client.forNamespace(modelNamespace).getEventStoreClient();
+        if (events.sameProtectedNamespaceForWrite(protectedNamespace(ownerNamespace), protectedNamespace(modelNamespace))
+            && !events.supportsProtectedValueErasure()) {
+            throw new UnsupportedOperationException("Cannot commit managed protected values without event store support");
+        }
+    }
+
     /** Stores a new message-owned value with a durable acknowledgement before dispatch. */
     public CompletableFuture<Void> storeProtected(String messageId, String key, Object value) {
         return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(

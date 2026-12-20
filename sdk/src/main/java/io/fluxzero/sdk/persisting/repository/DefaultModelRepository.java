@@ -3018,12 +3018,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 }
                 String owner = event.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
                 if (owner == null || owner.isBlank() || !client.getEventStoreClient()
-                        .sameProtectedNamespace(owner, ClientUtils.protectedNamespace(client))) {
+                        .sameProtectedNamespaceForWrite(owner, ClientUtils.protectedNamespace(client))) {
                     continue;
                 }
                 if (keys == null) {
                     if (!client.getEventStoreClient().supportsProtectedValueErasure()) {
-                        return;
+                        throw new UnsupportedOperationException(
+                                "Cannot commit managed protected values without event store support");
                     }
                     keys = new ArrayList<>(Collections.nCopies(steps.size(), List.of()));
                 }

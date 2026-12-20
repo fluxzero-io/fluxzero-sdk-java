@@ -78,6 +78,11 @@ public interface EventStoreClient extends AutoCloseable {
         return owner.equals(modelNamespace);
     }
 
+    /** As {@link #sameProtectedNamespace}, but reject ambiguous aliases before persisting a reference. */
+    default boolean sameProtectedNamespaceForWrite(String owner, String modelNamespace) {
+        return sameProtectedNamespace(owner, modelNamespace);
+    }
+
     /**
      * Atomically commits the ordered state transitions of one independent-model commit.
      * <p>

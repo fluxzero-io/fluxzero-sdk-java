@@ -222,6 +222,22 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
     }
 
     @Override
+    public boolean sameProtectedNamespaceForWrite(String owner, String modelNamespace) {
+        if (owner.equals(modelNamespace)) { return true; }
+        if (!owner.toLowerCase(Locale.ROOT).equals(modelNamespace.toLowerCase(Locale.ROOT))) { return false; }
+        var sessions = sessionsForCapabilities();
+        if (!sessions.isEmpty() && sessions.stream().allMatch(session ->
+                WebSocketCapabilities.usesLowercaseProtectedNamespaces(session.getHandshakeResponseHeaders()))) {
+            return true;
+        }
+        if (!sessions.isEmpty() && sessions.stream().allMatch(session ->
+                WebSocketCapabilities.usesExactProtectedNamespaces(session.getHandshakeResponseHeaders()))) {
+            return false;
+        }
+        throw new UnsupportedOperationException("Cannot resolve protected namespace aliases on this connection");
+    }
+
+    @Override
     public boolean supportsProtectedValueErasure() {
         return sessionsForCapabilities().stream().allMatch(session ->
                 WebSocketCapabilities.supportsProtectedValueErasure(session.getHandshakeResponseHeaders()));

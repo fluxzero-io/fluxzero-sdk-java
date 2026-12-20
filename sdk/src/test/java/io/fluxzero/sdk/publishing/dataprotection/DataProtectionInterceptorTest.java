@@ -239,6 +239,8 @@ class DataProtectionInterceptorTest {
                 var dispatched = interceptor.interceptDispatch(message, MessageType.EVENT, null, null);
                 assertEquals(key.startsWith("fz-protected-1:"),
                         dispatched.getMetadata().containsKey(DataProtectionInterceptor.METADATA_KEY));
+                var other = interceptor.interceptDispatch(message, MessageType.EVENT, null, "PUBLIC");
+                assertFalse(other.getMetadata().containsKey(DataProtectionInterceptor.METADATA_KEY));
             }
         } finally { client.shutDown(); }
     }

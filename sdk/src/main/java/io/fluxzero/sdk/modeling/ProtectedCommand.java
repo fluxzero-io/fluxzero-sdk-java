@@ -95,7 +95,7 @@ final class ProtectedCommand {
     private static ProtectedCommand prepare(DeserializingMessage message) {
         List<String> keys = DataProtectionInterceptor.managedKeys(message.getMetadata());
         String namespace = message.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
-        if (keys.isEmpty() || namespace == null) { return null; }
+        if (keys.isEmpty() || namespace == null || message.isSplitCommand()) { return null; }
         var client = Fluxzero.get().client();
         var owner = client.forNamespace(namespace.isEmpty() ? null : namespace);
         var writer = client.forNamespace(ClientUtils.getConsumerNamespace(message));
@@ -103,7 +103,7 @@ final class ProtectedCommand {
         // On redelivery, even an apparent no-op cannot safely release them.
         var events = writer.getEventStoreClient();
         if (!events.sameProtectedNamespace(ClientUtils.protectedNamespace(owner), ClientUtils.protectedNamespace(writer))
-            || !events.supportsProtectedValueErasure()) {
+            || !events.supportsProtectedValueErasure() || !owner.getKeyValueClient().supportsProtectedValueErasure()) {
             return null;
         }
         Long index = message.getIndex();
@@ -118,7 +118,9 @@ final class ProtectedCommand {
         } else {
             tracker.afterPositionStored(index, () -> position.complete(null));
         }
-        return new ProtectedCommand(message.getMessageId(), owner.getKeyValueClient(), keys, position);
+        String originalOwner = message.getMetadataValue(DataProtectionInterceptor.OWNER_METADATA_KEY);
+        return new ProtectedCommand(originalOwner == null ? message.getMessageId() : originalOwner,
+                                    owner.getKeyValueClient(), keys, position);
     }
 
     private ProtectedCommand(String messageId, KeyValueClient store, java.util.Collection<String> keys, CompletableFuture<Void> position) {

@@ -27,11 +27,13 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
   The SDK supplies the final same-namespace keys per event in `CommitModels.protectedValueKeys`.
   Only those explicit keys can be linked to the exact target Models. The Runtime treats event metadata
   as opaque. An upgraded writer reports reused managed keys even with new registration disabled.
+  For a case-only alias, the peer must confirm whether it uses lowercase or exact names.
   A foreign reference permits the commit and provides no retention or cleanup guarantee.
 - Success and final functional rejection release unused inputs. A no-op or a document write with
   `EventPublication.NEVER` can release all inputs. Position acknowledgement applies only to the automatic
   consumer. Other consumers can receive `null` even on first delivery. Crashes, manual positions and
-  unresolved failures can leave values behind. There is no expiry or backfill.
+  unresolved failures can leave values behind. Split upcasts keep shared command inputs even when
+  one part succeeds. There is no expiry or backfill.
 - With a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on
   that handler at last use. The event has its own references.
 
@@ -42,13 +44,15 @@ the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require r
 Use `false` to retain values and give up later erasure through that Model. A later migration can
 link a retained key to another Model in the same namespace. Logical deletion preserves links.
 The Runtime permanently reserves issued keys to prevent storage retries from restoring erased values.
-On confirmed duplicate commits, the SDK requests release of new event copies. The store checks
-ownership and links before removing them. Cleanup failure does not invalidate an accepted commit.
+The SDK tracks new event copies across rejected attempts and confirmed duplicates. At completion,
+the SDK keeps references from the accepted or uncertain attempt. The store checks ownership and
+links before releasing unused copies. Cleanup failure does not invalidate an accepted commit.
 
 Without `Fluxzero-Protected-Value-Erasure: 2`, new writes use ordinary protection and version-derived
 deletes retain values. Explicit deletion with `true` requires support, including a configured override.
 Upgrade every Runtime node and every writing SDK, including migration applications, before enabling
-producers. Old writers omit the keys. A retry that becomes a no-op can erase values used by unlinked events.
+producers. A new writer refuses a same-namespace managed reference when the event store cannot
+link it. Old writers omit the keys. A retry that becomes a no-op can erase values used by unlinked events.
 
 ## Deletion happens before handler invocation
 

@@ -78,10 +78,17 @@ class WebSocketEventStoreClientTest {
             commit.setProtectedValueKeys(List.of(List.of("fz-protected-1:secret")));
             client.sessions = List.of(session);
             assertFalse(client.sameProtectedNamespace("Tenant", "tenant"));
+            assertThrows(UnsupportedOperationException.class, () -> client.sameProtectedNamespaceForWrite("Tenant", "tenant"));
+            assertFalse(client.sameProtectedNamespaceForWrite("Tenant", "foreign"));
+            assertTrue(client.sameProtectedNamespaceForWrite("Tenant", "Tenant"));
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_NAMESPACE_HEADER, List.of("exact")));
+            assertFalse(client.sameProtectedNamespaceForWrite("Tenant", "tenant"));
             org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
                     io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER, List.of("2"),
                     io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_NAMESPACE_HEADER, List.of("lowercase")));
             assertTrue(client.sameProtectedNamespace("Tenant", "tenant"));
+            assertTrue(client.sameProtectedNamespaceForWrite("Tenant", "tenant"));
             assertFalse(client.sameProtectedNamespace("Tenant", "another"));
             assertEquals(commit, client.adaptRequestForSession(commit, session));
             assertEquals(plan, client.adaptRequestForSession(plan, session));
