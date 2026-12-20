@@ -148,7 +148,7 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
                 message = message != original && interceptor.getClass() == DataProtectionInterceptor.class
                         && original.getPayloadClass() != message.getPayloadClass()
                         && DefaultGenericGateway.isLocalOnly(original.getPayloadClass())
-                        ? ((DataProtectionInterceptor) interceptor).interceptLocalOnlyReplacement(message, namespace)
+                        ? ((DataProtectionInterceptor) interceptor).interceptLocalOnlyReplacement(message, messageType, namespace)
                         : interceptor.interceptLocalDispatch(message, messageType, topic, namespace);
             } catch (RuntimeException | Error e) {
                 completeLocalDispatch(previous, false);

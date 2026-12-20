@@ -243,9 +243,20 @@ public class LocalClient extends AbstractClient {
 
     @Override
     protected KeyValueClient createKeyValueClient() {
+        // An override may wrap the returned store in a delegating client.
         InMemoryKeyValueStore values = new InMemoryKeyValueStore();
         eventStore.getMessageStore().configureProtectedValues(values);
         return values;
+    }
+
+    @Override
+    KeyValueClient initializeKeyValueClient() {
+        // Bind the store returned by the extension point, including custom in-memory implementations.
+        KeyValueClient client = createKeyValueClient();
+        if (client instanceof InMemoryKeyValueStore values) {
+            eventStore.getMessageStore().configureProtectedValues(values);
+        }
+        return client;
     }
 
     @Override

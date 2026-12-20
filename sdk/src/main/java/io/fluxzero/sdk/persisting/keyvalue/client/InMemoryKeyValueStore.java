@@ -37,6 +37,8 @@ public class InMemoryKeyValueStore implements KeyValueClient {
 
     private final Map<String, Data<byte[]>> values;
 
+    // Only the opaque key survives a drop. A delayed store must never resurrect the payload.
+    private final Set<String> retired = new HashSet<>();
     private final Map<String, String> owners = new HashMap<>();
     private final Map<String, Set<String>> models = new HashMap<>();
     private final Map<String, Set<String>> references = new HashMap<>();
@@ -48,6 +50,9 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     public synchronized CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
         if (!key.startsWith(ProtectedValueKeys.PREFIX) || messageId == null || messageId.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a managed key and message id"));
+        }
+        if (retired.contains(key)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Protected key already in use"));
         }
         Data<byte[]> previous = values.putIfAbsent(key, value);
         if (previous != null) {
@@ -94,15 +99,24 @@ public class InMemoryKeyValueStore implements KeyValueClient {
                 remaining.remove(id);
                 if (remaining.isEmpty()) {
                     models.remove(key);
-                    owners.remove(key);
-                    if (dropProtectedData) { values.remove(key); }
+                    if (dropProtectedData) {
+                        owners.remove(key);
+                        retired.add(key);
+                        values.remove(key);
+                    } else {
+                        // Retain provenance for future links, without permitting a delayed command release.
+                        owners.put(key, null);
+                    }
                 }
             }
         }
     }
 
     private void detach(String key) {
-        owners.remove(key);
+        if (owners.containsKey(key)) {
+            owners.remove(key);
+            retired.add(key);
+        }
         Set<String> linked = models.remove(key);
         if (linked != null) {
             for (String id : linked) {

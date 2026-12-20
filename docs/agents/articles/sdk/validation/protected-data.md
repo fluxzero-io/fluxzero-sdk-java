@@ -39,7 +39,11 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
 
 `fluxzero.protectedData.dropOnModelDeletion` (`FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION`) controls
 the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require removal at the last link.
-Use `false` to retain values and give up later erasure through that Model. Logical deletion preserves links.
+Use `false` to retain values and give up later erasure through that Model. A later migration can
+link a retained key to another Model in the same namespace. Logical deletion preserves links.
+The Runtime permanently reserves issued keys to prevent storage retries from restoring erased values.
+On confirmed duplicate commits, the SDK requests release of new event copies. The store checks
+ownership and links before removing them. Cleanup failure does not invalidate an accepted commit.
 
 Without `Fluxzero-Protected-Value-Erasure: 2`, new writes use ordinary protection and version-derived
 deletes retain values. Explicit deletion with `true` requires support, including a configured override.

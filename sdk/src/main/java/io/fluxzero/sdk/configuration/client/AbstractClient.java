@@ -91,7 +91,11 @@ public abstract class AbstractClient extends AbstractNamespaced<Client> implemen
     SchedulingClient schedulingClient = createSchedulingClient();
 
     @Getter(lazy = true)
-    KeyValueClient keyValueClient = createKeyValueClient();
+    KeyValueClient keyValueClient = initializeKeyValueClient();
+
+    KeyValueClient initializeKeyValueClient() {
+        return createKeyValueClient();
+    }
 
     @Getter(lazy = true)
     SearchClient searchClient = createSearchClient();

@@ -18,9 +18,14 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.ModelCommitStep;
+import io.fluxzero.common.api.modeling.ModelCommitTarget;
 import io.fluxzero.common.api.modeling.ModelDeletionCascade;
+import io.fluxzero.common.handling.HandlerFilter;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.exception.TechnicalException;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
@@ -36,10 +41,10 @@ import io.fluxzero.sdk.modeling.ModelPersistence;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
-import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
 import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
+import io.fluxzero.sdk.publishing.LocalOnly;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -85,6 +90,143 @@ class ProtectedValueErasureTest {
         app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE).join();
         assertNull(app.keyValueStore().get(key));
         assertEquals(key, key(app, EVENT));
+    }
+
+    @Test
+    void retriesCannotRecreateErasedValuesAndKeptValuesCanBeLinkedAgain() {
+        var store = new InMemoryKeyValueStore();
+        String key = "fz-protected-1:retained";
+        var value = new Data<>(new byte[]{42}, "secret", 0, "application/json");
+        store.putProtectedValue("command", key, value).join();
+        store.putProtectedValue("command", key, value).join();
+        for (String id : List.of("a", "b")) {
+            var target = ModelCommitTarget.builder().modelId(id).build();
+            var step = new ModelCommitStep(null, false, List.of(target));
+            var commit = new CommitModels(id, -1, List.of(id), List.of(step),
+                    io.fluxzero.common.api.modeling.ModelConflictPolicy.ACCEPT, io.fluxzero.common.Guarantee.STORED, false);
+            commit.setProtectedValueKeys(List.of(List.of(key)));
+            store.link(commit);
+            store.erase(java.util.Set.of(id), id.equals("b"));
+            store.releaseProtectedValues("command", List.of(key)).join();
+            assertEquals(id.equals("a") ? value : null, store.getValue(key));
+        }
+        assertTrue(store.putProtectedValue("command", key, value).isCompletedExceptionally());
+        for (String other : List.of("fz-protected-1:released", "fz-protected-1:dropped")) {
+            store.putProtectedValue("command", other, value).join();
+            if (other.endsWith("released")) {
+                store.releaseProtectedValues("command", List.of(other)).join();
+            } else {
+                store.deleteValue(other, io.fluxzero.common.Guarantee.STORED).join();
+            }
+            assertTrue(store.putProtectedValue("command", other, value).isCompletedExceptionally());
+            assertNull(store.getValue(other));
+        }
+    }
+
+    @Test
+    void duplicateCommitReleasesOnlyTheExtraEventCopy() {
+        var client = new ObservingClient();
+        var id = new ContactId("duplicate");
+        try (var app = enabled().build(client)) {
+            app.execute(fc -> {
+                fc.executeModelCommit(new Message(new Register(id, "first"))).join();
+                var change = new Message(new Append(id, "second")).withMessageId("stable");
+                fc.executeModelCommit(change).join();
+                String accepted = key(fc, EVENT);
+                fc.executeModelCommit(change).join();
+                assertEquals(2, client.getTrackingClient(EVENT).readFromIndex(0L, 10).size());
+                assertEquals("firstsecond", fc.modelRepository().load(id, Contact.class).get().email());
+                assertEquals("second", fc.keyValueStore().get(accepted));
+                assertEquals(2, client.stored.stream().filter(k -> fc.keyValueStore().get(k) != null).count());
+                fc.modelRepository().deleteModel(id, ModelDeletionCascade.NONE, true).join();
+                client.stored.forEach(k -> assertNull(fc.keyValueStore().get(k)));
+            });
+        }
+    }
+
+    @Test
+    void redeliveringTheSamePreparedCommitKeepsTheAcceptedEventValue() {
+        var storage = new ObservingClient();
+        var client = spy(storage);
+        var events = spy(storage.getEventStoreClient());
+        doReturn(events).when(client).getEventStoreClient();
+        doAnswer(invocation -> {
+            CommitModels request = invocation.getArgument(0);
+            var store = storage.getEventStoreClient();
+            // The local store assigns the event index in place. Both deliveries start from the original wire data.
+            var wire = io.fluxzero.common.serialization.JsonUtils.valueToTree(request);
+            return store.commitModels(io.fluxzero.common.serialization.JsonUtils.convertValue(wire, CommitModels.class))
+                    .thenCompose(ignored -> store.commitModels(
+                            io.fluxzero.common.serialization.JsonUtils.convertValue(wire, CommitModels.class)));
+        }).when(events).commitModels(any());
+        try (var app = enabled().build(client)) {
+            var id = new ContactId("same-request");
+            app.execute(fc -> fc.executeModelCommit(new Message(new Register(id, "secret"))).join());
+            assertEquals(1, storage.stored.size());
+            var accepted = key(app, EVENT);
+            assertEquals(List.of(accepted), storage.released.poll());
+            assertEquals("secret", app.keyValueStore().get(accepted));
+            app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE, true).join();
+            assertNull(app.keyValueStore().get(accepted));
+        }
+    }
+
+    @Test
+    void failedDuplicateCleanupDoesNotFailAnAcceptedCommitOrItsEnclosingScope() {
+        var client = new ObservingClient();
+        var id = new ContactId("cleanup-failure");
+        try (var app = enabled().build(client)) {
+            app.execute(fc -> {
+                fc.executeModelCommit(new Message(new Register(id, "first"))).join();
+                var change = new Message(new Append(id, "second")).withMessageId("retry");
+                fc.executeModelCommit(change).join();
+                client.failRelease = true;
+                AsyncCompletionScope.runAndAwait(() -> fc.executeModelCommit(change).join());
+                assertFalse(client.failRelease);
+                assertEquals("second", fc.keyValueStore().get(key(fc, EVENT)));
+            });
+        }
+    }
+
+    @Test
+    void retryAfterTemporaryReadFailureReleasesUnusedInput() throws Exception {
+        var client = new ObservingClient();
+        var fixture = TestFixture.createAsync(enabled().configureDefaultConsumer(COMMAND, configuration ->
+                configuration.toBuilder().errorHandler((error, description, retry) -> {
+                    try {
+                        return retry.call();
+                    } catch (Exception failure) {
+                        return failure;
+                    }
+                }).build()), client);
+        var id = new ContactId("retry-noop");
+        fixture.givenCommands(new Register(id, "first"));
+        client.failRead.set(true);
+        fixture.whenCommand(new Change(id, "first")).expectSuccessfulResult();
+        var app = fixture.getFluxzero();
+        client.assertReleased(app);
+        assertEquals("first", app.keyValueStore().get(key(app, EVENT)));
+    }
+
+    @Test
+    void forcedLocalOnlyModelUsesManagedEventKeysWithCustomLocalStore() {
+        var client = new LocalClient(null) {
+            @Override
+            protected KeyValueClient createKeyValueClient() {
+                return new InMemoryKeyValueStore();
+            }
+        };
+        try (var app = enabled().build(client)) {
+            app.commandGateway().registerHandler(Contact.class);
+            app.commandGateway().setSelfHandlerFilter(HandlerFilter.ALWAYS_HANDLE);
+            var id = new ContactId("local");
+            app.execute(fc -> fc.commandGateway().sendAndWait(new LocalRegister(id, "secret")));
+            var key = key(app, EVENT);
+            assertTrue(key.startsWith("fz-protected-1:"));
+            assertEquals("secret", app.modelRepository().load(id, Contact.class).get().email());
+            app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE, true).join();
+            assertNull(app.keyValueStore().get(key));
+        }
     }
 
     @Test
@@ -408,6 +550,8 @@ class ProtectedValueErasureTest {
     }
 
     private static class ObservingClient extends LocalClient {
+        private volatile boolean failRelease;
+        private final LinkedBlockingQueue<String> stored = new LinkedBlockingQueue<>();
         private final LinkedBlockingQueue<List<String>> released = new LinkedBlockingQueue<>();
 
         private final java.util.concurrent.atomic.AtomicBoolean failRead = new java.util.concurrent.atomic.AtomicBoolean();
@@ -418,17 +562,27 @@ class ProtectedValueErasureTest {
         protected KeyValueClient createKeyValueClient() {
             var values = new InMemoryKeyValueStore() {
                 @Override
-                public io.fluxzero.common.api.Data<byte[]> getValue(String key) {
+                public CompletableFuture<Void> putProtectedValue(String owner, String key, Data<byte[]> value) {
+                    stored.add(key);
+                    return super.putProtectedValue(owner, key, value);
+                }
+
+                @Override
+                public Data<byte[]> getValue(String key) {
                     if (failRead.getAndSet(false)) { throw new IllegalStateException("Temporary read failure"); }
                     return super.getValue(key);
                 }
 
                 @Override
                 public CompletableFuture<Void> releaseProtectedValues(String owner, List<String> keys) {
+                    if (failRelease) {
+                        failRelease = false;
+                        return AsyncCompletionScope.register(CompletableFuture.failedFuture(
+                                new IllegalStateException("Release failed")));
+                    }
                     return super.releaseProtectedValues(owner, keys).thenRun(() -> released.add(keys));
                 }
             };
-            ((LocalEventStoreClient) getEventStoreClient()).getMessageStore().configureProtectedValues(values);
             return values;
         }
 
@@ -452,6 +606,15 @@ class ProtectedValueErasureTest {
 
     @Model(persistence = ModelPersistence.DOCUMENT, eventPublication = EventPublication.NEVER, cached = false)
     private record Profile(@EntityId ProfileId id, String email) {}
+
+    @LocalOnly
+    private record LocalRegister(ContactId id, @ProtectData String email) {
+        @Apply Contact create() { return new Contact(id, email); }
+    }
+
+    private record Append(ContactId id, @ProtectData String email) {
+        @Apply Contact update(Contact current) { return new Contact(id, current.email + email); }
+    }
 
     private record Register(ContactId id, @ProtectData String email) {
         @Apply Contact create() { return new Contact(id, email); }

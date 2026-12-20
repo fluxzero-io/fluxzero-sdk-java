@@ -689,6 +689,17 @@ final class ModelPipeline {
                         return CompletableFuture.completedFuture(optional);
                     }
                     CommitModelsResult result = optional.get();
+                    if (result.isDuplicate() && result.isAccepted() && !prepared.commit().getProtectedValueKeys().isEmpty()) {
+                        var cleanup = DataProtectionInterceptor.releaseDuplicateEventValues(
+                                evaluation.steps().stream().map(CommitAttempt.Step::message),
+                                prepared.commit().getProtectedValueKeys());
+                        return cleanup.handle((ignored, failure) -> {
+                            if (failure != null) {
+                                log.warn("Could not release duplicate Model event values ({})", failure.getClass().getSimpleName());
+                            }
+                            return optional;
+                        });
+                    }
                     if (protection != null && result.isAccepted() && !result.isDuplicate()) {
                         protection.retain(prepared.commit());
                     }

@@ -91,7 +91,10 @@ Earlier or absent versions default to false. Set either independently.
   Confirmation and retries use the planned choice, even after a configuration change.
 
 Choosing `false` unlinks the selected Models and keeps the values. A retained value can no longer be
-erased through the deleted Model. Other referencing Models still have their own links.
+erased through the deleted Model. Other referencing Models still have their own links. If a later
+migration reuses the retained key in the same namespace, the new Model can erase the value when
+it removes the last link. After erasure, the Runtime keeps the opaque key reserved to prevent
+a delayed storage retry from restoring the value.
 
 #### Rolling upgrades
 
@@ -115,9 +118,10 @@ A command that leaves the Model unchanged or updates a document without emitting
 protected inputs. Automatic handling releases unused values after success or final functional rejection.
 Tracked commands wait for the SDK to store the automatic handler’s position. This does not wait for
 other consumers of the command. They may already receive `null` on their first delivery.
-Retries with an uncertain outcome and
-manually managed positions can leave values in storage. There is no expiry or backfill. A crash before
-release can leave unlinked values.
+After a successful retry, the SDK releases unused inputs. For a confirmed duplicate Model commit,
+it also requests cleanup of newly stored event values that have no links. An uncertain outcome,
+manual position management, a failed cleanup or a crash before release can leave values behind.
+There is no expiry or backfill.
 
 If you write your own `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData`
 on the handler for the command's last use. The resulting event has separate references. A drop happens
