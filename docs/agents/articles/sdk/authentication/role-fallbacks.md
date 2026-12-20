@@ -42,6 +42,7 @@ an allowed fallback. The fallback inherits class and package policy unless it ov
 `@NoUserRequired`. Break ties by method name and then signature. If no applicable method has its own
 restriction and the fallbacks share the same access policy, keep the ordinary match. The original denial
 or silent skip stands when none qualify. A sender or role lookup exception takes precedence over a silent payload refusal.
+An unresolved sender ID rules out all alternatives, including `@NoUserRequired` and `@ForbidsUser`.
 Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
 separate consumer as a role fallback.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic

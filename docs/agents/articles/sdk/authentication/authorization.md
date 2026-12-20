@@ -48,9 +48,12 @@ From `fluxzero.defaults.version >= 2026.12.11` the ID is written only when the p
 interface `ResolvesUsersById`; a provider without it writes the complete user. Implement it only when `getUserById(...)`
 returns the complete user, with roles, for every ID the application writes. Reading stored IDs stays enabled from
 `2026.08.04` regardless, so earlier messages remain resolvable. `fluxzero.auth.useUserIdMetadata=true|false` overrides
-the write choice; `true` without the interface logs a warning. A stored ID that `getUserById(...)` cannot resolve, or
-for which it throws, makes the message count as sent without a user (typically `UnauthenticatedException`); the
-provider logs the first occurrence with the ID and cause.
+the write choice; `true` without the interface logs a warning. The provider logs the first failed lookup.
+
+An unresolved sender ID causes `UnauthenticatedException` even for public handlers. A lookup exception
+stops handling. Only an absent sender entry permits fallback to the active user. With `AbstractUserProvider`,
+use `Message.addUser(null)` for explicit anonymous handling. Never assign `$system` or the string `null`
+as a regular user ID.
 
 Create roles in the app, not in the IDP client:
 

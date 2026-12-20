@@ -104,6 +104,11 @@ public interface UserProvider {
     /**
      * Extracts the {@link User} from a given {@link HasMessage} instance. Implementations may inspect message metadata
      * or payload to resolve the user identity.
+     * <p>
+     * If resolution returns {@code null}, message handlers may use the active user only when
+     * {@link #containsUser(Metadata)} reports no sender. A sender explicitly marked anonymous with
+     * {@link Metadata#withNull(Object)} stays anonymous. Any other unresolved sender
+     * causes {@link UnauthenticatedException}. Exceptions from this lookup stop handling.
      *
      * @param message the message containing potential user-related metadata
      * @return the resolved {@link User}, or {@code null} if no user info was found

@@ -125,8 +125,7 @@ public abstract class AbstractUserProvider implements UserProvider {
     }
 
     /**
-     * Resolves a sender that was stored as an ID. A sender that cannot be resolved makes the message count as sent
-     * without a user, so the first failure of this provider is logged with its cause.
+     * Resolves a stored sender ID and logs the first failed lookup for this provider.
      */
     private User resolveSender(String userId) {
         User user;
@@ -134,17 +133,16 @@ public abstract class AbstractUserProvider implements UserProvider {
             user = getUserById(userId);
         } catch (RuntimeException | Error e) {
             if (unresolvedSenderLogged.compareAndSet(false, true)) {
-                log.warn("{} failed to resolve the sender of a message from user ID `{}`. The message is handled as "
-                         + "sent without a user. Further failures of this provider are not logged.",
+                log.warn("{} failed to resolve the sender of a message from user ID `{}`. "
+                         + "Further failures of this provider are not logged.",
                          getClass().getName(), userId, e);
             }
             throw e;
         }
         if (user == null && unresolvedSenderLogged.compareAndSet(false, true)) {
-            log.warn("{} found no user for the user ID `{}` that a message carries as its sender. The message is "
-                     + "handled as sent without a user. getUserById must return the complete user for every ID that "
-                     + "is stored as a sender; set {}=false to store complete users instead. Further unresolved "
-                     + "senders of this provider are not logged.",
+            log.warn("{} found no user for the user ID `{}` that a message carries as its sender. "
+                     + "getUserById must return the complete user for every stored sender ID. "
+                     + "Set {}=false to store complete users instead. Further unresolved senders are not logged.",
                      getClass().getName(), userId, USE_USER_ID_METADATA_PROPERTY);
         }
         return user;
@@ -204,10 +202,10 @@ public abstract class AbstractUserProvider implements UserProvider {
      * {@link #SYSTEM_USER_ID} when {@link #isSystemUser(User)} identifies the user as the system user.
      *
      * @param metadata the original metadata
-     * @param user     the user to add
+     * @param user     the user to add, or {@code null} to mark the message as explicitly anonymous
      * @param ifAbsent whether to only add the user if it is not already present
      * @return updated metadata including the user
-     * @throws IllegalArgumentException if a regular user has the reserved ID {@link #SYSTEM_USER_ID}
+     * @throws IllegalArgumentException if a regular user ID is null, {@code "null"} or {@link #SYSTEM_USER_ID}
      */
     @Override
     public Metadata addToMetadata(Metadata metadata, User user, boolean ifAbsent) {
@@ -220,14 +218,16 @@ public abstract class AbstractUserProvider implements UserProvider {
                 metadataUser = SYSTEM_USER_ID;
             } else {
                 metadataUser = user.id();
+                if (metadataUser == null || "null".equals(metadataUser)) {
+                    throw new IllegalArgumentException("A user ID cannot be null or the anonymous marker `null`");
+                }
                 if (SYSTEM_USER_ID.equals(metadataUser)) {
                     throw new IllegalArgumentException("User ID `%s` is reserved for the system user"
                                                                .formatted(SYSTEM_USER_ID));
                 }
             }
         }
-        return ifAbsent ? metadata.addIfAbsent(metadataKey, metadataUser)
-                : user == null ? metadata.withNull(metadataKey) : metadata.with(metadataKey, metadataUser);
+        return user == null ? metadata.withNull(metadataKey) : metadata.with(metadataKey, metadataUser);
     }
 
     /**

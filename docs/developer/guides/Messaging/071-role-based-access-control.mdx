@@ -217,7 +217,8 @@ its own restriction, then an allowed method without one. Within each set, the fi
 wins. If no applicable method has its own restriction and all fallbacks share the same access policy,
 Fluxzero keeps the ordinary match. If no method qualifies, the original match determines whether the
 request fails or is silently skipped. An exception while resolving the sender or checking a role stops
-selection, even if the payload would otherwise be skipped. A less specific handler cannot take over.
+selection, even if the payload would otherwise be skipped. If the sender ID no longer resolves, the
+request fails before any fallback can run. A less specific handler cannot take over.
 
 An interceptor that copies a message keeps the selected method. If the copy passes through authentication
 again, its sender must also have access. Removing a role can therefore stop a call. Adding a role cannot
@@ -482,8 +483,15 @@ earlier identity values while old messages remain in flight; the SDK does not in
 A sender stored as an ID is only useful when `getUserById(...)` can rebuild the complete user, with its roles, every
 time the message is handled. From `fluxzero.defaults.version >= 2026.12.11` a provider states that by implementing
 `ResolvesUsersById`; a provider without it stores the complete user again. IDs that were stored earlier stay readable,
-and `fluxzero.auth.useUserIdMetadata` overrides the choice in both directions. A stored ID that `getUserById(...)`
-cannot resolve makes the message count as sent without a user; the provider logs the first such sender.
+and `fluxzero.auth.useUserIdMetadata` overrides the choice in both directions. The provider logs its first failed lookup.
+
+When a message identifies a sender that the provider cannot resolve, Fluxzero raises
+`UnauthenticatedException` before invoking a handler, even a public one. If the lookup throws, handling
+fails with that error. Only a message without a sender entry can inherit the active user.
+`Message.addUser(null)` explicitly selects anonymous handling with `AbstractUserProvider`.
+
+When storing user IDs, avoid `$system` and the literal string `null`. They represent the system user and
+an anonymous sender, respectively.
 
 ### Injecting only the sender's ID
 

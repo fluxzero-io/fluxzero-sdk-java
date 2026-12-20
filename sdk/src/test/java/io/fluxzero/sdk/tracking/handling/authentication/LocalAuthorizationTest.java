@@ -159,14 +159,16 @@ class LocalAuthorizationTest {
 
     @Test
     void lateRawPayloadDenialDoesNotLeakIntoTheNextPooledExecution() {
-        try (Fluxzero fluxzero = createFluxzero(new PublicHandler())) {
+        var builder = DefaultFluxzero.builder().addPropertySource(
+                key -> AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY.equals(key) ? "true" : null);
+        try (Fluxzero fluxzero = createFluxzero(builder, new PublicHandler())) {
             java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
             user = new User() {
                 @Override public String id() { return "actor"; }
                 @Override public boolean hasRole(String role) { return checks.incrementAndGet() == 1; }
             };
             assertThrows(io.fluxzero.sdk.publishing.TimeoutException.class,
-                         () -> fluxzero.commandGateway().sendAndWait(new RawSilentRequest()));
+                         () -> fluxzero.execute(f -> f.commandGateway().sendAndWait(new RawSilentRequest())));
             assertTrue(invocations.isEmpty());
             user = new MockUser("admin");
             assertEquals("handled", fluxzero.commandGateway().sendAndWait(new RawSilentRequest()));
