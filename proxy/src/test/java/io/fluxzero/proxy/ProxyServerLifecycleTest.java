@@ -66,6 +66,33 @@ class ProxyServerLifecycleTest {
     private static final Duration LOCAL_HEALTH_MAX_WAIT = Duration.ofSeconds(5);
 
     @Test
+    void interruptedStopPreservesTheInterruptAndWaitsForHandoff() throws Exception {
+        var waiting = new CompletableFuture<Void>();
+        var handoff = new CompletableFuture<Void>() {
+            @Override
+            public Void get(long timeout, TimeUnit unit)
+                    throws InterruptedException, java.util.concurrent.ExecutionException,
+                           java.util.concurrent.TimeoutException {
+                waiting.complete(null);
+                return super.get(timeout, unit);
+            }
+        };
+        var stopped = new CompletableFuture<Boolean>();
+        Thread.ofVirtual().start(() -> {
+            Thread.currentThread().interrupt();
+            ProxyServer.awaitForcedShutdown(handoff);
+            stopped.complete(Thread.currentThread().isInterrupted());
+        });
+        try {
+            waiting.get(5, TimeUnit.SECONDS);
+            assertFalse(stopped.isDone());
+        } finally {
+            handoff.complete(null);
+        }
+        assertTrue(stopped.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     @Timeout(20)
     void explicitConfigStartsEmbeddedProxyWithoutConnectionProperties() throws Exception {
         Server runtime = null;
