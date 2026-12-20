@@ -398,25 +398,30 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
 
         @Override
         public Optional<HandlerInvoker> getInvoker(DeserializingMessage m) {
-            if (selection == null) {
-                return delegate.getInvoker(m).flatMap(i -> authorize(m, i, null));
-            }
-            var request = selection.request(m, () -> getAuthorizingUser(m));
-            var result = request.select(() -> delegate.getInvoker(m));
-            return result.flatMap(i -> authorize(m, i, request));
+            return Optional.ofNullable(getInvokerOrNull(m));
         }
 
-        private Optional<HandlerInvoker> authorize(DeserializingMessage m, HandlerInvoker i,
-                                                    MethodSelection.Request request) {
+        @Override
+        public HandlerInvoker getInvokerOrNull(DeserializingMessage m) {
+            if (selection == null) {
+                HandlerInvoker invoker = delegate.getInvokerOrNull(m);
+                return invoker == null ? null : authorize(m, invoker, null);
+            }
+            var request = selection.request(m, () -> getAuthorizingUser(m));
+            var invoker = request.select(() -> delegate.getInvokerOrNull(m));
+            return invoker == null ? null : authorize(m, invoker, request);
+        }
+
+        private HandlerInvoker authorize(DeserializingMessage m, HandlerInvoker i, MethodSelection.Request request) {
             Class<?> payloadClass = m.getPayloadClass();
             boolean silentPayload = payloadClass != null && canIgnoreSilently(payloadClass);
             User user = silentPayload ? (request == null ? getCurrentUser(m) : request.user()) : null;
             if (silentPayload && ignoreSilently(payloadClass, user)) {
-                return Optional.empty();
+                return null;
             }
             if (request != null && request.decided(i)) {
                 try {
-                    return request.enforce() ? Optional.of(i) : Optional.empty();
+                    return request.enforce() ? i : null;
                 } catch (Throwable failure) {
                     return failed(i, m, failure);
                 }
@@ -425,22 +430,22 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 && !declaresAuthorization(i.getMethod())) {
                 // The payload handles itself: its class and package were authorized as the payload.
                 // Only a requirement on the handler method itself is left to check.
-                return Optional.of(i);
+                return i;
             }
             if (!silentPayload || AuthenticatingInterceptor.this.getClass() != AuthenticatingInterceptor.class) {
                 user = request == null ? getAuthorizingUser(m) : request.user();
             }
             try {
                 return assertAuthorized(i.getTargetClass(), i.getMethod(), user)
-                        ? Optional.of(i) : Optional.empty();
+                        ? i : null;
             } catch (Throwable e) {
                 return failed(i, m, e);
             }
         }
 
-        private Optional<HandlerInvoker> failed(HandlerInvoker i, DeserializingMessage m, Throwable failure) {
+        private HandlerInvoker failed(HandlerInvoker i, DeserializingMessage m, Throwable failure) {
             Throwable error = mapAuthorizationFailure(failure, m);
-            return Optional.of(new HandlerInvoker.DelegatingHandlerInvoker(i) {
+            return new HandlerInvoker.DelegatingHandlerInvoker(i) {
                 @Override
                 public HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
                     // A copying outer interceptor must not retry a refusal or a failed role lookup.
@@ -451,7 +456,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
                     throw rethrow(error);
                 }
-            });
+            };
         }
 
         @Override
