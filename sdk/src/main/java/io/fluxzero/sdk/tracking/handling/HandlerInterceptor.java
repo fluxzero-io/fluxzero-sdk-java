@@ -378,7 +378,8 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 public Object invoke(BiFunction<Object, Object, Object> combiner) {
                     return interceptor.interceptHandling(m -> {
                         if (m != message) {
-                            HandlerInvoker changedInvoker = InterceptedHandler.this.delegate.getInvokerOrNull(m);
+                            HandlerInvoker changedInvoker = invoker.rebind(
+                                    () -> InterceptedHandler.this.delegate.getInvokerOrNull(m));
                             if (changedInvoker == null) {
                                 throw new UnsupportedOperationException(
                                         "Changing the payload type in a HandlerInterceptor is not supported.");
@@ -635,12 +636,14 @@ public interface HandlerInterceptor extends HandlerDecorator {
             });
         }
 
-        private Object invokeChangedMessage(int nextInterceptor, DeserializingMessage message,
+        private Object invokeChangedMessage(int nextInterceptor, HandlerDescriptor descriptor,
+                                            DeserializingMessage message,
                                             BiFunction<Object, Object, Object> combiner) {
             Handler<DeserializingMessage> remaining = nextInterceptor == interceptors.size()
                     ? delegate : new PreparedInterceptedHandler(delegate, interceptors.subList(
                             nextInterceptor, interceptors.size()));
-            HandlerInvoker invoker = remaining.getInvokerOrNull(message);
+            HandlerInvoker invoker = descriptor instanceof HandlerInvoker original
+                    ? original.rebind(() -> remaining.getInvokerOrNull(message)) : remaining.getInvokerOrNull(message);
             if (invoker == null) {
                 throw new UnsupportedOperationException(
                         "Changing the payload type in a HandlerInterceptor is not supported.");
@@ -693,7 +696,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 PreparedHandlerFunction next = (currentMessage, nextMessage, descriptor, combiner) ->
                         currentMessage == nextMessage
                                 ? remaining.apply(nextMessage, descriptor, combiner)
-                                : invokeChangedMessage(current.originalIndex() + 1, nextMessage, combiner);
+                                : invokeChangedMessage(current.originalIndex() + 1, descriptor, nextMessage, combiner);
                 chain = (currentMessage, nextMessage, descriptor, combiner) ->
                         current.interceptor().interceptHandling(nextMessage, descriptor, combiner, next);
             }

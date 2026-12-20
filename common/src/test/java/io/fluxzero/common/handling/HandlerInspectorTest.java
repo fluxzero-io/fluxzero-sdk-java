@@ -47,6 +47,26 @@ class HandlerInspectorTest {
     }
 
     @Test
+    void lowerPriorityIsNeverAnEqualMatch() {
+        var methods = HandlerInspector.inspectMethods(Prioritized.class,
+                List.<ParameterResolver<? super Object>>of((p, a) -> value -> value),
+                HandlerConfiguration.<Object>builder().methodAnnotation(Priority.class).build());
+        assertEquals(2, methods.size());
+        assertEquals("specific", methods.getFirst().getExecutable().getName());
+        assertFalse(methods.getFirst().hasSameSpecificity(methods.getLast(), "input"));
+    }
+
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Priority {
+        int priority();
+    }
+
+    static class Prioritized {
+        @Priority(priority = 10) void specific(String message) {}
+        @Priority(priority = 1) void fallback(String message) {}
+    }
+
+    @Test
     void testFindInvoker() {
         assertTrue(subject.getInvoker(100L).isPresent());
         assertTrue(subject.getInvoker("bla").isPresent());

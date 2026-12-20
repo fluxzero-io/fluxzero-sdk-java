@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 
 import static io.fluxzero.common.ObjectUtils.asCallable;
 
@@ -43,6 +44,15 @@ import static io.fluxzero.common.ObjectUtils.asCallable;
  * @see Handler
  */
 public interface HandlerInvoker extends HandlerDescriptor {
+
+    /**
+     * Rebinds the remaining handler chain to a replacement message from an interceptor. Invokers that made
+     * request-specific choices can preserve them across a thread handoff and reject an incompatible replacement.
+     * The default uses the ordinary matcher. A null result means the replacement cannot be handled.
+     */
+    default HandlerInvoker rebind(Supplier<HandlerInvoker> matcher) {
+        return matcher.get();
+    }
 
     /**
      * Whether asynchronous invocations in one tracked batch must retain the generic message-segment order.
@@ -253,6 +263,11 @@ public interface HandlerInvoker extends HandlerDescriptor {
     @AllArgsConstructor
     abstract class DelegatingHandlerInvoker implements HandlerInvoker {
         protected final HandlerInvoker delegate;
+
+        @Override
+        public HandlerInvoker rebind(Supplier<HandlerInvoker> matcher) {
+            return delegate.rebind(matcher);
+        }
 
         @Override
         public Set<Parameter> getContextParameters() {

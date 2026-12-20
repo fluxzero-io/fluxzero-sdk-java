@@ -419,6 +419,11 @@ public class ApplicationProperties {
      *         {@code encrypted|no-op|<value>} with the value in readable form. Existing values, including that form,
      *         stay readable. Set the property to false to retain the previous behavior.</td>
      *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.20}</td>
+     *         <td>{@code fluxzero.auth.broadMethodSelection=true}</td>
+     *         <td>Let the sender choose between equally specific handler methods across declarations.</td>
+     *     </tr>
      * </table>
      * <p>
      * Consumer delivery filtering and fifteen-minute idle reads are enabled automatically on supporting Runtime
@@ -442,6 +447,19 @@ public class ApplicationProperties {
      * {@code fluxzero.cache.memoryPressure.maxTrimWeight}.
      */
     public static final String DEFAULTS_VERSION_PROPERTY = "fluxzero.defaults.version";
+
+    private static final LocalDate BROAD_METHOD_SELECTION_VERSION = LocalDate.of(2026, 12, 20);
+
+    /**
+     * Resolves {@code fluxzero.auth.broadMethodSelection} ({@code FLUXZERO_AUTH_BROAD_METHOD_SELECTION})
+     * against the application's own properties. An explicit setting takes precedence over versioned defaults.
+     */
+    public static boolean broadMethodSelection(PropertySource source) {
+        String configured = source.get("fluxzero.auth.broadMethodSelection");
+        return configured == null ? defaultsVersionAtLeast(source, BROAD_METHOD_SELECTION_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
+
 
     /**
      * Returns the active Fluxzero defaults version, or {@code null} when compatibility defaults are used.

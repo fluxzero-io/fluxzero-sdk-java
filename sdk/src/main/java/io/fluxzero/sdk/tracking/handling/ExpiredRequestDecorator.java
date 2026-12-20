@@ -146,7 +146,7 @@ class ExpiredRequestDecorator implements HandlerDecorator {
         };
     }
 
-    private boolean isExpiredForHandler(DeserializingMessage message, HandlerDescriptor invoker) {
+    boolean isExpiredForHandler(DeserializingMessage message, HandlerDescriptor invoker) {
         if (!message.getMessageType().isRequest() || message.getIndex() == null
             || !skipExpiredRequests(invoker.getMethod())) {
             return false;

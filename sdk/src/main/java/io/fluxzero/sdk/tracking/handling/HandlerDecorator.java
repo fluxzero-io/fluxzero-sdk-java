@@ -102,6 +102,27 @@ public interface HandlerDecorator {
     class MergedDecorator implements HandlerDecorator {
         private final HandlerDecorator first, second;
 
+        // Only traverse compositions built by andThen. User decorators own their wrapping semantics.
+        static <T extends HandlerDecorator> T find(HandlerDecorator decorator, Class<T> type) {
+            if (decorator != null && decorator.getClass() == MergedDecorator.class) {
+                MergedDecorator pair = (MergedDecorator) decorator;
+                T result = find(pair.first, type);
+                return result == null ? find(pair.second, type) : result;
+            }
+            return decorator != null && decorator.getClass() == type ? type.cast(decorator) : null;
+        }
+
+        static HandlerDecorator replace(HandlerDecorator decorator, HandlerDecorator original,
+                                        HandlerDecorator replacement) {
+            if (decorator.getClass() == MergedDecorator.class) {
+                MergedDecorator pair = (MergedDecorator) decorator;
+                var first = replace(pair.first, original, replacement);
+                var second = replace(pair.second, original, replacement);
+                return first == pair.first && second == pair.second ? pair : new MergedDecorator(first, second);
+            }
+            return decorator == original ? replacement : decorator;
+        }
+
         @Override
         public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
             return first.wrap(second.wrap(handler));

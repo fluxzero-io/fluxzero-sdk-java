@@ -1,0 +1,120 @@
+/*
+ * Copyright (c) Fluxzero IP B.V. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.fluxzero.sdk.tracking.handling.authentication;
+
+import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.common.exception.TechnicalException;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.web.HandleGet;
+import io.fluxzero.sdk.web.PathParam;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class HandlerSelectionFailureTest {
+    record Greet() {}
+    record Other() {}
+    static TestFixture fixture(boolean sync, User user, Object handler) {
+        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user));
+        return sync ? TestFixture.create(builder, handler) : TestFixture.createAsync(builder, handler);
+    }
+
+    static class Pair {
+        @HandleCommand @RequiresAnyRole("admin") String admin(Greet c) { return "admin"; }
+        @HandleCommand String ordinary(Greet c) { return "ordinary"; }
+    }
+    static class PairSwapped {
+        @HandleCommand String admin(Greet c) { return "ordinary"; }
+        @HandleCommand @RequiresAnyRole("admin") String ordinary(Greet c) { return "admin"; }
+    }
+    static boolean firstRestricted(Class<?> clazz) {
+        return ReflectionUtils.getAllMethods(clazz).stream().filter(m -> m.isAnnotationPresent(HandleCommand.class))
+            .findFirst().orElseThrow().isAnnotationPresent(RequiresAnyRole.class);
+    }
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void transientFailure(boolean sync) {
+        AtomicInteger calls = new AtomicInteger();
+        User user = new User() {
+            public String id() { return "admin"; }
+            public boolean hasRole(String role) {
+                if (calls.incrementAndGet() == 1) throw new IllegalStateException("lookup failed");
+                return true;
+            }
+        };
+        Object handler = firstRestricted(Pair.class) ? new Pair() : new PairSwapped();
+        assertTrue(firstRestricted(handler.getClass()));
+        fixture(sync, user, handler).whenCommand(new Greet()).expectExceptionalResult(
+                e -> e instanceof TechnicalException || "lookup failed".equals(e.getMessage()));
+        assertEquals(1, calls.get(), "role checks");
+    }
+
+    @RequiresUser
+    static class Anonymous {
+        @HandleCommand @RequiresAnyRole("admin") String admin(Greet c) { return "admin"; }
+        @HandleCommand String members(Greet c) { return "member"; }
+        @HandleCommand @NoUserRequired String visitors(Greet c) { return "guest"; }
+    }
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void explicitAnonymousFallback(boolean sync) {
+        fixture(sync, null, new Anonymous()).whenCommand(new Greet()).expectResult("guest");
+    }
+
+    @RequiresUser
+    static class InheritedAndPublic {
+        @HandleCommand String members(Greet c) { return "member"; }
+        @HandleCommand @NoUserRequired String visitors(Greet c) { return "guest"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void publicOverrideIsEligibleEvenWithoutAnExplicitRole(boolean sync) {
+        fixture(sync, null, new InheritedAndPublic()).whenCommand(new Greet()).expectResult("guest");
+    }
+
+    static class Overloads {
+        @HandleGet("/orders/{id}") @RequiresAnyRole("admin") String get(@PathParam("id") String id) { return "admin"; }
+        @HandleGet("/orders/{id}") String get() { return "guest"; }
+    }
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void webOverloads(boolean sync) {
+        fixture(sync, new MockUser("admin"), new Overloads()).whenGet("/orders/1")
+            .expectWebResponse(r -> r.getStatus() == 200 && "admin".equals(r.getPayloadAs(String.class)));
+        fixture(sync, new MockUser("other"), new Overloads()).whenGet("/orders/1")
+            .expectWebResponse(r -> r.getStatus() == 200 && "guest".equals(r.getPayloadAs(String.class)));
+    }
+    static class FailsOnFirstConstruction {
+        static final AtomicInteger count = new AtomicInteger();
+        FailsOnFirstConstruction() {
+            if (count.incrementAndGet() == 1) throw new IllegalStateException("failed initialization");
+        }
+        @HandleCommand @RequiresAnyRole("admin") String admin(Greet c) { return "admin"; }
+        @HandleCommand String ordinary(Greet c) { return "ordinary"; }
+        @HandleCommand String other(Other c) { return "other"; }
+    }
+    @Test void unrelatedMessage() {
+        fixture(true, new MockUser("admin"), FailsOnFirstConstruction.class).whenCommand(new Other())
+                .expectExceptionalResult(Throwable.class);
+        assertEquals(1, FailsOnFirstConstruction.count.get(), "constructor calls");
+    }
+}

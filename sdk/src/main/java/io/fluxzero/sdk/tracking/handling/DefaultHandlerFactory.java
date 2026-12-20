@@ -41,6 +41,8 @@ import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.tracking.TrackSelf;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import io.fluxzero.sdk.web.ApiReferenceEndpoint;
 import io.fluxzero.sdk.web.DefaultWebRequestContext;
 import io.fluxzero.sdk.web.HandleWeb;
@@ -145,6 +147,7 @@ public class DefaultHandlerFactory implements HandlerFactory {
     private final Set<OpenApiDocumentEndpoint> openApiDocumentEndpoints = ConcurrentHashMap.newKeySet();
     private final Set<ApiReferenceEndpoint> apiReferenceEndpoints = ConcurrentHashMap.newKeySet();
     private final Object webRouteRegistry;
+    private final AuthenticatingInterceptor authentication;
 
     public DefaultHandlerFactory(MessageType messageType, HandlerDecorator defaultDecorator,
                                  List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
@@ -155,6 +158,7 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                  Serializer serializer) {
         this.messageType = messageType;
         this.defaultDecorator = defaultDecorator;
+        this.authentication = HandlerDecorator.MergedDecorator.find(defaultDecorator, AuthenticatingInterceptor.class);
         this.webRouteRegistry = defaultDecorator instanceof WebsocketHandlerDecorator sockets
                 ? WebHandlerMatcher.createRouteRegistry(sockets) : WebHandlerMatcher.createRouteRegistry();
         this.parameterResolvers = parameterResolvers;
@@ -212,16 +216,35 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                 || messageType == MessageType.NOTIFICATION)
                                 && GraphChangeHandlerDecorator.describesParameters(method)).build())
                 .filter(config -> isHandler(targetClass, config))
-                .map(config -> buildHandler(target, config))
-                .map(handler -> messageType.isRequest()
-                        ? new ExpiredRequestDecorator(trackingMetricsEnabled, handlerAnnotation).wrap(handler)
-                        : handler)
-                .map(handler -> GraphChangeHandlerDecorator.wrapGraphChanges(
-                        handlerDecorator.wrap(handler), messageType, handler));
+                .map(config -> createHandler(target, config, handlerDecorator));
         return result.isPresent() || fallbackFactory == null
                 ? result
                 : fallbackFactory.createHandler(
                         target, handlerFilter, extraInterceptors);
+    }
+
+    private Handler<DeserializingMessage> createHandler(Object target, HandlerConfiguration<DeserializingMessage> config,
+                                                        HandlerDecorator decorator) {
+        Class<?> type = asClass(target);
+        var expiry = messageType.isRequest()
+                ? new ExpiredRequestDecorator(trackingMetricsEnabled, handlerAnnotation) : null;
+        MethodSelection selection = authentication != null && getClass() == DefaultHandlerFactory.class
+                && ReflectionUtils.getTypeAnnotation(type, SocketEndpoint.class) == null
+                && (authentication.broadMethodSelection() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) == null)
+                ? new MethodSelection(authentication.broadMethodSelection(),
+                                      (m, i) -> expiry != null && expiry.isExpiredForHandler(m, i))
+                : null;
+        var handler = selection == null ? buildHandler(target, config) : buildHandler(target, config, selection);
+        if (handler == null) {
+            return null;
+        }
+        var original = expiry == null ? handler : expiry.wrap(handler);
+        if (selection != null && selection.active()) {
+            decorator = HandlerDecorator.MergedDecorator.replace(
+                    decorator, authentication, inner -> authentication.wrap(inner, selection));
+            original = selection.bind(original);
+        }
+        return GraphChangeHandlerDecorator.wrapGraphChanges(decorator.wrap(original), messageType, original);
     }
 
     @Override
@@ -299,18 +322,24 @@ public class DefaultHandlerFactory implements HandlerFactory {
 
     protected Handler<DeserializingMessage> buildHandler(@NonNull Object target,
                                                          HandlerConfiguration<DeserializingMessage> config) {
+        return buildHandler(target, config, null);
+    }
 
+    private Handler<DeserializingMessage> buildHandler(Object target, HandlerConfiguration<DeserializingMessage> config,
+                                                       MethodSelection selection) {
         if (ifClass(target) instanceof Class<?> targetClass) {
             {
                 Stateful handler = ReflectionUtils.getTypeAnnotation(targetClass, Stateful.class);
                 if (handler != null) {
                     var statefulConfig = config;
-                    var statefulHandler = new StatefulHandler(targetClass, createHandlerMatcher(targetClass, config),
+                    var statefulHandler = new StatefulHandler(targetClass, selection == null
+                                               ? createHandlerMatcher(targetClass, config)
+                                               : matcher(targetClass, config, parameterResolvers, selection),
                                                handlerRepositorySupplier.apply(targetClass),
                                                parameterResolvers,
                                                e -> statefulConfig.getAnnotation(e).orElse(null),
-                                               (memberType, resolvers) -> createHandlerMatcher(
-                                                       memberType, statefulConfig, resolvers),
+                                               (memberType, resolvers) -> matcher(
+                                                       memberType, statefulConfig, resolvers, selection),
                                                serializer);
                     // Stateful web handling keeps its existing broad selection: body types are not wire types.
                     if (getClass() != DefaultHandlerFactory.class || messageType == MessageType.WEBREQUEST) {
@@ -358,14 +387,16 @@ public class DefaultHandlerFactory implements HandlerFactory {
                     Function<DeserializingMessage, ?> supplier =
                             message -> targetClass.isAssignableFrom(message.getPayloadClass()) ? message.getPayload() : null;
                     return getClass() == DefaultHandlerFactory.class
-                            ? createDefaultHandler(targetClass, supplier, config, targetClass)
+                            ? createDefaultHandler(targetClass, supplier, config, targetClass, selection)
                             : createDefaultHandler(targetClass, supplier, config);
                 }
             }
 
-            return createDefaultHandler(targetClass, createTargetSupplier(targetClass), config);
+            return selection == null ? createDefaultHandler(targetClass, createTargetSupplier(targetClass), config)
+                    : createDefaultHandler(targetClass, createTargetSupplier(targetClass), config, null, selection);
         }
-        return createDefaultHandler(target, m -> target, config);
+        return selection == null ? createDefaultHandler(target, m -> target, config)
+                : createDefaultHandler(target, m -> target, config, null, selection);
     }
 
     private boolean hasMoreSpecificTrackSelfHandlerType(Class<?> handlerType, Class<?> payloadType) {
@@ -404,14 +435,15 @@ public class DefaultHandlerFactory implements HandlerFactory {
     protected Handler<DeserializingMessage> createDefaultHandler(
             Object target, Function<DeserializingMessage, ?> targetSupplier,
             HandlerConfiguration<DeserializingMessage> config) {
-        return createDefaultHandler(target, targetSupplier, config, null);
+        return createDefaultHandler(target, targetSupplier, config, null, null);
     }
 
     private Handler<DeserializingMessage> createDefaultHandler(
             Object target, Function<DeserializingMessage, ?> targetSupplier,
-            HandlerConfiguration<DeserializingMessage> config, Class<?> selfPayloadType) {
+            HandlerConfiguration<DeserializingMessage> config, Class<?> selfPayloadType, MethodSelection selection) {
         Class<?> targetClass = asClass(target);
-        HandlerMatcher<Object, DeserializingMessage> matcher = createHandlerMatcher(target, config);
+        HandlerMatcher<Object, DeserializingMessage> matcher = selection == null ? createHandlerMatcher(target, config)
+                : matcher(target, config, parameterResolvers, selection);
         List<ConsumerFilter> helperFilters = messageType == MessageType.WEBREQUEST ? new ArrayList<>() : List.of();
         java.util.function.Supplier<ConsumerFilter> consumerFilter = () -> {
             if (getClass() != DefaultHandlerFactory.class) {
@@ -596,6 +628,22 @@ public class DefaultHandlerFactory implements HandlerFactory {
             case DOCUMENT -> HandleDocument.class;
             case CUSTOM -> HandleCustom.class;
         };
+    }
+
+    private HandlerMatcher<Object, DeserializingMessage> matcher(
+            Object target, HandlerConfiguration<DeserializingMessage> config,
+            List<ParameterResolver<? super DeserializingMessage>> resolvers, MethodSelection selection) {
+        if (selection == null) {
+            return createHandlerMatcher(target, config, resolvers);
+        }
+        if (messageType == MessageType.WEBREQUEST) {
+            return WebHandlerMatcher.create(target, resolvers, config, webRouteRegistry, selection);
+        }
+        Class<?> type = asClass(target);
+        var methods = HandlerInspector.inspectMethods(type, resolvers, config);
+        var ordinary = new HandlerInspector.ObjectHandlerMatcher<>(methods, config.invokeMultipleMethods());
+        var groups = selection.groups(methods, null);
+        return groups.isEmpty() ? ordinary : new RoleAwareMatcher(ordinary, groups);
     }
 
     protected HandlerMatcher<Object, DeserializingMessage> createHandlerMatcher(

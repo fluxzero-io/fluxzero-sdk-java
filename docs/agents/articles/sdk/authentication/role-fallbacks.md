@@ -34,31 +34,50 @@ class RestrictedRenderingEndpoint {
 }
 ```
 
-If the same query must return different results by role, one authenticated handler with an explicit branch is a
-clear alternative to competing silent-filter handlers:
+## Choose one method for the sender
+
+When multiple methods in the same class handle the same input with identical parameters, visibility
+(public or non-public) and handler annotation, prefer an allowed method with its own restriction, then
+an allowed fallback. The fallback inherits class and package policy unless it overrides it with
+`@NoUserRequired`. Break ties by method name and then signature. The original denial or silent skip stands
+when none qualify. A role lookup failure stops selection. Keep the payload policy separate. Never use a
+less specific handler, an overridden declaration, or a separate consumer as a role fallback.
+The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
+HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
+
+With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`, default from
+`fluxzero.defaults.version=2026.12.20`), compare the specific input and priority across visibility,
+inheritance, passive attributes and context parameters. Include stateful roots and members after association
+lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false
+retains the narrow rule. Socket endpoints and WebSocket frames keep their ordinary selection.
 
 ```java
-@Component
-final class RenderingEndpoint {
+record GetAccess() {}
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    String editor(GetAccess query) { return "editable"; }
+
     @HandleQuery
-    @RequiresUser
-    String choose(RenderingChoice query, User user) {
-        return user.hasRole("editor") ? "editable" : "read-only";
-    }
+    String reader(GetAccess query) { return "read-only"; }
 }
 ```
 
 ```kotlin
-@Component
-class RenderingEndpoint {
+data object GetAccess
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    fun editor(query: GetAccess): String = "editable"
+
     @HandleQuery
-    @RequiresUser
-    fun choose(query: RenderingChoice, user: User): String =
-        if (user.hasRole("editor")) "editable" else "read-only"
+    fun reader(query: GetAccess): String = "read-only"
 }
 ```
 
-These are alternative endpoint designs, not two components to register together. Add a positive base-role gate if
+Register one endpoint design for the query. Add a positive base-role gate if
 roleless access is not permitted. Do not use independent consumers as an exclusive fallback chain: each group can
 process the request separately. Use a distinct, explicitly public route if anonymous behavior is part of the product.
 
@@ -94,7 +113,7 @@ annotation class ForbidsRole(
 ```
 
 For the default throwing check, assert forbidden-role denial, allowed role, roleless caller and genuinely absent
-user separately. For the single-handler role branch, assert the exact result for each authenticated role and verify no
+user separately. For role-specific methods, assert the exact result for each authenticated role and verify no
 forbidden state changes/effects. The fixture's default system-user fallback can disguise absence: use the explicit
 anonymous fixture setup from the authorization behavior matrix for that scenario. Changing a role in application
 state must affect later requests through the configured provider rather than a stale constructed test user.

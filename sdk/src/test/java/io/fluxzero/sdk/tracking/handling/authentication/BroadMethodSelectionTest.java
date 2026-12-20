@@ -1,0 +1,366 @@
+/*
+ * Copyright (c) Fluxzero IP B.V. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.fluxzero.sdk.tracking.handling.authentication;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.handling.MethodInvocationValidator;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Member;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
+import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
+import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
+import io.fluxzero.sdk.tracking.handling.Stateful;
+import io.fluxzero.sdk.web.HandleGet;
+import io.fluxzero.sdk.web.HandleSocketClose;
+import io.fluxzero.sdk.web.HandleSocketOpen;
+import io.fluxzero.sdk.web.HandleWeb;
+import io.fluxzero.sdk.web.HttpRequestMethod;
+import io.fluxzero.sdk.web.WebRequest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFallbackTest.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BroadMethodSelectionTest {
+    private static final User ADMIN = new MockUser("admin");
+    private static final User CUSTOMER = new MockUser("customer");
+
+    private TestFixture fixture(boolean sync, User user, Object handler) {
+        return fixture(sync, user, handler, null, "true");
+    }
+
+    private TestFixture fixture(boolean sync, User user, Object handler, String version, String enabled) {
+        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user))
+                .replacePropertySource(previous -> key -> switch (key) {
+                    case "fluxzero.defaults.version" -> version;
+                    case "fluxzero.auth.broadMethodSelection" -> enabled;
+                    default -> previous.get(key);
+                });
+        return sync ? TestFixture.create(builder, handler) : TestFixture.createAsync(builder, handler);
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {"-, -, false", "2026.12.19, -, false", "2026.12.20, -, true",
+            "2027.01.01, -, true", "2026.12.19, true, true", "2026.12.20, false, false"})
+    void selectsPerApplication(String version, String enabled, boolean broad) {
+        for (boolean sync : new boolean[]{true, false}) {
+            var result = fixture(sync, CUSTOMER, new ExtraUser(), version, enabled).whenCommand(new Greet());
+            if (broad) {
+                result.expectResult("hello");
+            } else {
+                result.expectExceptionalResult(UnauthorizedException.class);
+            }
+        }
+    }
+
+    @Test
+    void rejectsMalformedDefaults() {
+        assertThrows(IllegalArgumentException.class, () -> ApplicationProperties.broadMethodSelection(
+                key -> "fluxzero.defaults.version".equals(key) ? "bad-date" : null));
+    }
+
+    static class ExtraUser {
+        @HandleCommand @RequiresAnyRole("admin")
+        String first(Greet query, User user) { return "hello admin"; }
+
+        @HandleCommand
+        String second(Greet query) { return "hello"; }
+    }
+
+    static class Child extends OpenBase {
+        @HandleCommand @RequiresAnyRole("admin")
+        String forAdmin(Greet command) { return "hello admin"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void choosesAcrossVisibilityContextAndInheritance(boolean sync) {
+        for (Object target : List.of(new PublicRestricted(), new PublicOpen(), new Inherited(), new InheritedSwapped(),
+                                     new ExtraUser(), new MoreParameters(), new Child())) {
+            fixture(sync, ADMIN, target).whenCommand(new Greet()).expectResult("hello admin");
+            fixture(sync, CUSTOMER, target).whenCommand(new Greet()).expectResult("hello");
+        }
+    }
+
+    record Change(String id) {}
+    @Stateful
+    record Account(@EntityId @Association String id) {
+        @HandleCommand @RequiresAnyRole("admin")
+        void first(Change command) { Fluxzero.publishEvent("admin " + id); }
+
+        @HandleCommand
+        void second(Change command) { Fluxzero.publishEvent("customer " + id); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void choosesOnlyAfterAssociationDiscovery(boolean sync) {
+        for (User user : List.of(ADMIN, CUSTOMER)) {
+            fixture(sync, user, Account.class).givenStateful(new Account("a")).givenStateful(new Account("b"))
+                    .whenCommand(new Change("a")).expectEvents(user == ADMIN ? "admin a" : "customer a");
+            fixture(sync, user, OpenCustomer.class)
+                    .givenStateful(new OpenCustomer("c", List.of(new OpenPayment("p"), new OpenPayment("other"))))
+                    .whenCommand(new Capture("p")).expectEvents(user == ADMIN ? "admin" : "others");
+        }
+    }
+
+    static class Routes {
+        @HandleWeb(value = "/a", method = {HttpRequestMethod.GET, HttpRequestMethod.POST})
+        @RequiresAnyRole("admin")
+        String admin() { return "admin"; }
+
+        @HandleGet("/a")
+        String read() { return "reader"; }
+
+        @HandleSocketOpen("/live")
+        void open() {}
+
+        @HandleSocketClose("/live")
+        void close() { Fluxzero.publishEvent("closed"); }
+    }
+
+    private WebRequest socket(String method) {
+        return WebRequest.builder().method(method).url("/live").metadata(Metadata.of("sessionId", "a")).build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void choosesPerRouteWithoutDuplicatingSocketLifecycle(boolean sync) {
+        var fixture = fixture(sync, CUSTOMER, new Routes());
+        fixture.whenGet("/a").expectWebResponse(r -> "reader".equals(r.getPayloadAs(String.class)));
+        fixture.whenPost("/a", "data").expectWebResponse(r -> r.getStatus() == 401);
+        fixture.givenWebRequest(socket(HttpRequestMethod.WS_OPEN))
+                .whenWebRequest(socket(HttpRequestMethod.WS_CLOSE)).expectEvents("closed");
+        fixture(sync, ADMIN, new Routes()).whenGet("/a")
+                .expectWebResponse(r -> "admin".equals(r.getPayloadAs(String.class)));
+    }
+
+    static class Generic<T> {
+        @HandleCommand String handle(T message) { return "generic"; }
+    }
+    static class Strings extends Generic<String> {
+        @Override @RequiresAnyRole("admin") @HandleCommand
+        String handle(String message) { return "restricted"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cannotFallBackToOverriddenOrLessSpecificMethods(boolean sync) {
+        fixture(sync, CUSTOMER, new Strings()).whenCommand("data").expectExceptionalResult(UnauthorizedException.class);
+        fixture(sync, CUSTOMER, new Overriding()).whenCommand(new Greet()).expectExceptionalResult(UnauthorizedException.class);
+        fixture(sync, CUSTOMER, new SpecificAndGeneral()).whenQuery(new GetDashboard())
+                .expectExceptionalResult(UnauthorizedException.class);
+        fixture(sync, CUSTOMER, new AllowedClassesHandler()).whenCommand(new DeleteUser())
+                .expectExceptionalResult(UnauthorizedException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void passiveMethodsKeepTheirOwnResultPolicy(boolean sync) {
+        for (Object target : List.of(new PassiveAudit(), new PassiveAuditSwapped())) {
+            fixture(sync, CUSTOMER, target).whenCommand(new Greet()).expectResult("hello");
+        }
+    }
+
+    record Add(String id, String itemId) {}
+
+    @Stateful
+    record Cart(@EntityId @Association String id, @Member List<Item> items) {
+        @HandleCommand Cart add(Add add) { return new Cart(id, List.of(new Item(add.itemId()))); }
+    }
+
+    record Item(@EntityId @Association String itemId) {
+        @HandleCommand @RequiresAnyRole("admin")
+        void first(Add add) { Fluxzero.publishEvent("admin"); }
+
+        @HandleCommand
+        void second(Add add) { Fluxzero.publishEvent("customer"); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void newlyAssociatedMemberUsesOriginalSender(boolean sync) {
+        for (User user : List.of(ADMIN, CUSTOMER)) {
+            fixture(sync, user, Cart.class).givenStateful(new Cart("c", List.of()))
+                    .whenCommand(new Add("c", "i")).expectOnlyEvents(user == ADMIN ? "admin" : "customer");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void leadingContextDoesNotMakeASupertypeEquivalent(boolean sync) {
+        for (Object target : List.of(new OtherParameterType(), new OtherParameterTypeSwapped())) {
+            boolean specific = io.fluxzero.common.reflection.ReflectionUtils.getAllMethods(target.getClass())
+                    .stream().filter(m -> m.isAnnotationPresent(HandleCommand.class)).findFirst().orElseThrow()
+                    .isAnnotationPresent(RequiresAnyRole.class);
+            var outcome = fixture(sync, CUSTOMER, target).whenCommand(new Greet());
+            if (specific) {
+                outcome.expectExceptionalResult(UnauthorizedException.class);
+            } else {
+                outcome.expectResult("general");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void asynchronousContinuationRebindsOnlyTheOriginalMethod(boolean sync) {
+        HandlerInterceptor copy = (next, invoker) -> m -> CompletableFuture.supplyAsync(
+                () -> next.apply(m.withMetadata(m.getMetadata().with("copy", "yes"))), Thread::startVirtualThread);
+        for (User user : List.of(ADMIN, CUSTOMER)) {
+            var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user))
+                    .addHandlerInterceptor(copy, MessageType.COMMAND);
+            var fixture = sync ? TestFixture.create(builder, new RestrictedFirst())
+                    : TestFixture.createAsync(builder, new RestrictedFirst());
+            // The synchronous fixture requires whenCommand to complete inline. Await the actual response
+            // of this deliberately deferred continuation before returning from the fixture action.
+            fixture.whenApplying(fc -> fc.commandGateway().send(new Greet()).join())
+                    .expectResult(user == ADMIN ? "hello admin" : "hello");
+        }
+    }
+
+    static class Replacement {
+        @HandleCommand @RequiresAnyRole("admin")
+        String first(Greet greet) { return "admin"; }
+        @HandleCommand String ordinary(Greet greet) { return "ordinary"; }
+        @HandleCommand @RequiresAnyRole("admin")
+        String other(Change change) { throw new AssertionError("different method invoked"); }
+    }
+
+    @Test
+    void replacementCannotSwitchToAnUnrelatedMethod() {
+        HandlerInterceptor replace = (next, invoker) -> m -> next.apply(m.withPayload(new Change("a")));
+        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(CUSTOMER))
+                .addHandlerInterceptor(replace, MessageType.COMMAND);
+        TestFixture.create(builder, new Replacement()).whenCommand(new Greet())
+                .expectExceptionalResult(UnsupportedOperationException.class);
+    }
+
+    static class SharedContext {
+        @HandleCommand @RequiresAnyRole("admin")
+        String admin(Greet message, Metadata metadata) { return "admin"; }
+        @HandleCommand String a(Change message, Metadata metadata) { return "short"; }
+        @HandleCommand String z(Change message, Metadata metadata, User user) { return "long"; }
+    }
+
+    static class ExplicitInput {
+        @HandleCommand(allowedClasses = Greet.class) @RequiresAnyRole("admin")
+        String admin(Object input) { return "admin"; }
+        @HandleCommand String reader(Metadata metadata, Greet input) { return "reader"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void distinguishesActualInputFromSharedContext(boolean sync) {
+        fixture(sync, CUSTOMER, new SharedContext()).whenCommand(new Change("a")).expectResult("long");
+        fixture(sync, ADMIN, new ExplicitInput()).whenCommand(new Greet()).expectResult("admin");
+        fixture(sync, CUSTOMER, new ExplicitInput()).whenCommand(new Greet()).expectResult("reader");
+    }
+
+    static class SpecificInterfaces {
+        @HandleCommand @RequiresAnyRole("admin")
+        String first(Audited message) { return "audit"; }
+        @HandleCommand @RequiresAnyRole("admin")
+        String second(Named message) { return "name"; }
+        @HandleCommand String general(Object message) { return "general"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unrelatedInterfacesCannotMakeAnObjectFallbackEligible(boolean sync) {
+        fixture(sync, CUSTOMER, new SpecificInterfaces()).whenCommand(new Both())
+                .expectExceptionalResult(UnauthorizedException.class);
+    }
+
+    @Test
+    void passiveAlternativeNeverPublishesAnActiveResult() {
+        for (Object target : List.of(new PassiveAudit(), new PassiveAuditSwapped())) {
+            var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                    new AuthenticatingInterceptor(new FixedUserProvider(ADMIN), true),
+                    List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                    type -> null, null, false, null);
+            var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
+            var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+            assertTrue(handler.getInvoker(message).orElseThrow().isPassive());
+        }
+    }
+
+    @Test
+    void manyMethodsHaveOneChainAndOneWarning() {
+        var wraps = new AtomicInteger();
+        HandlerDecorator counted = handler -> {
+            wraps.incrementAndGet();
+            return handler;
+        };
+        Logger logger = (Logger) LoggerFactory.getLogger(MethodSelection.class);
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                    new AuthenticatingInterceptor(new FixedUserProvider(ADMIN), true).andThen(counted),
+                    List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                    type -> null, null, false, null);
+            var handler = factory.createHandler(new Many(), (c, e) -> true, List.of()).orElseThrow();
+            for (int i = 0; i < 2; i++) {
+                var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+                assertEquals("a", handler.getInvoker(message).orElseThrow().invoke());
+            }
+            assertEquals(1, wraps.get());
+            assertEquals(1, logs.list.stream().filter(e -> e.getFormattedMessage().contains(Many.class.getName())).count());
+        } finally {
+            logger.detachAppender(logs);
+            logs.stop();
+        }
+    }
+
+    static class Many {
+        @HandleCommand @RequiresAnyRole("admin") String a(Greet message) { return "a"; }
+        @HandleCommand @RequiresAnyRole("admin") String b(Greet message) { return "b"; }
+        @HandleCommand @RequiresAnyRole("admin") String c(Greet message) { return "c"; }
+        @HandleCommand @RequiresAnyRole("admin") String d(Greet message) { return "d"; }
+        @HandleCommand @RequiresAnyRole("admin") String e(Greet message) { return "e"; }
+        @HandleCommand @RequiresAnyRole("admin") String f(Greet message) { return "f"; }
+        @HandleCommand @RequiresAnyRole("admin") String g(Greet message) { return "g"; }
+        @HandleCommand @RequiresAnyRole("admin") String h(Greet message) { return "h"; }
+        @HandleCommand @RequiresAnyRole("admin") String i(Greet message) { return "i"; }
+        @HandleCommand @RequiresAnyRole("admin") String j(Greet message) { return "j"; }
+    }
+}
