@@ -70,7 +70,8 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     }
 
     /** Called under the namespace's Model commit lock, after acceptance. */
-    public synchronized void link(CommitModels commit, List<List<String>> keys) {
+    public synchronized void link(CommitModels commit) {
+        var keys = commit.getProtectedValueKeys();
         for (int i = 0; i < keys.size(); i++) {
             for (String key : keys.get(i)) {
                 if (owners.containsKey(key)) {

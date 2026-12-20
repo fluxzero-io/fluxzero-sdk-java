@@ -55,11 +55,22 @@ public final class WebSocketCapabilities {
     /** Managed protected values, conditional release and last-Model erasure. */
     public static final String PROTECTED_VALUE_ERASURE_HEADER = "Fluxzero-Protected-Value-Erasure";
 
+    /** Version 2 carries explicit Model references, including in compact commit batches. */
+    public static final String PROTECTED_VALUE_ERASURE_VERSION = "2";
+
+    /** Optional namespace comparison policy for protected references. Unspecified names match exactly. */
+    public static final String PROTECTED_VALUE_NAMESPACE_HEADER = "Fluxzero-Protected-Value-Namespace";
+
     /** True only when the peer advertises the managed value protocol on this session. */
     public static boolean supportsProtectedValueErasure(Map<String, List<String>> headers) {
         return headers != null && headers.entrySet().stream().anyMatch(entry ->
                 PROTECTED_VALUE_ERASURE_HEADER.equalsIgnoreCase(entry.getKey())
-                && entry.getValue() != null && entry.getValue().contains("1"));
+                && entry.getValue() != null && entry.getValue().contains(PROTECTED_VALUE_ERASURE_VERSION));
+    }
+
+    /** Whether the server normalizes namespace identifiers to lowercase before storage. */
+    public static boolean usesLowercaseProtectedNamespaces(Map<String, List<String>> headers) {
+        return getHeaderValue(headers, PROTECTED_VALUE_NAMESPACE_HEADER).filter("lowercase"::equals).isPresent();
     }
 
     /** Reject operations requiring erasure when the current connection did not negotiate it. */

@@ -16,7 +16,6 @@ package io.fluxzero.sdk.persisting.eventsourcing.client;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.SerializedMessage;
-import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
@@ -388,13 +387,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     }
 
     private volatile InMemoryKeyValueStore protectedValues;
-    private String protectedNamespace = "public";
     private final Set<String> droppingDeletions = new java.util.HashSet<>();
-
-    /** Identifies this store when checking references recovered from stored events. */
-    public void configureProtectedNamespace(String namespace) {
-        protectedNamespace = namespace;
-    }
 
     /** Binds this namespace's in-memory key-value store to its Model lifecycle. */
     public void configureProtectedValues(InMemoryKeyValueStore store) {
@@ -437,8 +430,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 throw new UnsupportedOperationException("Model commit scheduling is not configured");
             }
             Map<Long, SerializedMessage> existingEvents = existingEvents(commit);
-            var protectedKeys = ProtectedValueKeys.localReferences(
-                    commit, protectedNamespace, java.util.function.UnaryOperator.identity(), existingEvents);
+            var protectedKeys = commit.getProtectedValueKeys();
             if (!protectedKeys.isEmpty() && protectedValues == null) {
                 throw new UnsupportedOperationException("Protected value erasure unavailable");
             }
@@ -615,7 +607,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             Runnable schedulesStored = deadlineEffects
                     ? modelScheduleWriter.apply(commit.getDeadlineUpdates()) : null;
             if (!protectedKeys.isEmpty()) {
-                protectedValues.link(commit, protectedKeys);
+                protectedValues.link(commit);
             }
             modelCommits.put(commit.getCommitId(), result);
             modelGraphProjectionSignals.add(

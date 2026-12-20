@@ -89,6 +89,7 @@ import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
@@ -111,6 +112,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -217,10 +219,19 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     }
 
     private boolean protectedValueErasure, dropOnDeletion, explicitDropPolicy;
+    private final AtomicBoolean warnedAboutRetainedValues = new AtomicBoolean();
 
     private boolean defaultDropOnDeletion() {
         // A version preference cannot upgrade a peer. Explicit choices remain binding across reconnects.
-        return dropOnDeletion && (explicitDropPolicy || client.getEventStoreClient().supportsProtectedValueErasure());
+        if (!dropOnDeletion || explicitDropPolicy || client.getEventStoreClient().supportsProtectedValueErasure()) {
+            return dropOnDeletion;
+        }
+        if (warnedAboutRetainedValues.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger(DefaultModelRepository.class).warn(
+                    "Model deletion will retain protected values because the event store lacks erasure support. "
+                    + "Pass dropProtectedData=true to require erasure.");
+        }
+        return false;
     }
 
     /** Configures erasure of newly managed protected values before this repository is used. */
@@ -2819,6 +2830,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
 
             List<ModelCommitStep> protocolSteps = new ArrayList<>();
+            boolean checkProtectedKeys = false;
             boolean hasDocumentProjections = false;
             Map<ModelCommitTarget, Change> preparedChanges = new IdentityHashMap<>();
             Map<String, Long> nextSequences = new LinkedHashMap<>();
@@ -2859,6 +2871,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     // A suppressed publication is simply not published; the direct mutation itself is unaffected.
                     if (publication != null) {
                         publication.setSource(source);
+                        checkProtectedKeys |= publication.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY);
                         publication = BinaryWire.prepareEnvelope(publication);
                         Change anchor = graphPublished.getFirst();
                         ModelCommitTarget publicationTarget = target(
@@ -2898,6 +2911,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     publishEvent = false;
                 }
                 if (event != null) {
+                    checkProtectedKeys |= event.getIndex() != null
+                                          || event.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY);
                     event.setSource(source);
                     event = BinaryWire.prepareEnvelope(event);
                 }
@@ -2984,7 +2999,60 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
+            // The producer switch controls new keys. Already managed references still require links on replay.
+            if (checkProtectedKeys) {
+                attachProtectedKeys(commit);
+            }
             return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+        }
+
+        // Interpret protected fields only in the SDK, after all serialized dispatch interceptors.
+        private void attachProtectedKeys(CommitModels commit) {
+            List<List<String>> keys = null;
+            List<ModelCommitStep> steps = commit.getSubsteps();
+            for (int i = 0; i < steps.size(); i++) {
+                SerializedMessage event = originalEvent(steps.get(i).getEvent());
+                List<String> references = DataProtectionInterceptor.managedKeys(event);
+                if (references.isEmpty()) {
+                    continue;
+                }
+                String owner = event.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
+                if (owner == null || owner.isBlank() || !client.getEventStoreClient()
+                        .sameProtectedNamespace(owner, ClientUtils.protectedNamespace(client))) {
+                    continue;
+                }
+                if (keys == null) {
+                    if (!client.getEventStoreClient().supportsProtectedValueErasure()) {
+                        return;
+                    }
+                    keys = new ArrayList<>(Collections.nCopies(steps.size(), List.of()));
+                }
+                keys.set(i, references);
+            }
+            if (keys != null) {
+                commit.setProtectedValueKeys(keys);
+            }
+        }
+
+        // Upcasting can replace event metadata. For a published event, use the original tracked envelope.
+        private static SerializedMessage originalEvent(SerializedMessage event) {
+            if (event == null || event.getIndex() == null) { return event; }
+            Tracker tracker = Tracker.current.get();
+            if (tracker == null || tracker.getMessageType() != EVENT || tracker.getMessageBatch() == null) {
+                return event;
+            }
+            List<SerializedMessage> messages = tracker.getMessageBatch().getMessages();
+            int low = 0, high = messages.size() - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                SerializedMessage source = messages.get(middle);
+                if (source.getIndex() == null) { break; }
+                int order = Long.compare(source.getIndex(), event.getIndex());
+                if (order < 0) { low = middle + 1; }
+                else if (order > 0) { high = middle - 1; }
+                else { return Objects.equals(source.getMessageId(), event.getMessageId()) ? source : null; }
+            }
+            return null;
         }
 
         /**
@@ -3047,6 +3115,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             if (candidate instanceof io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
+            }
+            if (!candidate.getProtectedValueKeys().isEmpty()) {
+                commit.setProtectedValueKeys(candidate.getProtectedValueKeys());
             }
             return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
                                original.eventCause);

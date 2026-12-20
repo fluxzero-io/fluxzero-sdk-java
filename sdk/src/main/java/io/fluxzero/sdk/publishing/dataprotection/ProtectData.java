@@ -57,7 +57,8 @@ import java.lang.annotation.Target;
  * {@code fluxzero.protectedData.dropOnModelDeletion} controls removal at the last Model reference.
  * Both default to true from defaults version 2026.12.20 and false earlier or without a version.
  * Older peers retain ordinary storage and version-derived deletions keep the values. An explicit
- * deletion setting of true requires support. Only same-namespace references count as links.
+ * deletion setting of true requires support. Upgrade all writing SDKs and Runtime nodes before enabling
+ * producers. The SDK reports same-namespace keys explicitly, including already managed keys on replay.
  * Automatic Model commands release unused inputs after success or final functional rejection.
  * Other command consumers may then receive null. Explicit handlers control their own last use with
  * {@link DropProtectedData}. Existing unmarked values are unaffected.</p>

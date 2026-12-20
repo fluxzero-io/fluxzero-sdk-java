@@ -95,13 +95,19 @@ erased through the deleted Model. Other referencing Models still have their own 
 
 #### Rolling upgrades
 
-Without `Fluxzero-Protected-Value-Erasure: 1`, the SDK stores new values as ordinary protected values.
-A delete or plan using the version default keeps the values. An explicit `true` in the deletion property,
-method call or confirmed plan requires support and fails on an older peer.
+Without `Fluxzero-Protected-Value-Erasure: 2`, the SDK stores new values as ordinary protected values.
+When the version default requests erasure, a delete or plan keeps the values and the SDK logs a warning
+once per repository. An explicit `true` in the deletion property, method call or confirmed plan requires
+support and fails on an older peer.
 
-Upgrade **all** Runtime nodes before enabling registration, including workers that resume interrupted
-deletions. The SDK skips automatic cleanup when the Model writer lacks support. After a reconnect, a new
-writer cannot reconstruct missing links from a previous attempt accepted by an old node.
+Before producers start creating managed keys, upgrade **every Model writer** (including replay and
+migration applications) and all Runtime nodes, including deletion workers. The SDK sends the keys to
+link with each event. Disabling registration stops creating managed keys and releasing unused inputs.
+An upgraded SDK still links existing managed keys when it reuses them.
+
+An older writer can store an event without reporting its keys. A later delete then misses those values.
+If the command is redelivered and becomes a no-op, automatic cleanup can also erase a key that event
+still uses. Keep writers upgraded while managed values are in use.
 
 #### Other command consumers
 

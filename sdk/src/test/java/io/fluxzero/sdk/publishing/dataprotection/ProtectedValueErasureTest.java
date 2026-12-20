@@ -14,6 +14,9 @@
 
 package io.fluxzero.sdk.publishing.dataprotection;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.ModelDeletionCascade;
@@ -36,6 +39,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
 import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
+import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -114,13 +118,24 @@ class ProtectedValueErasureTest {
         var failure = assertThrows(java.util.concurrent.CompletionException.class, () ->
                 app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE, true).join());
         assertInstanceOf(UnsupportedOperationException.class, failure.getCause());
-        var plan = app.modelRepository().planDeletion(id, ModelDeletionCascade.DESCENDANTS);
-        assertFalse(plan.isDropProtectedData());
-        app.modelRepository().deleteModel(plan).join();
-        assertEquals("secret", app.keyValueStore().get(key));
-        var other = new ContactId("direct");
-        fixture.givenCommands(new Register(other, "secret"));
-        assertEquals(1, app.modelRepository().deleteModel(other, ModelDeletionCascade.NONE).join().getDeletedModelCount());
+        Logger logger = (Logger) org.slf4j.LoggerFactory.getLogger(DefaultModelRepository.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var plan = app.modelRepository().planDeletion(id, ModelDeletionCascade.DESCENDANTS);
+            assertFalse(plan.isDropProtectedData());
+            app.modelRepository().deleteModel(plan).join();
+            assertEquals("secret", app.keyValueStore().get(key));
+            var other = new ContactId("direct");
+            fixture.givenCommands(new Register(other, "secret"));
+            assertEquals(1, app.modelRepository().deleteModel(other, ModelDeletionCascade.NONE).join().getDeletedModelCount());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+        assertEquals(1, appender.list.stream().filter(entry -> entry.getMessage().contains(
+                "Model deletion will retain protected values")).count());
     }
 
     @Test
@@ -164,7 +179,7 @@ class ProtectedValueErasureTest {
     @ParameterizedTest
     @CsvSource({"false,false", "true,false", "false,true"})
     void redeliveryAfterLostAcknowledgementReleasesOnlyTheUnlinkedField(
-            boolean olderWriter, boolean duplicate) throws Exception {
+            boolean serializeRequest, boolean duplicate) throws Exception {
         var storage = new ObservingClient();
         var client = spy(storage);
         var events = spy(storage.getEventStoreClient());
@@ -175,10 +190,9 @@ class ProtectedValueErasureTest {
         fixture.givenCommands(new Register(id, "before"));
         doAnswer(invocation -> {
             CommitModels request = invocation.getArgument(0);
-            if (olderWriter) {
-                // Older clients transmit only the event metadata. Exercise that wire boundary explicitly.
+            if (serializeRequest) {
                 var json = io.fluxzero.common.serialization.JsonUtils.valueToTree(request);
-                assertFalse(json.has("protectedValueKeys"));
+                assertTrue(json.has("protectedValueKeys"));
                 request = io.fluxzero.common.serialization.JsonUtils.convertValue(json, CommitModels.class);
             }
             return storage.getEventStoreClient().commitModels(request).thenApply(result -> {

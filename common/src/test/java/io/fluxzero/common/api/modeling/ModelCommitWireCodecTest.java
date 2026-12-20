@@ -99,14 +99,26 @@ class ModelCommitWireCodecTest {
         var batch = new RequestBatch<>(List.of(request));
         assertFalse(JsonUtils.valueToTree(request).has("protectedValueKeys"));
         assertEquals(batch, ModelCommitWireCodec.tryDecode(ModelCommitWireCodec.tryEncode(batch)));
-        request.getSubsteps().getFirst().getEvent().setMetadata(
-                Metadata.of("$protectedData", java.util.Map.of("email", "fz-protected-1:one"))
-                        .with("$protectedDataNamespace", "public"));
+        byte[] ordinary = ModelCommitWireCodec.tryEncode(batch);
+        request.setProtectedValueKeys(List.of(List.of()));
+        assertTrue(request.getProtectedValueKeys().isEmpty());
+        assertArrayEquals(ordinary, ModelCommitWireCodec.tryEncode(batch));
+        request.setProtectedValueKeys(List.of(List.of("fz-protected-1:one", "fz-protected-1:two")));
         assertEquals(batch, ModelCommitWireCodec.tryDecode(ModelCommitWireCodec.tryEncode(batch)));
+        var mixed = new RequestBatch<>(List.of(commit("ordinary", false), request, commit("last", true)));
+        assertEquals(mixed, ModelCommitWireCodec.tryDecode(ModelCommitWireCodec.tryEncode(mixed)));
         for (var format : WebSocketTransportFormat.values()) {
             var codec = WebSocketTransportCodecs.forFormat(format, JsonUtils.writer, List.of(ModelWebSocketCodec.INSTANCE));
             assertEquals(batch, codec.decode(codec.encode(batch)), format.toString());
+            assertEquals(mixed, codec.decode(codec.encode(mixed)), format.toString());
         }
+        request.setProtectedValueKeys(List.of(List.of("fz-protected-1:one"), List.of()));
+        assertNull(ModelCommitWireCodec.tryEncode(batch));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(request));
+        request.setProtectedValueKeys(List.of(List.of("ordinary")));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(request));
+        request.setProtectedValueKeys(List.of(List.of("fz-protected-1:one", "fz-protected-1:one")));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(request));
     }
 
     @Test

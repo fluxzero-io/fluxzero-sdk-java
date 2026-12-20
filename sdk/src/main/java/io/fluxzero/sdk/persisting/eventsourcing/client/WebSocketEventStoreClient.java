@@ -70,6 +70,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -213,6 +214,14 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
     }
 
     @Override
+    public boolean sameProtectedNamespace(String owner, String modelNamespace) {
+        return owner.equals(modelNamespace)
+               || owner.toLowerCase(Locale.ROOT).equals(modelNamespace.toLowerCase(Locale.ROOT))
+                  && sessionsForCapabilities().stream().allMatch(session ->
+                          WebSocketCapabilities.usesLowercaseProtectedNamespaces(session.getHandshakeResponseHeaders()));
+    }
+
+    @Override
     public boolean supportsProtectedValueErasure() {
         return sessionsForCapabilities().stream().allMatch(session ->
                 WebSocketCapabilities.supportsProtectedValueErasure(session.getHandshakeResponseHeaders()));
@@ -221,7 +230,8 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
     @Override
     protected io.fluxzero.common.api.Request adaptRequestForSession(
             io.fluxzero.common.api.Request request, WebsocketSession session) {
-        if (request instanceof PlanModelDeletion plan && plan.isDropProtectedData()
+        if (request instanceof CommitModels commit && !commit.getProtectedValueKeys().isEmpty()
+            || request instanceof PlanModelDeletion plan && plan.isDropProtectedData()
             || request instanceof DeleteModel delete && delete.isDropProtectedData()) {
             WebSocketCapabilities.requireProtectedValueErasure(session.getHandshakeResponseHeaders());
         }

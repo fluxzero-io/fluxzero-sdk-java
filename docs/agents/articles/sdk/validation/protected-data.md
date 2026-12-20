@@ -24,7 +24,9 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
 ### Determine the last use
 
 - When an automatic command becomes an event, unchanged protected fields can reuse the command keys.
-  The Runtime links each managed key to the target Models of the final event in the same namespace.
+  The SDK supplies the final same-namespace keys per event in `CommitModels.protectedValueKeys`.
+  Only those explicit keys can be linked to the exact target Models. The Runtime treats event metadata
+  as opaque. An upgraded writer reports reused managed keys even with new registration disabled.
   A foreign reference permits the commit and provides no retention or cleanup guarantee.
 - Success and final functional rejection release unused inputs. A no-op or a document write with
   `EventPublication.NEVER` can release all inputs. Position acknowledgement applies only to the automatic
@@ -39,9 +41,10 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
 the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require removal at the last link.
 Use `false` to retain values and give up later erasure through that Model. Logical deletion preserves links.
 
-Without `Fluxzero-Protected-Value-Erasure: 1`, new writes use ordinary protection and version-derived
+Without `Fluxzero-Protected-Value-Erasure: 2`, new writes use ordinary protection and version-derived
 deletes retain values. Explicit deletion with `true` requires support, including a configured override.
-Upgrade every Runtime node before relying on cleanup.
+Upgrade every Runtime node and every writing SDK, including migration applications, before enabling
+producers. Old writers omit the keys. A retry that becomes a no-op can erase values used by unlinked events.
 
 ## Deletion happens before handler invocation
 

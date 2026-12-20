@@ -34,8 +34,9 @@ class WebSocketCapabilitiesTest {
         assertThrows(UnsupportedOperationException.class, () -> WebSocketCapabilities.requireProtectedValueErasure(null));
         assertThrows(UnsupportedOperationException.class, () -> WebSocketCapabilities.requireProtectedValueErasure(Map.of()));
         assertThrows(UnsupportedOperationException.class, () ->
-                WebSocketCapabilities.requireProtectedValueErasure(Map.of(header, List.of("2"))));
-        WebSocketCapabilities.requireProtectedValueErasure(Map.of(header.toLowerCase(), List.of("1")));
+                WebSocketCapabilities.requireProtectedValueErasure(Map.of(header, List.of("1"))));
+        assertFalse(WebSocketCapabilities.supportsProtectedValueErasure(Map.of(header, List.of("3"))));
+        WebSocketCapabilities.requireProtectedValueErasure(Map.of(header.toLowerCase(), List.of("2")));
     }
 
     @Test

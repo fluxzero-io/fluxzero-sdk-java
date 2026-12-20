@@ -16,7 +16,6 @@
 
 package io.fluxzero.sdk.modeling;
 
-import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
@@ -94,7 +93,7 @@ final class ProtectedCommand {
     }
 
     private static ProtectedCommand prepare(DeserializingMessage message) {
-        List<String> keys = ProtectedValueKeys.from(message.getMetadata());
+        List<String> keys = DataProtectionInterceptor.managedKeys(message.getMetadata());
         String namespace = message.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
         if (keys.isEmpty() || namespace == null) { return null; }
         var client = Fluxzero.get().client();
@@ -102,8 +101,9 @@ final class ProtectedCommand {
         var writer = client.forNamespace(ClientUtils.getConsumerNamespace(message));
         // A legacy Model writer may already have accepted these keys without registering any links.
         // On redelivery, even an apparent no-op cannot safely release them.
-        if (!ClientUtils.protectedNamespace(owner).equals(ClientUtils.protectedNamespace(writer))
-            || !writer.getEventStoreClient().supportsProtectedValueErasure()) {
+        var events = writer.getEventStoreClient();
+        if (!events.sameProtectedNamespace(ClientUtils.protectedNamespace(owner), ClientUtils.protectedNamespace(writer))
+            || !events.supportsProtectedValueErasure()) {
             return null;
         }
         Long index = message.getIndex();
@@ -131,7 +131,7 @@ final class ProtectedCommand {
     void retain(CommitModels accepted) {
         // A foreign Model cannot register a link in this store. Still retain its reused input.
         for (var step : accepted.getSubsteps()) {
-            unused.removeAll(ProtectedValueKeys.fromEvent(step.getEvent()));
+            unused.removeAll(DataProtectionInterceptor.managedKeys(step.getEvent()));
             if (unused.isEmpty()) { break; }
         }
     }

@@ -556,6 +556,20 @@ public class DataProtectionInterceptor
         return false;
     }
 
+    /** Returns the distinct managed references from the final event or command. */
+    public static List<String> managedKeys(Metadata metadata) {
+        String encoded = metadata.get(METADATA_KEY);
+        if (encoded == null || !encoded.contains(ProtectedValueKeys.PREFIX)) { return List.of(); }
+        Map<?, ?> fields = metadata.get(METADATA_KEY, Map.class);
+        return fields.values().stream().filter(String.class::isInstance).map(String.class::cast)
+                .filter(key -> key.startsWith(ProtectedValueKeys.PREFIX)).distinct().toList();
+    }
+
+    /** Returns the managed keys actually referenced by this event, independent of the Model namespace. */
+    public static List<String> managedKeys(SerializedMessage event) {
+        return event == null || !event.metadataContainsKey(METADATA_KEY) ? List.of() : managedKeys(event.getMetadata());
+    }
+
     private boolean manages(MessageType type) {
         return managedProtection && (type == MessageType.COMMAND || type == MessageType.EVENT);
     }

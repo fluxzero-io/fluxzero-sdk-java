@@ -73,6 +73,11 @@ public interface EventStoreClient extends AutoCloseable {
     /** Whether the current peer supports managed protected values. Older clients keep legacy behavior. */
     default boolean supportsProtectedValueErasure() { return false; }
 
+    /** Whether a protected key belongs to the same storage namespace as the Model. */
+    default boolean sameProtectedNamespace(String owner, String modelNamespace) {
+        return owner.equals(modelNamespace);
+    }
+
     /**
      * Atomically commits the ordered state transitions of one independent-model commit.
      * <p>

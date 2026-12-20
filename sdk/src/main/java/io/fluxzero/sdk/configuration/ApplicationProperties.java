@@ -74,7 +74,8 @@ import java.util.function.Supplier;
 @Slf4j
 public class ApplicationProperties {
     /**
-     * Enables managed Model event references and automatic command cleanup from defaults version 2026.12.20.
+     * Enables creation of managed keys and automatic command cleanup from defaults version 2026.12.20.
+     * Writers still link existing managed keys when this switch is off.
      * Environment variable: {@code FLUXZERO_PROTECTED_DATA_ERASURE}.
      */
     public static final String PROTECTED_VALUE_ERASURE_PROPERTY = "fluxzero.protectedData.erasure";
@@ -438,8 +439,9 @@ public class ApplicationProperties {
      *         <td>{@code >= 2026.12.20}</td>
      *         <td>{@code fluxzero.protectedData.erasure=true} and
      *             {@code fluxzero.protectedData.dropOnModelDeletion=true}</td>
-     *         <td>Register managed references and release unused automatic command inputs. Independently
-     *         choose whether permanent deletion removes values losing their last reference. On older peers
+     *         <td>Create managed keys and release unused automatic command inputs. Existing managed keys
+     *         still receive links when reused. Independently choose whether permanent deletion removes
+     *         values losing their last reference. On older peers
      *         these defaults preserve ordinary storage and retain values. An explicit true for deletion
      *         requires Runtime support.</td>
      *     </tr>
