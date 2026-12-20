@@ -112,6 +112,9 @@ public class WebRequestSettings {
      * HTTP response statuses that may trigger a retry when {@link #maxRetries} is positive. Defaults to common
      * transient server failures: 500, 502, 503, and 504. Configure an empty set to retry transport failures only, or
      * provide a custom set for destination-specific response statuses. Other responses are returned immediately.
+     * The forward proxy returns a final response with a single valid {@code Retry-After} without retrying,
+     * even if the delay is zero. The caller can use {@link WebResponse#retryAfter(java.time.Instant)} to decide
+     * when to try again.
      */
     @Default
     @NonNull

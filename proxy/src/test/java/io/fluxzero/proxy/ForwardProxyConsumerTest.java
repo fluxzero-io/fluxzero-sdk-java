@@ -599,6 +599,79 @@ class ForwardProxyConsumerTest {
         verify(responseGateway).append(eq(STORED), any(SerializedMessage.class));
     }
 
+    @ParameterizedTest
+    @CsvSource({"429, 10", "503, 'Fri, 06 Nov 2099 08:49:37 GMT'"})
+    void returnsRetryAfterToCallerWithoutRepeatingHttpRequest(int status, String value) {
+        var attempts = new AtomicInteger();
+        byte[] body = "busy".getBytes(UTF_8);
+        serverContext.setHandler(exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Retry-After", value);
+                exchange.getResponseHeaders().set("X-Reason", "backoff");
+                exchange.sendResponseHeaders(attempts.incrementAndGet() == 1 ? status : 200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        var settings = proxySettings(RedirectPolicy.NEVER).toBuilder().maxRetries(1)
+                .retryableStatusCodes(Set.of(status)).retryDelay(Duration.ZERO).build();
+        // FixtureWebRequestGateway simulates retries itself. Exercise the proxy with the actual retry budget.
+        var request = WebRequest.get("http://127.0.0.1:" + port).metadata(Metadata.of("settings", settings))
+                .build().serialize(ForwardProxyConsumer.serializer);
+        request.setIndex(IndexUtils.indexFromTimestamp(Instant.now()));
+        request.setRequestId(42);
+        request.setSource("requester");
+        var client = mockForwardingClient();
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false);
+        consumer.accept(List.of(request));
+        consumer.awaitActiveRequests();
+
+        assertEquals(1, attempts.get());
+        var forwarded = ArgumentCaptor.forClass(SerializedMessage.class);
+        verify(client.getGatewayClient(MessageType.WEBRESPONSE)).append(eq(STORED), forwarded.capture());
+        var response = forwarded.getValue();
+        assertEquals(status, WebResponse.getStatusCode(response.getMetadata()));
+        var headers = WebResponse.getHeaders(response.getMetadata());
+        assertEquals(List.of(value), headers.get("Retry-After"));
+        assertEquals(List.of("backoff"), headers.get("X-Reason"));
+        assertArrayEquals(body, response.getData().getValue());
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryAfterValues")
+    void onlyUnusableRetryAfterAllowsLocalRetry(List<String> values, boolean expectRetry) {
+        var client = mockForwardingClient();
+        var http = mock(HttpClient.class);
+        var busy = httpResponse(503, "busy");
+        when(busy.headers()).thenReturn(HttpHeaders.of(Map.of("retry-after", values), (name, value) -> true));
+        var ok = httpResponse(200, "ok");
+        when(http.sendAsync(any(), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(CompletableFuture.completedFuture(busy), CompletableFuture.completedFuture(ok));
+        var delays = new ArrayList<Duration>();
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                                                new AtomicBoolean(), 1, delay -> {
+            delays.add(delay);
+            return CompletableFuture.completedFuture(null);
+        });
+        var settings = WebRequestSettings.builder().consumer(CONSUMER_NAME).maxRetries(1)
+                .retryDelay(Duration.ofSeconds(1)).build();
+        var request = serializedRequest("retry-after", settings);
+        consumer.handle(request, URI.create(WebRequest.getUrl(request.getMetadata())), settings);
+
+        assertEquals(expectRetry ? List.of(settings.getRetryDelay()) : List.of(), delays);
+        verify(http, times(expectRetry ? 2 : 1)).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        verify(client.getGatewayClient(MessageType.WEBRESPONSE)).append(eq(STORED), any(SerializedMessage.class));
+    }
+
+    private static Stream<Arguments> retryAfterValues() {
+        return Stream.of(Arguments.of(List.of("0"), false),
+                         Arguments.of(List.of("2"), false),
+                         Arguments.of(List.of("9223372036854775808"), false),
+                         Arguments.of(List.of("Sun, 06 Nov 1994 08:49:37 GMT"), false),
+                         Arguments.of(List.of("-1"), true),
+                         Arguments.of(List.of("3, 5"), true),
+                         Arguments.of(List.of("3", "3"), true));
+    }
+
     @Test
     void retriesConfiguredResponseStatusWithinRequestTimeout() throws Exception {
         Client client = mock(Client.class);
