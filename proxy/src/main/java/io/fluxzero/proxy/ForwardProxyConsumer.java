@@ -55,6 +55,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -69,6 +70,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -783,28 +785,51 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
                     .toList();
         }
         if (!requeued.isEmpty()) {
-            // Submission itself can wait for a WebSocket session. Keep the shutdown caller free to close
-            // that session after the existing grace period. Track the whole operation, including submission.
-            var handoff = CompletableFuture.supplyAsync(() -> {
-                requeued.forEach(ScheduledRequest::cancelExecution);
-                SerializedMessage[] requests = requeued.stream().map(ScheduledRequest::copyForRequeue)
-                        .toArray(SerializedMessage[]::new);
-                return client.getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.STORED, requests);
-            }, task -> Thread.ofVirtual().name("forward-proxy-handoff")
-                    .start(ThreadLocalContext.capture().wrap(task))).thenCompose(Function.identity());
-            pendingResponses.add(handoff);
-            handoff.whenComplete((ignored, error) -> {
-                pendingResponses.remove(handoff);
-                if (error == null) {
-                    requeued.forEach(ScheduledRequest::completeRequeue);
-                } else {
-                    requeued.forEach(request -> request.fail(error));
-                    log.error("Failed to return {} unfinished forward requests to the WebRequest log",
-                              requeued.size(), error);
+            // A synchronous sendAsync call holds its own submission lock. Only that segment
+            // (including its queued successors) should have to wait for submission to return.
+            Map<Integer, List<ScheduledRequest>> submitting = new HashMap<>();
+            for (var request : requeued) {
+                if (request.execution != null && request.execution.submissionLock.isLocked()) {
+                    submitting.put(request.segment(), new ArrayList<>());
                 }
-            });
+            }
+            if (submitting.isEmpty()) {
+                handoff(requeued);
+            } else {
+                List<ScheduledRequest> ready = new ArrayList<>();
+                for (var request : requeued) {
+                    submitting.getOrDefault(request.segment(), ready).add(request);
+                }
+                if (!ready.isEmpty()) {
+                    handoff(ready);
+                }
+                submitting.values().forEach(this::handoff);
+            }
         }
         httpClients.shutdownNow();
+    }
+
+    private void handoff(List<ScheduledRequest> requeued) {
+        // Submission itself can wait for a WebSocket session. Keep the shutdown caller free to close
+        // that session after the existing grace period. Track the whole operation, including submission.
+        var handoff = CompletableFuture.supplyAsync(() -> {
+            requeued.forEach(ScheduledRequest::cancelExecution);
+            SerializedMessage[] requests = requeued.stream().map(ScheduledRequest::copyForRequeue)
+                    .toArray(SerializedMessage[]::new);
+            return client.getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.STORED, requests);
+        }, task -> Thread.ofVirtual().name("forward-proxy-handoff")
+                .start(ThreadLocalContext.capture().wrap(task))).thenCompose(Function.identity());
+        pendingResponses.add(handoff);
+        handoff.whenComplete((ignored, error) -> {
+            pendingResponses.remove(handoff);
+            if (error == null) {
+                requeued.forEach(ScheduledRequest::completeRequeue);
+            } else {
+                requeued.forEach(request -> request.fail(error));
+                log.error("Failed to return {} unfinished forward requests to the WebRequest log",
+                          requeued.size(), error);
+            }
+        });
     }
 
     protected WebResponse asWebResponse(HttpResponse<byte[]> response) {
@@ -1056,7 +1081,9 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
 
     private static final class CancellableResponseFuture extends CompletableFuture<WebResponse> {
         private final ScheduledRequest owner;
-        private final AtomicReference<CompletableFuture<?>> activeOperation = new AtomicReference<>();
+        // Waiting for submission must not pin the virtual handoff thread on Java 21.
+        private final ReentrantLock submissionLock = new ReentrantLock();
+        private volatile CompletableFuture<?> activeOperation;
 
         private CancellableResponseFuture(ScheduledRequest owner) {
             this.owner = owner;
@@ -1064,33 +1091,43 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
 
         // Serialize only submission and cancellation of this request. A handoff cannot pass an
         // in-progress sendAsync, and any later attempt observes the transfer of ownership.
-        private synchronized CompletableFuture<HttpResponse<byte[]>> submit(
+        private CompletableFuture<HttpResponse<byte[]>> submit(
                 RedirectClients clients, RedirectPolicy policy, HttpRequest request) {
-            if (isCancelled() || (owner != null && owner.state.get() != RequestState.HTTP_ACTIVE)) {
-                return CompletableFuture.failedFuture(new CancellationException());
+            submissionLock.lock();
+            try {
+                if (isCancelled() || (owner != null && owner.state.get() != RequestState.HTTP_ACTIVE)) {
+                    return CompletableFuture.failedFuture(new CancellationException());
+                }
+                var attempt = clients.client(policy).sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+                track(attempt);
+                return attempt;
+            } finally {
+                submissionLock.unlock();
             }
-            var attempt = clients.client(policy).sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
-            track(attempt);
-            return attempt;
         }
 
         private void track(CompletableFuture<?> operation) {
-            activeOperation.set(operation);
+            activeOperation = operation;
             if (isCancelled()) {
                 operation.cancel(true);
             }
         }
 
         @Override
-        public synchronized boolean cancel(boolean mayInterruptIfRunning) {
-            if (!super.cancel(mayInterruptIfRunning)) {
-                return false;
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            submissionLock.lock();
+            try {
+                if (!super.cancel(mayInterruptIfRunning)) {
+                    return false;
+                }
+                CompletableFuture<?> operation = activeOperation;
+                if (operation != null) {
+                    operation.cancel(mayInterruptIfRunning);
+                }
+                return true;
+            } finally {
+                submissionLock.unlock();
             }
-            CompletableFuture<?> operation = activeOperation.get();
-            if (operation != null) {
-                operation.cancel(mayInterruptIfRunning);
-            }
-            return true;
         }
     }
 
