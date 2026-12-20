@@ -19,6 +19,7 @@ import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInspector;
 import io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher;
 import io.fluxzero.common.handling.HandlerInvoker;
+import io.fluxzero.common.handling.HandlerMatcher;
 import io.fluxzero.common.handling.HandlerMethodApplicability;
 import io.fluxzero.common.handling.HandlerMethodPlan;
 import io.fluxzero.common.handling.HandlerMethodPreparation;
@@ -70,6 +71,7 @@ public final class MethodSelection {
     private final boolean stateful;
     private boolean restricted;
     private boolean silentMethods;
+    private boolean deferred;
     private boolean warned;
 
     /** Builds a policy with the same expiration check as the registered handler. */
@@ -94,6 +96,11 @@ public final class MethodSelection {
         if (current == null) {
             current = ScopedValue.newInstance();
         }
+    }
+
+    /** An outer decorator may defer the call after selection. Check access again at authentication. */
+    public void deferAuthorization() {
+        deferred = true;
     }
 
     boolean hasSilentMethods() {
@@ -284,11 +291,23 @@ public final class MethodSelection {
         private final MethodHandlerMatcher<DeserializingMessage> original;
         private final Plan plan;
         private final boolean http;
+        private final Map<HandlerMatcher<Object, DeserializingMessage>, HandlerInvoker> visited;
 
         private Group(MethodHandlerMatcher<DeserializingMessage> original, Plan plan, boolean http) {
+            this(original, plan, http, null);
+        }
+
+        private Group(MethodHandlerMatcher<DeserializingMessage> original, Plan plan, boolean http,
+                      Map<HandlerMatcher<Object, DeserializingMessage>, HandlerInvoker> visited) {
+            this.visited = visited;
             this.original = original;
             this.plan = plan;
             this.http = http;
+        }
+
+        /** Reuses the actual bindings already evaluated for this message and target only. */
+        public Group withMatches(Map<HandlerMatcher<Object, DeserializingMessage>, HandlerInvoker> matches) {
+            return matches == null || matches.isEmpty() ? this : new Group(original, plan, http, matches);
         }
 
         /** Prepares an ordered set of local restrictions ending in an unconditional fallback. */
@@ -452,7 +471,8 @@ public final class MethodSelection {
 
         private HandlerInvoker peer(MethodHandlerMatcher<DeserializingMessage> method, Object target,
                                     DeserializingMessage message, HandlerInvoker winner) {
-            var match = method.getInvokerOrNull(target, message);
+            var match = visited != null && visited.containsKey(method)
+                    ? visited.get(method) : method.getInvokerOrNull(target, message);
             if (match == null || expired.test(message, match)) {
                 return null;
             }
@@ -512,7 +532,7 @@ public final class MethodSelection {
                 return resumed;
             }
         }
-        return new MethodAuthorization(current, stateful, user, message);
+        return new MethodAuthorization(current, stateful, user, message, deferred);
     }
 
     // Repository lookup and tracker ownership must precede any sender or role lookup.

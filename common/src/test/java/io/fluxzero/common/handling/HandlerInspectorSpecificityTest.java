@@ -82,7 +82,8 @@ class HandlerInspectorSpecificityTest {
             }
         };
         var methods = HandlerInspector.inspectMethods(Target.class, List.of(context, new InputPayloadResolver()),
-                HandlerConfiguration.<InputMessage>builder().methodAnnotation(Handle.class).build());
+                HandlerConfiguration.<InputMessage>builder().methodAnnotation(Handle.class)
+                        .requiresResolvedInput((target, method) -> true).build());
         var specific = methods.getFirst();
         var broad = methods.getLast();
         assertEquals("specific", specific.getExecutable().getName());

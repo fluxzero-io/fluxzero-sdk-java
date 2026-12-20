@@ -101,7 +101,7 @@ public class HandlerConfiguration<M> {
      * payload bindings. Other registrations retain their declared parameter order for compatibility.
      */
     @Default
-    BiPredicate<Class<?>, Executable> requiresResolvedInput = (target, method) -> true;
+    BiPredicate<Class<?>, Executable> requiresResolvedInput = (target, method) -> false;
 
     /** Opt-in capture of the actual parameter resolver roles for selected methods. Disabled on ordinary paths. */
     @Default

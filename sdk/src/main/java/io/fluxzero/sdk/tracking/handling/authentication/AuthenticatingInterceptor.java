@@ -134,7 +134,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 var request = descriptor instanceof SenderInvoker sender ? sender.request : null;
                 User user = request == null ? getCurrentUser(message) : request.user();
                 User.current.set(user);
-                if (message.getType() != null && !authorizePayload(message, user, request)) {
+                if (!authorizeInvocation(message, descriptor, user, request)) {
                     if (skippable != null) {
                         skippable.skipped = true;
                     }
@@ -150,21 +150,26 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         };
     }
 
-    private boolean authorizePayload(DeserializingMessage message, User sender, MethodAuthorization request) {
-        Class<?> type = message.getPayloadClass();
+    private boolean authorizeInvocation(DeserializingMessage message, HandlerDescriptor descriptor,
+                                        User sender, MethodAuthorization request) {
+        Class<?> type = message.getType() == null ? null : message.getPayloadClass();
         if (request == null) {
-            return assertAuthorized(type, sender);
+            return type == null || assertAuthorized(type, sender);
         }
-        if (!request.authorizePayload(type)) {
+        boolean checkPayload = type != null && requiresAuthorization(type);
+        boolean checkMethod = request.recheckMethod(descriptor);
+        if (!checkMethod && !checkPayload) {
+            return true;
+        }
+        // An outer interceptor may defer execution. Both the original and the current sender
+        // must still qualify, including when a replacement supplied a different principal.
+        if (checkPayload && !request.authorizePayload(type)
+            || checkMethod && !request.authorizeMethod(descriptor)) {
             return false;
         }
-        // An outer interceptor may defer execution. A fresh lookup can revoke payload access,
-        // but cannot replace the original sender or grant access that sender did not have.
-        if (requiresAuthorization(type)) {
-            User current = getCurrentUser(message);
-            return current == sender || assertAuthorized(type, current);
-        }
-        return true;
+        User current = getCurrentUser(message);
+        return current == sender || (!checkPayload || assertAuthorized(type, current))
+                && (!checkMethod || assertAuthorized(descriptor.getTargetClass(), descriptor.getMethod(), current));
     }
 
     @Override

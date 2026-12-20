@@ -321,4 +321,24 @@ class HandlerContinuationTest {
                 () -> admin.apply(() -> next.apply(message)), Thread::startVirtualThread).join();
         assertSame(customer, invoke(handler(new Single(), broad, customer, worker), new Read()));
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deferredMethodRechecksTheOriginalPrincipalEvenWhenTheNewSenderIsAllowed(boolean copy) {
+        var permitted = new AtomicBoolean(true);
+        var user = new User() {
+            @Override public String id() { return "actor"; }
+            @Override public boolean hasRole(String role) { return permitted.get(); }
+        };
+        HandlerInterceptor defer = (next, i) -> message -> {
+            permitted.set(false);
+            return next.apply(copy ? message.withMetadata(message.getMetadata().with("changed", "yes")) : message);
+        };
+        var message = new DeserializingMessage(new Message(new Read()), MessageType.COMMAND, null);
+        var quiet = handler(new Quiet(), true, user, HandlerDecorator.noOp, defer).getInvoker(message).orElseThrow();
+        assertNull(quiet.invoke());
+        assertTrue(quiet.wasSkipped());
+        permitted.set(true);
+        assertThrows(UnauthorizedException.class, () -> invoke(handler(user, HandlerDecorator.noOp, defer), new Read()));
+    }
 }

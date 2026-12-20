@@ -14,6 +14,7 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
+import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -38,6 +39,7 @@ final class MethodAuthorization {
     private boolean invoking;
     private MethodHandlerMatcher<DeserializingMessage> selected;
     private final DeserializingMessage original;
+    private final boolean deferred;
     private Object replacement;
     private MethodAuthorization previous;
     private Supplier<User> resolve;
@@ -46,11 +48,12 @@ final class MethodAuthorization {
     private Throwable failure;
 
     MethodAuthorization(ScopedValue<MethodAuthorization> scope, boolean stateful,
-                        Supplier<User> resolve, DeserializingMessage original) {
+                        Supplier<User> resolve, DeserializingMessage original, boolean deferred) {
         this.scope = scope;
         this.policies = stateful ? new HashMap<>() : null;
         this.resolve = resolve;
         this.original = original;
+        this.deferred = deferred;
     }
 
     MethodAuthorization resume(DeserializingMessage message, Supplier<User> sender) {
@@ -61,10 +64,27 @@ final class MethodAuthorization {
         // Only a replacement above authentication reaches this boundary. A different sender must
         // independently qualify for the same method. Do not equate principals by id or name.
         // Even the same User instance can lose roles between selection and invocation.
-        var result = new MethodAuthorization(scope, policies != null, sender, message);
+        var result = new MethodAuthorization(scope, policies != null, sender, message, deferred);
         result.previous = this;
         result.selected = selected;
         return result;
+    }
+
+    boolean recheckMethod(HandlerDescriptor invoker) {
+        return deferred && invoker.getMethod() != null
+               && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod());
+    }
+
+    boolean authorizeMethod(HandlerDescriptor invoker) {
+        if (previous != null) {
+            if (!previous.authorizeMethod(invoker)) {
+                return false;
+            }
+            if (previous.user() == user()) {
+                return true;
+            }
+        }
+        return ValidationUtils.assertAuthorized(invoker.getTargetClass(), invoker.getMethod(), user());
     }
 
     boolean authorizePayload(Class<?> type) {
@@ -190,7 +210,8 @@ final class MethodAuthorization {
                 if (changedType && (protectedType(payloadType) || protectedType(message.getPayloadClass()))) {
                     throw new UnsupportedOperationException("Replacing a message cannot change its protected payload type");
                 }
-                var copy = new MethodAuthorization(scope, policies != null, MethodAuthorization.this::user, message);
+                var copy = new MethodAuthorization(scope, policies != null,
+                                                   MethodAuthorization.this::user, message, deferred);
                 copy.replacement = replacement;
                 copy.previous = previous;
                 copy.selected = changedType ? null : selected;

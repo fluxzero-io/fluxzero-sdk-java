@@ -52,7 +52,6 @@ import static io.fluxzero.common.ObjectUtils.silentTest;
 import static io.fluxzero.common.reflection.ReflectionUtils.ensureAccessible;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAllMethods;
 import static java.util.Arrays.stream;
-import static java.util.stream.Collectors.toList;
 import static java.util.stream.Stream.concat;
 
 /**
@@ -221,12 +220,20 @@ public class HandlerInspector {
     private static <M> List<MethodHandlerMatcher<M>> inspectMethods(
             Class<?> targetClass, Collection<? extends Executable> executables,
             List<ParameterResolver<? super M>> parameterResolvers, HandlerConfiguration<? super M> config) {
-        var matches = executables.stream().filter(m -> config.methodMatches(targetClass, m)).toList();
-        boolean resolved = matches.size() < 2 || matches.stream()
+        List<Executable> matches = new ArrayList<>();
+        for (var method : executables) {
+            if (config.methodMatches(targetClass, method)) {
+                matches.add(method);
+            }
+        }
+        boolean resolved = matches.size() > 1 && matches.stream()
                 .anyMatch(m -> config.requiresResolvedInput().test(targetClass, m));
-        return matches.stream()
-                .map(m -> new MethodHandlerMatcher<M>(m, targetClass, parameterResolvers, config, resolved))
-                .sorted(MethodHandlerMatcher.comparator(config)).collect(toList());
+        List<MethodHandlerMatcher<M>> result = new ArrayList<>(matches.size());
+        for (var method : matches) {
+            result.add(new MethodHandlerMatcher<>(method, targetClass, parameterResolvers, config, resolved));
+        }
+        result.sort(MethodHandlerMatcher.comparator(config));
+        return result;
     }
 
     /**
@@ -321,7 +328,8 @@ public class HandlerInspector {
         public MethodHandlerMatcher(Executable executable, Class<?> targetClass,
                                     List<ParameterResolver<? super M>> parameterResolvers,
                                     @NonNull HandlerConfiguration<? super M> config) {
-            this(executable, targetClass, parameterResolvers, config, true);
+            this(executable, targetClass, parameterResolvers, config,
+                 config.requiresResolvedInput().test(targetClass, executable));
         }
 
         private MethodHandlerMatcher(Executable executable, Class<?> targetClass,
@@ -666,7 +674,7 @@ public class HandlerInspector {
                 for (ParameterResolver<? super M> resolver : parameterResolvers) {
                     Function<? super M, Object> preparedResolver = resolver.prepare(p, methodAnnotation);
                     plans.add(new ParameterResolverPlan<>(resolver, preparedResolver, p, methodAnnotation));
-                    if (preparedResolver != null || resolver.alwaysMatches(p, methodAnnotation)) {
+                    if (preparedResolver != null || resolvedInput && resolver.alwaysMatches(p, methodAnnotation)) {
                         break;
                     }
                 }
@@ -691,12 +699,16 @@ public class HandlerInspector {
         private List<ParameterResolverPlan<M>>[] prepareSpecificityResolverPlans() {
             List<ParameterResolverPlan<M>>[] result = new List[parameterCount];
             for (int i = 0; i < parameterCount; i++) {
-                // A prepared binding owns the parameter. Later resolvers cannot contribute
-                // a payload type to ordering or to the comparison of matching methods.
+                // Ordinary registrations, including event replay, historically considered every
+                // specificity resolver. Restricted registrations stop at the actual binding.
+                var bindings = parameterResolverPlans[i];
+                int limit = resolvedInput ? bindings.size() : parameterResolvers.size();
                 List<ParameterResolverPlan<M>> plans = new ArrayList<>();
-                for (var plan : parameterResolverPlans[i]) {
-                    if (plan.resolver().determinesSpecificity()) {
-                        plans.add(plan);
+                for (int j = 0; j < limit; j++) {
+                    var resolver = parameterResolvers.get(j);
+                    if (resolver.determinesSpecificity()) {
+                        plans.add(j < bindings.size() ? bindings.get(j)
+                                : new ParameterResolverPlan<>(resolver, null, parameters[i], methodAnnotation));
                     }
                 }
                 result[i] = List.copyOf(plans);
@@ -1167,7 +1179,9 @@ public class HandlerInspector {
         }
 
         private Specificity moreSpecific(Specificity result, Parameter parameter, int priority) {
-            Class<?> candidate = inputType(parameter);
+            Class<?> constraint = resolvedInput ? inputConstraint : classForSpecificity;
+            Class<?> candidate = constraint == null || constraint.isAssignableFrom(parameter.getType())
+                    ? parameter.getType() : constraint;
             return result.type() == null || priority < result.priority()
                    || priority == result.priority()
                       && ReflectionUtils.getClassSpecificityComparator().compare(candidate, result.type()) < 0
@@ -1175,7 +1189,7 @@ public class HandlerInspector {
         }
 
         private Specificity specificity(M message, HandlerInvoker invoker) {
-            return invoker instanceof DescribedInvoker described
+            return resolvedInput && invoker instanceof DescribedInvoker described
                     ? described.bindings.input() : computeSpecificity(message);
         }
 
@@ -1185,11 +1199,11 @@ public class HandlerInspector {
         }
 
         protected Specificity computeSpecificity(M message) {
-            if (describeParameterRoles) {
+            if (resolvedInput && describeParameterRoles) {
                 var resolved = resolveDescribedParameters(message);
                 return resolved == null ? new Specificity(null, Integer.MAX_VALUE) : resolved.input();
             }
-            Specificity result = new Specificity(inputConstraint, Integer.MAX_VALUE);
+            Specificity result = new Specificity(resolvedInput ? inputConstraint : classForSpecificity, Integer.MAX_VALUE);
             for (int i = 0; i < parameters.length; i++) {
                 Parameter p = parameters[i];
                 for (ParameterResolverPlan<M> plan : specificityResolverPlans[i]) {
@@ -1218,14 +1232,14 @@ public class HandlerInspector {
 
         @SuppressWarnings("unchecked")
         private Specificity computeInputSpecificity(HandlerInput<M> input, boolean compareAlternatives) {
-            Specificity result = new Specificity(inputConstraint, Integer.MAX_VALUE);
+            Specificity result = new Specificity(resolvedInput ? inputConstraint : classForSpecificity, Integer.MAX_VALUE);
             for (int i = 0; i < parameters.length; i++) {
                 Parameter parameter = parameters[i];
                 if (specificityResolverPlans[i].isEmpty()) {
                     continue;
                 }
-                for (var plan : parameterResolverPlans[i]) {
-                    if (!plan.isCacheKeyRelevant()) {
+                for (var plan : resolvedInput ? parameterResolverPlans[i] : specificityResolverPlans[i]) {
+                    if (resolvedInput && !plan.isCacheKeyRelevant()) {
                         continue;
                     }
                     if (!(plan.resolver() instanceof HandlerInputResolver<?> rawResolver)) {
@@ -1245,10 +1259,10 @@ public class HandlerInspector {
                             return null;
                         }
                     }
-                    if (resolution.matched()) {
-                        if (resolution.resolver() != null && resolver.determinesSpecificity()) {
-                            result = moreSpecific(result, parameter, resolver.specificityPriority());
-                        }
+                    if (resolution.resolver() != null && resolver.determinesSpecificity()) {
+                        result = moreSpecific(result, parameter, resolver.specificityPriority());
+                    }
+                    if (resolvedInput && resolution.matched()) {
                         break;
                     }
                 }
@@ -1802,6 +1816,12 @@ public class HandlerInspector {
 
         @Override
         public HandlerInvoker getInvokerOrNull(Object target, M message) {
+            return getInvokerOrNull(target, message, null);
+        }
+
+        /** Retains matches and misses for a subsequent choice among the same dynamic candidates. */
+        protected HandlerInvoker getInvokerOrNull(Object target, M message,
+                                                  Map<HandlerMatcher<Object, M>, HandlerInvoker> visited) {
             if (!invokeMultipleMethods && methodHandlers.size() == 1) {
                 return methodHandlers.getFirst().getInvokerOrNull(target, message);
             }
@@ -1819,16 +1839,17 @@ public class HandlerInspector {
                     }
                     cache.remove(cacheKey, selected);
                 }
-                SelectedInvoker selection = selectInvoker(target, message);
+                SelectedInvoker selection = selectInvoker(target, message, visited);
                 if (cache.size() < maxCacheSize) {
                     cache.putIfAbsent(cacheKey, selection == null ? noMatch : selection.index());
                 }
                 return selection == null ? null : selection.invoker();
             }
-            return selectInvokerUncached(target, message);
+            return selectInvokerUncached(target, message, visited);
         }
 
-        private HandlerInvoker selectInvokerUncached(Object target, M message) {
+        private HandlerInvoker selectInvokerUncached(Object target, M message,
+                                                      Map<HandlerMatcher<Object, M>, HandlerInvoker> visited) {
             if (invokeMultipleMethods) {
                 List<HandlerInvoker> invokers = new ArrayList<>();
                 for (HandlerMatcher<Object, M> handler : methodHandlers) {
@@ -1846,6 +1867,9 @@ public class HandlerInspector {
             MethodHandlerMatcher<M> bestMatcher = null;
             for (HandlerMatcher<Object, M> handler : methodHandlers) {
                 HandlerInvoker invoker = handler.getInvokerOrNull(target, message);
+                if (visited != null) {
+                    visited.put(handler, invoker);
+                }
                 if (invoker != null) {
                     if (bestInvoker == null) {
                         bestInvoker = invoker;
@@ -1871,7 +1895,8 @@ public class HandlerInspector {
             return bestInvoker;
         }
 
-        private SelectedInvoker selectInvoker(Object target, M message) {
+        private SelectedInvoker selectInvoker(Object target, M message,
+                                               Map<HandlerMatcher<Object, M>, HandlerInvoker> visited) {
             if (invokeMultipleMethods) {
                 List<HandlerInvoker> invokers = new ArrayList<>();
                 for (HandlerMatcher<Object, M> d : methodHandlers) {
@@ -1893,6 +1918,9 @@ public class HandlerInspector {
             for (int i = 0; i < methodHandlers.size(); i++) {
                 HandlerMatcher<Object, M> d = methodHandlers.get(i);
                 HandlerInvoker invoker = d.getInvokerOrNull(target, message);
+                if (visited != null) {
+                    visited.put(d, invoker);
+                }
                 if (invoker != null) {
                     if (bestInvoker == null) {
                         bestInvoker = invoker;

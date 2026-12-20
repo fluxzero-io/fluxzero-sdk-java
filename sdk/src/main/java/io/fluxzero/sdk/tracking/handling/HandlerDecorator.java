@@ -137,8 +137,13 @@ public interface HandlerDecorator {
             if (decorator.getClass() == MergedDecorator.class) {
                 MergedDecorator pair = (MergedDecorator) decorator;
                 var inner = wrap(pair.second, handler, authentication, selection);
-                return find(pair.second, AuthenticatingInterceptor.class) == authentication
-                        ? pair.first.wrap(inner) : wrap(pair.first, inner, authentication, selection);
+                if (find(pair.second, AuthenticatingInterceptor.class) == authentication) {
+                    if (needsSenderBinding(pair.first)) {
+                        selection.deferAuthorization();
+                    }
+                    return pair.first.wrap(inner);
+                }
+                return wrap(pair.first, inner, authentication, selection);
             }
             if (decorator == authentication) {
                 return authentication.wrap(handler, selection);

@@ -480,7 +480,7 @@ class BroadMethodSelectionTest {
                         new UserParameterResolver(new FixedUserProvider(ADMIN)),
                         new MetadataParameterResolver(), new PayloadParameterResolver()),
                 HandlerConfiguration.<DeserializingMessage>builder()
-                        .methodAnnotation(HandleCommand.class).build());
+                        .requiresResolvedInput((target, method) -> true).methodAnnotation(HandleCommand.class).build());
         var peers = HandlerInspector.potentialAlternatives(methods);
         assertEquals(List.of("a", "z"), peers.keySet().stream().map(Executable::getName).sorted().toList());
     }
@@ -726,6 +726,11 @@ class BroadMethodSelectionTest {
         @HandleQuery String general(Greet context, Object value) { throw new AssertionError(); }
     }
 
+    static class DynamicFirst {
+        @HandleQuery @RequiresAnyRole("admin") String edit(Greet q) { return "admin"; }
+        @HandleQuery String general(Greet context, Object value) { throw new AssertionError(); }
+    }
+
     static class SpecificLast {
         @HandleQuery @RequiresAnyRole("admin") String edit(Object value, String q) { return "admin"; }
         @HandleQuery String general(CharSequence q) { throw new AssertionError(); }
@@ -734,18 +739,29 @@ class BroadMethodSelectionTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void onlyActualPayloadBindingsDetermineSpecificity(boolean broad) {
-        ParameterResolver<DeserializingMessage> context = (p, a) ->
-                p.getDeclaringExecutable().getName().equals("general") && p.getType() == Greet.class
-                        ? m -> new Greet() : null;
+        var matches = new AtomicInteger();
+        ParameterResolver<DeserializingMessage> context = (p, a) -> {
+            if (p.getDeclaringExecutable().getName().equals("general") && p.getType() == Greet.class) {
+                return m -> {
+                    matches.incrementAndGet();
+                    return new Greet();
+                };
+            }
+            return null;
+        };
         var factory = new DefaultHandlerFactory(MessageType.QUERY,
                 new AuthenticatingInterceptor(new FixedUserProvider(CUSTOMER), broad),
                 List.of(context, new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
                 type -> null, null, false, null);
-        for (Object target : List.of(new DynamicContext(), new SpecificLast())) {
+        for (Object target : List.of(new DynamicContext(), new DynamicFirst(), new SpecificLast())) {
+            matches.set(0);
             var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
-            var input = new Message(target instanceof DynamicContext ? new Greet() : "hello");
+            var input = new Message(target instanceof SpecificLast ? "hello" : new Greet());
             var message = new DeserializingMessage(input, MessageType.QUERY, null);
             assertThrows(UnauthorizedException.class, () -> handler.getInvoker(message).orElseThrow().invoke());
+            if (target instanceof DynamicFirst) {
+                assertEquals(1, matches.get());
+            }
         }
     }
 

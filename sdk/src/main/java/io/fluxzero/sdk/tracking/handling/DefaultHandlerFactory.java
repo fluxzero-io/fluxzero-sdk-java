@@ -67,6 +67,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -675,6 +676,8 @@ public class DefaultHandlerFactory implements HandlerFactory {
         if (groups.isEmpty()) {
             return new HandlerInspector.ObjectHandlerMatcher<>(methods, config.invokeMultipleMethods());
         }
+        boolean dynamic = methods.stream().anyMatch(m -> m.isDescribeParameterRoles()
+                && groups.containsKey(m.getExecutable()));
         return new HandlerInspector.ObjectHandlerMatcher<>(methods, false) {
             @Override
             protected HandlerMethodPreparation<DeserializingMessage> prepareWinner(
@@ -688,9 +691,11 @@ public class DefaultHandlerFactory implements HandlerFactory {
 
             @Override
             public HandlerInvoker getInvokerOrNull(Object instance, DeserializingMessage message) {
-                var winner = super.getInvokerOrNull(instance, message);
+                var visited = dynamic ? new IdentityHashMap<HandlerMatcher<Object, DeserializingMessage>, HandlerInvoker>(2)
+                        : null;
+                var winner = super.getInvokerOrNull(instance, message, visited);
                 var group = winner == null ? null : groups.get(winner.getMethod());
-                return group == null ? winner : group.select(instance, message, winner);
+                return group == null ? winner : group.withMatches(visited).select(instance, message, winner);
             }
         };
     }
