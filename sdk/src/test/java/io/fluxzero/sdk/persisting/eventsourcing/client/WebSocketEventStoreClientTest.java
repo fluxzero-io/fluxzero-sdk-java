@@ -64,6 +64,25 @@ import static org.mockito.Mockito.mock;
 class WebSocketEventStoreClientTest {
 
     @Test
+    void explicitProtectedDeletionAndConfirmedPlansRequireSupportOnTheSelectedSession() {
+        var client = new RecordingEventStoreClient();
+        var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);
+        var cascade = io.fluxzero.common.api.modeling.ModelDeletionCascade.DESCENDANTS;
+        var plan = new io.fluxzero.common.api.modeling.PlanModelDeletion("model", cascade, true);
+        var delete = io.fluxzero.common.api.modeling.DeleteModel.builder()
+                .deletionId("delete").modelId("model").cascade(cascade).dropProtectedData(true).build();
+        try {
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER, List.of("1")));
+            assertEquals(plan, client.adaptRequestForSession(plan, session));
+            assertEquals(delete, client.adaptRequestForSession(delete, session));
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of());
+            assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(plan, session));
+            assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(delete, session));
+        } finally { client.close(); }
+    }
+
+    @Test
     void capabilityLossOnTheSelectedSessionCompletesLocally() {
         var client = new RecordingEventStoreClient();
         var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);

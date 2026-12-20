@@ -439,7 +439,9 @@ public class ApplicationProperties {
      *         <td>{@code fluxzero.protectedData.erasure=true} and
      *             {@code fluxzero.protectedData.dropOnModelDeletion=true}</td>
      *         <td>Register managed references and release unused automatic command inputs. Independently
-     *         choose whether permanent deletion removes values losing their last reference.</td>
+     *         choose whether permanent deletion removes values losing their last reference. On older peers
+     *         these defaults preserve ordinary storage and retain values. An explicit true for deletion
+     *         requires Runtime support.</td>
      *     </tr>
      * </table>
      * <p>

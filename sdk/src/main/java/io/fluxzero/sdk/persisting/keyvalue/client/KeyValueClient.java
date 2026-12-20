@@ -24,6 +24,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface KeyValueClient extends AutoCloseable {
 
+    /** Whether the current peer supports managed protected values. Older clients keep legacy behavior. */
+    default boolean supportsProtectedValueErasure() { return false; }
+
     /**
      * Adds or replaces the given value in the key value store.
      *

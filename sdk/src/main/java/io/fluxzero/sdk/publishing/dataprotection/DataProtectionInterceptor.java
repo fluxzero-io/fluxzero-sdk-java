@@ -40,6 +40,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
+import io.fluxzero.sdk.publishing.DefaultGenericGateway;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
@@ -208,12 +209,17 @@ public class DataProtectionInterceptor
     @Override
     @SuppressWarnings("unchecked")
     public Message interceptDispatch(Message m, MessageType messageType, String topic, String namespace) {
-        return protectData(m, namespace, false, messageType);
+        return protectData(m, namespace, false, manages(messageType));
     }
 
     @Override
     public Message interceptLocalDispatch(Message message, MessageType messageType, String topic, String namespace) {
-        return protectData(message, namespace, true, messageType);
+        return protectData(message, namespace, true, manages(messageType));
+    }
+
+    /** Keeps a replacement of a local-only message in memory without negotiating a KV connection. */
+    public Message interceptLocalOnlyReplacement(Message replacement, String namespace) {
+        return protectData(replacement, namespace, true, false);
     }
 
     @Override
@@ -313,8 +319,9 @@ public class DataProtectionInterceptor
                     }
                 }
             }
+            boolean managed = supportsManagedValues(targetNamespace);
             PendingProtectedData additions = new PendingProtectedData(
-                    targetNamespace, managedProtection ? serialized.getMessageId() : null);
+                    targetNamespace, managed ? serialized.getMessageId() : null);
             for (var entry : values.entrySet()) {
                 String field = entry.getKey();
                 Object value = entry.getValue();
@@ -353,7 +360,7 @@ public class DataProtectionInterceptor
             Metadata safeMetadata = withoutProtectedDataMetadata(metadata);
             if (!references.isEmpty()) {
                 safeMetadata = safeMetadata.with(METADATA_KEY, references)
-                        .with(NAMESPACE_METADATA_KEY, managedProtection && keyValueStore instanceof DefaultKeyValueStore store
+                        .with(NAMESPACE_METADATA_KEY, managed && keyValueStore instanceof DefaultKeyValueStore store
                                 ? store.protectedNamespace(targetNamespace) : targetNamespace == null ? "" : targetNamespace);
             }
             // No durable references are published until every new value is stored successfully.
@@ -549,8 +556,17 @@ public class DataProtectionInterceptor
         return false;
     }
 
+    private boolean manages(MessageType type) {
+        return managedProtection && (type == MessageType.COMMAND || type == MessageType.EVENT);
+    }
+
+    private boolean supportsManagedValues(String namespace) {
+        return managedProtection && keyValueStore.forNamespace(namespace) instanceof DefaultKeyValueStore store
+                && store.getKeyValueClient().supportsProtectedValueErasure();
+    }
+
     @SuppressWarnings("unchecked")
-    private Message protectData(Message m, String namespace, boolean deferStorage, MessageType type) {
+    private Message protectData(Message m, String namespace, boolean deferStorage, boolean manageValues) {
         Object payload = m.getPayload();
         if (payload == null || getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
             if (!m.getMetadata().containsKey(METADATA_KEY)
@@ -564,7 +580,9 @@ public class DataProtectionInterceptor
                 ? m.getMetadata().get(METADATA_KEY, Map.class) : Map.of();
         String existingNamespace = m.getMetadata().get(NAMESPACE_METADATA_KEY);
         String targetNamespace = namespace == null ? "" : namespace;
-        boolean managed = managedProtection && (type == MessageType.COMMAND || type == MessageType.EVENT);
+        boolean managed = manageValues
+                && !(deferStorage && DefaultGenericGateway.isLocalOnly(payload.getClass()))
+                && supportsManagedValues(namespace);
         if (managed && keyValueStore instanceof DefaultKeyValueStore store) {
             targetNamespace = store.protectedNamespace(namespace);
         }
@@ -573,7 +591,8 @@ public class DataProtectionInterceptor
         Map<String, String> protectedFields = getProtectedFields(payload, namespace, pending);
         if (protectedFields.isEmpty() && !existingFields.isEmpty() && existingNamespace != null) {
             if (existingNamespace.equals(targetNamespace)
-                || keyValueStore instanceof DefaultKeyValueStore store
+                || (managed || existingFields.values().stream().anyMatch(key -> key.startsWith(ProtectedValueKeys.PREFIX)))
+                   && keyValueStore instanceof DefaultKeyValueStore store
                    && store.protectedNamespace(existingNamespace.isEmpty() ? null : existingNamespace)
                            .equals(store.protectedNamespace(namespace))) {
                 protectedFields = existingFields;

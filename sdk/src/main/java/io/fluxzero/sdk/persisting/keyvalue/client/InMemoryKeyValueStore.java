@@ -42,6 +42,9 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     private final Map<String, Set<String>> references = new HashMap<>();
 
     @Override
+    public boolean supportsProtectedValueErasure() { return true; }
+
+    @Override
     public synchronized CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
         if (!key.startsWith(ProtectedValueKeys.PREFIX) || messageId == null || messageId.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a managed key and message id"));
@@ -67,9 +70,9 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     }
 
     /** Called under the namespace's Model commit lock, after acceptance. */
-    public synchronized void link(CommitModels commit) {
-        for (int i = 0; i < commit.getProtectedValueKeys().size(); i++) {
-            for (String key : commit.getProtectedValueKeys().get(i)) {
+    public synchronized void link(CommitModels commit, List<List<String>> keys) {
+        for (int i = 0; i < keys.size(); i++) {
+            for (String key : keys.get(i)) {
                 if (owners.containsKey(key)) {
                     for (var target : commit.getSubsteps().get(i).getTargets()) {
                         models.computeIfAbsent(key, ignored -> new HashSet<>()).add(target.getModelId());

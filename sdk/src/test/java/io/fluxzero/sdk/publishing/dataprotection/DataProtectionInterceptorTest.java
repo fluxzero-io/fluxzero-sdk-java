@@ -133,6 +133,37 @@ class DataProtectionInterceptorTest {
     }
 
     @Test
+    void localOnlyDispatchDoesNotOpenAConnectionForErasureNegotiation() {
+        @io.fluxzero.sdk.publishing.LocalOnly
+        record LocalCommand(@ProtectData String secret) {}
+        KeyValueStore store = mockStore();
+        var interceptor = new DataProtectionInterceptor(
+                store, new JacksonSerializer(), MissingProtectedDataPolicy.HANDLE, true, true);
+        var message = interceptor.interceptLocalDispatch(
+                new Message(new LocalCommand("secret")), MessageType.COMMAND, null, "tenant");
+        assertNull(message.<LocalCommand>getPayload().secret());
+        interceptor.completeLocalDispatch(message);
+
+        io.fluxzero.sdk.publishing.DispatchInterceptor replace =
+                (original, type, topic) -> original.withPayload(new SomeEvent("replacement"));
+        var chain = replace.andThen(interceptor);
+        var replaced = chain.interceptLocalDispatch(
+                new Message(new LocalCommand("secret")), MessageType.COMMAND, null, "tenant");
+        assertNull(replaced.<SomeEvent>getPayload().getSensitiveData());
+        verify(store, never()).forNamespace("tenant");
+        chain.completeLocalDispatch(replaced);
+
+        var custom = new DataProtectionInterceptor(store, new JacksonSerializer()) {
+            @Override
+            public Message interceptLocalDispatch(Message message, MessageType type, String topic, String namespace) {
+                return null;
+            }
+        };
+        assertNull(replace.andThen(custom).interceptLocalDispatch(
+                new Message(new LocalCommand("secret")), MessageType.COMMAND, null, "tenant"));
+    }
+
+    @Test
     void externalizesDeferredDataOnceBeforeExternalDispatch() {
         KeyValueStore defaultStore = mockStore();
         KeyValueStore namespacedStore = mockStore();
@@ -192,6 +223,24 @@ class DataProtectionInterceptorTest {
         assertFalse(references.containsValue("old-key"));
         assertEquals("tenant", result.getMetadata().get(DataProtectionInterceptor.NAMESPACE_METADATA_KEY));
         verify(namespacedStore).store(anyString(), eq("secret"), eq(io.fluxzero.common.Guarantee.STORED));
+    }
+
+    @Test
+    void compatibilityModeKeepsLegacyNamespaceMatchingForOrdinaryKeys() {
+        var client = io.fluxzero.sdk.configuration.client.LocalClient.newInstance();
+        try {
+            var serializer = new JacksonSerializer();
+            var store = new io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore(client, serializer);
+            var interceptor = new DataProtectionInterceptor(store, serializer);
+            for (String key : List.of("old-key", "fz-protected-1:managed")) {
+                var message = new Message(new SomeEvent(null), Metadata.of(
+                        DataProtectionInterceptor.METADATA_KEY, Map.of("sensitiveData", key),
+                        DataProtectionInterceptor.NAMESPACE_METADATA_KEY, "public"));
+                var dispatched = interceptor.interceptDispatch(message, MessageType.EVENT, null, null);
+                assertEquals(key.startsWith("fz-protected-1:"),
+                        dispatched.getMetadata().containsKey(DataProtectionInterceptor.METADATA_KEY));
+            }
+        } finally { client.shutDown(); }
     }
 
     @Test

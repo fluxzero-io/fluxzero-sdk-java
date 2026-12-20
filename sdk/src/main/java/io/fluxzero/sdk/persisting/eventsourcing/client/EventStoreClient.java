@@ -70,6 +70,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface EventStoreClient extends AutoCloseable {
 
+    /** Whether the current peer supports managed protected values. Older clients keep legacy behavior. */
+    default boolean supportsProtectedValueErasure() { return false; }
+
     /**
      * Atomically commits the ordered state transitions of one independent-model commit.
      * <p>

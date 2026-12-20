@@ -436,13 +436,10 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             if (deadlineEffects && modelScheduleWriter == null) {
                 throw new UnsupportedOperationException("Model commit scheduling is not configured");
             }
-            ProtectedValueKeys.recoverMissing(commit, protectedNamespace, java.util.function.UnaryOperator.identity());
             Map<Long, SerializedMessage> existingEvents = existingEvents(commit);
-            if (!existingEvents.isEmpty()) {
-                existingEvents.values().forEach(stored -> ProtectedValueKeys.restoreLinkedEvent(
-                        commit, stored, protectedNamespace, java.util.function.UnaryOperator.identity()));
-            }
-            if (!commit.getProtectedValueKeys().isEmpty() && protectedValues == null) {
+            var protectedKeys = ProtectedValueKeys.localReferences(
+                    commit, protectedNamespace, java.util.function.UnaryOperator.identity(), existingEvents);
+            if (!protectedKeys.isEmpty() && protectedValues == null) {
                 throw new UnsupportedOperationException("Protected value erasure unavailable");
             }
             commit.getSubsteps().stream()
@@ -617,8 +614,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             }
             Runnable schedulesStored = deadlineEffects
                     ? modelScheduleWriter.apply(commit.getDeadlineUpdates()) : null;
-            if (!commit.getProtectedValueKeys().isEmpty()) {
-                protectedValues.link(commit);
+            if (!protectedKeys.isEmpty()) {
+                protectedValues.link(commit, protectedKeys);
             }
             modelCommits.put(commit.getCommitId(), result);
             modelGraphProjectionSignals.add(

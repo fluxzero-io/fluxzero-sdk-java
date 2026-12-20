@@ -213,10 +213,15 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
     }
 
     @Override
+    public boolean supportsProtectedValueErasure() {
+        return sessionsForCapabilities().stream().allMatch(session ->
+                WebSocketCapabilities.supportsProtectedValueErasure(session.getHandshakeResponseHeaders()));
+    }
+
+    @Override
     protected io.fluxzero.common.api.Request adaptRequestForSession(
             io.fluxzero.common.api.Request request, WebsocketSession session) {
-        if (request instanceof CommitModels commit && !commit.getProtectedValueKeys().isEmpty()
-            || request instanceof PlanModelDeletion plan && plan.isDropProtectedData()
+        if (request instanceof PlanModelDeletion plan && plan.isDropProtectedData()
             || request instanceof DeleteModel delete && delete.isDropProtectedData()) {
             WebSocketCapabilities.requireProtectedValueErasure(session.getHandshakeResponseHeaders());
         }

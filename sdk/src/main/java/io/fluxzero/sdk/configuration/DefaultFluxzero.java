@@ -1228,7 +1228,8 @@ public class DefaultFluxzero implements Fluxzero {
                             runtimeParameterResolvers,
                             propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY), assertCurrentDefault,
                             ApplicationProperties.modelAliasTargets(propertySource));
-            commandModelRepository.configureProtectedValueErasure(managedProtection, dropOnDeletion);
+            commandModelRepository.configureProtectedValueErasure(managedProtection, dropOnDeletion,
+                    propertySource.get(ApplicationProperties.DROP_ON_MODEL_DELETION_PROPERTY) != null);
             commandModelRepository.configureReplayRestoration(modelReplayRestoration);
             commandModelRepository.configureLocalEventHandlers(storedEventLocalHandlers);
             commandModelRepository.configureGraphStrict(ApplicationProperties.graphStrict(propertySource));

@@ -20,7 +20,6 @@ import io.fluxzero.common.ConsistentHashing;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.internal.BinaryWire;
-import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
 import io.fluxzero.common.api.modeling.AwaitModelGraphProjection;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsWithRelationships;
@@ -90,7 +89,6 @@ import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
-import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
@@ -218,10 +216,16 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return resolveCurrentGraphIdentity(modelId, true, modelType, ModelBatchScope.Snapshot.EMPTY).entity().get().get();
     }
 
-    private boolean protectedValueErasure, dropOnDeletion;
+    private boolean protectedValueErasure, dropOnDeletion, explicitDropPolicy;
+
+    private boolean defaultDropOnDeletion() {
+        // A version preference cannot upgrade a peer. Explicit choices remain binding across reconnects.
+        return dropOnDeletion && (explicitDropPolicy || client.getEventStoreClient().supportsProtectedValueErasure());
+    }
 
     /** Configures erasure of newly managed protected values before this repository is used. */
-    public void configureProtectedValueErasure(boolean enabled, boolean dropOnDeletion) {
+    public void configureProtectedValueErasure(boolean enabled, boolean dropOnDeletion, boolean explicitDropPolicy) {
+        this.explicitDropPolicy = explicitDropPolicy;
         this.dropOnDeletion = dropOnDeletion;
         protectedValueErasure = enabled;
     }
@@ -348,7 +352,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureAutomaticModelRouting(automaticModelRouting);
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
-        result.configureProtectedValueErasure(protectedValueErasure, dropOnDeletion);
+        result.configureProtectedValueErasure(protectedValueErasure, dropOnDeletion, explicitDropPolicy);
         result.configureReplayRestoration(replayRestoration);
         result.configureLocalEventHandlers(localEventHandlers);
         return result;
@@ -502,16 +506,17 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public ModelDeletionPlan planDeletion(
             @NonNull Object modelId,
             @NonNull ModelDeletionCascade cascade) {
-        return planDeletion(modelId, cascade, dropOnDeletion);
+        return planDeletion(modelId, cascade, defaultDropOnDeletion());
     }
 
     @Override
     public ModelDeletionPlan planDeletion(@NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
                                           boolean dropProtectedData) {
-        return client.getEventStoreClient()
-                .planModelDeletion(
-                        new PlanModelDeletion(
-                                exactModelId(modelId), cascade, dropProtectedData));
+        var events = client.getEventStoreClient();
+        if (dropProtectedData && !events.supportsProtectedValueErasure()) {
+            throw new UnsupportedOperationException("The event store does not support protected value erasure");
+        }
+        return events.planModelDeletion(new PlanModelDeletion(exactModelId(modelId), cascade, dropProtectedData));
     }
 
     @Override
@@ -528,7 +533,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             @NonNull String deletionId,
             @NonNull Object modelId,
             @NonNull ModelDeletionCascade cascade) {
-        return deleteModel(deletionId, modelId, cascade, dropOnDeletion);
+        return deleteModel(deletionId, modelId, cascade, defaultDropOnDeletion());
     }
 
     @Override
@@ -586,8 +591,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private CompletableFuture<ModelDeletionResult>
             executeDeletion(
                     DeleteModel request) {
-        return client.getEventStoreClient()
-                .deleteModel(request)
+        var events = client.getEventStoreClient();
+        if (request.isDropProtectedData() && !events.supportsProtectedValueErasure()) {
+            return CompletableFuture.failedFuture(
+                    new UnsupportedOperationException("The event store does not support protected value erasure"));
+        }
+        return events.deleteModel(request)
                 .thenApply(result -> {
                     localChanges.incrementAndGet();
                     if (result.getCascade()
@@ -2975,33 +2984,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
-            if (protectedValueErasure) {
-                attachProtectedKeys(commit);
-            }
             return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
-        }
-
-        private void attachProtectedKeys(CommitModels commit) {
-            List<List<String>> keys = null;
-            List<ModelCommitStep> steps = commit.getSubsteps();
-            for (int i = 0; i < steps.size(); i++) {
-                SerializedMessage event = steps.get(i).getEvent();
-                if (event == null || !event.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY)) {
-                    continue;
-                }
-                List<String> references = ProtectedValueKeys.from(event.getMetadata());
-                if (references.isEmpty()) { continue; }
-                String namespace = event.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
-                if (namespace == null || !ClientUtils.protectedNamespace(client).equals(
-                        ClientUtils.protectedNamespace(client.forNamespace(namespace.isEmpty() ? null : namespace)))) {
-                    throw new UnsupportedOperationException("Protected Model references must share the Model namespace");
-                }
-                if (keys == null) {
-                    keys = new ArrayList<>(java.util.Collections.nCopies(steps.size(), List.of()));
-                }
-                keys.set(i, references);
-            }
-            if (keys != null) { commit.setProtectedValueKeys(keys); }
         }
 
         /**
@@ -3064,9 +3047,6 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             if (candidate instanceof io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
-            }
-            if (!candidate.getProtectedValueKeys().isEmpty()) {
-                commit.setProtectedValueKeys(candidate.getProtectedValueKeys());
             }
             return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
                                original.eventCause);

@@ -59,6 +59,25 @@ With automatic command handling, put `@ProtectData` on sensitive fields. When a 
 event, the Model can keep a reference to each protected value it uses. Permanent deletion can remove
 a value when its last reference disappears. Returning `null` from `@Apply` preserves the history and its references.
 
+For example, to erase a customer and its managed values, request erasure explicitly. This requires a
+supporting Runtime and values registered when the events were written. A value shared with another Model
+remains available until that Model also releases it.
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    var repository = Fluxzero.get().modelRepository();
+    repository.deleteModel(customerId, ModelDeletionCascade.NONE, true).join();
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    val repository = Fluxzero.get().modelRepository()
+    repository.deleteModel(customerId, ModelDeletionCascade.NONE, true).join()
+    ```
+  </TabItem>
+</Tabs>
+
 With `fluxzero.defaults.version=2026.12.20` or later, both settings below default to true.
 Earlier or absent versions default to false. Set either independently.
 
@@ -73,12 +92,24 @@ Earlier or absent versions default to false. Set either independently.
 
 Choosing `false` unlinks the selected Models and keeps the values. A retained value can no longer be
 erased through the deleted Model. Other referencing Models still have their own links.
-Upgrade all Runtime nodes before enabling either setting. Managed writes and deletion with `true`
-require a Runtime advertising `Fluxzero-Protected-Value-Erasure: 1`.
+
+#### Rolling upgrades
+
+Without `Fluxzero-Protected-Value-Erasure: 1`, the SDK stores new values as ordinary protected values.
+A delete or plan using the version default keeps the values. An explicit `true` in the deletion property,
+method call or confirmed plan requires support and fails on an older peer.
+
+Upgrade **all** Runtime nodes before enabling registration, including workers that resume interrupted
+deletions. The SDK skips automatic cleanup when the Model writer lacks support. After a reconnect, a new
+writer cannot reconstruct missing links from a previous attempt accepted by an old node.
+
+#### Other command consumers
 
 A command that leaves the Model unchanged or updates a document without emitting an event can still have
 protected inputs. Automatic handling releases unused values after success or final functional rejection.
-Tracked commands wait for the SDK to store the consumer position. Retries with an uncertain outcome and
+Tracked commands wait for the SDK to store the automatic handler’s position. This does not wait for
+other consumers of the command. They may already receive `null` on their first delivery.
+Retries with an uncertain outcome and
 manually managed positions can leave values in storage. There is no expiry or backfill. A crash before
 release can leave unlinked values.
 
@@ -87,8 +118,9 @@ on the handler for the command's last use. The resulting event has separate refe
 before the handler body runs, so a failed handler cannot depend on recovering the command values on retry.
 
 The messages remain in their logs. A shared key is still readable through any referencing message until
-the last link is removed with erasure enabled. Keep protected values and their Models in the same namespace. Historical unmarked
-values and independent copies need separate deletion.
+the last link is removed with erasure enabled. A Model can reference a value in another namespace, but
+that reference does not count as a link and cannot keep the value alive. Manage those values, historical
+unmarked values and independent copies separately.
 
 ## Missing protected data policies
 

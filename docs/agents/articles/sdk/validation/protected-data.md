@@ -17,20 +17,31 @@ writes inside the handler; those events still require protected references.
 
 ## Erase protected Model data
 
-Enable `fluxzero.protectedData.erasure=true` (`FLUXZERO_PROTECTED_DATA_ERASURE`) on both the
-producer and the Model writer. Use a Runtime advertising `Fluxzero-Protected-Value-Erasure: 1`. Keep values
-and Models in one namespace. Automatic Model commands release unused inputs on success or final functional
-rejection, including no-ops and document writes without events. Tracked cleanup requires SDK-managed
-position acknowledgement. Crashes, manual positions and unresolved technical failures can leave unlinked
-values. No expiry or backfill applies.
+Set `fluxzero.protectedData.erasure=true` (`FLUXZERO_PROTECTED_DATA_ERASURE`) on the producer and
+automatic Model handler. Both this setting and the independent deletion setting below default to true
+from `fluxzero.defaults.version=2026.12.20` and false with older or missing versions.
 
-For a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on that
-handler at last use. The event has its own references. Permanent `deleteModel` removes a managed value at its final link
-when `fluxzero.protectedData.dropOnModelDeletion` (`FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION`) is
-enabled. Both properties default to true from `fluxzero.defaults.version=2026.12.20`, false otherwise.
-Override the third argument of a direct delete or `planDeletion` to choose independently. False unlinks
-while retaining the value, which cannot later be erased via that Model. Logical deletion preserves links. Shared values remain
-readable through the original messages until then. Check other copies separately.
+### Determine the last use
+
+- When an automatic command becomes an event, unchanged protected fields can reuse the command keys.
+  The Runtime links each managed key to the target Models of the final event in the same namespace.
+  A foreign reference permits the commit and provides no retention or cleanup guarantee.
+- Success and final functional rejection release unused inputs. A no-op or a document write with
+  `EventPublication.NEVER` can release all inputs. Position acknowledgement applies only to the automatic
+  consumer. Other consumers can receive `null` even on first delivery. Crashes, manual positions and
+  unresolved failures can leave values behind. There is no expiry or backfill.
+- With a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on
+  that handler at last use. The event has its own references.
+
+### Choose permanent erasure
+
+`fluxzero.protectedData.dropOnModelDeletion` (`FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION`) controls
+the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require removal at the last link.
+Use `false` to retain values and give up later erasure through that Model. Logical deletion preserves links.
+
+Without `Fluxzero-Protected-Value-Erasure: 1`, new writes use ordinary protection and version-derived
+deletes retain values. Explicit deletion with `true` requires support, including a configured override.
+Upgrade every Runtime node before relying on cleanup.
 
 ## Deletion happens before handler invocation
 

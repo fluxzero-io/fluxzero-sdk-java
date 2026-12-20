@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /** Recognizes managed references on the wire. The store must still verify ownership of the actual value. */
 public final class ProtectedValueKeys {
@@ -39,56 +40,33 @@ public final class ProtectedValueKeys {
                 .filter(key -> key.startsWith(PREFIX)).distinct().toList();
     }
 
-    /** Recover managed references omitted by an older writer, without decoding ordinary event payloads. */
-    public static void recoverMissing(CommitModels commit, String namespace, java.util.function.UnaryOperator<String> normalize) {
-        var supplied = commit.getProtectedValueKeys();
-        List<List<String>> keys = null;
-        var steps = commit.getSubsteps();
-        for (int i = 0; i < steps.size(); i++) {
-            SerializedMessage event = steps.get(i).getEvent();
-            if (event == null || event.getIndex() != null || !event.metadataContainsKey("$protectedData")) { continue; }
-            List<String> references = localKeys(event, namespace, normalize);
-            if (!references.isEmpty()) {
-                if (!supplied.isEmpty() && supplied.get(i).equals(references)) { continue; }
-                if (keys == null) {
-                    keys = supplied.isEmpty() ? new ArrayList<>(Collections.nCopies(steps.size(), List.of()))
-                            : new ArrayList<>(supplied);
-                }
-                keys.set(i, references);
-            }
-        }
-        if (keys != null) { commit.setProtectedValueKeys(keys); }
-    }
-
-    private static List<String> localKeys(SerializedMessage event, String namespace,
-                                          java.util.function.UnaryOperator<String> normalize) {
-        List<String> keys = from(event.getMetadata());
-        String owner = event.getMetadataValue("$protectedDataNamespace");
-        if (!keys.isEmpty() && (owner == null || owner.isBlank() || !normalize.apply(owner).equals(namespace))) {
-            throw new IllegalArgumentException("Cannot verify protected event namespace");
-        }
-        return keys;
+    /** Returns the managed keys actually referenced by this event, independent of the Model namespace. */
+    public static List<String> fromEvent(SerializedMessage event) {
+        return event == null || !event.metadataContainsKey("$protectedData") ? List.of() : from(event.getMetadata());
     }
 
     /**
-     * A migration may originate from an older client. The event already loaded by the store is authoritative
-     * for the single existing-event step, even when the submitted copy lacks its original metadata.
+     * Derives local references in step order, using the durable source of migrated events. Foreign and
+     * ambiguous references remain readable by consumers but cannot authorize a change to this store.
+     * An empty result avoids allocation on ordinary Model commits.
      */
-    public static void restoreLinkedEvent(CommitModels commit, SerializedMessage stored, String namespace,
-                                          java.util.function.UnaryOperator<String> normalize) {
-        if (stored == null) { return; }
-        List<String> keys = stored.metadataContainsKey("$protectedData") ? localKeys(stored, namespace, normalize) : List.of();
-        if (keys.isEmpty() && commit.getProtectedValueKeys().isEmpty()) { return; }
-        for (int i = 0; i < commit.getSubsteps().size(); i++) {
-            var step = commit.getSubsteps().get(i);
-            if (step.getEvent() != null && stored.getIndex().equals(step.getEvent().getIndex())) {
-                List<List<String>> updated = commit.getProtectedValueKeys().isEmpty()
-                        ? new ArrayList<>(Collections.nCopies(commit.getSubsteps().size(), List.of()))
-                        : new ArrayList<>(commit.getProtectedValueKeys());
-                updated.set(i, keys);
-                commit.setProtectedValueKeys(updated);
-                return;
+    public static List<List<String>> localReferences(CommitModels commit, String namespace,
+                                                      UnaryOperator<String> normalize,
+                                                      Map<Long, SerializedMessage> existingEvents) {
+        List<List<String>> result = null;
+        var steps = commit.getSubsteps();
+        for (int i = 0; i < steps.size(); i++) {
+            SerializedMessage event = steps.get(i).getEvent();
+            if (event != null && event.getIndex() != null) {
+                event = existingEvents.get(event.getIndex());
             }
+            List<String> keys = fromEvent(event);
+            if (keys.isEmpty()) { continue; }
+            String owner = event.getMetadataValue("$protectedDataNamespace");
+            if (owner == null || owner.isBlank() || !namespace.equals(normalize.apply(owner))) { continue; }
+            if (result == null) { result = new ArrayList<>(Collections.nCopies(steps.size(), List.of())); }
+            result.set(i, keys);
         }
+        return result == null ? List.of() : result;
     }
 }

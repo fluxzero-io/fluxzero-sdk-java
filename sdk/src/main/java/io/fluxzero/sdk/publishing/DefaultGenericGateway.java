@@ -596,7 +596,8 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         return localHandlerRegistry.canSkipLocalHandling(messageType, message.getPayloadClass());
     }
 
-    private static boolean isLocalOnly(Class<?> payloadClass) {
+    /** Resolves the local-only policy of a payload type, including inherited package defaults. */
+    public static boolean isLocalOnly(Class<?> payloadClass) {
         // Cache positive and negative scope decisions, never handler or interceptor state.
         return getTypeMetadata(payloadClass).specializedMetadata(LocalOnlyMetadata.class, LocalOnlyMetadata::resolve)
                 .localOnly();

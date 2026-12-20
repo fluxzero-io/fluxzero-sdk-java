@@ -94,6 +94,12 @@ public class WebsocketKeyValueClient extends AbstractWebsocketClient implements 
     }
 
     @Override
+    public boolean supportsProtectedValueErasure() {
+        return sessionsForCapabilities().stream().allMatch(session ->
+                WebSocketCapabilities.supportsProtectedValueErasure(session.getHandshakeResponseHeaders()));
+    }
+
+    @Override
     protected Request adaptRequestForSession(Request request, WebsocketSession session) {
         if (request instanceof StoreProtectedValue || request instanceof ReleaseProtectedValues) {
             WebSocketCapabilities.requireProtectedValueErasure(session.getHandshakeResponseHeaders());

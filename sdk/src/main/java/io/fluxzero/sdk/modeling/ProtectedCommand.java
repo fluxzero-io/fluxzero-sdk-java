@@ -99,8 +99,11 @@ final class ProtectedCommand {
         if (keys.isEmpty() || namespace == null) { return null; }
         var client = Fluxzero.get().client();
         var owner = client.forNamespace(namespace.isEmpty() ? null : namespace);
-        if (!ClientUtils.protectedNamespace(owner).equals(
-                ClientUtils.protectedNamespace(client.forNamespace(ClientUtils.getConsumerNamespace(message))))) {
+        var writer = client.forNamespace(ClientUtils.getConsumerNamespace(message));
+        // A legacy Model writer may already have accepted these keys without registering any links.
+        // On redelivery, even an apparent no-op cannot safely release them.
+        if (!ClientUtils.protectedNamespace(owner).equals(ClientUtils.protectedNamespace(writer))
+            || !writer.getEventStoreClient().supportsProtectedValueErasure()) {
             return null;
         }
         Long index = message.getIndex();
@@ -126,8 +129,10 @@ final class ProtectedCommand {
     }
 
     void retain(CommitModels accepted) {
-        for (List<String> keys : accepted.getProtectedValueKeys()) {
-            unused.removeAll(keys);
+        // A foreign Model cannot register a link in this store. Still retain its reused input.
+        for (var step : accepted.getSubsteps()) {
+            unused.removeAll(ProtectedValueKeys.fromEvent(step.getEvent()));
+            if (unused.isEmpty()) { break; }
         }
     }
 

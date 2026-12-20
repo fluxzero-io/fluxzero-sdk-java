@@ -12,8 +12,7 @@ This contract applies to both Java and Kotlin applications.
   cache state while leaving the global event log untouched. With `fluxzero.protectedData.dropOnModelDeletion=true`,
   the last referencing Model also releases newly managed event values. Older unmarked values remain.
 - Physical descendant erasure remains a separate destructive operation and requires `planDeletion(...)` followed by
-  confirmation/execution of that exact plan. The optional third boolean overrides the deletion property.
-  Check `plan.isDropProtectedData()`. False unlinks without erasing and prevents later cleanup through that Model.
+  confirmation/execution of that exact plan.
 - Erasure fences prevent delayed document, snapshot or projection writes from resurrecting deleted data.
 - Relations closed by parent deletion remain discoverable for later descendant erasure, including nested logical
   cascades. Earlier ordinary detachments or moves are not added back to the deleted tree.
@@ -25,3 +24,14 @@ Graph of a surviving ancestor can retain the erased child until its projector ca
 `deleteModel()` alone does not wait for that refresh. Wait for every affected registered ancestor projection to
 reach the deletion result’s state index before treating those stored Graphs as refreshed. Independently maintained
 read models and external copies require their own cleanup.
+
+## Confirm the protected values policy
+
+For an explicit choice, use `planDeletion(id, ModelDeletionCascade.DESCENDANTS, true)` and inspect
+`plan.isDropProtectedData()` together with the selected Models before calling `deleteModel(plan)`.
+The plan fixes both choices across retries. A direct delete accepts the same third argument.
+
+Passing `false` unlinks the selected Models and retains the values. Later cleanup through those Models
+is impossible. Only links in the value’s own namespace count. Without Runtime support, a version-derived
+default retains values and an explicit `true` fails. See [protected data](../validation/protected-data.md)
+for registration, rollout and automatic command cleanup.

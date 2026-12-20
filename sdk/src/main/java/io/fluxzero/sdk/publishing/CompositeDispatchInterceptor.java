@@ -21,6 +21,7 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 
 import java.util.ArrayList;
@@ -135,13 +136,20 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
 
     @Override
     public Message interceptLocalDispatch(Message message, MessageType messageType, String topic, String namespace) {
+        Message original = message;
         for (DispatchInterceptor interceptor : interceptors) {
             if (message == null) {
                 return null;
             }
             Message previous = message;
             try {
-                message = interceptor.interceptLocalDispatch(message, messageType, topic, namespace);
+                // Only the built-in interceptor needs the original restriction before negotiating KV storage.
+                // Keep custom interceptors and subclasses on their existing dispatch hook.
+                message = message != original && interceptor.getClass() == DataProtectionInterceptor.class
+                        && original.getPayloadClass() != message.getPayloadClass()
+                        && DefaultGenericGateway.isLocalOnly(original.getPayloadClass())
+                        ? ((DataProtectionInterceptor) interceptor).interceptLocalOnlyReplacement(message, namespace)
+                        : interceptor.interceptLocalDispatch(message, messageType, topic, namespace);
             } catch (RuntimeException | Error e) {
                 completeLocalDispatch(previous, false);
                 throw e;

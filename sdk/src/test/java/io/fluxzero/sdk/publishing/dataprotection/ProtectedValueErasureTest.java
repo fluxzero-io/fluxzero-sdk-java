@@ -32,6 +32,7 @@ import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.ModelPersistence;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
 import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
@@ -83,6 +84,69 @@ class ProtectedValueErasureTest {
     }
 
     @Test
+    void versionedDefaultsKeepLegacyWritesAndUnqualifiedDeletesOnAnOlderPeer() {
+        var client = new LocalClient(null) {
+            @Override
+            protected KeyValueClient createKeyValueClient() {
+                return new InMemoryKeyValueStore() {
+                    @Override public boolean supportsProtectedValueErasure() { return false; }
+                };
+            }
+
+            @Override
+            protected EventStoreClient createEventStoreClient() {
+                var events = spy(super.createEventStoreClient());
+                doReturn(false).when(events).supportsProtectedValueErasure();
+                return events;
+            }
+        };
+        var builder = DefaultFluxzero.builder().replacePropertySource(existing -> name ->
+                ApplicationProperties.DEFAULTS_VERSION_PROPERTY.equals(name) ? "2026.12.20" : existing.get(name));
+        var fixture = TestFixture.createAsync(builder, client);
+        var id = new ContactId("legacy-peer");
+        fixture.givenCommands(new Register(id, "secret"));
+        var app = fixture.getFluxzero();
+        String key = key(app, EVENT);
+        assertEquals(key(app, COMMAND), key);
+        assertFalse(key.startsWith("fz-protected-1:"));
+        assertThrows(UnsupportedOperationException.class, () ->
+                app.modelRepository().planDeletion(id, ModelDeletionCascade.DESCENDANTS, true));
+        var failure = assertThrows(java.util.concurrent.CompletionException.class, () ->
+                app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE, true).join());
+        assertInstanceOf(UnsupportedOperationException.class, failure.getCause());
+        var plan = app.modelRepository().planDeletion(id, ModelDeletionCascade.DESCENDANTS);
+        assertFalse(plan.isDropProtectedData());
+        app.modelRepository().deleteModel(plan).join();
+        assertEquals("secret", app.keyValueStore().get(key));
+        var other = new ContactId("direct");
+        fixture.givenCommands(new Register(other, "secret"));
+        assertEquals(1, app.modelRepository().deleteModel(other, ModelDeletionCascade.NONE).join().getDeletedModelCount());
+    }
+
+    @Test
+    void managedKeyValueStoreDoesNotReleaseInputsWhileModelWriterLacksSupport() throws Exception {
+        var client = new ObservingClient() {
+            @Override
+            protected EventStoreClient createEventStoreClient() {
+                var events = spy(super.createEventStoreClient());
+                doReturn(false).when(events).supportsProtectedValueErasure();
+                return events;
+            }
+        };
+        var fixture = TestFixture.createAsync(enabled(), client);
+        var app = fixture.getFluxzero();
+        var id = new ContactId("mixed");
+        fixture.givenCommands(new Register(id, "first"));
+        fixture.whenCommand(new Change(id, "first")).expectSuccessfulResult();
+        String key = key(app, COMMAND);
+        assertTrue(key.startsWith("fz-protected-1:"));
+        doReturn(true).when(client.getEventStoreClient()).supportsProtectedValueErasure();
+        fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
+        client.assertReleased(app);
+        assertEquals("first", app.keyValueStore().get(key));
+    }
+
+    @Test
     void finalEventRetainsOnlyTheFieldsItReuses() throws Exception {
         var client = new ObservingClient();
         var fixture = TestFixture.createAsync(enabled(), client);
@@ -111,7 +175,12 @@ class ProtectedValueErasureTest {
         fixture.givenCommands(new Register(id, "before"));
         doAnswer(invocation -> {
             CommitModels request = invocation.getArgument(0);
-            if (olderWriter) { request.setProtectedValueKeys(List.of()); }
+            if (olderWriter) {
+                // Older clients transmit only the event metadata. Exercise that wire boundary explicitly.
+                var json = io.fluxzero.common.serialization.JsonUtils.valueToTree(request);
+                assertFalse(json.has("protectedValueKeys"));
+                request = io.fluxzero.common.serialization.JsonUtils.convertValue(json, CommitModels.class);
+            }
             return storage.getEventStoreClient().commitModels(request).thenApply(result -> {
                 if (!result.isDuplicate()) { throw new IllegalStateException("Lost commit acknowledgement"); }
                 return result;

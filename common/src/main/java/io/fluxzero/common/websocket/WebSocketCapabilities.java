@@ -55,11 +55,16 @@ public final class WebSocketCapabilities {
     /** Managed protected values, conditional release and last-Model erasure. */
     public static final String PROTECTED_VALUE_ERASURE_HEADER = "Fluxzero-Protected-Value-Erasure";
 
+    /** True only when the peer advertises the managed value protocol on this session. */
+    public static boolean supportsProtectedValueErasure(Map<String, List<String>> headers) {
+        return headers != null && headers.entrySet().stream().anyMatch(entry ->
+                PROTECTED_VALUE_ERASURE_HEADER.equalsIgnoreCase(entry.getKey())
+                && entry.getValue() != null && entry.getValue().contains("1"));
+    }
+
     /** Reject operations requiring erasure when the current connection did not negotiate it. */
     public static void requireProtectedValueErasure(Map<String, List<String>> headers) {
-        if (headers == null || headers.entrySet().stream().noneMatch(entry ->
-                PROTECTED_VALUE_ERASURE_HEADER.equalsIgnoreCase(entry.getKey())
-                && entry.getValue() != null && entry.getValue().contains("1"))) {
+        if (!supportsProtectedValueErasure(headers)) {
             throw new UnsupportedOperationException("This Runtime does not support protected value erasure");
         }
     }
