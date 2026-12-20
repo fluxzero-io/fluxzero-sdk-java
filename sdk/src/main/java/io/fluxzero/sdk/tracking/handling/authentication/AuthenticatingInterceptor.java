@@ -599,7 +599,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         return null;
                     }
                     if (request.decided(i)) {
-                        return request.enforce() ? i : null;
+                        return request.enforce() && (!request.resumedMembers() || request.authorizeMethods(i)) ? i : null;
                     }
                 } else if (silentPayload) {
                     user = getCurrentUser(m);
@@ -609,7 +609,11 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 }
                 if (payloadClass != null && i.getTargetClass().isAssignableFrom(payloadClass)
                     && !declaresAuthorization(i.getMethod())) {
-                    // Self-handling payloads already enforce their class and package policy.
+                    // Payload policy runs at invocation. Capture the sender before a continuation can
+                    // switch to another worker or another active user.
+                    if (request != null) {
+                        request.user();
+                    }
                     return i;
                 }
                 if (request != null) {

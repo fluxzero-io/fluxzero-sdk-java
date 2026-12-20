@@ -269,6 +269,28 @@ class HandlerSelectionFailureTest {
         @HandleCommand @NoUserRequired String z(Greet c) { return "visitor"; }
     }
 
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void rejectedMethodIsNotProbedAgainDuringSelection(boolean broad) {
+        class CountingFilter extends PayloadParameterResolver implements MessageFilter<HasMessage> {
+            int visits;
+            @Override
+            public boolean test(HasMessage message, Executable method, Class<? extends Annotation> annotation,
+                                Class<?> targetClass) {
+                return !method.isAnnotationPresent(RequiresAnyRole.class) || ++visits > 1;
+            }
+        }
+        var filter = new CountingFilter();
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(adminUser), broad),
+                List.of(filter), MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        Object target = firstRestricted(Pair.class) ? new Pair() : new PairSwapped();
+        assertTrue(firstRestricted(target.getClass()));
+        var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+        assertEquals("ordinary", handler.getInvoker(message).orElseThrow().invoke());
+        assertEquals(1, filter.visits);
+    }
+
     @Test
     void checksInheritedRoleAndPublicFilterOnce() {
         var checks = new AtomicInteger();

@@ -50,6 +50,8 @@ import java.util.stream.IntStream;
 
 import static io.fluxzero.sdk.publishing.DefaultRequestHandler.SHUTDOWN_TIMEOUT_PROPERTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that {@link DispatchInterceptor#completeLocalDispatch(Message, boolean)} reports, once per message, whether
@@ -180,6 +182,29 @@ class LocalDispatchOutcomeTest {
                 ready.complete(null);
             }, new SecuredHandler());
         assertEquals(List.of("SecuredCommand:false"), recorder.outcomes);
+    }
+
+    @Test
+    void anotherLocalHandlerCanAnswerAndLogAfterADeferredRefusal() {
+        var ready = new CompletableFuture<Void>();
+        var role = new AtomicReference<>("admin");
+        @LocalHandler class First {
+            @HandleCommand @RequiresAnyRole(value = "admin", throwIfUnauthorized = false)
+            String handle(LoggedCommand command) { return "first"; }
+        }
+        run(builder -> builder.registerUserProvider(new FixedUserProvider(() -> new MockUser(role.get())))
+                    .addHandlerInterceptor(new Deferring(ready), MessageType.COMMAND)
+                    .replacePropertySource(source -> new SimplePropertySource(Map.of(
+                            AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY, "true")).andThen(source)),
+            fluxzero -> {
+                var response = fluxzero.commandGateway().send(new LoggedCommand());
+                assertFalse(response.isDone());
+                role.set("reader");
+                ready.complete(null);
+                assertTrue(response.isDone());
+                assertEquals("ok", response.join());
+            }, new First(), new LoggingHandlers());
+        assertEquals(List.of("LoggedCommand:true"), recorder.outcomes);
     }
 
     @Test

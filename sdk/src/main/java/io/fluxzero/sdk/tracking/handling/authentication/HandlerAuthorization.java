@@ -54,6 +54,7 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
     private final boolean broad;
     private final boolean stateful;
     private boolean restricted;
+    private boolean grouped;
     private boolean silentMethods;
     private boolean deferred;
     private boolean warned;
@@ -133,7 +134,7 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
         if (hasMembers && restricted) {
             requireSenderBinding();
         }
-        return active() ? this::resolve : null;
+        return grouped || hasMembers && active() ? this::resolve : null;
     }
 
     @Override
@@ -156,6 +157,7 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
             }
             var plan = plans.computeIfAbsent(candidates, MethodSelection::new);
             if (plan.hasAlternatives) {
+                grouped = true;
                 result.put(method.getExecutable(), new Group(method, plan, routes != null));
                 requireSenderBinding();
                 if (!warned && plan.methods.size() >= 10) {
@@ -329,6 +331,9 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
      * stop the composite before any effects. Members discovered later are checked before invocation.
      */
     private HandlerInvoker resolve(DeserializingMessage message, HandlerInvoker matched) {
+        if (!current.isBound()) {
+            return matched; // Structural inspection, for example when discovering Graph subscriptions.
+        }
         var invoker = matched instanceof Pending pending ? pending.choose(message) : matched;
         if (invoker == null || expired.test(message, invoker)) {
             return null;

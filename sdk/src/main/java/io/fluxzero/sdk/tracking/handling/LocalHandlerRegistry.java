@@ -435,7 +435,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         }
         boolean mayLogMessage = allowExternalPublication && message.getContext(StoredMessage.class).isEmpty();
         return message.apply(m -> {
-            LocalRun run = new LocalRun(m, mayLogMessage);
+            LocalRun run = new LocalRun(m, mayLogMessage, allowExternalPublication);
             if (allowExternalPublication && trackingStandIns) {
                 /*
                     A synchronous test fixture registers tracked handlers here as stand-ins. Like in production,
@@ -450,7 +450,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 Optional<CompletableFuture<Object>> result = run.finish();
                 CompletableFuture<Boolean> deferredPublication = standIns.isEmpty() || !run.handled || run.logMessage
                         ? null : getLocalPublication(m);
-                if (deferredPublication != null && !deferredPublication.isDone()) {
+                if (deferredPublication != null && !run.logMessage) {
                     // A local handler decides later whether it logs the message; the stand-ins follow that decision.
                     Runnable deliver = m.captureContext().wrap(() -> {
                         run.afterLocalHandling = true;
@@ -479,8 +479,11 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         private CompletableFuture<Object> future = new CompletableFuture<>();
         private List<DeferredCompletion> deferredCompletions;
         private boolean afterLocalHandling;
+        private final boolean allowExternalPublication;
+        private List<Handler<DeserializingMessage>> waiting;
 
-        private LocalRun(DeserializingMessage m, boolean mayLogMessage) {
+        private LocalRun(DeserializingMessage m, boolean mayLogMessage, boolean allowExternalPublication) {
+            this.allowExternalPublication = allowExternalPublication;
             this.m = m;
             this.mayLogMessage = mayLogMessage;
             this.request = m.getMessageType().isRequest();
@@ -490,7 +493,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             for (Handler<DeserializingMessage> handler : handlers) {
                 var invoker = handler.getInvoker(m);
                 if (invoker.isPresent()) {
-                    process(invoker.get());
+                    process(handler, invoker.get());
                 }
             }
         }
@@ -503,13 +506,23 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             for (Handler<DeserializingMessage> handler : handlers) {
                 handler.getInvoker(m).ifPresent(invoker -> {
                     if (ClientUtils.isLocalHandler(invoker, m)) {
-                        process(invoker);
+                        process(handler, invoker);
                     } else {
                         standIns.add(invoker);
                     }
                 });
             }
             return standIns;
+        }
+
+        private void process(Handler<DeserializingMessage> handler, HandlerInvoker invoker) {
+            if (waiting != null && handled && !invoker.isPassive()) {
+                // A request is only provisionally handled until its first responder decides.
+                // Keep registrations, not decisions that might be stale by the time we resume.
+                waiting.add(handler);
+            } else {
+                process(invoker);
+            }
         }
 
         @SuppressWarnings("unchecked")
@@ -543,6 +556,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                             deferredCompletions = new ArrayList<>();
                         }
                         deferredLog = invoker.isSkipPending();
+                        if (request && !passive && deferredLog) {
+                            waiting = new ArrayList<>();
+                        }
                         deferredCompletions.add(new DeferredCompletion(asynchronous, response, invoker,
                                                                         invokerLogsMessage && deferredLog));
                         result = response;
@@ -590,73 +606,144 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         }
 
         private Optional<CompletableFuture<Object>> finish() {
-            try {
-                return handled ? Optional.of(future) : Optional.empty();
-            } finally {
-                if (deferredCompletions != null) {
-                    Fluxzero publishingFluxzero = fluxzero == null ? Fluxzero.getOptionally().orElse(null) : fluxzero;
-                    boolean allowMirror = handled && !logMessage && mayLogMessage;
-                    AtomicBoolean mirrored = new AtomicBoolean();
-                    AtomicBoolean published = new AtomicBoolean();
-                    int mirrors = 0;
-                    if (allowMirror) {
-                        for (DeferredCompletion completion : deferredCompletions) {
-                            if (completion.logMessage()) {
-                                mirrors++;
+            if (handled && logMessage && mayLogMessage) {
+                var publisher = fluxzero == null ? Fluxzero.getOptionally().orElse(null) : fluxzero;
+                recordPublication(m, logMessage(m, publisher) ? PUBLISHED : NOT_PUBLISHED);
+            }
+            if (deferredCompletions != null) {
+                DeferredPublication publication = null;
+                if (handled && mayLogMessage && !logMessage
+                    && (hasWaitingHandlers() || deferredCompletions.stream().anyMatch(DeferredCompletion::logMessage))) {
+                    publication = new DeferredPublication(m);
+                }
+                completeDeferred(publication);
+                if (publication != null) {
+                    publication.release();
+                }
+            }
+            return handled ? Optional.of(future) : Optional.empty();
+        }
+
+        private boolean hasWaitingHandlers() {
+            return waiting != null && !waiting.isEmpty();
+        }
+
+        private void completeDeferred(DeferredPublication publication) {
+            var context = m.captureContext();
+            for (var completion : deferredCompletions) {
+                boolean resume = hasWaitingHandlers() && completion.response() == future;
+                boolean mirror = publication != null && completion.logMessage();
+                Runnable decided = publication != null && (mirror || resume) ? publication.retain() : () -> {};
+                if (mirror) {
+                    completion.invoker().onSkipDecision(context.wrap(() -> {
+                        if (!completion.invoker().wasSkipped()) {
+                            try {
+                                publication.publish();
+                            } catch (Throwable e) {
+                                completion.response().completeExceptionally(e);
+                            } finally {
+                                decided.run();
                             }
+                        } else if (!resume) {
+                            decided.run();
+                        }
+                    }));
+                }
+                completion.source().whenComplete(context.wrap((result, error) -> {
+                    var response = completion.response();
+                    try {
+                        if (!completion.invoker().wasSkipped()) {
+                            if (error == null) {
+                                response.complete(result);
+                            } else {
+                                response.completeExceptionally(error);
+                            }
+                        } else if (resume && !response.isDone()) {
+                            resumeRequest(response, publication);
+                        }
+                    } catch (Throwable e) {
+                        response.completeExceptionally(e);
+                    } finally {
+                        decided.run();
+                    }
+                }));
+            }
+        }
+
+        private void resumeRequest(CompletableFuture<Object> response, DeferredPublication publication) {
+            var next = new LocalRun(m, publication != null, allowExternalPublication);
+            LocalDispatchFilter.inDispatch(m, allowExternalPublication, () -> {
+                for (int i = 0; i < waiting.size(); i++) {
+                    var invoker = waiting.get(i).getInvokerOrNull(m);
+                    if (invoker != null && !invoker.isPassive()
+                        && (!allowExternalPublication || !trackingStandIns || ClientUtils.isLocalHandler(invoker, m))) {
+                        next.process(invoker);
+                        if (next.handled) {
+                            if (next.waiting != null) {
+                                next.waiting = waiting.subList(i + 1, waiting.size());
+                            }
+                            break;
                         }
                     }
-                    CompletableFuture<Boolean> publication = mirrors == 0 ? null : new CompletableFuture<>();
-                    AtomicInteger undecided = new AtomicInteger(mirrors);
-                    if (publication != null) {
-                        recordPublication(m, publication);
-                    }
-                    var context = m.captureContext();
-                    for (DeferredCompletion completion : deferredCompletions) {
-                        boolean mirror = allowMirror && completion.logMessage();
-                        // A handler that fails before its skip decision is never mirrored; its completion decides.
-                        AtomicBoolean decided = new AtomicBoolean(!mirror);
-                        Runnable decide = () -> {
-                            if (decided.compareAndSet(false, true) && undecided.decrementAndGet() == 0) {
-                                publication.complete(published.get());
-                            }
-                        };
-                        if (mirror) {
-                            completion.invoker().onSkipDecision(context.wrap(() -> {
-                                try {
-                                    if (!completion.invoker().wasSkipped() && mirrored.compareAndSet(false, true)) {
-                                        try {
-                                            published.set(logMessage(m, publishingFluxzero));
-                                        } catch (Throwable e) {
-                                            completion.response().completeExceptionally(e);
-                                        }
-                                    }
-                                } finally {
-                                    decide.run();
-                                }
-                            }));
-                            completion.source().whenComplete((ignoredResult, ignoredError) -> decide.run());
-                        }
-                        completion.source().whenComplete(context.wrap((result, error) -> {
-                            if (!completion.invoker().wasSkipped()) {
-                                try {
-                                    if (error == null) {
-                                        completion.response().complete(result);
-                                    } else {
-                                        completion.response().completeExceptionally(error);
-                                    }
-                                } catch (Throwable e) {
-                                    completion.response().completeExceptionally(e);
-                                }
-                            }
-                        }));
-                    }
                 }
-                if (handled && logMessage && mayLogMessage) {
-                    Fluxzero publishingFluxzero = fluxzero == null
-                            ? Fluxzero.getOptionally().orElse(null) : fluxzero;
-                    recordPublication(m, logMessage(m, publishingFluxzero) ? PUBLISHED : NOT_PUBLISHED);
+                return null;
+            });
+            if (next.handled) {
+                if (next.logMessage && publication != null) {
+                    publication.publish();
                 }
+                if (next.deferredCompletions != null) {
+                    next.completeDeferred(publication);
+                }
+                response.whenComplete((v, e) -> {
+                    if (response.isCancelled()) {
+                        next.future.cancel(true);
+                    }
+                });
+                next.future.whenComplete((v, e) -> {
+                    if (e == null) {
+                        response.complete(v);
+                    } else {
+                        response.completeExceptionally(e);
+                    }
+                });
+            }
+        }
+    }
+
+    /** Passive handlers and successive responders share a single publication decision. */
+    private final class DeferredPublication {
+        private final DeserializingMessage message;
+        private final Fluxzero publishingFluxzero = Fluxzero.getOptionally().orElse(null);
+        private final AtomicBoolean mirrored = new AtomicBoolean();
+        private final AtomicInteger pending = new AtomicInteger(1);
+        private final CompletableFuture<Boolean> outcome = new CompletableFuture<>();
+        private volatile boolean published;
+
+        DeferredPublication(DeserializingMessage message) {
+            this.message = message;
+            recordPublication(message, outcome);
+        }
+
+        void publish() {
+            if (mirrored.compareAndSet(false, true)) {
+                published = logMessage(message, publishingFluxzero);
+            }
+        }
+
+        Runnable retain() {
+            pending.incrementAndGet();
+            AtomicBoolean done = new AtomicBoolean();
+            return () -> {
+                if (done.compareAndSet(false, true)) {
+                    release();
+                }
+            };
+        }
+
+        void release() {
+            if (pending.decrementAndGet() == 0) {
+                outcome.complete(published);
             }
         }
     }

@@ -68,7 +68,16 @@ final class MethodAuthorization {
         var result = new MethodAuthorization(scope, policies != null, sender, message, deferred);
         result.previous = this;
         result.selected = selected;
+        // Rematching a copy must not replace an admitted member with an open alternative.
+        // Recheck the admitted set for both senders at the authentication boundary.
+        if (policies != null) {
+            result.policies.putAll(policies);
+        }
         return result;
+    }
+
+    boolean resumedMembers() {
+        return previous != null && policies != null && !policies.isEmpty();
     }
 
     boolean recheckMembers() {

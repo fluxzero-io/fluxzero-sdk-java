@@ -23,14 +23,17 @@ import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.ParameterResolver;
+import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
+import io.fluxzero.sdk.tracking.handling.Stateful;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
 import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
@@ -108,6 +111,25 @@ class GraphEnvelopeContextTest {
                 .expectThat(f -> assertEquals(0, handler.calls.get()))
                 .andThen().whenCommand(new CreateOrder(new OrderId("matching"))).expectNoErrors()
                 .expectThat(f -> assertEquals(1, handler.calls.get()));
+    }
+
+    @Stateful
+    static class StatefulSubscription {
+        @HandleEvent @Association(always = true)
+        static void on(Graph<Order> order, User user) {
+            assertNotNull(user);
+            Fluxzero.sendAndForgetCommand("received");
+        }
+    }
+
+    @Test
+    void statefulGraphDiscoveryDoesNotRequireAnActiveInvocation() {
+        var users = new FixedUserProvider(new MockUser("reader"));
+        var builder = DefaultFluxzero.builder().registerUserProvider(users)
+                .addHandlerDecorator(new AuthenticatingInterceptor(users), MessageType.EVENT);
+        TestFixture.createAsync(builder, StatefulSubscription.class)
+                .whenCommand(new CreateOrder(new OrderId("matching"))).expectNoErrors()
+                .expectOnlyCommands("received");
     }
 
     record Token(String value) {}

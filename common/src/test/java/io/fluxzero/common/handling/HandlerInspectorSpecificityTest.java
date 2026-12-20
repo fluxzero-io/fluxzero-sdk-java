@@ -47,6 +47,28 @@ class HandlerInspectorSpecificityTest {
     }
 
     @Test
+    void customMatcherCanOverrideTheComparison() throws Exception {
+        class Target {
+            @Handle String first() { return "first"; }
+            @Handle String second() { return "second"; }
+        }
+        var config = HandlerConfiguration.<InputMessage>builder().methodAnnotation(Handle.class).build();
+        var resolvers = List.<ParameterResolver<? super InputMessage>>of(new InputPayloadResolver());
+        var first = new HandlerInspector.MethodHandlerMatcher<InputMessage>(
+                Target.class.getDeclaredMethod("first"), Target.class, resolvers, config);
+        var second = new HandlerInspector.MethodHandlerMatcher<InputMessage>(
+                Target.class.getDeclaredMethod("second"), Target.class, resolvers, config) {
+            @Override
+            protected int compareForMessage(HandlerInspector.MethodHandlerMatcher<InputMessage> other,
+                                            InputMessage message) {
+                return -1;
+            }
+        };
+        var matcher = new HandlerInspector.ObjectHandlerMatcher<InputMessage>(List.of(first, second), false);
+        assertEquals("second", matcher.getInvoker(new Target(), new InputMessage("payload")).orElseThrow().invoke());
+    }
+
+    @Test
     void preparedApplicabilityPreservesSpecificityWithoutMaterializingMessage() {
         Handler<InputMessage> handler = HandlerInspector.createHandler(
                 new PreparedFoo(), Handle.class, List.of(new InputPayloadResolver()));

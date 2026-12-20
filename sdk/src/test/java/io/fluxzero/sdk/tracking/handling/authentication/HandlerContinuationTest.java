@@ -305,6 +305,20 @@ class HandlerContinuationTest {
         assertEquals("view", handler.getInvoker(message.putContext(String.class, "old")).orElseThrow().invoke());
     }
 
+    @RequiresAnyRole("admin") record SelfHandling() {
+        @HandleCommand String handle() { return "admin"; }
+    }
+
+    @Test
+    void selfHandlerRetainsTheActiveSenderWhenAWorkerResumesTheCall() {
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(NoOpUserProvider.INSTANCE), List.of(new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        HandlerInterceptor defer = (next, i) -> message -> admin.apply(() -> next.apply(message));
+        var handler = factory.createHandler(SelfHandling.class, (c, e) -> true, List.of(defer)).orElseThrow();
+        assertThrows(UnauthorizedException.class, () -> customer.apply(() -> invoke(handler, new SelfHandling())));
+    }
+
     @RequiresAnyRole("admin") record Restricted() {}
 
     static class Single {

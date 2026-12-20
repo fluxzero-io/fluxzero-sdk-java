@@ -662,8 +662,9 @@ public class DefaultHandlerFactory implements HandlerFactory {
         if (groups.isEmpty()) {
             return new HandlerInspector.ObjectHandlerMatcher<>(methods, config.invokeMultipleMethods());
         }
-        boolean dynamic = methods.stream().anyMatch(m -> m.isDescribeParameterRoles()
-                && groups.containsKey(m.getExecutable()));
+        boolean dynamic = methods.stream().anyMatch(m -> groups.containsKey(m.getExecutable())
+                && (m.isDescribeParameterRoles() || !m.getMessageFilter().isAlwaysTrue()
+                    || !m.isOnlyPreparedParameterResolvers()));
         return new HandlerInspector.ObjectHandlerMatcher<>(methods, false) {
             @Override
             protected HandlerMethodPreparation<DeserializingMessage> prepareWinner(

@@ -337,6 +337,57 @@ class BroadMethodSelectionTest {
         assertEquals("other", registry.handle(message, false).orElseThrow().join());
         assertEquals(2, checks.get());
         assertEquals(2, effects.get());
+
+        checks.set(0);
+        var delayed = new CompletableFuture<Void>();
+        HandlerInterceptor wait = (next, i) -> input -> delayed.thenApply(ignored -> next.apply(input));
+        var pendingRegistry = new LocalHandlerRegistry(factory, DispatchInterceptor.noOp);
+        pendingRegistry.registerHandler(factory.createHandler(Cart.class, (c, e) -> true, List.of(wait)).orElseThrow(),
+                                        (c, e) -> true);
+        pendingRegistry.registerHandler(new Alternative(), (c, e) -> true);
+        var response = pendingRegistry.handle(message, false).orElseThrow();
+        assertFalse(response.isDone());
+        delayed.complete(null);
+        assertTrue(response.isDone());
+        assertEquals("other", response.join());
+        assertEquals(2, checks.get());
+        assertEquals(2, effects.get());
+    }
+
+    @Test
+    void copyingAMessageCannotReplaceAnAdmittedMemberAfterRevocation() {
+        var permitted = new AtomicBoolean(true);
+        var effects = new AtomicInteger();
+        var user = new User() {
+            public String id() { return "reviewer"; }
+            public boolean hasRole(String role) { return permitted.get(); }
+        };
+        record Item(@EntityId @Association String itemId, AtomicInteger effects) {
+            @HandleCommand @RequiresAnyRole("line") void edit(Add add) { effects.incrementAndGet(); }
+            @HandleCommand void view(Add add) { effects.incrementAndGet(); }
+        }
+        @Stateful record Cart(@EntityId @Association String id, @Member List<Item> items) {
+            @HandleCommand void add(Add add) { items.getFirst().effects().incrementAndGet(); }
+        }
+        var entry = new Entry<Cart>() {
+            public String getId() { return "c"; }
+            public Cart getValue() { return new Cart("c", List.of(new Item("i", effects))); }
+        };
+        var repository = mock(HandlerRepository.class);
+        doReturn(List.of(entry)).when(repository).findByAssociation(anyMap());
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> repository, null, false, null);
+        HandlerInterceptor copy = (next, i) -> message -> {
+            permitted.set(false);
+            return next.apply(message.withMetadata(message.getMetadata().with("copy", "yes")));
+        };
+        var handler = factory.createHandler(Cart.class, (c, e) -> true, List.of(copy)).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Add("c", "i")), MessageType.COMMAND, null);
+        var invoker = handler.getInvoker(message).orElseThrow();
+        assertThrows(UnauthorizedException.class, () -> invoker.invoke());
+        assertEquals(0, effects.get());
     }
 
     @ParameterizedTest
@@ -881,6 +932,23 @@ class BroadMethodSelectionTest {
                 assertEquals(1, matches.get());
             }
         }
+    }
+
+    @Test
+    void contextOnlyBindingCanTieWithAParameterlessMethod() {
+        class Handler {
+            @HandleQuery @RequiresAnyRole("admin") String edit(Greet context) { return "edit"; }
+            @HandleQuery String read() { return "read"; }
+        }
+        ParameterResolver<DeserializingMessage> context = (p, a) -> p.getType() == Greet.class
+                ? m -> new Greet() : null;
+        var factory = new DefaultHandlerFactory(MessageType.QUERY,
+                new AuthenticatingInterceptor(new FixedUserProvider(CUSTOMER), true),
+                List.of(context, new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        var handler = factory.createHandler(new Handler(), (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message("other"), MessageType.QUERY, null);
+        assertEquals("read", handler.getInvoker(message).orElseThrow().invoke());
     }
 
     static class WebPassive {

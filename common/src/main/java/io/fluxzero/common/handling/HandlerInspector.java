@@ -1313,17 +1313,25 @@ public class HandlerInspector {
                     found = true;
                 }
             }
-            if (!found) {
-                byInput.computeIfAbsent(inputConstraint, ignored -> new ArrayList<>()).add(this);
+            // A dynamic binding can supply every argument from context. In that case the
+            // message filter alone determines the input. Actual matches still have to tie.
+            if (!found || describeParameterRoles) {
+                var matches = byInput.computeIfAbsent(inputConstraint, ignored -> new ArrayList<>());
+                if (matches.isEmpty() || matches.getLast() != this) {
+                    matches.add(this);
+                }
             }
         }
 
         protected int compareForMessage(MethodHandlerMatcher<M> other, M message) {
-            return compareForMessage(other, message, null, null);
+            return compareBindings(other, message, null, null);
         }
 
-        private int compareForMessage(MethodHandlerMatcher<M> other, M message,
-                                      HandlerInvoker mine, HandlerInvoker theirs) {
+        private int compareBindings(MethodHandlerMatcher<M> other, M message,
+                                    HandlerInvoker mine, HandlerInvoker theirs) {
+            if (mine != null && getClass() != MethodHandlerMatcher.class) {
+                return compareForMessage(other, message);
+            }
             return compare(
                     priority,
                     specificity(message, mine),
@@ -1889,7 +1897,7 @@ public class HandlerInspector {
                                && handler instanceof MethodHandlerMatcher<?> methodHandlerMatcher) {
                         @SuppressWarnings("unchecked")
                         MethodHandlerMatcher<M> castMatcher = (MethodHandlerMatcher<M>) methodHandlerMatcher;
-                        if (castMatcher.compareForMessage(bestMatcher, message, invoker, bestInvoker) < 0) {
+                        if (castMatcher.compareBindings(bestMatcher, message, invoker, bestInvoker) < 0) {
                             bestInvoker = invoker;
                             bestMatcher = castMatcher;
                         }
@@ -1940,7 +1948,7 @@ public class HandlerInspector {
                     } else if (bestMatcher != null && d instanceof MethodHandlerMatcher<?> methodHandlerMatcher) {
                         @SuppressWarnings("unchecked")
                         MethodHandlerMatcher<M> castMatcher = (MethodHandlerMatcher<M>) methodHandlerMatcher;
-                        if (castMatcher.compareForMessage(bestMatcher, message, invoker, bestInvoker) < 0) {
+                        if (castMatcher.compareBindings(bestMatcher, message, invoker, bestInvoker) < 0) {
                             bestInvoker = invoker;
                             bestMatcher = castMatcher;
                             bestIndex = i;
