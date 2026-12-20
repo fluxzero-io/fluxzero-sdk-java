@@ -50,6 +50,12 @@ import java.lang.annotation.Target;
  *   <li>This annotation supports usage as a meta-annotation for reusable constraints.</li>
  * </ul>
  *
+ * <p>
+ * Among matching methods with identical handler declarations in one class, an allowed method with its own
+ * restriction takes precedence over an allowed fallback. Ties are resolved by method name and signature.
+ * A fallback retains its class or package policy. A role lookup failure is reported, and a less specific
+ * method never takes over. A refusal retains the original method's throwing or silent behavior.
+ *
  * @see RequiresAnyRole
  * @see io.fluxzero.sdk.tracking.handling.authentication.User
  */

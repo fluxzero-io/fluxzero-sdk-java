@@ -28,6 +28,7 @@ import io.fluxzero.sdk.common.serialization.MessageDescription;
 import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import io.fluxzero.sdk.tracking.handling.MessageParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Trigger;
+import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import io.fluxzero.sdk.tracking.handling.authentication.SenderId;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 
@@ -35,6 +36,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -154,6 +156,20 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                                               List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
                                               HandlerConfiguration<DeserializingMessage> config,
                                               WebRouteRegistry routeRegistry) {
+        return create(handler, type, parameterResolvers, config, routeRegistry, null);
+    }
+
+    /** Registers the routes once and compiles any role choices against that same route table. */
+    public static WebHandlerMatcher create(
+            Object handler, List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
+            HandlerConfiguration<DeserializingMessage> config, Object routeRegistry, MethodSelection selection) {
+        return create(handler, asClass(handler), parameterResolvers, config, (WebRouteRegistry) routeRegistry, selection);
+    }
+
+    private static WebHandlerMatcher create(Object handler, Class<?> type,
+                                             List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
+                                             HandlerConfiguration<DeserializingMessage> config,
+                                             WebRouteRegistry routeRegistry, MethodSelection selection) {
         var matchers = concat(getAllMethods(type).stream(), stream(type.getDeclaredConstructors()))
                 .filter(m -> config.methodMatches(type, m))
                 .map(m -> {
@@ -161,7 +177,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                     return policy.requiresInput() ? new BodyMethodMatcher(m, type, parameterResolvers, config, policy)
                             : new MethodHandlerMatcher<>(m, type, parameterResolvers, config);
                 }).toList();
-        var result = new WebHandlerMatcher(handler, matchers, routeRegistry);
+        var result = new WebHandlerMatcher(handler, matchers, routeRegistry, selection);
         if (routeRegistry.sockets != null) {
             routeRegistry.sockets.registerFrameLimits(type, result.routes);
         } else {
@@ -291,6 +307,11 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     protected WebHandlerMatcher(Object handler,
                                 List<MethodHandlerMatcher<DeserializingMessage>> methodHandlerMatchers,
                                 WebRouteRegistry routeRegistry) {
+        this(handler, methodHandlerMatchers, routeRegistry, null);
+    }
+
+    private WebHandlerMatcher(Object handler, List<MethodHandlerMatcher<DeserializingMessage>> methodHandlerMatchers,
+                              WebRouteRegistry routeRegistry, MethodSelection selection) {
         this.routeRegistry = routeRegistry;
         boolean hasAnyHandlers = false;
         List<WebPattern> registeredPatterns = new ArrayList<>();
@@ -304,8 +325,42 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 routes.add(pattern, new WebMethodMatcher(m, pattern));
             }
         }
+        if (selection != null && MethodSelection.mayHaveAlternatives(methodHandlerMatchers)
+            && registeredPatterns.stream().noneMatch(p -> isWebsocket(p.getMethod()))) {
+            groupRoutes(selection);
+        }
         routeRegistry.register(this, registeredPatterns);
         this.hasAnyHandlers = hasAnyHandlers;
+    }
+
+    private record Route(String method, String origin, String path) {}
+
+    private void groupRoutes(MethodSelection selection) {
+        Map<Executable, Set<Route>> declarations = new HashMap<>();
+        Map<Route, List<WebMethodMatcher>> byRoute = new HashMap<>();
+        routes.values().distinct().forEach(m -> {
+            WebPattern p = m.pattern;
+            if (!isWebsocket(p.getMethod())) {
+                Route route = new Route(p.getMethod(), p.getOrigin(), p.getPath());
+                declarations.computeIfAbsent(m.matcher.getExecutable(), ignored -> new HashSet<>()).add(route);
+                byRoute.computeIfAbsent(route, ignored -> new ArrayList<>()).add(m);
+            }
+        });
+        byRoute.forEach((route, entries) -> {
+            if (entries.size() < 2) {
+                return;
+            }
+            var methods = entries.stream().map(WebMethodMatcher::matcher).distinct().toList();
+            var groups = selection.groups(methods, declarations);
+            var head = GET.equals(route.method()) && entries.stream().anyMatch(e -> !e.pattern.isAutoHead())
+                    ? selection.groups(entries.stream().filter(e -> e.pattern.isAutoHead())
+                                               .map(WebMethodMatcher::matcher).distinct().toList(), declarations)
+                    : groups;
+            entries.forEach(e -> {
+                e.group = groups.get(e.matcher.getExecutable());
+                e.headGroup = head.get(e.matcher.getExecutable());
+            });
+        });
     }
 
     /** Conservative union of the actual compiled routes, including automatic HTTP methods. */
@@ -391,8 +446,14 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         Optional<HandlerInvoker> getInvoker(Object target, DeserializingMessage message);
     }
 
-    record WebMethodMatcher(MethodHandlerMatcher<DeserializingMessage> matcher, WebPattern pattern)
-            implements WebRouteHandler {
+    @lombok.RequiredArgsConstructor
+    @lombok.Getter
+    @lombok.experimental.Accessors(fluent = true)
+    static final class WebMethodMatcher implements WebRouteHandler {
+        private final MethodHandlerMatcher<DeserializingMessage> matcher;
+        private final WebPattern pattern;
+        private MethodSelection.Group group, headGroup;
+
         @Override
         public boolean canHandle(DeserializingMessage message) {
             return matcher.canHandle(message);
@@ -405,7 +466,13 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
 
         @Override
         public Optional<HandlerInvoker> getInvoker(Object target, DeserializingMessage message) {
-            return matcher.getInvoker(target, message);
+            if (group == null) {
+                return matcher.getInvoker(target, message);
+            }
+            var selected = headGroup != group && HEAD.equals(getWebRequestContext(message).getMethod())
+                    ? headGroup : group;
+            var winner = matcher.getInvokerOrNull(target, message);
+            return Optional.ofNullable(selected == null ? winner : selected.select(target, message, winner));
         }
     }
 

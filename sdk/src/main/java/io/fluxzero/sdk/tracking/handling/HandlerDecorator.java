@@ -16,6 +16,8 @@ package io.fluxzero.sdk.tracking.handling;
 
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import lombok.AllArgsConstructor;
 
 /**
@@ -101,6 +103,26 @@ public interface HandlerDecorator {
     @AllArgsConstructor
     class MergedDecorator implements HandlerDecorator {
         private final HandlerDecorator first, second;
+
+        // Only traverse compositions built by andThen. User decorators own their wrapping semantics.
+        static <T extends HandlerDecorator> T find(HandlerDecorator decorator, Class<T> type) {
+            if (decorator != null && decorator.getClass() == MergedDecorator.class) {
+                MergedDecorator pair = (MergedDecorator) decorator;
+                T result = find(pair.first, type);
+                return result == null ? find(pair.second, type) : result;
+            }
+            return decorator != null && decorator.getClass() == type ? type.cast(decorator) : null;
+        }
+
+        // Bind the policy at the existing authentication boundary without rebuilding the decorator chain.
+        static Handler<DeserializingMessage> wrap(HandlerDecorator decorator, Handler<DeserializingMessage> handler,
+                                                   AuthenticatingInterceptor authentication, MethodSelection selection) {
+            if (decorator.getClass() == MergedDecorator.class) {
+                MergedDecorator pair = (MergedDecorator) decorator;
+                return wrap(pair.first, wrap(pair.second, handler, authentication, selection), authentication, selection);
+            }
+            return decorator == authentication ? authentication.wrap(handler, selection) : decorator.wrap(handler);
+        }
 
         @Override
         public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {

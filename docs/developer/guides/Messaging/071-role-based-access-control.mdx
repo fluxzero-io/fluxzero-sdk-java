@@ -164,7 +164,65 @@ Keep the default throwing behavior for ordinary access restrictions:
 
 With `throwIfUnauthorized = false`, a denied handler is skipped instead of throwing. Other eligible handlers can still process the request. On a command or query payload, denial skips every handler for that payload. A skipped request does not produce a successful `null` response; if no handler responds, the caller may eventually time out.
 
-Authorization is evaluated for the current request's user, including when handlers are prepared for reuse. For a query whose result varies by role, one authenticated handler with an explicit role branch is often the clearest option.
+Authorization is evaluated for the current request's user, including when handlers are prepared for reuse.
+
+---
+
+## Choose a handler method by role
+
+An editor can get a different answer to the same query as a reader. Put both methods in one handler
+class. The class requires a signed-in user, and the editor method adds its own role check.
+
+<Tabs>
+<TabItem value="Java" label="Java">
+
+```java
+record GetAccess() {}
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    String editor(GetAccess query) { return "editable"; }
+
+    @HandleQuery
+    String reader(GetAccess query) { return "read-only"; }
+}
+```
+
+</TabItem>
+<TabItem value="Kotlin" label="Kotlin">
+
+```kotlin
+data object GetAccess
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    fun editor(query: GetAccess): String = "editable"
+
+    @HandleQuery
+    fun reader(query: GetAccess): String = "read-only"
+}
+```
+
+</TabItem>
+</Tabs>
+
+An editor gets `editable` regardless of method order. Other signed-in users get `read-only`.
+An anonymous request fails because `reader` inherits `@RequiresUser`. A payload restriction still applies
+to both methods.
+
+Fluxzero first selects the best match. Among equivalent methods, it prefers an allowed method with
+its own restriction, then an allowed method without one. Within each set, the first method by name
+wins. If none qualifies, the original match determines whether the request fails or is silently skipped.
+A role lookup failure stops selection. A less specific handler cannot take over.
+When a handler has role-specific alternatives, an interceptor can replace the message only if it still
+matches the authorized method. Each HTTP method keeps its own expiration policy.
+
+By default, alternatives have the same declaring class, public visibility (both public or both non-public),
+parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
+if they declare the same set of routes. Static and instance methods stay separate, as do local and tracked
+methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` keep their existing order.
 
 ---
 

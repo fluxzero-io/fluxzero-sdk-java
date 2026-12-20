@@ -186,10 +186,20 @@ public class HandlerInspector {
     public static <M> HandlerMatcher<Object, M> inspect(Class<?> targetClass,
                                                         List<ParameterResolver<? super M>> parameterResolvers,
                                                         HandlerConfiguration<? super M> config) {
-        return inspect(
-                targetClass,
-                concat(getAllMethods(targetClass).stream(), stream(targetClass.getDeclaredConstructors())).toList(),
-                parameterResolvers, config);
+        return new ObjectHandlerMatcher<>(inspectMethods(targetClass, parameterResolvers, config),
+                                          config.invokeMultipleMethods());
+    }
+
+    /**
+     * Compiles the ordered method matchers used by {@link #inspect}. A specialized matcher can reuse the same
+     * parameter plans and ordinary selection order without inspecting each method a second time.
+     */
+    public static <M> List<MethodHandlerMatcher<M>> inspectMethods(
+            Class<?> targetClass, List<ParameterResolver<? super M>> parameterResolvers,
+            HandlerConfiguration<? super M> config) {
+        return inspectMethods(targetClass,
+                              concat(getAllMethods(targetClass).stream(), stream(targetClass.getDeclaredConstructors())).toList(),
+                              parameterResolvers, config);
     }
 
     /**
@@ -202,13 +212,16 @@ public class HandlerInspector {
             Class<?> targetClass, Collection<? extends Executable> executables,
             List<ParameterResolver<? super M>> parameterResolvers,
             HandlerConfiguration<? super M> config) {
-        return new ObjectHandlerMatcher<>(
-                executables.stream()
-                        .filter(m -> config.methodMatches(targetClass, m))
-                        .flatMap(m -> Stream.of(
-                                new MethodHandlerMatcher<>(m, targetClass, parameterResolvers, config)))
-                        .sorted(MethodHandlerMatcher.comparator(config)).collect(toList()),
-                config.invokeMultipleMethods());
+        return new ObjectHandlerMatcher<>(inspectMethods(targetClass, executables, parameterResolvers, config),
+                                          config.invokeMultipleMethods());
+    }
+
+    private static <M> List<MethodHandlerMatcher<M>> inspectMethods(
+            Class<?> targetClass, Collection<? extends Executable> executables,
+            List<ParameterResolver<? super M>> parameterResolvers, HandlerConfiguration<? super M> config) {
+        return executables.stream().filter(m -> config.methodMatches(targetClass, m))
+                .map(m -> new MethodHandlerMatcher<M>(m, targetClass, parameterResolvers, config))
+                .sorted(MethodHandlerMatcher.comparator(config)).collect(toList());
     }
 
     /**
@@ -1063,7 +1076,11 @@ public class HandlerInspector {
         }
 
         protected Specificity computeSpecificity(M message) {
-            Specificity result = new Specificity(classForSpecificity, Integer.MAX_VALUE);
+            return computeSpecificity(message, classForSpecificity);
+        }
+
+        private Specificity computeSpecificity(M message, Class<?> constraint) {
+            Specificity result = new Specificity(constraint, Integer.MAX_VALUE);
             for (int i = 0; i < parameters.length; i++) {
                 Parameter p = parameters[i];
                 for (ParameterResolverPlan<M> plan : specificityResolverPlans[i]) {
@@ -1080,9 +1097,9 @@ public class HandlerInspector {
                     }
                     if (resolver != null) {
                         Class<?> parameterType = p.getType();
-                        Class<?> candidate = classForSpecificity != null
-                                             && !classForSpecificity.isAssignableFrom(parameterType)
-                                             ? classForSpecificity : parameterType;
+                        Class<?> candidate = constraint != null
+                                             && !constraint.isAssignableFrom(parameterType)
+                                             ? constraint : parameterType;
                         if (result.type() == null
                             || r.specificityPriority() < result.priority()
                             || r.specificityPriority() == result.priority()
@@ -1127,6 +1144,24 @@ public class HandlerInspector {
                 }
             }
             return result;
+        }
+
+        /**
+         * Whether both applicable methods have the same priority and resolve the same specific input type for
+         * this message, before parameter count and inspection order break ties. Unrelated types are distinct even
+         * when neither is more specific than the other.
+         */
+        public boolean hasSameSpecificity(MethodHandlerMatcher<M> other, M message) {
+            return priority == other.priority
+                   && config.samePriorityMethodComparator().compare(executable, other.executable) == 0
+                   && matchedInput(message).equals(other.matchedInput(message));
+        }
+
+        private Specificity matchedInput(M message) {
+            // The static ordering hint may be a leading context parameter. Only the actual payload resolver
+            // and an explicit allowed class can constrain the input type when comparing alternatives.
+            return computeSpecificity(message, messageFilter.getLeastSpecificAllowedClass(
+                    executable, methodAnnotationType).orElse(null));
         }
 
         protected int compareForMessage(MethodHandlerMatcher<M> other, M message) {
@@ -1588,13 +1623,13 @@ public class HandlerInspector {
         private static final int maxCacheSize = 256;
         private static final int noMatch = -1;
 
-        private final List<HandlerMatcher<Object, M>> methodHandlers;
+        private final List<? extends HandlerMatcher<Object, M>> methodHandlers;
         private final boolean invokeMultipleMethods;
         private final List<KeyedParameterResolver<? super M>> applicabilityKeyResolvers;
         private volatile ConcurrentHashMap<Object, Integer> instanceSelectionCache;
         private volatile ConcurrentHashMap<Object, Integer> staticSelectionCache;
 
-        public ObjectHandlerMatcher(List<HandlerMatcher<Object, M>> methodHandlers, boolean invokeMultipleMethods) {
+        public ObjectHandlerMatcher(List<? extends HandlerMatcher<Object, M>> methodHandlers, boolean invokeMultipleMethods) {
             this.methodHandlers = methodHandlers;
             this.invokeMultipleMethods = invokeMultipleMethods;
             if (methodHandlers.size() <= 1 && !methodHandlers.isEmpty()
