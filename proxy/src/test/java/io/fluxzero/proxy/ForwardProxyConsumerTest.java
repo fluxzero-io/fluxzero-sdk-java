@@ -17,6 +17,7 @@ package io.fluxzero.proxy;
 
 import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpServer;
+import io.fluxzero.common.MemoizingSupplier;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.Data;
@@ -46,6 +47,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
@@ -73,6 +75,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.Guarantee.STORED;
+import static io.fluxzero.common.reflection.ReflectionUtils.readProperty;
 import static io.fluxzero.sdk.web.HttpRequestMethod.GET;
 import static io.fluxzero.sdk.web.HttpRequestMethod.POST;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -80,6 +83,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -935,6 +939,143 @@ class ForwardProxyConsumerTest {
         consumer.awaitActiveRequests();
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void forcedStopPreventsSubmissionWhileBuildingAttempt(int pausedAttempt) throws Exception {
+        Client client = mockForwardingClient();
+        HttpClient http = mock(HttpClient.class);
+        var busy = httpResponse(503, "busy");
+        when(http.sendAsync(any(), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(CompletableFuture.completedFuture(busy));
+        var building = new CompletableFuture<Void>();
+        var resume = new CompletableFuture<Void>();
+        var attempts = new AtomicInteger();
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                                                new AtomicBoolean(), 1, ignored -> CompletableFuture.completedFuture(null)) {
+            @Override
+            protected HttpRequest asHttpRequest(SerializedMessage request, URI uri, WebRequestSettings settings) {
+                if (attempts.incrementAndGet() == pausedAttempt) {
+                    building.complete(null);
+                    resume.orTimeout(5, TimeUnit.SECONDS).join();
+                }
+                return super.asHttpRequest(request, uri, settings);
+            }
+        };
+        var settings = WebRequestSettings.builder().consumer(CONSUMER_NAME).maxRetries(1)
+                .redirectPolicy(RedirectPolicy.NEVER).build();
+        var request = serializedRequest("retry", settings);
+        request.setIndex(IndexUtils.indexFromTimestamp(java.time.Instant.now()));
+        var waiting = new CompletableFuture<Void>();
+        var requests = client.getGatewayClient(MessageType.WEBREQUEST);
+        when(requests.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
+            waiting.complete(null);
+            return CompletableFuture.completedFuture(null);
+        });
+        // An already elapsed timer runs the whole retry inline, including any late sendAsync.
+        var resumed = runAsync(() -> consumer.accept(List.of(request)));
+        try {
+            building.get(5, TimeUnit.SECONDS);
+            consumer.forceActiveRequests();
+            waiting.get(5, TimeUnit.SECONDS);
+        } finally {
+            resume.complete(null);
+        }
+        resumed.get(5, TimeUnit.SECONDS);
+        consumer.awaitActiveRequests();
+        verify(http, times(pausedAttempt - 1)).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        MemoizingSupplier<?> lazyClient = readProperty("httpClients.nonRedirecting", consumer)
+                .map(MemoizingSupplier.class::cast).orElseThrow();
+        assertEquals(pausedAttempt > 1, lazyClient.isCached());
+        verify(requests).append(eq(STORED), any(SerializedMessage[].class));
+        verifyNoInteractions(client.getGatewayClient(MessageType.WEBRESPONSE));
+    }
+
+    @Test
+    void forcedStopReturnsWhileHandoffSubmissionIsBlocked() throws Exception {
+        var client = mockForwardingClient();
+        var http = mock(HttpClient.class);
+        var active = new CompletableFuture<HttpResponse<byte[]>>();
+        when(http.sendAsync(any(), any(HttpResponse.BodyHandler.class))).thenReturn(active);
+        var requests = client.getGatewayClient(MessageType.WEBREQUEST);
+        var submitting = new CompletableFuture<Thread>();
+        var release = new CompletableFuture<Void>();
+        var stored = new CompletableFuture<Void>();
+        when(requests.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
+            submitting.complete(Thread.currentThread());
+            release.get(5, TimeUnit.SECONDS);
+            return stored;
+        });
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                                                new AtomicBoolean(), 1, 4, Duration.ZERO);
+        consumer.accept(List.of(serializedRequest("blocked", CONSUMER_NAME)));
+        var caller = new CompletableFuture<Thread>();
+        var forced = runAsync(() -> {
+            caller.complete(Thread.currentThread());
+            consumer.forceActiveRequests();
+        });
+        try {
+            assertNotSame(caller.get(5, TimeUnit.SECONDS), submitting.get(5, TimeUnit.SECONDS));
+            forced.get(5, TimeUnit.SECONDS);
+            assertTrue(active.isCancelled());
+            consumer.forceActiveRequests();
+        } finally {
+            release.complete(null);
+            stored.complete(null);
+        }
+        consumer.awaitActiveRequests();
+        consumer.awaitPendingResponses();
+        verify(requests).append(eq(STORED), any(SerializedMessage[].class));
+        verifyNoInteractions(client.getGatewayClient(MessageType.WEBRESPONSE));
+    }
+
+    @Test
+    void blockedHttpSubmissionDoesNotDelayHandoffOfOtherSegments() throws Exception {
+        var client = mockForwardingClient();
+        var http = mock(HttpClient.class);
+        var active = new CompletableFuture<HttpResponse<byte[]>>();
+        var blocked = new CompletableFuture<HttpResponse<byte[]>>();
+        var entered = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        when(http.sendAsync(any(), any(HttpResponse.BodyHandler.class))).thenReturn(active).thenAnswer(call -> {
+            entered.complete(null);
+            release.get(10, TimeUnit.SECONDS);
+            return blocked;
+        });
+        var requests = client.getGatewayClient(MessageType.WEBREQUEST);
+        var batches = new LinkedBlockingQueue<List<String>>();
+        when(requests.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
+            var batch = (SerializedMessage[]) call.getRawArguments()[1];
+            batches.add(Stream.of(batch).map(SerializedMessage::getMessageId).toList());
+            return CompletableFuture.completedFuture(null);
+        });
+        var consumer = new ForwardProxyConsumer(client, CONSUMER_NAME, 0L, true, false, http,
+                                                new AtomicBoolean(), 2, 8, Duration.ZERO);
+        var independent = serializedRequest("independent", CONSUMER_NAME);
+        independent.setSegment(1);
+        var first = serializedRequest("first", CONSUMER_NAME);
+        first.setSegment(2);
+        var next = serializedRequest("next", CONSUMER_NAME);
+        next.setSegment(2);
+        next.setIndex(first.getIndex() + 1);
+        consumer.accept(List.of(independent));
+        var submitting = runAsync(() -> consumer.accept(List.of(first)));
+        try {
+            entered.get(5, TimeUnit.SECONDS);
+            consumer.accept(List.of(next));
+            consumer.forceActiveRequests();
+            assertEquals(List.of(independent.getMessageId()), batches.poll(5, TimeUnit.SECONDS));
+            assertTrue(active.isCancelled());
+        } finally {
+            release.complete(null);
+        }
+        submitting.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(first.getMessageId(), next.getMessageId()), batches.poll(5, TimeUnit.SECONDS));
+        consumer.awaitActiveRequests();
+        assertTrue(blocked.isCancelled());
+        verify(http, times(2)).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        verify(requests, times(2)).append(eq(STORED), any(SerializedMessage[].class));
+    }
+
     @Test
     void hardStopRequeuesUnfinishedRequestsInOriginalSegmentOrder() throws Exception {
         Client client = mock(Client.class);
@@ -947,7 +1088,11 @@ class ForwardProxyConsumerTest {
         when(client.name()).thenReturn("proxy");
         when(client.getGatewayClient(MessageType.WEBRESPONSE)).thenReturn(responseGateway);
         when(client.getGatewayClient(MessageType.WEBREQUEST)).thenReturn(requestGateway);
-        when(requestGateway.append(eq(STORED), any(SerializedMessage[].class))).thenReturn(handoff);
+        var submitted = new CompletableFuture<Void>();
+        when(requestGateway.append(eq(STORED), any(SerializedMessage[].class))).thenAnswer(call -> {
+            submitted.complete(null);
+            return handoff;
+        });
         when(httpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(activeAttempt);
         ForwardProxyConsumer consumer = new ForwardProxyConsumer(
@@ -961,6 +1106,7 @@ class ForwardProxyConsumerTest {
 
         consumer.accept(List.of(first, second));
         consumer.forceActiveRequests();
+        submitted.get(5, TimeUnit.SECONDS);
 
         ArgumentCaptor<SerializedMessage[]> requeued = ArgumentCaptor.forClass(SerializedMessage[].class);
         verify(requestGateway).append(eq(STORED), requeued.capture());
@@ -1030,6 +1176,7 @@ class ForwardProxyConsumerTest {
 
         CompletionException error = assertThrows(CompletionException.class, blockedBatch::join);
         assertTrue(error.getCause() instanceof BatchProcessingException);
+        consumer.awaitActiveRequests();
         ArgumentCaptor<SerializedMessage[]> requeued = ArgumentCaptor.forClass(SerializedMessage[].class);
         verify(requestGateway).append(eq(STORED), requeued.capture());
         assertEquals(List.of(admitted.getMessageId()),

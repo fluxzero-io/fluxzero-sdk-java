@@ -16,10 +16,15 @@
 package io.fluxzero.proxy;
 
 import com.sun.net.httpserver.HttpServer;
+import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.publishing.TimeoutException;
+import io.fluxzero.sdk.publishing.client.GatewayClient;
+import io.fluxzero.sdk.publishing.client.WebsocketGatewayClient;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebRequestSettings;
@@ -51,6 +56,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static io.fluxzero.common.serialization.compression.CompressionAlgorithm.NONE;
+import static io.fluxzero.sdk.common.websocket.ServiceUrlBuilder.gatewayUrl;
 import static io.fluxzero.sdk.web.HttpRequestMethod.GET;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -64,6 +70,33 @@ class ProxyServerLifecycleTest {
     private static final Duration FORWARDED_HEALTH_MAX_WAIT = Duration.ofSeconds(25);
     private static final Duration FORWARDED_HEALTH_RETRY_DELAY = Duration.ofMillis(100);
     private static final Duration LOCAL_HEALTH_MAX_WAIT = Duration.ofSeconds(5);
+
+    @Test
+    void interruptedStopPreservesTheInterruptAndWaitsForHandoff() throws Exception {
+        var waiting = new CompletableFuture<Void>();
+        var handoff = new CompletableFuture<Void>() {
+            @Override
+            public Void get(long timeout, TimeUnit unit)
+                    throws InterruptedException, java.util.concurrent.ExecutionException,
+                           java.util.concurrent.TimeoutException {
+                waiting.complete(null);
+                return super.get(timeout, unit);
+            }
+        };
+        var stopped = new CompletableFuture<Boolean>();
+        Thread.ofVirtual().start(() -> {
+            Thread.currentThread().interrupt();
+            ProxyServer.awaitForcedShutdown(handoff);
+            stopped.complete(Thread.currentThread().isInterrupted());
+        });
+        try {
+            waiting.get(5, TimeUnit.SECONDS);
+            assertFalse(stopped.isDone());
+        } finally {
+            handoff.complete(null);
+        }
+        assertTrue(stopped.get(5, TimeUnit.SECONDS));
+    }
 
     @Test
     @Timeout(20)
@@ -98,6 +131,68 @@ class ProxyServerLifecycleTest {
             restoreProperty("FLUXZERO_BASE_URL", previousFluxzeroBaseUrl);
             restoreProperty("FLUX_BASE_URL", previousFluxBaseUrl);
             restoreProperty("FLUX_URL", previousFluxUrl);
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    void failedDirectionalStartupHandsOffBeforeClosingSharedGateway() throws Exception {
+        var received = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        var stored = new CompletableFuture<String>();
+        var target = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        target.createContext("/", exchange -> {
+            received.complete(null);
+            release.join();
+            exchange.close();
+        });
+        Server runtime = null;
+        try (var occupied = new ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))) {
+            target.start();
+            runtime = TestServer.startServer(new InetSocketAddress("127.0.0.1", 0));
+            String url = "ws://127.0.0.1:" + localPort(runtime);
+            var request = WebRequest.get("http://127.0.0.1:" + target.getAddress().getPort()).build();
+            var config = WebSocketClient.ClientConfig.builder().runtimeBaseUrl(url).name("startup-rollback")
+                    .supportedCompressionAlgorithms(List.of(NONE)).disableMetrics(true).build();
+            var sender = WebSocketClient.newInstance(config.toBuilder().name("sender").build());
+            var client = new WebSocketClient(config, null) {
+                @Override
+                protected GatewayClient createGatewayClient(MessageType type, String topic) {
+                    if (type != MessageType.WEBREQUEST) {
+                        return super.createGatewayClient(type, topic);
+                    }
+                    // The handler obtains this shared gateway after tracking starts but before Jetty binds.
+                    var message = request.serialize(ForwardProxyConsumer.serializer);
+                    message.setSource(sender.id());
+                    message.setRequestId(1);
+                    sender.getGatewayClient(type).append(Guarantee.STORED, message).orTimeout(5, TimeUnit.SECONDS).join();
+                    received.orTimeout(5, TimeUnit.SECONDS).join();
+                    return new WebsocketGatewayClient(gatewayUrl(type, topic, config), this, type, topic) {
+                        @Override
+                        public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
+                            var receipt = super.append(guarantee, messages);
+                            if (guarantee == Guarantee.STORED) {
+                                return receipt.thenRun(() -> stored.complete(messages[0].getMessageId()));
+                            }
+                            return receipt;
+                        }
+                    };
+                }
+            };
+            var proxy = ProxyServerConfig.forRuntime(url).withPort(occupied.getLocalPort());
+            try {
+                assertThrows(IllegalStateException.class,
+                             () -> ProxyServer.start(proxy, "127.0.0.1", client, Duration.ZERO));
+                assertEquals(request.getMessageId(), stored.getNow(null));
+            } finally {
+                release.complete(null);
+                sender.shutDown();
+            }
+        } finally {
+            target.stop(0);
+            if (runtime != null) {
+                runtime.stop();
+            }
         }
     }
 
