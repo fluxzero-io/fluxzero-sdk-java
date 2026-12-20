@@ -805,7 +805,7 @@ class AbstractWebsocketClientTest {
     }
 
     @Test
-    void pingTimeoutRunsOnDedicatedWorkerInsteadOfSchedulerThread() {
+    void pingTimeoutRunsOnDedicatedWorkerInsteadOfSchedulerThread() throws Exception {
         WebSocketClient.ClientConfig clientConfig = WebSocketClient.ClientConfig.builder()
                 .runtimeBaseUrl("ws://localhost")
                 .name("test-client")
@@ -814,17 +814,17 @@ class AbstractWebsocketClientTest {
         TestClient client = new TestClient(mock(WebsocketConnector.class), clientConfig, 2);
         WebsocketSession session = mockSession("client123_runtime456");
         when(session.isOpen()).thenReturn(true);
-        AtomicReference<String> closeThread = new AtomicReference<>();
+        var closeThread = new CompletableFuture<String>();
         when(session.closeAsync(any())).thenAnswer(invocation -> {
-            closeThread.set(Thread.currentThread().getName());
+            closeThread.complete(Thread.currentThread().getName());
             return CompletableFuture.completedFuture(null);
         });
 
         try {
             client.sendPing(session);
 
-            verify(session, org.mockito.Mockito.timeout(1_000)).closeAsync(any());
-            assertFalse(closeThread.get().contains("pingScheduler"));
+            assertFalse(closeThread.get(1, TimeUnit.SECONDS).contains("pingScheduler"));
+            verify(session).closeAsync(any());
         } finally {
             client.close();
         }
