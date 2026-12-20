@@ -66,6 +66,7 @@ import io.fluxzero.sdk.web.WebRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
@@ -73,6 +74,7 @@ import java.lang.reflect.Executable;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -352,6 +354,76 @@ class BroadMethodSelectionTest {
         assertEquals("other", response.join());
         assertEquals(2, checks.get());
         assertEquals(2, effects.get());
+    }
+
+    enum WaitingHandler { LOOKUP_FAILURE, REVOKED, OPEN }
+
+    @ParameterizedTest
+    @EnumSource(WaitingHandler.class)
+    void deferredFallbackPreservesLookupFailuresAndFinishesItsBatch(WaitingHandler scenario) {
+        var gate = new CompletableFuture<Void>();
+        var checks = new AtomicInteger();
+        var finished = new AtomicBoolean();
+        var admitted = new AtomicBoolean();
+        var failure = new IllegalStateException("role lookup failed");
+        var user = new User() {
+            public String id() { return "reader"; }
+            public boolean hasRole(String role) {
+                if ("first".equals(role)) {
+                    return !gate.isDone();
+                }
+                if (checks.incrementAndGet() == 1 && scenario == WaitingHandler.LOOKUP_FAILURE) {
+                    throw failure;
+                }
+                return admitted.get();
+            }
+        };
+        @LocalHandler class First {
+            @HandleCommand @RequiresAnyRole(value = "first", throwIfUnauthorized = false)
+            String first(Greet message) { throw new AssertionError(); }
+        }
+        @LocalHandler class Second {
+            @HandleCommand @RequiresAnyRole("reader")
+            String second(Greet message) { return "reader"; }
+        }
+        @LocalHandler class Last {
+            @HandleCommand String last(Greet message) {
+                DeserializingMessage.whenBatchCompletes(e -> finished.set(true));
+                return "last";
+            }
+        }
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        HandlerInterceptor defer = (next, i) -> input -> gate.thenApply(ignored -> next.apply(input));
+        var first = factory.createHandler(new First(), (c, e) -> true, List.of(defer)).orElseThrow();
+        var registry = new LocalHandlerRegistry(factory, DispatchInterceptor.noOp);
+        registry.registerHandler(first, (c, e) -> true);
+        if (scenario != WaitingHandler.OPEN) {
+            registry.registerHandler(new Second(), (c, e) -> true);
+        }
+        registry.registerHandler(new Last(), (c, e) -> true);
+        admitted.set(true);
+        var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+        var response = registry.handle(message, false).orElseThrow();
+        assertFalse(response.isDone());
+        admitted.set(false);
+        gate.complete(null);
+        assertTrue(response.isDone());
+        if (scenario == WaitingHandler.OPEN) {
+            assertEquals("last", response.join());
+            assertTrue(finished.get());
+        } else {
+            var cause = assertThrows(CompletionException.class, response::join).getCause();
+            if (scenario == WaitingHandler.LOOKUP_FAILURE) {
+                assertSame(failure, cause);
+                assertEquals(1, checks.get());
+            } else {
+                assertTrue(cause instanceof UnauthorizedException);
+            }
+            assertFalse(finished.get());
+        }
     }
 
     @Test

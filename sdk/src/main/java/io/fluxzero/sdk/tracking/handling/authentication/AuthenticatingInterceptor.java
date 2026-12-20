@@ -37,6 +37,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
 import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
 import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
@@ -167,11 +168,14 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     private boolean authorizeInvocation(DeserializingMessage message, HandlerDescriptor descriptor,
                                         User sender, MethodAuthorization request) {
         Class<?> type = message.getType() == null ? null : message.getPayloadClass();
+        boolean resumed = LocalHandlerRegistry.isResumed(message);
         if (request == null) {
-            return type == null || assertAuthorized(type, sender);
+            return (!resumed || descriptor.getMethod() == null
+                    || assertAuthorized(descriptor.getTargetClass(), descriptor.getMethod(), sender))
+                   && (type == null || assertAuthorized(type, sender));
         }
         boolean checkPayload = type != null && requiresAuthorization(type);
-        boolean checkMethod = request.recheckMethods(descriptor);
+        boolean checkMethod = resumed || request.recheckMethods(descriptor);
         if (!checkMethod && !checkPayload) {
             return true;
         }
@@ -420,7 +424,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 var request = binding == null ? null : binding.currentRequest();
                 // The first descriptor of a stateful call need not expose the member that may silently refuse.
                 if (payloadClass != null && canIgnoreSilently(payloadClass)
-                    || silentMethods && request != null && request.recheckMembers()
+                    || silentMethods && request != null && request.hasMembers()
                     || silentMethods && invoker.getMethod() != null
                        && canIgnoreSilently(invoker.getTargetClass(), invoker.getMethod())) {
                     return new SkippableInvoker(invoker, request);

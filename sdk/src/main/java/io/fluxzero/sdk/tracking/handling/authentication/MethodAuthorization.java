@@ -77,16 +77,16 @@ final class MethodAuthorization {
     }
 
     boolean resumedMembers() {
-        return previous != null && policies != null && !policies.isEmpty();
+        return previous != null && hasMembers();
     }
 
-    boolean recheckMembers() {
-        return deferred && policies != null && !policies.isEmpty();
+    boolean hasMembers() {
+        return policies != null && !policies.isEmpty();
     }
 
     boolean recheckMethods(HandlerDescriptor invoker) {
-        return recheckMembers() || deferred && invoker.getMethod() != null
-                && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod());
+        return deferred && (hasMembers() || invoker.getMethod() != null
+                && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod()));
     }
 
     boolean authorizeMethods(HandlerDescriptor invoker) {

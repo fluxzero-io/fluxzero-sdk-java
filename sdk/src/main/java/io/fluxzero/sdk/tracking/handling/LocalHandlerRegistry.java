@@ -435,7 +435,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         }
         boolean mayLogMessage = allowExternalPublication && message.getContext(StoredMessage.class).isEmpty();
         return message.apply(m -> {
-            LocalRun run = new LocalRun(m, mayLogMessage, allowExternalPublication);
+            LocalRun run = new LocalRun(m, mayLogMessage);
             if (allowExternalPublication && trackingStandIns) {
                 /*
                     A synchronous test fixture registers tracked handlers here as stand-ins. Like in production,
@@ -450,7 +450,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 Optional<CompletableFuture<Object>> result = run.finish();
                 CompletableFuture<Boolean> deferredPublication = standIns.isEmpty() || !run.handled || run.logMessage
                         ? null : getLocalPublication(m);
-                if (deferredPublication != null && !run.logMessage) {
+                if (deferredPublication != null) {
                     // A local handler decides later whether it logs the message; the stand-ins follow that decision.
                     Runnable deliver = m.captureContext().wrap(() -> {
                         run.afterLocalHandling = true;
@@ -469,6 +469,16 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         });
     }
 
+    private static final ScopedValue<DeserializingMessage> resumed = ScopedValue.newInstance();
+
+    /**
+     * Whether this request waited for a prior local responder before invocation.
+     * @hidden
+     */
+    public static boolean isResumed(DeserializingMessage message) {
+        return resumed.isBound() && resumed.get() == message;
+    }
+
     private final class LocalRun {
         private final DeserializingMessage m;
         private final boolean mayLogMessage;
@@ -479,11 +489,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         private CompletableFuture<Object> future = new CompletableFuture<>();
         private List<DeferredCompletion> deferredCompletions;
         private boolean afterLocalHandling;
-        private final boolean allowExternalPublication;
-        private List<Handler<DeserializingMessage>> waiting;
+        private List<HandlerInvoker> waiting;
 
-        private LocalRun(DeserializingMessage m, boolean mayLogMessage, boolean allowExternalPublication) {
-            this.allowExternalPublication = allowExternalPublication;
+        private LocalRun(DeserializingMessage m, boolean mayLogMessage) {
             this.m = m;
             this.mayLogMessage = mayLogMessage;
             this.request = m.getMessageType().isRequest();
@@ -493,7 +501,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             for (Handler<DeserializingMessage> handler : handlers) {
                 var invoker = handler.getInvoker(m);
                 if (invoker.isPresent()) {
-                    process(handler, invoker.get());
+                    process(invoker.get());
                 }
             }
         }
@@ -506,23 +514,13 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             for (Handler<DeserializingMessage> handler : handlers) {
                 handler.getInvoker(m).ifPresent(invoker -> {
                     if (ClientUtils.isLocalHandler(invoker, m)) {
-                        process(handler, invoker);
+                        process(invoker);
                     } else {
                         standIns.add(invoker);
                     }
                 });
             }
             return standIns;
-        }
-
-        private void process(Handler<DeserializingMessage> handler, HandlerInvoker invoker) {
-            if (waiting != null && handled && !invoker.isPassive()) {
-                // A request is only provisionally handled until its first responder decides.
-                // Keep registrations, not decisions that might be stale by the time we resume.
-                waiting.add(handler);
-            } else {
-                process(invoker);
-            }
         }
 
         @SuppressWarnings("unchecked")
@@ -532,6 +530,11 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 return;
             }
             boolean passive = invoker.isPassive();
+            if (handled && waiting != null && !passive) {
+                // Keep the original match, including any lookup failure. Never retry selection.
+                waiting.add(invoker);
+                return;
+            }
             if (!handled || !request || passive) {
                 boolean invokerLogsMessage = logMessage(invoker);
                 if (invokerLogsMessage && !logMessage && mayLogMessage) {
@@ -649,58 +652,59 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                         }
                     }));
                 }
-                completion.source().whenComplete(context.wrap((result, error) -> {
+                completion.source().whenComplete((result, error) -> {
                     var response = completion.response();
                     try {
-                        if (!completion.invoker().wasSkipped()) {
-                            if (error == null) {
-                                response.complete(result);
-                            } else {
-                                response.completeExceptionally(error);
+                        if (completion.invoker().wasSkipped()) {
+                            if (resume && !response.isDone()) {
+                                var next = new LocalRun(m, publication != null);
+                                var previous = DeserializingMessage.getCurrent();
+                                context.run(() -> {
+                                    next.resume(waiting, previous);
+                                    next.forward(response, publication);
+                                });
                             }
-                        } else if (resume && !response.isDone()) {
-                            resumeRequest(response, publication);
+                        } else {
+                            context.run(() -> {
+                                if (error == null) {
+                                    response.complete(result);
+                                } else {
+                                    response.completeExceptionally(error);
+                                }
+                            });
                         }
                     } catch (Throwable e) {
                         response.completeExceptionally(e);
                     } finally {
                         decided.run();
                     }
-                }));
+                });
             }
         }
 
-        private void resumeRequest(CompletableFuture<Object> response, DeferredPublication publication) {
-            var next = new LocalRun(m, publication != null, allowExternalPublication);
-            LocalDispatchFilter.inDispatch(m, allowExternalPublication, () -> {
-                for (int i = 0; i < waiting.size(); i++) {
-                    var invoker = waiting.get(i).getInvokerOrNull(m);
-                    if (invoker != null && !invoker.isPassive()
-                        && (!allowExternalPublication || !trackingStandIns || ClientUtils.isLocalHandler(invoker, m))) {
-                        next.process(invoker);
-                        if (next.handled) {
-                            if (next.waiting != null) {
-                                next.waiting = waiting.subList(i + 1, waiting.size());
-                            }
-                            break;
-                        }
-                    }
-                }
+        private void resume(List<HandlerInvoker> remaining, DeserializingMessage previous) {
+            // Only a batch on the completing thread can own the callbacks of this invocation.
+            // The captured message may belong to a batch that has already finished.
+            DeserializingMessage.withCurrent(previous, () -> m.apply(message -> {
+                ScopedValue.where(resumed, m).run(() -> remaining.forEach(this::process));
                 return null;
-            });
-            if (next.handled) {
-                if (next.logMessage && publication != null) {
+            }));
+        }
+
+        private void forward(CompletableFuture<Object> response, DeferredPublication publication) {
+            if (handled) {
+                if (logMessage && publication != null) {
                     publication.publish();
                 }
-                if (next.deferredCompletions != null) {
-                    next.completeDeferred(publication);
+                if (deferredCompletions != null) {
+                    completeDeferred(publication);
                 }
                 response.whenComplete((v, e) -> {
                     if (response.isCancelled()) {
-                        next.future.cancel(true);
+                        future.cancel(true);
                     }
                 });
-                next.future.whenComplete((v, e) -> {
+                future.whenComplete((v, e) -> {
                     if (e == null) {
                         response.complete(v);
                     } else {
