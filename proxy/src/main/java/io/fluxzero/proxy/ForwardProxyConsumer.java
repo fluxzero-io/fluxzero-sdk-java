@@ -545,7 +545,8 @@ public class ForwardProxyConsumer implements Consumer<List<SerializedMessage>> {
             if (outcome.failure() == null) {
                 WebResponse mappedResponse = asWebResponse(outcome.response());
                 if (retriesRemaining > 0
-                        && settings.getRetryableStatusCodes().contains(outcome.response().statusCode())) {
+                        && settings.getRetryableStatusCodes().contains(outcome.response().statusCode())
+                        && mappedResponse.retryAfter(Instant.now()).isEmpty()) {
                     return retry(request, uri, settings, retriesRemaining, deadline, mappedResponse, requestFuture);
                 }
                 return CompletableFuture.completedFuture(mappedResponse);

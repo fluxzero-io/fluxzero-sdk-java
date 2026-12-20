@@ -18,8 +18,10 @@ import io.fluxzero.common.api.Metadata;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -58,6 +60,62 @@ class WebRequestRetryPolicyTest {
         assertEquals(2, old.retriesFor("POST", Map.of()));
         var configured = safe.toBuilder().retryJitter(true).build();
         assertEquals(configured, Metadata.of("settings", configured).get("settings", WebRequestSettings.class));
+    }
+
+    @Test
+    void retryAfterAcceptsHttpDatesWithSecondPrecision() {
+        var now = Instant.parse("1994-11-06T08:49:27.250Z");
+        for (String date : List.of("Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT",
+                                   "Sun Nov  6 08:49:37 1994", "Sun Nov 06 08:49:37 1994")) {
+            assertEquals(Duration.ofMillis(9750), response(date).retryAfter(now).orElseThrow(), date);
+            assertEquals(Duration.ZERO, response(date).retryAfter(now.plusSeconds(10)).orElseThrow(), date);
+        }
+        // Beyond the 50-year cutoff, the date resolves to Monday in 1944.
+        assertEquals(Duration.ZERO, response("Monday, 06-Nov-44 08:49:37 GMT").retryAfter(now).orElseThrow());
+        var boundary = response("Sunday, 06-Nov-44 08:49:37 GMT");
+        assertTrue(boundary.retryAfter(now).isEmpty());
+        var cutoff = Instant.parse("1994-11-06T08:49:37Z");
+        assertEquals(Duration.between(cutoff, Instant.parse("2044-11-06T08:49:37Z")),
+                     boundary.retryAfter(cutoff).orElseThrow());
+    }
+
+    @Test
+    void retryAfterAcceptsAnEndOfDayLeapSecondOnly() {
+        var now = Instant.parse("2016-12-31T23:59:50Z");
+        var cutoff = Instant.parse("1966-12-31T23:59:59Z");
+        assertTrue(response("Saturday, 31-Dec-16 23:59:60 GMT").retryAfter(cutoff).isEmpty());
+        for (String date : List.of("Sat, 31 Dec 2016 23:59:60 GMT", "Saturday, 31-Dec-16 23:59:60 GMT",
+                                   "Sat Dec 31 23:59:60 2016")) {
+            assertEquals(Duration.ofSeconds(10), response(date).retryAfter(now).orElseThrow(), date);
+            assertTrue(response(date.replace("23:59", "22:59")).retryAfter(now.minusSeconds(7200)).isEmpty());
+        }
+    }
+
+    @Test
+    void retryAfterRejectsInvalidHttpDateFieldWidths() {
+        var now = Instant.parse("1994-11-06T08:49:27Z");
+        for (String date : List.of("Sun, 006 Nov 1994 08:49:37 GMT", "Sun, 6 Nov 1994 08:49:37 GMT",
+                                   "Sun, 06 Nov +01994 08:49:37 GMT", "Sun Nov  6 08:49:37 +01994",
+                                   "Sunday, 6-Nov-94 08:49:37 GMT")) {
+            assertTrue(response(date).retryAfter(now).isEmpty(), date);
+        }
+    }
+
+    private static WebResponse response(String value) {
+        return WebResponse.builder().header("Retry-After", value).build();
+    }
+
+    @Test
+    void retryAfterDistinguishesZeroFromAnUnusableHeader() {
+        var now = Instant.EPOCH;
+        assertEquals(Optional.of(Duration.ZERO), response("0").retryAfter(now));
+        assertEquals(Optional.of(Duration.ofSeconds(Long.MAX_VALUE)), response("9223372036854775808").retryAfter(now));
+        assertTrue(WebResponse.builder().build().retryAfter(now).isEmpty());
+        assertEquals(Optional.of(Duration.ofSeconds(2)), response(" \t02\t ").retryAfter(now));
+        assertTrue(response("3, 5").retryAfter(Instant.MAX).isEmpty());
+        for (String value : List.of("", "-10", "+5", "1.5", "3, 5", "0\r\n", "9223372036854775808x", "tomorrow")) {
+            assertTrue(response(value).retryAfter(now).isEmpty(), value);
+        }
     }
 
     @Test

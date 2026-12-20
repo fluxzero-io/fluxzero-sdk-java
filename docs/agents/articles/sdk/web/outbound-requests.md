@@ -157,6 +157,21 @@ redirects and retry waits still consume the same timeout budget; retries do not 
 the same safety policy without actual retry waits. A new SDK publishes `maxRetries=0` for disallowed SAFE retries,
 so an older proxy also refrains from retrying them. Jitter requires an updated proxy on the proxy route.
 
+### Handle Retry-After from the forward proxy
+
+After applying the redirect policy, the forward proxy returns a final response with a single valid `Retry-After`
+without waiting or retrying. This includes eligible statuses such as 429 or 503, even for zero seconds or a past
+HTTP date. Missing, malformed or repeated values leave the local retry policy in effect.
+
+Your handler can use `response.retryAfter(receivedAt)` to read the delay at receipt time. Before scheduling
+another attempt, check idempotency, the remaining deadline and the retry budget. Use a request that returns a
+response if you need to make this decision. A one-way request gives the sender no HTTP response.
+
+Upgrading the proxy can expose a throttling response sooner, even to older senders. An older proxy can still
+retry locally after the sender upgrades.
+
+### Limit concurrent requests per origin
+
 Configure concurrency limits through the normal property infrastructure:
 
 | Transport owner | Property | Environment variable | Default |

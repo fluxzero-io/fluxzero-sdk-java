@@ -3071,6 +3071,8 @@
       "source": "articles/sdk/web/outbound-requests.md",
       "symbols": [
         "WebRequestSettings",
+        "WebResponse.retryAfter",
+        "Retry-After",
         "RetryPolicy.SAFE",
         "retryJitter",
         "maxConcurrentPerOrigin",
