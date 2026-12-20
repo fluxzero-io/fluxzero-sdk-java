@@ -1,0 +1,105 @@
+{
+  "name" : "PayloadCopies",
+  "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies",
+  "packageName" : "io.fluxzero.common.api.internal",
+  "kind" : "class",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " Tracks retained payload copies across native envelopes for one owner. Concurrent readers may make\n temporary copies. The sink receives the payload length once on first copy and the opposite\n delta on release. Releasing before the first copy cancels the notification.\n <p>\n The sink can run concurrently on reader and owner threads. It must be thread-safe, non-blocking\n and must not throw. A message may retain the sink until it is copied or released.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "sending",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies.sending",
+    "type" : "java.lang.Object",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "sent",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies.sent",
+    "type" : "java.lang.Object",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "sink",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies.sink",
+    "type" : "java.util.function.IntConsumer",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "PayloadCopies",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies#PayloadCopies",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "sink",
+      "type" : "java.util.function.IntConsumer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates a shared registration for a single owner of native payloads. "
+  } ],
+  "methods" : [ {
+    "name" : "release",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies#release",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Releases a successful registration. An in-flight notification may finish balancing its deltas. "
+  }, {
+    "name" : "report",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies#report",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "slice",
+      "type" : "io.fluxzero.common.api.internal.BinaryWire.ByteSlice",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "track",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies#track",
+    "returnType" : "int",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Registers a payload before its first {@code getData()} call. Only one owner at a time\n can register a payload. Pair each successful registration with one {@link #release}.\n\n @return the payload length in bytes, or zero if the caller must account for copies itself\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

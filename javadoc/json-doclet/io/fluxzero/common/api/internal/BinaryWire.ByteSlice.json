@@ -10,10 +10,26 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.api.Data.ByteArrayView" ],
   "fields" : [ {
+    "name" : "COPY",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$ByteSlice.COPY",
+    "type" : "java.util.concurrent.atomic.AtomicReferenceFieldUpdater<io.fluxzero.common.api.internal.BinaryWire.ByteSlice,java.lang.Object>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "bytes",
     "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$ByteSlice.bytes",
     "type" : "byte[]",
     "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "copyState",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$ByteSlice.copyState",
+    "type" : "java.lang.Object",
+    "modifiers" : [ "private", "volatile" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null

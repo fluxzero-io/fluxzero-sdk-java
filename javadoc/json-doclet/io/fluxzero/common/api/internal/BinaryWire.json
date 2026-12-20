@@ -912,10 +912,42 @@
     "thrownTypes" : [ "java.io.IOException" ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "visitBackingBuffers",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire#visitBackingBuffers",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "previousKey",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visitor",
+      "type" : "java.util.function.ObjIntConsumer<java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Reports the full capacity of native envelopes and borrowed byte ranges. Inspecting a decoded\n envelope leaves its payload and metadata lazy. For ordinary and prepared messages, inspecting\n metadata may encode it via {@link Metadata#toData()}. Ordinary values and copies made from ranges\n need separate accounting.\n\n @param message the message to inspect\n @param previousKey an opaque key from the previous visit, or null. Consecutive envelopes in a\n                    shared frame can reuse this key without allocating a wrapper per message.\n @param visitor receives the key and byte count of each buffer. A private envelope has a null key.\n                Shared keys retain their arrays and compare equal for the same array identity.\n @return false without visiting if replaced content can still retain hidden original values\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "BufferKey",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$BufferKey",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "ByteSlice",
     "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$ByteSlice",
     "kind" : "class",
@@ -949,6 +981,12 @@
     "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$EnvelopeHeaderCache",
     "kind" : "class",
     "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "PayloadCopies",
+    "qualifiedName" : "io.fluxzero.common.api.internal.BinaryWire$PayloadCopies",
+    "kind" : "class",
+    "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ]
   }, {
     "name" : "Reader",
