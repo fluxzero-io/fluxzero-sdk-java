@@ -358,7 +358,7 @@ class BroadMethodSelectionTest {
         assertEquals(2, effects.get());
     }
 
-    enum WaitingHandler { LOOKUP_FAILURE, REVOKED, CHANGED_USER, INTERCEPTOR_FAILURE, OPEN, CAPTURED_CONTEXT }
+    enum WaitingHandler { LOOKUP_FAILURE, REVOKED, CHANGED_USER, INTERCEPTOR_FAILURE, EARLY_FAILURE, OPEN, CAPTURED_CONTEXT }
 
     @ParameterizedTest
     @EnumSource(WaitingHandler.class)
@@ -399,25 +399,34 @@ class BroadMethodSelectionTest {
                 new AuthenticatingInterceptor(new FixedUserProvider(sender::get), true),
                 List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
                 type -> null, null, false, null);
-        HandlerInterceptor defer = (next, i) -> input -> gate.thenApply(ignored -> {
-            var result = next.apply(input);
-            if (scenario == WaitingHandler.INTERCEPTOR_FAILURE) {
-                throw failure;
+        boolean interceptorFailure = scenario == WaitingHandler.INTERCEPTOR_FAILURE
+                                     || scenario == WaitingHandler.EARLY_FAILURE;
+        HandlerInterceptor defer = (next, i) -> input -> {
+            if (scenario == WaitingHandler.EARLY_FAILURE) {
+                gate.complete(null);
             }
-            return result;
-        });
+            return gate.thenApply(ignored -> {
+                var result = next.apply(input);
+                if (interceptorFailure) {
+                    throw failure;
+                }
+                return result;
+            });
+        };
         var first = factory.createHandler(new First(), (c, e) -> true, List.of(defer)).orElseThrow();
         var registry = new LocalHandlerRegistry(factory, DispatchInterceptor.noOp);
         registry.registerHandler(first, (c, e) -> true);
         boolean open = scenario == WaitingHandler.OPEN || scenario == WaitingHandler.CAPTURED_CONTEXT;
-        if (!open && scenario != WaitingHandler.INTERCEPTOR_FAILURE) {
+        if (!open && !interceptorFailure) {
             registry.registerHandler(new Second(), (c, e) -> true);
         }
         registry.registerHandler(new Last(), (c, e) -> true);
         admitted.set(true);
         var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
         var response = registry.handle(message, false).orElseThrow();
-        assertFalse(response.isDone());
+        if (scenario != WaitingHandler.EARLY_FAILURE) {
+            assertFalse(response.isDone());
+        }
         admitted.set(false);
         if (scenario == WaitingHandler.CHANGED_USER) {
             sender.set(new MockUser("reader"));
@@ -436,7 +445,7 @@ class BroadMethodSelectionTest {
             if (scenario == WaitingHandler.LOOKUP_FAILURE) {
                 assertSame(failure, cause);
                 assertEquals(1, checks.get());
-            } else if (scenario == WaitingHandler.INTERCEPTOR_FAILURE) {
+            } else if (interceptorFailure) {
                 assertSame(failure, cause);
             } else {
                 assertTrue(cause instanceof UnauthorizedException);

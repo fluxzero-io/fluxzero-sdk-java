@@ -549,21 +549,26 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                                 m.toMessage(), m.getMessageType(), m.getTopic());
                     }
                 }
+                boolean skipped = false;
                 boolean deferredLog = false;
                 try {
                     Object result = Invocation.performInvocation(invoker, invoker::invoke);
-                    if (invoker.wasSkipped()) {
-                        return;
-                    }
                     if (result instanceof Optional<?> optional) {
                         result = optional.orElse(null);
+                    }
+                    // A silent skip is final only after any asynchronous interceptor has also
+                    // finished successfully. A failure must reach the caller before trying another handler.
+                    skipped = invoker.wasSkipped() && (!(result instanceof CompletableFuture<?> task)
+                            || task.isDone() && !task.isCompletedExceptionally());
+                    if (skipped) {
+                        return;
                     }
                     if (result instanceof CompletableFuture<?> asynchronous && invoker.maySkip()) {
                         CompletableFuture<Object> response = responseFuture(asynchronous);
                         if (deferredCompletions == null) {
                             deferredCompletions = new ArrayList<>();
                         }
-                        deferredLog = invoker.isSkipPending();
+                        deferredLog = invoker.isSkipPending() || invoker.wasSkipped();
                         if (request && !passive && deferredLog) {
                             waiting = new ArrayList<>();
                         }
@@ -586,7 +591,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                         future.completeExceptionally(e);
                     }
                 } finally {
-                    if (!passive && !invoker.wasSkipped()) {
+                    if (!passive && !skipped) {
                         handled = true;
                     }
                     logMessage = logMessage || invokerLogsMessage && !deferredLog && !invoker.wasSkipped();
