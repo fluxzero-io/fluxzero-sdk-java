@@ -70,6 +70,16 @@ public interface KeyValueClient extends AutoCloseable {
      */
     CompletableFuture<Void> deleteValue(String key, Guarantee guarantee);
 
+    /** Stores a new message-owned value, eligible for last-Model erasure. */
+    default CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Protected value erasure unavailable"));
+    }
+
+    /** Releases only values still owned by this message and unused by Models. */
+    default CompletableFuture<Void> releaseProtectedValues(String messageId, java.util.List<String> keys) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Protected value erasure unavailable"));
+    }
+
     @Override
     void close();
 }

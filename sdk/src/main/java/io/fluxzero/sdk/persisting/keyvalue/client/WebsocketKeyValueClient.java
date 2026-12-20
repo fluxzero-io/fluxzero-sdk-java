@@ -17,13 +17,18 @@ package io.fluxzero.sdk.persisting.keyvalue.client;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.BooleanResult;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.keyvalue.DeleteValue;
 import io.fluxzero.common.api.keyvalue.GetValue;
 import io.fluxzero.common.api.keyvalue.GetValueResult;
 import io.fluxzero.common.api.keyvalue.KeyValuePair;
+import io.fluxzero.common.api.keyvalue.ReleaseProtectedValues;
+import io.fluxzero.common.api.keyvalue.StoreProtectedValue;
 import io.fluxzero.common.api.keyvalue.StoreValueIfAbsent;
 import io.fluxzero.common.api.keyvalue.StoreValues;
+import io.fluxzero.common.websocket.WebSocketCapabilities;
 import io.fluxzero.sdk.common.websocket.AbstractWebsocketClient;
+import io.fluxzero.sdk.common.websocket.WebsocketSession;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
 
@@ -86,6 +91,24 @@ public class WebsocketKeyValueClient extends AbstractWebsocketClient implements 
      */
     public WebsocketKeyValueClient(URI endpointUri, WebSocketClient client, boolean sendMetrics) {
         super(endpointUri, client, sendMetrics, client.getClientConfig().getKeyValueSessions());
+    }
+
+    @Override
+    protected Request adaptRequestForSession(Request request, WebsocketSession session) {
+        if (request instanceof StoreProtectedValue || request instanceof ReleaseProtectedValues) {
+            WebSocketCapabilities.requireProtectedValueErasure(session.getHandshakeResponseHeaders());
+        }
+        return super.adaptRequestForSession(request, session);
+    }
+
+    @Override
+    public CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
+        return sendCommand(new StoreProtectedValue(messageId, new KeyValuePair(key, value)));
+    }
+
+    @Override
+    public CompletableFuture<Void> releaseProtectedValues(String messageId, List<String> keys) {
+        return sendCommand(new ReleaseProtectedValues(messageId, keys));
     }
 
     @Override

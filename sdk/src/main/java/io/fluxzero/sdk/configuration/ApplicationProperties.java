@@ -73,6 +73,12 @@ import java.util.function.Supplier;
  */
 @Slf4j
 public class ApplicationProperties {
+    /**
+     * Enables managed Model event references and automatic command cleanup. Defaults to false.
+     * Environment variable: {@code FLUXZERO_PROTECTED_DATA_ERASURE}.
+     */
+    public static final String PROTECTED_VALUE_ERASURE_PROPERTY = "fluxzero.protectedData.erasure";
+
 
     /**
      * Identity of the platform task that hosts the application, configured by {@code fluxzero.task.id}. The environment name is

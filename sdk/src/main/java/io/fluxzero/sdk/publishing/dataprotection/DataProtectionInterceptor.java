@@ -21,6 +21,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInput;
@@ -37,6 +38,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
@@ -122,7 +124,7 @@ import static java.util.stream.Collectors.toCollection;
  *   @DropProtectedData
  *   public void auditSensitive(@ProtectData String secretField, ...) {
  *     ...
- *     // After invocation, the secret is permanently removed
+ *     // The stored secret has already been removed.
  *   }
  * }
  * }
@@ -146,6 +148,7 @@ public class DataProtectionInterceptor
     private final Serializer serializer;
     private final MissingProtectedDataPolicy onMissingProtectedData;
     private final boolean trackingMetricsEnabled;
+    private final boolean managedProtection;
     private final ConcurrentMap<String, PendingProtectedData> pendingValues = new ConcurrentHashMap<>();
 
     /**
@@ -181,6 +184,14 @@ public class DataProtectionInterceptor
     public DataProtectionInterceptor(KeyValueStore keyValueStore, Serializer serializer,
                                      MissingProtectedDataPolicy onMissingProtectedData,
                                      boolean trackingMetricsEnabled) {
+        this(keyValueStore, serializer, onMissingProtectedData, trackingMetricsEnabled, false);
+    }
+
+    /** Enables message-owned storage for commands and Model events when the application opts in. */
+    public DataProtectionInterceptor(KeyValueStore keyValueStore, Serializer serializer,
+                                     MissingProtectedDataPolicy onMissingProtectedData,
+                                     boolean trackingMetricsEnabled, boolean managedProtection) {
+        this.managedProtection = managedProtection;
         this.keyValueStore = keyValueStore;
         this.serializer = serializer;
         this.onMissingProtectedData = onMissingProtectedData == MissingProtectedDataPolicy.DEFAULT
@@ -197,12 +208,12 @@ public class DataProtectionInterceptor
     @Override
     @SuppressWarnings("unchecked")
     public Message interceptDispatch(Message m, MessageType messageType, String topic, String namespace) {
-        return protectData(m, namespace, false);
+        return protectData(m, namespace, false, messageType);
     }
 
     @Override
     public Message interceptLocalDispatch(Message message, MessageType messageType, String topic, String namespace) {
-        return protectData(message, namespace, true);
+        return protectData(message, namespace, true, messageType);
     }
 
     @Override
@@ -302,7 +313,8 @@ public class DataProtectionInterceptor
                     }
                 }
             }
-            PendingProtectedData additions = new PendingProtectedData(targetNamespace);
+            PendingProtectedData additions = new PendingProtectedData(
+                    targetNamespace, managedProtection ? serialized.getMessageId() : null);
             for (var entry : values.entrySet()) {
                 String field = entry.getKey();
                 Object value = entry.getValue();
@@ -537,7 +549,7 @@ public class DataProtectionInterceptor
     }
 
     @SuppressWarnings("unchecked")
-    private Message protectData(Message m, String namespace, boolean deferStorage) {
+    private Message protectData(Message m, String namespace, boolean deferStorage, MessageType type) {
         Object payload = m.getPayload();
         if (payload == null || getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
             if (!m.getMetadata().containsKey(METADATA_KEY)
@@ -551,7 +563,9 @@ public class DataProtectionInterceptor
                 ? m.getMetadata().get(METADATA_KEY, Map.class) : Map.of();
         String existingNamespace = m.getMetadata().get(NAMESPACE_METADATA_KEY);
         String targetNamespace = namespace == null ? "" : namespace;
-        PendingProtectedData pending = deferStorage ? new PendingProtectedData(namespace) : null;
+        boolean managed = managedProtection && (type == MessageType.COMMAND || type == MessageType.EVENT);
+        PendingProtectedData pending = deferStorage || managed
+                ? new PendingProtectedData(namespace, managed ? m.getMessageId() : null) : null;
         Map<String, String> protectedFields = getProtectedFields(payload, namespace, pending);
         if (protectedFields.isEmpty() && !existingFields.isEmpty()
             && Objects.equals(existingNamespace, targetNamespace)) {
@@ -567,7 +581,9 @@ public class DataProtectionInterceptor
             Object payloadCopy = sanitizePayload(m.getPayload(), protectedFields);
             m = m.withPayload(payloadCopy);
         }
-        if (pending != null && !pending.isEmpty()) {
+        if (pending != null && !deferStorage) {
+            pending.externalize(keyValueStore, Set.copyOf(protectedFields.values()));
+        } else if (pending != null && !pending.isEmpty()) {
             protectedFields.values().forEach(key -> pendingValues.put(key, pending));
         }
         return m;
@@ -922,7 +938,8 @@ public class DataProtectionInterceptor
     }
 
     private String protectValue(Object value, String namespace, PendingProtectedData pending) {
-        String key = Fluxzero.currentIdentityProvider().nextTechnicalId();
+        String key = pending != null && pending.owner != null
+                ? ProtectedValueKeys.PREFIX + java.util.UUID.randomUUID() : Fluxzero.currentIdentityProvider().nextTechnicalId();
         if (pending == null) {
             AsyncCompletionScope.await(() -> keyValueStore.forNamespace(namespace).store(key, value, Guarantee.STORED));
         } else {
@@ -932,12 +949,14 @@ public class DataProtectionInterceptor
     }
 
     private static final class PendingProtectedData {
+        private final String owner;
         private final String namespace;
         private final Map<String, Object> values = new LinkedHashMap<>();
         private boolean externalized;
         private Object restoredPayload;
 
-        private PendingProtectedData(String namespace) {
+        private PendingProtectedData(String namespace, String owner) {
+            this.owner = owner;
             this.namespace = namespace;
         }
 
@@ -975,7 +994,13 @@ public class DataProtectionInterceptor
             KeyValueStore store = keyValueStore.forNamespace(namespace);
             values.forEach((key, value) -> {
                 if (referencedKeys.contains(key)) {
-                    AsyncCompletionScope.await(() -> store.store(key, value, Guarantee.STORED));
+                    if (owner == null) {
+                        AsyncCompletionScope.await(() -> store.store(key, value, Guarantee.STORED));
+                    } else if (store instanceof DefaultKeyValueStore managed) {
+                        AsyncCompletionScope.await(() -> managed.storeProtected(owner, key, value));
+                    } else {
+                        throw new UnsupportedOperationException("Protected value erasure unavailable");
+                    }
                 }
             });
             values.clear();

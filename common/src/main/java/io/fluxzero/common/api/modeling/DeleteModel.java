@@ -65,6 +65,10 @@ public class DeleteModel extends Command {
      */
     int maxModels;
 
+    /** Require a peer that erases managed values. Does not change the selection or the deletion itself. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    boolean requireProtectedValueErasure;
+
     /**
      * Requested delivery guarantee.
      */

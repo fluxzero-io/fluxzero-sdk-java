@@ -20,11 +20,15 @@ import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
 import lombok.Value;
-import lombok.With;
+import lombok.Getter;
+import lombok.experimental.NonFinal;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import static io.fluxzero.common.ConsistentHashing.fallsInRange;
@@ -80,10 +84,58 @@ public class Tracker {
      * The original fetched batch, including segment and position metadata, throughout batch processing and
      * interceptor cleanup. This is null on the worker between batches, including during flow control and fetch.
      */
-    @With
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     MessageBatch messageBatch;
+
+    @NonFinal
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private volatile List<PositionAction> positionActions;
+
+    /** Constructs a tracker context. Post-commit actions belong to this particular batch only. */
+    public Tracker(String trackerId, MessageType messageType, String topic, ConsumerConfiguration configuration,
+                   MessageBatch messageBatch) {
+        this.trackerId = trackerId;
+        this.messageType = messageType;
+        this.topic = topic;
+        this.configuration = configuration;
+        this.messageBatch = messageBatch;
+    }
+
+    /** Opens a fresh batch context without copying pending position actions. */
+    public Tracker withMessageBatch(MessageBatch batch) {
+        return messageBatch == batch ? this : new Tracker(trackerId, messageType, topic, configuration, batch);
+    }
+
+    /** Registers work for a tracked input only after its position is durably acknowledged. */
+    public synchronized void afterPositionStored(long index, Runnable action) {
+        if (positionActions == null) { positionActions = new ArrayList<>(); }
+        positionActions.add(new PositionAction(index, action));
+    }
+
+    /** Whether the batch needs a durable position acknowledgement. */
+    public boolean requiresPositionAcknowledgement() {
+        return positionActions != null;
+    }
+
+    /** Completes work within the acknowledged prefix of the current batch. */
+    public void positionStored(long index) {
+        if (positionActions == null) { return; }
+        List<PositionAction> pending;
+        synchronized (this) {
+            pending = positionActions;
+            positionActions = null;
+        }
+        if (pending != null) {
+            for (PositionAction action : pending) {
+                if (action.index <= index) { action.task.run(); }
+            }
+        }
+    }
+
+    private record PositionAction(long index, Runnable task) {}
 
     /**
      * Returns the name of the consumer associated with this tracker.

@@ -103,7 +103,7 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
                 graphProjectionCompletion, compiler, definitions::get,
                 () -> localHandlingEnabled, definitions::contextualDeadlineTypes,
                 definitions::knownModelTypes, definitions::knownModelTypeCount);
-        this.decoratedHandler = handlerDecorator.wrap(pipeline.handler(null));
+        this.decoratedHandler = automaticHandler(handlerDecorator, null);
     }
 
     /** Returns the repository shared by automatic handling and public model loads. */
@@ -289,7 +289,12 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
         }
         HandlerDecorator decorator = Stream.concat(extraInterceptors.stream(), Stream.of(handlerDecorator))
                 .reduce(HandlerDecorator::andThen).orElseThrow();
-        return Optional.of(decorator.wrap(pipeline.handler(targetType)));
+        return Optional.of(automaticHandler(decorator, targetType));
+    }
+
+    private Handler<DeserializingMessage> automaticHandler(HandlerDecorator decorator, Class<?> type) {
+        Handler<DeserializingMessage> handler = decorator.wrap(pipeline.handler(type));
+        return repository.managesProtectedValues() ? ProtectedCommand.wrap(handler) : handler;
     }
 
     @Override

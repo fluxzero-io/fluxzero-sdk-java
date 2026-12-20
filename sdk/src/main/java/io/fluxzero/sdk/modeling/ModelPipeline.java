@@ -40,6 +40,7 @@ import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import lombok.extern.slf4j.Slf4j;
 
@@ -610,7 +611,8 @@ final class ModelPipeline {
                                     migration, existingEvent, transportBatch, transportSlot,
                                     !localHandlingEnabled.getAsBoolean(),
                                     admissionSession,
-                                    ModelBatchScope.namespace(message)),
+                                    ModelBatchScope.namespace(message),
+                                    protectedCommand(message)),
                             () -> commitAdmission.release(admissionSession)),
                     "Tracked model commit returned null");
         } catch (Throwable failure) {
@@ -633,7 +635,7 @@ final class ModelPipeline {
         return commit(
                 repositoryCommit, commitId, evaluation, conflictPolicy,
                 retry, false, false, batch, batchSlot,
-                asynchronousReevaluation, null, null);
+                asynchronousReevaluation, null, null, null);
     }
 
     private static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -648,7 +650,7 @@ final class ModelPipeline {
             int batchSlot,
             boolean asynchronousReevaluation,
             ModelCommitAdmission.Session admissionSession,
-            String namespace) {
+            String namespace, ProtectedCommand protection) {
         Objects.requireNonNull(retry, "retry");
         Commit.Outcome original = repositoryCommit.prepare(
                 commitId, evaluation, conflictPolicy, migration, existingEvent);
@@ -656,7 +658,7 @@ final class ModelPipeline {
                 repositoryCommit, commitId, evaluation, conflictPolicy,
                 original, original, retry,
                 ThreadLocalContext.capture(), evaluation.preparationRetries(), batch, batchSlot,
-                asynchronousReevaluation, admissionSession, namespace);
+                asynchronousReevaluation, admissionSession, namespace, protection);
     }
 
     private static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -673,7 +675,7 @@ final class ModelPipeline {
             int batchSlot,
             boolean asynchronousReevaluation,
             ModelCommitAdmission.Session admissionSession,
-            String namespace) {
+            String namespace, ProtectedCommand protection) {
         CompletableFuture<Optional<CommitModelsResult>> submission = admissionSession == null
                 ? repositoryCommit.commitPrepared(prepared, batch, batchSlot)
                 : admissionSession.submit(
@@ -687,6 +689,9 @@ final class ModelPipeline {
                         return CompletableFuture.completedFuture(optional);
                     }
                     CommitModelsResult result = optional.get();
+                    if (protection != null && result.isAccepted()) {
+                        protection.retain(prepared.commit());
+                    }
                     if (result.getDeadlineReevaluationTime() != null) {
                         return invoke(context, () -> {
                             evaluation.reevaluateDeadlines(result.getDeadlineReevaluationTime());
@@ -694,7 +699,7 @@ final class ModelPipeline {
                                     commitId, prepared, evaluation);
                             return commit(repositoryCommit, commitId, evaluation, conflictPolicy,
                                     original, recalculated, retry, context, attempts, null, -1,
-                                    asynchronousReevaluation, admissionSession, namespace);
+                                    asynchronousReevaluation, admissionSession, namespace, protection);
                         }, "Deadline reevaluation returned null", asynchronousReevaluation);
                     }
                     if (retry.accepting()) {
@@ -740,7 +745,7 @@ final class ModelPipeline {
                                         original, nextPrepared, retry,
                                         context, attempts + 1, null, -1,
                                         asynchronousReevaluation,
-                                        admissionSession, namespace);
+                                        admissionSession, namespace, protection);
                             }));
                 });
     }
@@ -1737,6 +1742,11 @@ final class ModelPipeline {
         }
     }
 
+    private ProtectedCommand protectedCommand(DeserializingMessage message) {
+        return repository.managesProtectedValues() && message.containsMetadata(DataProtectionInterceptor.METADATA_KEY)
+                ? message.getContext(ProtectedCommand.class).orElse(null) : null;
+    }
+
     private Object executeAutomatic(
             DeserializingMessage message,
             ModelCommitPolicy commitPolicy,
@@ -1749,7 +1759,11 @@ final class ModelPipeline {
         if (commitPolicy.awaitAfterBatch() && awaitAfterHandlerCommitsBeforeResults) {
             entry.handledCompletion = Invocation.observeDeferredResult(entry.attempt().completion(), entry::commitCurrent);
         }
+        ProtectedCommand protection = protectedCommand(message);
         CompletableFuture<Object> completion = execute(request, commitPolicy, entry);
+        if (protection != null) {
+            completion = protection.afterHandling(completion);
+        }
         if (commitPolicy.awaitAfterBatch()) {
             if (awaitAfterHandlerCommitsBeforeResults && entry.handledCompletion == null) {
                 Invocation.awaitBeforeResultPublication(message, completion);

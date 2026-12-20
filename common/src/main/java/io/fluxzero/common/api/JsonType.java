@@ -26,6 +26,8 @@ import io.fluxzero.common.api.keyvalue.DeleteValue;
 import io.fluxzero.common.api.keyvalue.GetValue;
 import io.fluxzero.common.api.keyvalue.GetValueResult;
 import io.fluxzero.common.api.keyvalue.StoreValueIfAbsent;
+import io.fluxzero.common.api.keyvalue.StoreProtectedValue;
+import io.fluxzero.common.api.keyvalue.ReleaseProtectedValues;
 import io.fluxzero.common.api.keyvalue.StoreValues;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsWithDeadlines;
@@ -193,6 +195,8 @@ import io.fluxzero.common.api.tracking.StorePosition;
         @JsonSubTypes.Type(value = GetScheduleResult.class, name = "getScheduleResult"),
 
         //key-value
+        @JsonSubTypes.Type(value = StoreProtectedValue.class, name = "storeProtectedValue"),
+        @JsonSubTypes.Type(value = ReleaseProtectedValues.class, name = "releaseProtectedValues"),
         @JsonSubTypes.Type(value = StoreValues.class, name = "storeValues"),
         @JsonSubTypes.Type(value = GetValue.class, name = "getValue"),
         @JsonSubTypes.Type(value = GetValueResult.class, name = "getValueResult"),

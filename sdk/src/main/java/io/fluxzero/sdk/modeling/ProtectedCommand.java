@@ -1,0 +1,150 @@
+/*
+ * Copyright (c) Fluxzero IP B.V. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.fluxzero.sdk.modeling;
+
+import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
+import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.tracking.ConsumerFilter;
+import io.fluxzero.common.handling.Handler;
+import io.fluxzero.common.handling.HandlerInvoker;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.AsyncCompletionScope;
+import io.fluxzero.sdk.common.ClientUtils;
+import io.fluxzero.sdk.common.exception.FunctionalException;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
+import io.fluxzero.sdk.tracking.Tracker;
+import lombok.extern.slf4j.Slf4j;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.BiFunction;
+
+/** Short-lived ownership of the original automatic command, independent of speculative Model attempts. */
+@Slf4j
+final class ProtectedCommand {
+    private final String messageId;
+    private final KeyValueClient store;
+    private final Set<String> unused;
+    private final CompletableFuture<Void> position;
+    private volatile CompletableFuture<Object> outcome;
+
+    // Wrap only the automatic handler. The outer boundary also observes validation and authorization
+    // failures before the Model pipeline starts, and registers the position barrier before async handoff.
+    static Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
+        return new Handler.DelegatingHandler<>(handler) {
+            @Override
+            public ConsumerFilter getConsumerFilter() { return delegate.getConsumerFilter(); }
+
+            @Override
+            public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+                return Optional.ofNullable(getInvokerOrNull(message));
+            }
+
+            @Override
+            public HandlerInvoker getInvokerOrNull(DeserializingMessage message) {
+                HandlerInvoker invoker = delegate.getInvokerOrNull(message);
+                if (invoker == null || !message.containsMetadata(DataProtectionInterceptor.METADATA_KEY)) {
+                    return invoker;
+                }
+                ProtectedCommand command = prepare(message);
+                if (command == null) { return invoker; }
+                return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
+                    @Override
+                    public Object invoke(BiFunction<Object, Object, Object> combiner) {
+                        command.outcome = null;
+                        message.putContext(ProtectedCommand.class, command);
+                        try {
+                            return delegate.invoke(combiner);
+                        } catch (RuntimeException failure) {
+                            if (command.outcome == null) {
+                                command.afterHandling(CompletableFuture.failedFuture(failure));
+                            }
+                            throw failure;
+                        }
+                    }
+                };
+            }
+        };
+    }
+
+    private static ProtectedCommand prepare(DeserializingMessage message) {
+        List<String> keys = ProtectedValueKeys.from(message.getMetadata());
+        String namespace = message.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
+        if (keys.isEmpty() || namespace == null) { return null; }
+        var client = Fluxzero.get().client();
+        var owner = client.forNamespace(namespace.isEmpty() ? null : namespace);
+        if (!Objects.equals(owner.namespace(), client.forNamespace(ClientUtils.getConsumerNamespace(message)).namespace())) {
+            return null;
+        }
+        Long index = message.getIndex();
+        Tracker tracker = index == null ? null : Tracker.current.get();
+        if (index != null && (tracker == null || tracker.getConfiguration().storePositionManually())) {
+            // The SDK cannot establish a durable input boundary for manually acknowledged consumption.
+            return null;
+        }
+        var position = new CompletableFuture<Void>();
+        if (tracker == null) {
+            position.complete(null);
+        } else {
+            tracker.afterPositionStored(index, () -> position.complete(null));
+        }
+        return new ProtectedCommand(message.getMessageId(), owner.getKeyValueClient(), keys, position);
+    }
+
+    private ProtectedCommand(String messageId, KeyValueClient store, List<String> keys, CompletableFuture<Void> position) {
+        this.messageId = messageId;
+        this.store = store;
+        unused = new HashSet<>(keys);
+        this.position = position;
+    }
+
+    void retain(CommitModels accepted) {
+        for (List<String> keys : accepted.getProtectedValueKeys()) {
+            unused.removeAll(keys);
+        }
+    }
+
+    CompletableFuture<Object> afterHandling(CompletableFuture<Object> completion) {
+        outcome = completion;
+        return completion.whenComplete((result, error) -> {
+            if (!unused.isEmpty()) {
+                position.thenRun(() -> {
+                    // A retry can replace a failed attempt before its position is acknowledged.
+                    if (outcome == completion) { release(error); }
+                });
+            }
+        });
+    }
+
+    private void release(Throwable failure) {
+        while (failure instanceof CompletionException && failure.getCause() != null) { failure = failure.getCause(); }
+        if (unused.isEmpty() || failure != null && !(failure instanceof FunctionalException)) { return; }
+        try {
+            AsyncCompletionScope.await(() -> store.releaseProtectedValues(messageId, List.copyOf(unused)));
+        } catch (RuntimeException e) {
+            // The input has finished. Never repeat business processing because cleanup failed.
+            log.warn("Could not release unused protected command values ({})", e.getClass().getSimpleName());
+        }
+    }
+}

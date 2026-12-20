@@ -218,7 +218,9 @@ public final class ModelCommitWireCodec {
             if (!(request instanceof CommitModels commit)) {
                 return false;
             }
-            if (commit instanceof CommitModelsWithIdentityReads || commit instanceof CommitModelsWithDeadlines || commit.isMigration() || !commit.getReadRelationships().isEmpty() || !commit.getReadAliasIds().isEmpty()
+            if (!commit.getProtectedValueKeys().isEmpty() || commit instanceof CommitModelsWithIdentityReads
+                || commit instanceof CommitModelsWithDeadlines || commit.isMigration()
+                || !commit.getReadRelationships().isEmpty() || !commit.getReadAliasIds().isEmpty()
                 || commit.hasReadStateIndices()) {
                 return false;
             }

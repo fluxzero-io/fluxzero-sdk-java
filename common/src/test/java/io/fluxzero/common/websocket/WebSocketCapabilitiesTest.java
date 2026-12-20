@@ -29,6 +29,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebSocketCapabilitiesTest {
 
     @Test
+    void protectedErasureRequiresKnownVersionOnTheSendingSession() {
+        String header = WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER;
+        assertThrows(UnsupportedOperationException.class, () -> WebSocketCapabilities.requireProtectedValueErasure(null));
+        assertThrows(UnsupportedOperationException.class, () -> WebSocketCapabilities.requireProtectedValueErasure(Map.of()));
+        assertThrows(UnsupportedOperationException.class, () ->
+                WebSocketCapabilities.requireProtectedValueErasure(Map.of(header, List.of("2"))));
+        WebSocketCapabilities.requireProtectedValueErasure(Map.of(header.toLowerCase(), List.of("1")));
+    }
+
+    @Test
     void liveMigrationRequiresAnExplicitSupportedVersion() {
         assertFalse(WebSocketCapabilities.supportsLiveModelMigration(null));
         assertFalse(WebSocketCapabilities.supportsLiveModelMigration(Map.of()));

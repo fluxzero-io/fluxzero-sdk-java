@@ -53,6 +53,31 @@ erased fields become `null`, so replay applies must tolerate missing private dat
 their serialized property paths correctly; unsupported mappings fail before committing private values.
 See <Jdoclink className="ProtectData" /> and <Jdoclink className="Serializer" /> for these contracts.
 
+### Erase protected values with a Model
+
+Set `fluxzero.protectedData.erasure=true` (`FLUXZERO_PROTECTED_DATA_ERASURE`) on the producer and the
+application applying the command. The default is off. Both need an SDK with this property and a Runtime
+advertising `Fluxzero-Protected-Value-Erasure: 1`. A request requiring this support fails on an older Runtime.
+
+With automatic command handling, put `@ProtectData` on the sensitive fields. When the command becomes an
+event, the Model keeps a reference to each protected value it uses. A permanent `deleteModel` removes the
+value with its last referencing Model. For a tree, [confirm the deletion plan](/docs/guides/modeling-and-persistence/model-state-boundaries/#deletion-versions-and-rollout).
+Returning `null` from `@Apply` preserves the history and its references.
+
+A command that leaves the Model unchanged or updates a document without emitting an event can still have
+protected inputs. Automatic handling releases unused values after success or final functional rejection.
+Tracked commands wait for the SDK to store the consumer position. Retries with an uncertain outcome and
+manually managed positions can leave values in storage. There is no expiry or backfill. A crash before
+release can leave unlinked values.
+
+If you write your own `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData`
+on the handler for the command's last use. The resulting event has separate references. A drop happens
+before the handler body runs, so a failed handler cannot depend on recovering the command values on retry.
+
+The messages remain in their logs. A shared key is still readable through any referencing message until
+the last Model is erased. Keep protected values and their Models in the same namespace. Historical unmarked
+values and independent copies need separate deletion.
+
 ## Missing protected data policies
 
 Handlers can choose how to respond when protected values referenced by a message are no longer available:

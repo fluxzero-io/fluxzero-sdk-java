@@ -243,7 +243,9 @@ public class LocalClient extends AbstractClient {
 
     @Override
     protected KeyValueClient createKeyValueClient() {
-        return new InMemoryKeyValueStore();
+        InMemoryKeyValueStore values = new InMemoryKeyValueStore();
+        eventStore.getMessageStore().configureProtectedValues(values);
+        return values;
     }
 
     @Override

@@ -52,6 +52,12 @@ import java.lang.annotation.Target;
  * fail reconstruction. This does not redact values copied into Model state, documents or snapshots. Durable Model
  * updates require vault storage even when their commands are handled locally.</p>
  *
+ * <p>Opt into {@code fluxzero.protectedData.erasure=true} ({@code FLUXZERO_PROTECTED_DATA_ERASURE})
+ * on producers and Model applications with a supporting Runtime. Newly managed event values last until
+ * the last referencing Model is permanently deleted. Automatic Model commands release unused inputs
+ * after success or final functional rejection. Explicit handlers control their own last use with
+ * {@link DropProtectedData}. Existing unmarked values are unaffected.</p>
+ *
  * <p>Safe record editing and Model-event redaction require a supported
  * {@link io.fluxzero.sdk.common.serialization.Serializer#serializedPropertyPaths(Object, String) serialized property
  * mapping}. Custom wire shapes must supply this capability explicitly; unsupported mappings prevent publication.</p>

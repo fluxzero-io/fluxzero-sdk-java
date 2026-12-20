@@ -996,10 +996,12 @@ public class DefaultFluxzero implements Fluxzero {
             UnaryOperator<DeserializingMessage> scheduleParentRestoration = ignored -> {
                 throw new IllegalStateException("Protected schedule parent restoration is not configured");
             };
+            boolean managedProtection = !disableDataProtection
+                    && propertySource.getBoolean(ApplicationProperties.PROTECTED_VALUE_ERASURE_PROPERTY);
             //enable data protection
             if (!disableDataProtection) {
                 DataProtectionInterceptor interceptor = new DataProtectionInterceptor(
-                        keyValueStore, serializer, onMissingProtectedData(), !disableTrackingMetrics);
+                        keyValueStore, serializer, onMissingProtectedData(), !disableTrackingMetrics, managedProtection);
                 modelReplayRestoration = interceptor::restoreForReplay;
                 scheduleParentRestoration = interceptor::restoreScheduleParents;
                 Stream.of(CUSTOM, COMMAND, EVENT, QUERY, RESULT, SCHEDULE).forEach(type -> {
@@ -1223,6 +1225,7 @@ public class DefaultFluxzero implements Fluxzero {
                             runtimeParameterResolvers,
                             propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY), assertCurrentDefault,
                             ApplicationProperties.modelAliasTargets(propertySource));
+            commandModelRepository.configureProtectedValueErasure(managedProtection);
             commandModelRepository.configureReplayRestoration(modelReplayRestoration);
             commandModelRepository.configureLocalEventHandlers(storedEventLocalHandlers);
             commandModelRepository.configureGraphStrict(ApplicationProperties.graphStrict(propertySource));

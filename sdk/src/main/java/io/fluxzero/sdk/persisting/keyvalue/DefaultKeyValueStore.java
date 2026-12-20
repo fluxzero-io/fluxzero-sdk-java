@@ -51,6 +51,12 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
         return namespacedClient == client ? this : new DefaultKeyValueStore(namespacedClient, serializer).withDefaultGuarantee(defaultGuarantee);
     }
 
+    /** Stores a new message-owned value with a durable acknowledgement before dispatch. */
+    public CompletableFuture<Void> storeProtected(String messageId, String key, Object value) {
+        return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(
+                () -> getKeyValueClient().putProtectedValue(messageId, key, serializer.serialize(value))));
+    }
+
     @Override
     public CompletableFuture<Void> store(String key, Object value, Guarantee guarantee) {
         try {

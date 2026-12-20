@@ -164,6 +164,27 @@ class TestServerWebsocketContractTest {
     }
 
     @Test
+    void protectedModelErasureOverWebsocket() {
+        var builder = DefaultFluxzero.builder().addPropertySource(name ->
+                "fluxzero.protectedData.erasure".equals(name) ? "true" : null);
+        try (var app = builder.build(client("protected", UUID.randomUUID().toString()))) {
+            app.apply(fc -> fc.executeModelCommit(new Message(new AddSecret("id", "value"))).join());
+            var event = app.client().getTrackingClient(EVENT).readFromIndex(0, 10).getFirst();
+            String key = (String) event.getMetadata().get("$protectedData", Map.class).get("secret");
+            assertEquals("value", app.keyValueStore().get(key));
+            app.modelRepository().deleteModel("id", io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE).join();
+            assertNull(app.keyValueStore().get(key));
+        }
+    }
+
+    @io.fluxzero.sdk.modeling.Model
+    record Secret(@io.fluxzero.sdk.modeling.EntityId String id, String secret) {}
+
+    record AddSecret(String id, @io.fluxzero.sdk.publishing.dataprotection.ProtectData String secret) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply Secret create() { return new Secret(id, secret); }
+    }
+
+    @Test
     void absentAliasedCompanionDoesNotReplayItsParentOverWebsocket() {
         var client = client("companion-alias");
         var id = new AliasParentId("one");

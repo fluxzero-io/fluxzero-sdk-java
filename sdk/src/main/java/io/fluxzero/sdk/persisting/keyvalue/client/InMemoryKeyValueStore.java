@@ -16,8 +16,14 @@ package io.fluxzero.sdk.persisting.keyvalue.client;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Data;
+import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
+import io.fluxzero.common.api.modeling.CommitModels;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -31,6 +37,78 @@ public class InMemoryKeyValueStore implements KeyValueClient {
 
     private final Map<String, Data<byte[]>> values;
 
+    private final Map<String, String> owners = new HashMap<>();
+    private final Map<String, Set<String>> models = new HashMap<>();
+    private final Map<String, Set<String>> references = new HashMap<>();
+
+    @Override
+    public synchronized CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
+        if (!key.startsWith(ProtectedValueKeys.PREFIX) || messageId == null || messageId.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a managed key and message id"));
+        }
+        Data<byte[]> previous = values.putIfAbsent(key, value);
+        if (previous != null) {
+            return messageId.equals(owners.get(key)) && previous.equals(value)
+                    ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.failedFuture(new IllegalStateException("Protected key already in use"));
+        }
+        owners.put(key, messageId);
+        return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
+    public synchronized CompletableFuture<Void> releaseProtectedValues(String messageId, List<String> keys) {
+        for (String key : keys) {
+            if (messageId.equals(owners.get(key)) && !models.containsKey(key)) {
+                deleteValue(key, Guarantee.STORED);
+            }
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /** Called under the namespace's Model commit lock, after acceptance. */
+    public synchronized void link(CommitModels commit) {
+        for (int i = 0; i < commit.getProtectedValueKeys().size(); i++) {
+            for (String key : commit.getProtectedValueKeys().get(i)) {
+                if (owners.containsKey(key)) {
+                    for (var target : commit.getSubsteps().get(i).getTargets()) {
+                        models.computeIfAbsent(key, ignored -> new HashSet<>()).add(target.getModelId());
+                        references.computeIfAbsent(target.getModelId(), ignored -> new HashSet<>()).add(key);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Drops only entries losing their last reference in this hard deletion. */
+    public synchronized void erase(Set<String> selected) {
+        for (String id : selected) {
+            Set<String> keys = references.remove(id);
+            if (keys == null) { continue; }
+            for (String key : keys) {
+                Set<String> remaining = models.get(key);
+                remaining.remove(id);
+                if (remaining.isEmpty()) {
+                    models.remove(key);
+                    owners.remove(key);
+                    values.remove(key);
+                }
+            }
+        }
+    }
+
+    private void detach(String key) {
+        owners.remove(key);
+        Set<String> linked = models.remove(key);
+        if (linked != null) {
+            for (String id : linked) {
+                Set<String> keys = references.get(id);
+                keys.remove(key);
+                if (keys.isEmpty()) { references.remove(id); }
+            }
+        }
+    }
+
     public InMemoryKeyValueStore() {
         this(new ConcurrentHashMap<>());
     }
@@ -40,7 +118,8 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     }
 
     @Override
-    public CompletableFuture<Void> putValue(String key, Data<byte[]> value, Guarantee guarantee) {
+    public synchronized CompletableFuture<Void> putValue(String key, Data<byte[]> value, Guarantee guarantee) {
+        detach(key);
         values.put(key, value);
         return CompletableFuture.completedFuture(null);
     }
@@ -56,7 +135,8 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     }
 
     @Override
-    public CompletableFuture<Void> deleteValue(String key, Guarantee guarantee) {
+    public synchronized CompletableFuture<Void> deleteValue(String key, Guarantee guarantee) {
+        detach(key);
         values.remove(key);
         return CompletableFuture.completedFuture(null);
     }

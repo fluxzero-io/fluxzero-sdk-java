@@ -52,6 +52,18 @@ public final class WebSocketCapabilities {
     public static final String RUNTIME_SESSION_ID_HEADER = "Fluxzero-Runtime-Session-Id";
     public static final String RUNTIME_VERSION_HEADER = "Fluxzero-Runtime-Version";
 
+    /** Managed protected values, conditional release and last-Model erasure. */
+    public static final String PROTECTED_VALUE_ERASURE_HEADER = "Fluxzero-Protected-Value-Erasure";
+
+    /** Reject operations requiring erasure when the current connection did not negotiate it. */
+    public static void requireProtectedValueErasure(Map<String, List<String>> headers) {
+        if (headers == null || headers.entrySet().stream().noneMatch(entry ->
+                PROTECTED_VALUE_ERASURE_HEADER.equalsIgnoreCase(entry.getKey())
+                && entry.getValue() != null && entry.getValue().contains("1"))) {
+            throw new UnsupportedOperationException("This Runtime does not support protected value erasure");
+        }
+    }
+
     /** Published-event replay can materialize directly into its configured Model collections. */
     public static final String LIVE_MODEL_MIGRATION_VERSION_HEADER = "Fluxzero-Live-Model-Migration-Version";
 

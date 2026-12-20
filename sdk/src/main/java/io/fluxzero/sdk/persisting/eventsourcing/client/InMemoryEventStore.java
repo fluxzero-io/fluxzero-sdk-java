@@ -16,6 +16,7 @@ package io.fluxzero.sdk.persisting.eventsourcing.client;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
@@ -65,6 +66,7 @@ import io.fluxzero.common.modeling.ModelCommitAssignment;
 import io.fluxzero.common.modeling.ModelCommitConflicts;
 import io.fluxzero.common.modeling.ModelRelationshipQueries;
 import io.fluxzero.sdk.persisting.eventsourcing.AggregateEventStream;
+import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.client.InMemoryMessageStore;
 
@@ -385,6 +387,13 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         } catch (Exception e) { return CompletableFuture.failedFuture(e); }
     }
 
+    private volatile InMemoryKeyValueStore protectedValues;
+
+    /** Binds this namespace's in-memory key-value store to its Model lifecycle. */
+    public void configureProtectedValues(InMemoryKeyValueStore store) {
+        protectedValues = store;
+    }
+
     @Override
     public CompletableFuture<CommitModelsResult> commitModels(CommitModels commit) {
         try {
@@ -421,6 +430,12 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 throw new UnsupportedOperationException("Model commit scheduling is not configured");
             }
             Map<Long, SerializedMessage> existingEvents = existingEvents(commit);
+            if (!existingEvents.isEmpty()) {
+                existingEvents.values().forEach(stored -> ProtectedValueKeys.restoreLinkedEvent(commit, stored));
+            }
+            if (!commit.getProtectedValueKeys().isEmpty() && protectedValues == null) {
+                throw new UnsupportedOperationException("Protected value erasure unavailable");
+            }
             commit.getSubsteps().stream()
                     .flatMap(substep ->
                                      substep.getTargets()
@@ -593,6 +608,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             }
             Runnable schedulesStored = deadlineEffects
                     ? modelScheduleWriter.apply(commit.getDeadlineUpdates()) : null;
+            if (!commit.getProtectedValueKeys().isEmpty()) {
+                protectedValues.link(commit);
+            }
             modelCommits.put(commit.getCommitId(), result);
             modelGraphProjectionSignals.add(
                     new ModelGraphProjectionSignal(
@@ -1231,6 +1249,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                                       .getParentId()));
             selected.forEach(modelNodeSchemaInvalidations::remove);
             modelNodeSchemaCompletions.values().forEach(nodes -> selected.forEach(nodes::remove));
+            if (protectedValues != null) {
+                protectedValues.erase(selected);
+            }
             selected.forEach(modelHeads::remove);
             selected.forEach(modelHeadHistory::remove);
             selected.forEach(modelStreams::remove);

@@ -20,6 +20,7 @@ import io.fluxzero.common.ConsistentHashing;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.internal.BinaryWire;
+import io.fluxzero.common.api.keyvalue.ProtectedValueKeys;
 import io.fluxzero.common.api.modeling.AwaitModelGraphProjection;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsWithRelationships;
@@ -89,6 +90,7 @@ import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
@@ -216,6 +218,18 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return resolveCurrentGraphIdentity(modelId, true, modelType, ModelBatchScope.Snapshot.EMPTY).entity().get().get();
     }
 
+    private boolean protectedValueErasure;
+
+    /** Configures erasure of newly managed protected values before this repository is used. */
+    public void configureProtectedValueErasure(boolean enabled) {
+        protectedValueErasure = enabled;
+    }
+
+    /** Whether automatic Model commands use the managed protected value lifecycle. */
+    public boolean managesProtectedValues() {
+        return protectedValueErasure;
+    }
+
     private UnaryOperator<DeserializingMessage> replayRestoration = UnaryOperator.identity();
 
     public DefaultModelRepository(
@@ -333,6 +347,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureAutomaticModelRouting(automaticModelRouting);
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
+        result.configureProtectedValueErasure(protectedValueErasure);
         result.configureReplayRestoration(replayRestoration);
         result.configureLocalEventHandlers(localEventHandlers);
         return result;
@@ -516,6 +531,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         String exactId = exactModelId(modelId);
         return executeDeletion(
                 DeleteModel.builder()
+                        .requireProtectedValueErasure(protectedValueErasure)
                         .deletionId(
                                 deletionId)
                         .modelId(exactId)
@@ -539,6 +555,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             @NonNull ModelDeletionPlan plan) {
         return executeDeletion(
                 DeleteModel.builder()
+                        .requireProtectedValueErasure(protectedValueErasure)
                         .deletionId(deletionId)
                         .modelId(plan.getModelId())
                         .cascade(plan.getCascade())
@@ -2946,7 +2963,33 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
+            if (protectedValueErasure) {
+                attachProtectedKeys(commit);
+            }
             return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+        }
+
+        private void attachProtectedKeys(CommitModels commit) {
+            List<List<String>> keys = null;
+            List<ModelCommitStep> steps = commit.getSubsteps();
+            for (int i = 0; i < steps.size(); i++) {
+                SerializedMessage event = steps.get(i).getEvent();
+                if (event == null || !event.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY)) {
+                    continue;
+                }
+                List<String> references = ProtectedValueKeys.from(event.getMetadata());
+                if (references.isEmpty()) { continue; }
+                String namespace = event.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
+                if (namespace == null || !Objects.equals(client.namespace(),
+                        client.forNamespace(namespace.isEmpty() ? null : namespace).namespace())) {
+                    throw new UnsupportedOperationException("Protected Model references must share the Model namespace");
+                }
+                if (keys == null) {
+                    keys = new ArrayList<>(java.util.Collections.nCopies(steps.size(), List.of()));
+                }
+                keys.set(i, references);
+            }
+            if (keys != null) { commit.setProtectedValueKeys(keys); }
         }
 
         /**
@@ -3009,6 +3052,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             if (candidate instanceof io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
+            }
+            if (!candidate.getProtectedValueKeys().isEmpty()) {
+                commit.setProtectedValueKeys(candidate.getProtectedValueKeys());
             }
             return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
                                original.eventCause);

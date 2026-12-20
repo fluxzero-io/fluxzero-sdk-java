@@ -50,6 +50,19 @@ public final class ModelCommitValidator {
             throw new IllegalArgumentException("Model commit guarantee is required");
         }
         requireNonEmpty(commit.getSubsteps(), "Model commit must contain at least one substep");
+        if (!commit.getProtectedValueKeys().isEmpty()) {
+            if (commit.getProtectedValueKeys().size() != commit.getSubsteps().size()) {
+                throw new IllegalArgumentException("Protected key lists must correspond to Model substeps");
+            }
+            for (int i = 0; i < commit.getSubsteps().size(); i++) {
+                if (!commit.getProtectedValueKeys().get(i).isEmpty()) {
+                    if (commit.getSubsteps().get(i).getEvent() == null) {
+                        throw new IllegalArgumentException("Protected keys require a Model event");
+                    }
+                    uniqueIds(commit.getProtectedValueKeys().get(i), "protected key");
+                }
+            }
+        }
         validateReadStateIndices(commit.getReadModelStateIndices(), commit.getReadModelIds().size(),
                                  commit.getReadStateIndex(), "read Model");
         validateReadStateIndices(commit.getReadRelationshipStateIndices(), commit.getReadRelationships().size(),

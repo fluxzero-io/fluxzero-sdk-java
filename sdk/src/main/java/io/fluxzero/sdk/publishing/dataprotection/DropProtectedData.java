@@ -23,8 +23,10 @@ import java.lang.annotation.Target;
  * Indicates that a message handler method or constructor is the final usage point for protected data.
  * <p>
  * When a handler is annotated with {@code @DropProtectedData}, any {@link ProtectData}-annotated fields in the
- * payload will be injected for this invocation. After the handler method completes, the protected data will be
- * permanently deleted from persistence.
+ * payload are injected for this invocation and deleted from persistence before the handler body runs.
+ * Even a failed handler cannot rely on retrieving them again. On a custom command handler applying the
+ * payload through {@code Fluxzero.assertAndApply(command)}, this annotation consumes the command reference.
+ * The resulting event has its own protected references.
  * <p>
  * This annotation is useful to ensure that sensitive data does not linger longer than needed, satisfying
  * data minimization principles and privacy requirements (e.g. GDPR).
@@ -36,7 +38,7 @@ import java.lang.annotation.Target;
  * void handle(RegisterCitizen event) {
  *     // Use sensitive data for validation or audit
  *     audit(event.getSocialSecurityNumber());
- *     // After this handler, the socialSecurityNumber is permanently removed from storage
+ *     // The retained copy was already removed before invocation.
  * }
  * }</pre>
  *

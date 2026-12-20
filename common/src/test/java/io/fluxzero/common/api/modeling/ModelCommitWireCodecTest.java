@@ -94,6 +94,22 @@ class ModelCommitWireCodecTest {
     }
 
     @Test
+    void protectedKeysUseLosslessEncodingAndOrdinaryCommitsStayCompact() throws Exception {
+        var request = commit("protected-wire", false);
+        var batch = new RequestBatch<>(List.of(request));
+        assertFalse(JsonUtils.valueToTree(request).has("protectedValueKeys"));
+        assertEquals(batch, ModelCommitWireCodec.tryDecode(ModelCommitWireCodec.tryEncode(batch)));
+        request.setProtectedValueKeys(List.of(List.of("fz-protected-1:one")));
+        assertNull(ModelCommitWireCodec.tryEncode(batch));
+        for (var format : WebSocketTransportFormat.values()) {
+            var codec = WebSocketTransportCodecs.forFormat(format, JsonUtils.writer, List.of(ModelWebSocketCodec.INSTANCE));
+            assertEquals(batch, codec.decode(codec.encode(batch)), format.toString());
+        }
+        request.setProtectedValueKeys(List.of(List.of("one"), List.of("two")));
+        assertThrows(IllegalArgumentException.class, () -> ModelCommitValidator.validate(request));
+    }
+
+    @Test
     void routedCommitEventsRequireAnExplicitNativeEnvelopeCapability() throws Exception {
         var commit = commit("routed", false);
         commit.getSubsteps().getFirst().getEvent().setRoute("partition/one");
