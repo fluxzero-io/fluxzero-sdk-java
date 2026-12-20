@@ -30,8 +30,29 @@ the key-value store is offline.
 ## @DropProtectedData: remove when done
 
 <Jdoclink className="DropProtectedData" /> marks a handler as the final use of its payload’s protected values.
-The SDK restores the values in memory and deletes their stored copies before validating the command.
-If validation fails, the handler body never runs and a retry cannot recover those values.
+The SDK restores the values for validation and keeps them available until the handler returns or its
+`CompletionStage` completes. It also deletes them if the handler fails, the stage is cancelled, or
+validation rejects the restored command before the handler runs. A retry may therefore receive `null`.
+If deletion fails, the SDK logs an error and preserves the handler result. The value can remain in storage.
+
+### Choose which commands to keep
+
+If several consumers need the same command, you can turn off command cleanup for a whole package
+and its subpackages in `package-info.java`.
+
+```java
+@DropProtectedData(disabled = true)
+package com.example.orders;
+
+import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
+```
+
+Use `@DropProtectedData` on an individual command to opt back in. The handler method or constructor
+takes precedence over the command type, followed by the nearest annotated command package. You can
+also compose these settings on your own annotations. Command settings do not carry over to events.
+
+A passive handler ignores command and package settings. It only drops values when its own method
+or constructor requests it. An active handler can still remove a value before a passive handler reads it.
 
 Protection does not redact values you copy into logs, Model state, documents or snapshots. See
 [Model state and protection boundaries](/docs/guides/modeling-and-persistence/model-state-boundaries/).
@@ -136,9 +157,10 @@ from earlier attempts. This also covers a retry that makes no change and a confi
 An uncertain outcome, manual position management, a failed cleanup or a crash can leave values behind.
 There is no expiry or backfill.
 
-If you write your own `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData`
-on the handler for the command's last use. The resulting event has separate references. A drop happens
-before the handler body runs, so a failed handler cannot depend on recovering the command values on retry.
+Use `@DropProtectedData(disabled = true)` to retain unused command inputs. This leaves Model links and
+permanent Model deletion unchanged. Your own `@HandleCommand` calling `Fluxzero.assertAndApply(command)`
+keeps the command values by default. Choose a last use on the handler, command or command package.
+The resulting event has separate references.
 
 The messages remain in their logs. A shared key is still readable through any referencing message until
 the last link is removed with erasure enabled. A Model can reference a value in another namespace, but

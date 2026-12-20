@@ -758,6 +758,50 @@ class ProtectedValueErasureTest {
     }
 
     @Test
+    void automaticDropOverrideOnlyAffectsUnusedCommandInputs() throws Exception {
+        var client = new ObservingClient();
+        var fixture = TestFixture.createAsync(enabled(), client);
+        var app = fixture.getFluxzero();
+        var id = new ContactId("policy");
+        fixture.givenCommands(new KeepInput(id, "first"));
+        String linked = key(app, COMMAND);
+        assertEquals(linked, key(app, EVENT));
+        fixture.givenCommands(new KeepInput(id, "first"));
+        String retained = key(app, COMMAND);
+        fixture.givenCommands(new LastInput(id, "second"));
+        String reused = key(app, COMMAND);
+        assertEquals(reused, key(app, EVENT));
+        fixture.givenCommands(new LastInput(id, "second"));
+        client.assertReleased(app);
+        assertEquals("first", app.keyValueStore().get(linked));
+        assertEquals("second", app.keyValueStore().get(reused));
+        app.modelRepository().deleteModel(id, ModelDeletionCascade.NONE).join();
+        assertNull(app.keyValueStore().get(linked));
+        assertNull(app.keyValueStore().get(reused));
+        assertEquals("first", app.keyValueStore().get(retained));
+    }
+
+    @Test
+    void explicitHandlerConsumesOnlyAfterItsLastUseEvenOnFailure() {
+        var seen = new java.util.concurrent.atomic.AtomicReference<String>();
+        var handler = new Object() {
+            @HandleCommand @DropProtectedData
+            void handle(Change command) {
+                var app = Fluxzero.get();
+                seen.set(app.keyValueStore().get(key(app, COMMAND)));
+                throw new IllegalStateException("Failed after reading the value");
+            }
+        };
+        var builder = enabled().configureAutomaticModelHandling(AutomaticModelHandling.DISABLED);
+        var fixture = TestFixture.createAsync(builder, handler);
+        fixture.whenCommand(new Change(new ContactId("failed"), "secret"))
+                .expectExceptionalResult(TechnicalException.class);
+        assertEquals("secret", seen.get());
+        var app = fixture.getFluxzero();
+        assertNull(app.keyValueStore().get(key(app, COMMAND)));
+    }
+
+    @Test
     void explicitDropConsumesCommandValueEvenWhenValidationRejectsIt() {
         var handler = new Object() {
             @HandleCommand @DropProtectedData
@@ -1060,6 +1104,16 @@ class ProtectedValueErasureTest {
 
     private record Append(ContactId id, @ProtectData String email) {
         @Apply Contact update(Contact current) { return new Contact(id, current.email + email); }
+    }
+
+    @DropProtectedData(disabled = true)
+    private record KeepInput(ContactId id, @ProtectData String email) {
+        @Apply Contact update(@jakarta.annotation.Nullable Contact current) { return new Contact(id, email); }
+    }
+
+    @DropProtectedData
+    private record LastInput(ContactId id, @ProtectData String email) {
+        @Apply Contact update(Contact current) { return new Contact(id, email); }
     }
 
     private record Register(ContactId id, @ProtectData String email) {

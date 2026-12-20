@@ -1,6 +1,6 @@
 Use `@ProtectData` when a field must stay out of the ordinary serialized payload. Fluxzero stores the value separately
 in KV, puts only a field-to-key reference in message metadata, serializes the field as `null`, and restores it for
-handling. Put `@DropProtectedData` only on the trusted handler that should consume the value for the last time.
+handling. Choose `@DropProtectedData` only at the last use of a protected value.
 
 ## Independent Model events
 
@@ -38,8 +38,7 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
   remove a field without hiding its unused key from cleanup. Split upcasts keep shared command inputs
   even when one part succeeds. There is no expiry or backfill.
 - With a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on
-  that handler at last use. The SDK deletes the stored command values before payload validation, even
-  if validation prevents the handler from running. The event has its own references.
+  that handler at last use. The event has its own references.
 
 ### Choose permanent erasure
 
@@ -60,18 +59,21 @@ Upgrade every Runtime node and every writing SDK, including migration applicatio
 producers. A new writer refuses a same-namespace managed reference when the event store cannot
 link it. Old writers omit the keys. A retry that becomes a no-op can erase values used by unlinked events.
 
-## Deletion happens before handler invocation
+## Resolve the drop policy
 
-The interceptor order for a dropping handler is:
+For a command, use the first declaration on the handler method or constructor, command type, then
+the command package or its ancestors, nearest first. Composed annotations work at each level.
+`@DropProtectedData(disabled = true)` retains inputs. A closer `@DropProtectedData` opts back in.
+Custom handlers retain inputs by default. Automatic Model handling follows the managed lifecycle
+above. Disabling cleanup leaves Model registration and permanent deletion intact.
 
-```text
-KV read -> inject protected value into a handler payload -> delete KV entry -> invoke handler
-```
+Passive handlers and passive consumers ignore command and package settings. A declaration on their
+own handler still applies. Events and other message types use only their own handler declaration.
 
-Deletion is therefore not conditional on handler success. If validation, an invariant, or the handler
-body fails after restoration, the protected value remains deleted. A retry or later handler may receive `null`.
-Do not claim that deletion happens after the handler completes, and do not design retry correctness around recovering
-the raw value after a failed dropping handler.
+For custom handlers the SDK restores, validates and invokes the handler before deleting the values.
+Cleanup waits for a returned `CompletionStage`, including failure or cancellation. Validation rejection
+after restoration also triggers cleanup. A retry or later consumer may receive `null`. If deletion fails,
+the SDK logs the error and preserves the handler outcome. Monitor these errors for retained values.
 
 ## Model the trusted boundary
 
@@ -170,8 +172,7 @@ fixture.whenCommand(new OpenSupportTicket(ticketId, "person@example.test"))
 ```
 
 Add a second scenario whose dropping handler captures the same key and then throws. The post-action KV
-assertion is still `null`; that test records the pre-handler-deletion limitation instead of accidentally promising
-success-conditioned deletion.
+assertion is still `null`. Check the value inside the handler as well to verify the timing.
 
 ## Prove later-handler visibility with the right message shape
 

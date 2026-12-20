@@ -65,6 +65,14 @@ public interface HandlerInvoker extends HandlerDescriptor {
         return null;
     }
 
+    /** Returns the original invoker beneath any standard delegating invokers. */
+    static HandlerInvoker unwrap(HandlerInvoker invoker) {
+        while (invoker instanceof DelegatingHandlerInvoker wrapper) {
+            invoker = wrapper.delegate;
+        }
+        return invoker;
+    }
+
     /**
      * Returns a no-op invoker that performs no action and returns {@code null}.
      */

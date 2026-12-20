@@ -58,6 +58,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.AccessibleObject;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -67,8 +68,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -107,8 +111,7 @@ import static java.util.stream.Collectors.toCollection;
  *       <li>Looks for protected data references in the message metadata.</li>
  *       <li>If present, retrieves the original values from memory or the store using the generated keys.</li>
  *       <li>Injects the retrieved values back into the message payload before invocation.</li>
- *       <li>If the target method is annotated with {@link DropProtectedData}, the retained values are removed after
- *       injection.</li>
+ *       <li>Applies {@link DropProtectedData} after handling, including asynchronous completion or failure.</li>
  *     </ul>
  *   </li>
  * </ul>
@@ -128,7 +131,7 @@ import static java.util.stream.Collectors.toCollection;
  *   @DropProtectedData
  *   public void auditSensitive(@ProtectData String secretField, ...) {
  *     ...
- *     // The stored secret has already been removed.
+ *     // The stored secret is removed after this invocation.
  *   }
  * }
  * }
@@ -710,15 +713,16 @@ public class DataProtectionInterceptor
                             return null;
                         }
                         DeserializingMessage handledMessage = restored.message();
-                        if (handledMessage != message) {
-                            HandlerInvoker restoredInvoker = handler.getInvokerOrNull(handledMessage);
-                            if (restoredInvoker == null) {
-                                throw new UnsupportedOperationException(
-                                        "Restoring protected data changed the payload type in an unsupported way.");
-                            }
-                            return handledMessage.apply(m -> restoredInvoker.invoke(combiner));
+                        if (handledMessage == message) {
+                            return invokeRestored(restored, invoker, () -> invoker.invoke(combiner));
                         }
-                        return invoker.invoke(combiner);
+                        HandlerInvoker restoredInvoker = handler.getInvokerOrNull(handledMessage);
+                        if (restoredInvoker == null) {
+                            throw new UnsupportedOperationException(
+                                    "Restoring protected data changed the payload type in an unsupported way.");
+                        }
+                        return invokeRestored(restored, restoredInvoker,
+                                              () -> handledMessage.apply(m -> restoredInvoker.invoke(combiner)));
                     }
 
                     @Override
@@ -832,18 +836,45 @@ public class DataProtectionInterceptor
             if (restored.skip()) {
                 return null;
             }
-            DeserializingMessage handledMessage = restored.message();
-            if (handledMessage != m) {
-                return handledMessage.apply(function::apply);
-            }
-            return function.apply(m);
+            return invokeRestored(restored, invoker, () -> restored.message() == m
+                    ? function.apply(m) : restored.message().apply(function::apply));
         };
+    }
+
+    /** Whether a custom handler consumes the restored references at the end of this invocation. */
+    private static boolean dropsAfterHandling(DeserializingMessage message, HandlerInvoker invoker) {
+        // The automatic Model handler uses a synthetic invoker. It can reuse command keys in an event,
+        // so only ProtectedCommand may release its unused inputs after commit and position acknowledgement.
+        if (invoker.getMethod().equals(HandlerInvoker.noOp().getMethod())) {
+            // Only a known callable has its own last use. An opaque decorator may wrap the Model handler.
+            HandlerInvoker original = HandlerInvoker.unwrap(invoker);
+            if (!(original instanceof HandlerInvoker.SimpleInvoker) || original == HandlerInvoker.noOp()) {
+                return false;
+            }
+        }
+        DropPolicy explicit = DropPolicy.onHandler(invoker.getMethod());
+        if (explicit != DropPolicy.DEFAULT) { return explicit == DropPolicy.DROP; }
+        return message.getMessageType() == MessageType.COMMAND && !invoker.isPassive() && !passiveConsumer(message)
+               && DropPolicy.onCommand(message.getPayloadClass()) == DropPolicy.DROP;
+    }
+
+    /** Whether automatic lifecycle management may release this command's unused managed references. */
+    public static boolean releasesAutomaticCommand(DeserializingMessage message) {
+        return !passiveConsumer(message) && DropPolicy.onCommand(message.getPayloadClass()) != DropPolicy.RETAIN;
+    }
+
+    private static boolean passiveConsumer(DeserializingMessage message) {
+        if (message.getContext(ConsumerConfiguration.class).map(ConsumerConfiguration::passive).orElse(false)) {
+            return true;
+        }
+        Tracker tracker = message.getIndex() == null ? null : Tracker.current.get();
+        return tracker != null && tracker.getConfiguration().passive();
     }
 
     @SuppressWarnings("unchecked")
     private RestoredMessage restoreProtectedData(DeserializingMessage input, HandlerDescriptor invoker) {
         if (!input.containsMetadata(METADATA_KEY)) {
-            return new RestoredMessage(input, false);
+            return new RestoredMessage(input, false, null, null, null);
         }
         DeserializingMessage m = input.getIndex() == null
                 ? input.getContext(PendingProtectedData.class).map(local -> local.resolveReferences(input)).orElse(input)
@@ -878,7 +909,7 @@ public class DataProtectionInterceptor
                         missingFields, m.getMessageId(), invoker.getMethod());
                 case SKIP -> {
                     publishIgnoreMessageMetric(m, invoker);
-                    return new RestoredMessage(m, true);
+                    return new RestoredMessage(m, true, null, null, null);
                 }
                 case FAIL -> throw new MissingProtectedDataException(missingFields);
                 case DEFAULT, HANDLE -> {
@@ -891,23 +922,19 @@ public class DataProtectionInterceptor
                 new RestoredValue(getProtectedDataNamespace(m), snapshot(failedFields.contains(field)
                         ? readProperty(field, payload).orElse(null) : protectedValues.get(field)))));
         m.withoutContext(ProtectionContext.class).putContext(ProtectionContext.class, protectionContext);
-        boolean dropProtectedData = invoker.getMethod().isAnnotationPresent(DropProtectedData.class);
         if (payload != null && payload.getClass().isRecord()) {
             JsonNode payloadTree = serializer.convert(payload, JsonNode.class);
-            protectedFields.forEach((fieldName, key) -> restoreProtectedField(
-                    m, payload, payloadTree, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
-            return new RestoredMessage(m.withPayload(serializer.convert(payloadTree, payload.getClass())), false);
+            protectedFields.keySet().forEach(field -> restoreProtectedField(
+                    m, payload, payloadTree, field, protectedValues, failedFields));
+            return new RestoredMessage(m.withPayload(serializer.convert(payloadTree, payload.getClass())),
+                                       false, protectedFields.values(), store, pending);
         }
-        if (payload != null && pending != null) {
-            Object restoredPayload = pending.getOrCreateRestoredPayload(
-                    () -> serializer.deserialize(serializer.serialize(payload)));
-            protectedFields.forEach((fieldName, key) -> restoreProtectedField(
-                    m, payload, restoredPayload, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
-            return new RestoredMessage(m.withPayload(restoredPayload), false);
-        }
-        protectedFields.forEach((fieldName, key) -> restoreProtectedField(
-                m, payload, payload, fieldName, key, protectedValues, failedFields, dropProtectedData, store, pending));
-        return new RestoredMessage(m, false);
+        Object target = payload != null && pending != null ? pending.getOrCreateRestoredPayload(
+                () -> serializer.deserialize(serializer.serialize(payload))) : payload;
+        protectedFields.keySet().forEach(field -> restoreProtectedField(
+                m, payload, target, field, protectedValues, failedFields));
+        return new RestoredMessage(target == payload ? m : m.withPayload(target),
+                                   false, protectedFields.values(), store, pending);
     }
 
     private PendingProtectedData getPendingProtectedData(DeserializingMessage message) {
@@ -963,24 +990,14 @@ public class DataProtectionInterceptor
 
     private enum RestoreFailure { INSTANCE }
 
-    private void restoreProtectedField(DeserializingMessage message, Object logicalPayload, Object payload, String fieldName, String key,
-                                        Map<String, Object> protectedValues, Set<String> failedFields,
-                                        boolean dropProtectedData, KeyValueStore store,
-                                        PendingProtectedData pending) {
+    private void restoreProtectedField(DeserializingMessage message, Object logicalPayload, Object payload,
+                                       String fieldName, Map<String, Object> protectedValues, Set<String> failedFields) {
         if (!failedFields.contains(fieldName)) {
             try {
                 writeProtectedProperty(logicalPayload, payload, fieldName, protectedValues.get(fieldName));
             } catch (Exception e) {
                 message.putContext(RestoreFailure.class, RestoreFailure.INSTANCE);
                 log.warn("Failed to set protected field {}", fieldName, e);
-            }
-        }
-        if (dropProtectedData) {
-            if (store == null) {
-                pending.remove(key);
-            } else {
-                KeyValueStore targetStore = store;
-                AsyncCompletionScope.await(() -> targetStore.delete(key, Guarantee.STORED));
             }
         }
     }
@@ -1089,10 +1106,6 @@ public class DataProtectionInterceptor
             return values.get(key);
         }
 
-        private synchronized void remove(String key) {
-            values.remove(key);
-        }
-
         private synchronized boolean isEmpty() {
             return values.isEmpty();
         }
@@ -1135,7 +1148,95 @@ public class DataProtectionInterceptor
         }
     }
 
-    private record RestoredMessage(DeserializingMessage message, boolean skip) {
+    /** Message context callback for observing a completed drop, including in-memory local delivery. */
+    @FunctionalInterface
+    public interface DropObserver {
+        /** Called once the invocation's protected references have been removed. */
+        void dropped(String messageId);
+    }
+
+    private record RestoredMessage(DeserializingMessage message, boolean skip, Collection<String> keys,
+                                   KeyValueStore store, PendingProtectedData pending) {}
+
+    private Object invokeRestored(RestoredMessage restored, HandlerInvoker invoker, Supplier<Object> handler) {
+        if (restored.keys == null || !dropsAfterHandling(restored.message, invoker)) { return handler.get(); }
+        // Resolve the policy on the actual handler selected for the restored payload.
+        var keys = new LinkedHashSet<>(restored.keys);
+        Object result;
+        try {
+            result = handler.get();
+        } catch (Throwable failure) {
+            drop(restored, keys, failure);
+            throw failure;
+        }
+        if (result instanceof CompletionStage<?> stage) {
+            // Keep cleanup independent of cancellation of the caller's future.
+            var completed = new CompletableFuture<Object>();
+            BiConsumer<Object, Throwable> finish = (value, failure) -> {
+                try {
+                    drop(restored, keys, failure);
+                } finally {
+                    if (failure == null) { completed.complete(value); }
+                    else { completed.completeExceptionally(failure); }
+                }
+            };
+            if (alreadyCompleted(stage)) {
+                stage.whenComplete(finish);
+            } else {
+                // Both cleanup and inline error-handler retries may need the KV response thread.
+                stage.whenCompleteAsync(finish, Thread::startVirtualThread);
+            }
+            return completed;
+        }
+        drop(restored, keys, null);
+        return result;
+    }
+
+    private static boolean alreadyCompleted(CompletionStage<?> stage) {
+        try {
+            // MinimalStage supports conversion but its own isDone() throws.
+            return stage.toCompletableFuture().isDone();
+        } catch (UnsupportedOperationException ignored) {
+            return false;
+        }
+    }
+
+    private void drop(RestoredMessage restored, Set<String> keys, Throwable failure) {
+        boolean removed = true;
+        for (String key : keys) {
+            try {
+                AsyncCompletionScope.await(() -> remove(restored, key));
+            } catch (RuntimeException e) {
+                // Retrying a completed business action cannot recover a partially deleted input.
+                removed = false;
+                Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+                if (failure != null && cause != failure) { failure.addSuppressed(cause); }
+                log.error("Could not drop protected data for message {} ({})",
+                          restored.message.getMessageId(), cause.getClass().getSimpleName());
+            }
+        }
+        if (removed) {
+            try {
+                restored.message.getContext(DropObserver.class)
+                        .ifPresent(observer -> observer.dropped(restored.message.getMessageId()));
+            } catch (RuntimeException e) {
+                log.warn("Protected data drop observer failed ({})", e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private CompletableFuture<Void> remove(RestoredMessage restored, String key) {
+        if (restored.store != null) { return restored.store.delete(key, Guarantee.STORED); }
+        // A local async handler may still be running when the gateway publishes its message.
+        PendingProtectedData pending = restored.pending;
+        synchronized (pending) {
+            if (!pending.externalized) {
+                pending.values.remove(key);
+                return CompletableFuture.completedFuture(null);
+            }
+        }
+        String stored = pending.legacyKeys == null ? key : pending.legacyKeys.getOrDefault(key, key);
+        return keyValueStore.forNamespace(pending.namespace).delete(stored, Guarantee.STORED);
     }
 
     private static final class ProtectionContext {

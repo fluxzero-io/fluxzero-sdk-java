@@ -107,7 +107,8 @@ final class ProtectedCommand {
         var metadata = original == null ? message.getMetadata() : original.getMetadata();
         List<String> keys = DataProtectionInterceptor.managedKeys(metadata);
         String namespace = metadata.get(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
-        if (keys.isEmpty() || namespace == null || message.isSplitCommand()) { return null; }
+        if (keys.isEmpty() || namespace == null || message.isSplitCommand()
+            || !DataProtectionInterceptor.releasesAutomaticCommand(message)) { return null; }
         var client = Fluxzero.get().client();
         var owner = client.forNamespace(namespace.isEmpty() ? null : namespace);
         var writer = client.forNamespace(ClientUtils.getConsumerNamespace(message));
