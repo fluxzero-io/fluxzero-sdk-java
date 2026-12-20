@@ -558,17 +558,20 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     }
                     // A silent skip is final only after any asynchronous interceptor has also
                     // finished successfully. A failure must reach the caller before trying another handler.
-                    skipped = invoker.wasSkipped() && (!(result instanceof CompletableFuture<?> task)
-                            || task.isDone() && !task.isCompletedExceptionally());
+                    boolean reported = invoker.wasSkipped();
+                    var asynchronous = result instanceof CompletableFuture<?> stage && (reported || invoker.maySkip())
+                            ? stage.toCompletableFuture() : null;
+                    skipped = reported && (asynchronous == null
+                            || asynchronous.isDone() && !asynchronous.isCompletedExceptionally());
                     if (skipped) {
                         return;
                     }
-                    if (result instanceof CompletableFuture<?> asynchronous && invoker.maySkip()) {
+                    if (asynchronous != null) {
                         CompletableFuture<Object> response = responseFuture(asynchronous);
                         if (deferredCompletions == null) {
                             deferredCompletions = new ArrayList<>();
                         }
-                        deferredLog = invoker.isSkipPending() || invoker.wasSkipped();
+                        deferredLog = reported || invoker.isSkipPending() || invoker.wasSkipped();
                         if (request && !passive && deferredLog) {
                             waiting = new ArrayList<>();
                         }

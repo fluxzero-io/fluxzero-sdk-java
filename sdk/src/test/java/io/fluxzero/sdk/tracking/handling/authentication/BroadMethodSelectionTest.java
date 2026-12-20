@@ -23,6 +23,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerInspector;
 import io.fluxzero.common.handling.HandlerInvoker;
@@ -73,12 +74,14 @@ import org.slf4j.LoggerFactory;
 import java.lang.reflect.Executable;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
@@ -356,6 +359,52 @@ class BroadMethodSelectionTest {
         assertEquals("other", response.join());
         assertEquals(2, checks.get());
         assertEquals(2, effects.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportedSkipWaitsForTheEnclosingStage(boolean failed) {
+        var gate = new CompletableFuture<Void>();
+        var failure = new IllegalStateException("interceptor failed");
+        if (failed) {
+            gate.completeExceptionally(failure);
+        }
+        var first = new Handler<DeserializingMessage>() {
+            public Class<?> getTargetClass() { return getClass(); }
+            public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+                return Optional.of(new HandlerInvoker.DelegatingHandlerInvoker(HandlerInvoker.noOp()) {
+                    public Object invoke(BiFunction<Object, Object, Object> combiner) {
+                        return failed ? gate.minimalCompletionStage() : gate;
+                    }
+                    public boolean wasSkipped() { return true; }
+                });
+            }
+        };
+        var calls = new AtomicInteger();
+        @LocalHandler class Alternative {
+            @HandleCommand String respond(Greet request) {
+                calls.incrementAndGet();
+                return "open";
+            }
+        }
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(NoOpUserProvider.INSTANCE), List.of(new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        var registry = new LocalHandlerRegistry(factory, DispatchInterceptor.noOp);
+        registry.registerHandler(first, (c, e) -> true);
+        registry.registerHandler(new Alternative(), (c, e) -> true);
+        var input = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+        var response = registry.handle(input, false).orElseThrow();
+        assertEquals(0, calls.get());
+        if (failed) {
+            assertSame(failure, assertThrows(CompletionException.class, response::join).getCause());
+        } else {
+            assertFalse(response.isDone());
+            gate.complete(null);
+            assertTrue(response.isDone());
+            assertEquals("open", response.join());
+            assertEquals(1, calls.get());
+        }
     }
 
     enum WaitingHandler { LOOKUP_FAILURE, REVOKED, CHANGED_USER, INTERCEPTOR_FAILURE, EARLY_FAILURE, OPEN, CAPTURED_CONTEXT }
