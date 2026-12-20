@@ -64,6 +64,8 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 final class NativeWebRequestClient implements AutoCloseable {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration MAX_SERVER_WAIT = Duration.ofMinutes(1);
+    private static final Duration MAX_TIMER_DELAY = Duration.ofNanos(Long.MAX_VALUE);
     private static final int MAX_REDIRECTS = 5;
     private static final Executor HTTP_EXECUTOR = newWorkerExecutor("fluxzero-native-http-");
     private static final Executor CONTINUATION_EXECUTOR = task ->
@@ -73,55 +75,51 @@ final class NativeWebRequestClient implements AutoCloseable {
     private final MemoizingSupplier<HttpClient> nonRedirectingHttpClient;
     private final Serializer serializer;
     private final int maxConcurrentPerOrigin;
+    private final boolean honorRetryAfter;
     private final Map<HttpOrigin, Integer> activeOrigins = new HashMap<>();
-    private final Set<CancellableRequestFuture> limitedRequests = new HashSet<>();
-    private boolean closed;
+    private final Set<CancellableRequestFuture> cancellableRequests = new HashSet<>();
+    private volatile boolean closed;
     private final Function<Duration, CompletableFuture<Void>> retryDelay;
 
     NativeWebRequestClient(Serializer serializer) {
-        this(serializer, 0);
+        this(serializer, 0, false);
     }
 
-    NativeWebRequestClient(Serializer serializer, int maxConcurrentPerOrigin) {
+    NativeWebRequestClient(Serializer serializer, int maxConcurrentPerOrigin, boolean honorRetryAfter) {
         this(() -> newHttpClient(HttpClient.Redirect.NORMAL), () -> newHttpClient(HttpClient.Redirect.NEVER),
-             serializer, NativeWebRequestClient::delay, maxConcurrentPerOrigin);
+             serializer, NativeWebRequestClient::delay, maxConcurrentPerOrigin, honorRetryAfter);
     }
 
     NativeWebRequestClient(HttpClient httpClient, Serializer serializer,
                            Function<Duration, CompletableFuture<Void>> retryDelay, int maxConcurrentPerOrigin) {
-        this(() -> httpClient, () -> httpClient, serializer, retryDelay, maxConcurrentPerOrigin);
+        this(() -> httpClient, () -> httpClient, serializer, retryDelay, maxConcurrentPerOrigin, false);
     }
 
     NativeWebRequestClient(HttpClient httpClient, Serializer serializer) {
-        this(() -> httpClient, () -> httpClient, serializer, NativeWebRequestClient::delay);
+        this(httpClient, serializer, NativeWebRequestClient::delay);
     }
 
     NativeWebRequestClient(HttpClient httpClient, Serializer serializer,
                            Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(() -> httpClient, () -> httpClient, serializer, retryDelay);
+        this(httpClient, serializer, retryDelay, 0);
     }
 
     NativeWebRequestClient(HttpClient redirectingHttpClient, HttpClient nonRedirectingHttpClient,
                            Serializer serializer, Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(() -> redirectingHttpClient, () -> nonRedirectingHttpClient, serializer, retryDelay);
+        this(() -> redirectingHttpClient, () -> nonRedirectingHttpClient, serializer, retryDelay, 0, false);
         this.redirectingHttpClient.get();
         this.nonRedirectingHttpClient.get();
-    }
-
-    private NativeWebRequestClient(Supplier<HttpClient> redirectingHttpClient,
-                                   Supplier<HttpClient> nonRedirectingHttpClient,
-                                   Serializer serializer, Function<Duration, CompletableFuture<Void>> retryDelay) {
-        this(redirectingHttpClient, nonRedirectingHttpClient, serializer, retryDelay, 0);
     }
 
     NativeWebRequestClient(Supplier<HttpClient> redirectingHttpClient,
                            Supplier<HttpClient> nonRedirectingHttpClient,
                            Serializer serializer, Function<Duration, CompletableFuture<Void>> retryDelay,
-                           int maxConcurrentPerOrigin) {
+                           int maxConcurrentPerOrigin, boolean honorRetryAfter) {
         if (maxConcurrentPerOrigin < 0) {
             throw new IllegalArgumentException("maxConcurrentPerOrigin must be >= 0");
         }
         this.maxConcurrentPerOrigin = maxConcurrentPerOrigin;
+        this.honorRetryAfter = honorRetryAfter;
         this.redirectingHttpClient = memoize(() -> Objects.requireNonNull(redirectingHttpClient.get()));
         this.nonRedirectingHttpClient = memoize(() -> Objects.requireNonNull(nonRedirectingHttpClient.get()));
         this.serializer = Objects.requireNonNull(serializer);
@@ -319,29 +317,39 @@ final class NativeWebRequestClient implements AutoCloseable {
             WebRequest request, SerializedMessage serializedRequest, WebRequestSettings settings,
             RedirectPolicy redirectPolicy, int retriesRemaining, Instant deadline, RequestOutcome exhaustedResult,
             CancellableRequestFuture requestFuture, MetricState metricState) {
-        Duration delay = normalizedRetryDelay(settings);
+        Duration delay = honorRetryAfter && exhaustedResult.failure() == null
+                ? settings.nextHttpRetryDelay(exhaustedResult.response()) : settings.nextRetryDelay();
         Duration remaining = Duration.between(Instant.now(), deadline);
-        if (remaining.isNegative() || remaining.isZero() || delay.compareTo(remaining) >= 0) {
+        // Preserve longer local delays, but never shorten a server minimum to fit a limit.
+        if (delay.compareTo(remaining) >= 0 || delay.compareTo(MAX_TIMER_DELAY) > 0
+            || (delay.compareTo(MAX_SERVER_WAIT) > 0 && delay.compareTo(settings.getRetryDelay()) > 0)) {
             return CompletableFuture.completedFuture(exhaustedResult);
+        }
+        if (honorRetryAfter && maxConcurrentPerOrigin == 0 && delay.isPositive() && !trackRetry(requestFuture)) {
+            return requestFuture.cancelRetry();
         }
         CompletableFuture<Void> delayFuture = retryDelay.apply(delay);
         requestFuture.track(delayFuture);
-        return delayFuture.thenCompose(ignored -> Instant.now().isBefore(deadline)
-                ? send(request, serializedRequest, settings, redirectPolicy, retriesRemaining - 1,
-                       deadline, requestFuture, metricState)
-                : CompletableFuture.completedFuture(exhaustedResult));
-    }
-
-    private Duration normalizedRetryDelay(WebRequestSettings settings) {
-        return settings.nextRetryDelay();
+        Function<Void, CompletableFuture<RequestOutcome>> retry = ignored -> {
+            // Close may still be running a cancellation callback for another request.
+            if (closed) {
+                return requestFuture.cancelRetry();
+            }
+            return Instant.now().isBefore(deadline)
+                    ? send(request, serializedRequest, settings, redirectPolicy, retriesRemaining - 1,
+                           deadline, requestFuture, metricState)
+                    : CompletableFuture.completedFuture(exhaustedResult);
+        };
+        // Keep HTTP work off the shared timeout thread.
+        return delayFuture.isDone() ? delayFuture.thenCompose(retry)
+                : delayFuture.thenComposeAsync(retry, HTTP_EXECUTOR);
     }
 
     private static CompletableFuture<Void> delay(Duration duration) {
         if (duration.isZero()) {
             return CompletableFuture.completedFuture(null);
         }
-        return CompletableFuture.runAsync(
-                () -> {}, CompletableFuture.delayedExecutor(duration.toNanos(), NANOSECONDS, HTTP_EXECUTOR));
+        return new CompletableFuture<Void>().completeOnTimeout(null, duration.toNanos(), NANOSECONDS);
     }
 
     private HttpRequest asHttpRequest(WebRequest request, SerializedMessage serializedRequest,
@@ -491,7 +499,7 @@ final class NativeWebRequestClient implements AutoCloseable {
     }
 
     private HttpClient httpClient(MemoizingSupplier<HttpClient> supplier) {
-        if (maxConcurrentPerOrigin == 0) {
+        if (maxConcurrentPerOrigin == 0 && (!honorRetryAfter || supplier.isCached() && !closed)) {
             return supplier.get();
         }
         synchronized (activeOrigins) {
@@ -510,25 +518,43 @@ final class NativeWebRequestClient implements AutoCloseable {
                 return false;
             }
             activeOrigins.put(origin, count + 1);
-            limitedRequests.add(request);
+            cancellableRequests.add(request);
             return true;
         }
+    }
+
+    // Without an origin limit, track a request for shutdown only once it needs to wait.
+    private boolean trackRetry(CancellableRequestFuture request) {
+        synchronized (activeOrigins) {
+            if (closed) {
+                return false;
+            }
+            if (!cancellableRequests.add(request)) {
+                return true;
+            }
+        }
+        request.whenComplete((ignored, error) -> {
+            synchronized (activeOrigins) {
+                cancellableRequests.remove(request);
+            }
+        });
+        return true;
     }
 
     private void release(HttpOrigin origin, CancellableRequestFuture request) {
         synchronized (activeOrigins) {
             activeOrigins.computeIfPresent(origin, (key, count) -> count == 1 ? null : count - 1);
-            limitedRequests.remove(request);
+            cancellableRequests.remove(request);
         }
     }
 
     @Override
     public void close() {
-        if (maxConcurrentPerOrigin > 0) {
+        if (maxConcurrentPerOrigin > 0 || honorRetryAfter) {
             List<CancellableRequestFuture> pending;
             synchronized (activeOrigins) {
                 closed = true;
-                pending = List.copyOf(limitedRequests);
+                pending = List.copyOf(cancellableRequests);
             }
             pending.forEach(request -> request.cancel(true));
         }
@@ -611,11 +637,17 @@ final class NativeWebRequestClient implements AutoCloseable {
             }
         }
 
+        private CompletableFuture<RequestOutcome> cancelRetry() {
+            cancel(true);
+            return CompletableFuture.failedFuture(new CancellationException());
+        }
+
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
             long completedNanos = System.nanoTime();
-            if (!super.cancel(mayInterruptIfRunning)) {
-                return false;
+            // Only the first cancellation should cancel the operation and report metrics.
+            if (!completeExceptionally(new CancellationException())) {
+                return isCancelled();
             }
             CompletableFuture<?> operation = activeOperation.get();
             if (operation != null) {

@@ -52,6 +52,7 @@ See [all versioned defaults](docs/developer/guides/Configuration/280-application
 | `2026.12.10` | `fluxzero.errors.notFoundException=true`, `fluxzero.web.forbiddenStatus=true` (missing Model answers 404, unauthorized answers 403) |
 | `2026.12.11` | `fluxzero.auth.useUserIdMetadata` follows the user provider: the sender is stored as an ID only when the provider implements `ResolvesUsersById` |
 | `2026.12.12` | `fluxzero.encryption.requireKey=true` (`ApplicationProperties.encryptValue` fails without an encryption key) |
+| `2026.12.17` | `fluxzero.web.native.honorRetryAfter=true` (native HTTP retries) |
 
 ## Work on the SDK
 
