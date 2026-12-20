@@ -634,7 +634,12 @@ public class DefaultTracker implements Runnable, Registration {
         if (index != null) {
             lastProcessedIndex = index;
             if (autoStorePosition) {
-                if (tracker.getConfiguration().clientControlledIndex()) {
+                Tracker current = Tracker.current.get();
+                if (current != null && current.requiresPositionAcknowledgement()) {
+                    if (storePositionSynchronously(index, segment)) {
+                        current.positionStored(index);
+                    }
+                } else if (tracker.getConfiguration().clientControlledIndex()) {
                     storeClientControlledPosition(index, segment);
                 } else {
                     storePositionSynchronously(index, segment);
@@ -643,12 +648,12 @@ public class DefaultTracker implements Runnable, Registration {
         }
     }
 
-    private void storePositionSynchronously(Long index, int[] segment) {
-        retryOnFailure(
+    private boolean storePositionSynchronously(Long index, int[] segment) {
+        return Boolean.TRUE.equals(retryOnFailure(
                 () -> {
                     try {
                         trackingClient.storePosition(tracker.getName(), segment, index).get();
-                        return null;
+                        return true;
                     } catch (InterruptedException e) {
                         currentThread().interrupt();
                         if (!running.get()) {
@@ -660,7 +665,7 @@ public class DefaultTracker implements Runnable, Registration {
                         throw new TrackingException(FluxzeroErrors.trackingRuntimeFailed(
                                 "storing tracker position", tracker, segment, index, e), e);
                     }
-                }, retryDelay, e2 -> running.get());
+                }, retryDelay, e2 -> running.get()));
     }
 
     private void storeClientControlledPosition(Long index, int[] segment) {

@@ -234,6 +234,19 @@ class DeserializingMessageTest {
     }
 
     @Test
+    void nestedTrackingBatchIdentifiesAllPartsBeforeHandling() {
+        var serializer = new JacksonSerializer();
+        var commands = Stream.of(10L, 10L, 10L, 11L).map(index -> {
+            var raw = new Message("value").serialize(serializer);
+            raw.setIndex(index);
+            return new DeserializingMessage(raw, ignored -> "value", MessageType.COMMAND, null, null);
+        }).toList();
+        DeserializingMessage.forEachInBatch(List.of(message("outer")), outer ->
+                DeserializingMessage.forEachInBatch(commands, command ->
+                        assertEquals(command.getIndex() == 10L, command.withMetadata(Metadata.empty()).isSplitCommand())));
+    }
+
+    @Test
     void forEachInBatchSetsCurrentMessageAndCompletesBatchOnce() {
         DeserializingMessage first = message("first");
         DeserializingMessage second = message("second");

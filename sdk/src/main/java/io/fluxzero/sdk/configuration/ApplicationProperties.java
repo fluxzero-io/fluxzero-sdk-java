@@ -73,6 +73,22 @@ import java.util.function.Supplier;
  */
 @Slf4j
 public class ApplicationProperties {
+    /**
+     * Enables creation of managed keys and automatic command cleanup from defaults version 2026.12.20.
+     * Writers still link existing managed keys when this switch is off.
+     * Environment variable: {@code FLUXZERO_PROTECTED_DATA_MANAGE_LIFECYCLE}.
+     */
+    public static final String MANAGE_PROTECTED_DATA_LIFECYCLE_PROPERTY = "fluxzero.protectedData.manageLifecycle";
+
+    /** Default deletion choice. Environment variable {@code FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION}. */
+    public static final String DROP_ON_MODEL_DELETION_PROPERTY = "fluxzero.protectedData.dropOnModelDeletion";
+    private static final LocalDate PROTECTED_DATA_DEFAULTS_VERSION = LocalDate.of(2026, 12, 20);
+
+    static boolean protectedDataDefault(PropertySource source, String property) {
+        String configured = source.get(property);
+        return configured == null ? defaultsVersionAtLeast(source, PROTECTED_DATA_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
 
     /**
      * Identity of the platform task that hosts the application, configured by {@code fluxzero.task.id}. The environment name is
@@ -429,6 +445,16 @@ public class ApplicationProperties {
      *     </tr>
      *     <tr>
      *         <td>{@code >= 2026.12.20}</td>
+     *         <td>{@code fluxzero.protectedData.manageLifecycle=true} and
+     *             {@code fluxzero.protectedData.dropOnModelDeletion=true}</td>
+     *         <td>Create managed keys and release unused automatic command inputs. Existing managed keys
+     *         still receive links when reused. Independently choose whether permanent deletion removes
+     *         values losing their last reference. On older peers
+     *         these defaults preserve ordinary storage and retain values. An explicit true for deletion
+     *         requires Runtime support.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.21}</td>
      *         <td>{@code fluxzero.auth.broadMethodSelection=true}</td>
      *         <td>Let the sender choose between equally specific handler methods across declarations.</td>
      *     </tr>
@@ -456,7 +482,7 @@ public class ApplicationProperties {
      */
     public static final String DEFAULTS_VERSION_PROPERTY = "fluxzero.defaults.version";
 
-    private static final LocalDate BROAD_METHOD_SELECTION_VERSION = LocalDate.of(2026, 12, 20);
+    private static final LocalDate BROAD_METHOD_SELECTION_VERSION = LocalDate.of(2026, 12, 21);
 
     /**
      * Resolves {@code fluxzero.auth.broadMethodSelection} ({@code FLUXZERO_AUTH_BROAD_METHOD_SELECTION})

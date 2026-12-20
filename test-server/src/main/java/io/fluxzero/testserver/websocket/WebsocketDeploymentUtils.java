@@ -82,6 +82,9 @@ public class WebsocketDeploymentUtils {
         userProperties.put(HANDSHAKE_HEADERS_USER_PROPERTY, requestHeaders);
 
         response.getHeaders().put(WebSocketCapabilities.MESSAGE_ENVELOPE_VERSION_HEADER, "2");
+        response.getHeaders().put(WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER,
+                                  List.of(WebSocketCapabilities.PROTECTED_VALUE_ERASURE_VERSION));
+        response.getHeaders().put(WebSocketCapabilities.PROTECTED_VALUE_NAMESPACE_HEADER, List.of("exact"));
         response.getHeaders().put(WebSocketCapabilities.MODEL_IDENTITY_SELECTION_VERSION_HEADER, List.of("1"));
         response.getHeaders().put(WebSocketCapabilities.MODEL_RECONSTRUCTION_VERSION_HEADER, List.of("1"));
         response.getHeaders().put(WebSocketCapabilities.LIVE_MODEL_MIGRATION_VERSION_HEADER, List.of("1"));

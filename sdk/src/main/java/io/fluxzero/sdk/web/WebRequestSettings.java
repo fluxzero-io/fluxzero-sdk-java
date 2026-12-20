@@ -108,7 +108,6 @@ public class WebRequestSettings {
      * when {@code fluxzero.web.native.honorRetryAfter} is enabled (from defaults version {@code 2026.12.17}).
      * If the delay reaches the remaining {@link #timeout}, the last response is returned. Native HTTP also
      * returns it when the server asks for more than both one minute and the configured local delay.
-     * Proxy requests retain their local retry delay.
      */
     @Default
     @NonNull
@@ -117,6 +116,9 @@ public class WebRequestSettings {
     /**
      * HTTP statuses eligible for retries with a positive {@link #maxRetries}. A custom set replaces the defaults
      * (500, 502, 503 and 504). Include 429 explicitly to retry it. An empty set allows only transport retries.
+     * The forward proxy returns a final response with a single valid {@code Retry-After} without retrying,
+     * even if the delay is zero. The caller can use {@link WebResponse#retryAfter(java.time.Instant)} to decide
+     * when to try again.
      */
     @Default
     @NonNull

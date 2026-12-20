@@ -89,6 +89,7 @@ import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.ModelEventDispatchInterceptor;
 import io.fluxzero.sdk.publishing.correlation.CorrelatingInterceptor;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
@@ -111,6 +112,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -214,6 +216,34 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (!identity.present()) { return null; }
         // Exact persisted ID: an alias reassignment must never redirect a historical node's fallback.
         return resolveCurrentGraphIdentity(modelId, true, modelType, ModelBatchScope.Snapshot.EMPTY).entity().get().get();
+    }
+
+    private boolean protectedValueErasure, dropOnDeletion, explicitDropPolicy;
+    private final AtomicBoolean warnedAboutRetainedValues = new AtomicBoolean();
+
+    private boolean defaultDropOnDeletion() {
+        // A version preference cannot upgrade a peer. Explicit choices remain binding across reconnects.
+        if (!dropOnDeletion || explicitDropPolicy || client.getEventStoreClient().supportsProtectedValueErasure()) {
+            return dropOnDeletion;
+        }
+        if (warnedAboutRetainedValues.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger(DefaultModelRepository.class).warn(
+                    "Model deletion will retain protected values because the event store lacks erasure support. "
+                    + "Pass dropProtectedData=true to require erasure.");
+        }
+        return false;
+    }
+
+    /** Configures erasure of newly managed protected values before this repository is used. */
+    public void configureProtectedValueErasure(boolean enabled, boolean dropOnDeletion, boolean explicitDropPolicy) {
+        this.explicitDropPolicy = explicitDropPolicy;
+        this.dropOnDeletion = dropOnDeletion;
+        protectedValueErasure = enabled;
+    }
+
+    /** Whether automatic Model commands use the managed protected value lifecycle. */
+    public boolean managesProtectedValues() {
+        return protectedValueErasure;
     }
 
     private UnaryOperator<DeserializingMessage> replayRestoration = UnaryOperator.identity();
@@ -333,6 +363,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         result.configureAutomaticModelRouting(automaticModelRouting);
         result.configureGraphProjectionCompletion(reindexProjectionCompletion);
         result.configureGraphStrict(!documentFallback);
+        result.configureProtectedValueErasure(protectedValueErasure, dropOnDeletion, explicitDropPolicy);
         result.configureReplayRestoration(replayRestoration);
         result.configureLocalEventHandlers(localEventHandlers);
         return result;
@@ -486,11 +517,17 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public ModelDeletionPlan planDeletion(
             @NonNull Object modelId,
             @NonNull ModelDeletionCascade cascade) {
-        return client.getEventStoreClient()
-                .planModelDeletion(
-                        new PlanModelDeletion(
-                                exactModelId(modelId),
-                                cascade));
+        return planDeletion(modelId, cascade, defaultDropOnDeletion());
+    }
+
+    @Override
+    public ModelDeletionPlan planDeletion(@NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
+                                          boolean dropProtectedData) {
+        var events = client.getEventStoreClient();
+        if (dropProtectedData && !events.supportsProtectedValueErasure()) {
+            throw new UnsupportedOperationException("The event store does not support protected value erasure");
+        }
+        return events.planModelDeletion(new PlanModelDeletion(exactModelId(modelId), cascade, dropProtectedData));
     }
 
     @Override
@@ -507,8 +544,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             @NonNull String deletionId,
             @NonNull Object modelId,
             @NonNull ModelDeletionCascade cascade) {
-        if (cascade
-            != ModelDeletionCascade.NONE) {
+        return deleteModel(deletionId, modelId, cascade, defaultDropOnDeletion());
+    }
+
+    @Override
+    public CompletableFuture<ModelDeletionResult> deleteModel(
+            @NonNull String deletionId, @NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
+            boolean dropProtectedData) {
+        if (cascade != ModelDeletionCascade.NONE) {
             return CompletableFuture.failedFuture(
                     new IllegalArgumentException(
                             "DESCENDANTS hard deletion requires a confirmed plan from planDeletion"));
@@ -516,6 +559,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         String exactId = exactModelId(modelId);
         return executeDeletion(
                 DeleteModel.builder()
+                        .dropProtectedData(dropProtectedData)
                         .deletionId(
                                 deletionId)
                         .modelId(exactId)
@@ -539,6 +583,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             @NonNull ModelDeletionPlan plan) {
         return executeDeletion(
                 DeleteModel.builder()
+                        .dropProtectedData(plan.isDropProtectedData())
                         .deletionId(deletionId)
                         .modelId(plan.getModelId())
                         .cascade(plan.getCascade())
@@ -557,8 +602,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private CompletableFuture<ModelDeletionResult>
             executeDeletion(
                     DeleteModel request) {
-        return client.getEventStoreClient()
-                .deleteModel(request)
+        var events = client.getEventStoreClient();
+        if (request.isDropProtectedData() && !events.supportsProtectedValueErasure()) {
+            return CompletableFuture.failedFuture(
+                    new UnsupportedOperationException("The event store does not support protected value erasure"));
+        }
+        return events.deleteModel(request)
                 .thenApply(result -> {
                     localChanges.incrementAndGet();
                     if (result.getCascade()
@@ -2426,6 +2475,24 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         Outcome prepared,
                         ModelCommitBatchingClient.ModelCommitBatch batch,
                         int batchSlot) {
+            return commitPrepared(prepared, batch, batchSlot, null);
+        }
+
+        /** Observes the store boundary independently of deadline registration and local result processing. */
+        public interface SubmissionObserver {
+            /** A request is about to be handed to the store or its transport batch. */
+            void submitting();
+
+            /** The store returned an authoritative result. */
+            void confirmed(CommitModels request, CommitModelsResult result);
+        }
+
+        private record ObservedCommit(Outcome prepared, SubmissionObserver observer) {}
+
+        /** Submits a prepared commit with an optional observer for its store outcome. */
+        public CompletableFuture<Optional<CommitModelsResult>> commitPrepared(
+                Outcome prepared, ModelCommitBatchingClient.ModelCommitBatch batch, int batchSlot,
+                SubmissionObserver observer) {
             if (prepared.commit() == null) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
@@ -2435,6 +2502,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             .registerDeadlineCommit(prepared.commit().getDeadlineUpdates()) : null;
             CompletableFuture<CommitModelsResult> committed;
             try {
+                if (observer != null) { observer.submitting(); }
                 committed =
                     io.fluxzero.sdk.common.AsyncCompletionScope.takeOwnership(() -> batch == null
                     ? eventStoreClient.commitModels(prepared.commit())
@@ -2442,7 +2510,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             batchSlot,
                             prepared.commit(),
                             new ModelCommitBatchingClient.ModelCommitCompletion(
-                                    prepared,
+                                    observer == null ? prepared : new ObservedCommit(prepared, observer),
                                     resultProcessor)));
             } catch (RuntimeException | Error failure) {
                 if (deadlineCompletion != null) { deadlineCompletion.accept(null); }
@@ -2450,10 +2518,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             CompletableFuture<Optional<CommitModelsResult>> completion = batch != null
                     ? committed.thenApply(result -> processed(prepared, result))
-                    : committed.thenCompose(result -> result.isAccepted()
-                            ? processCommits(List.of(prepared.accepted(result)))
-                                    .thenApply(ignored -> processed(prepared, result))
-                            : CompletableFuture.completedFuture(Optional.of(rejected(result))));
+                    : committed.thenCompose(result -> {
+                        if (observer != null) { observer.confirmed(prepared.commit(), result); }
+                        return result.isAccepted()
+                                ? processCommits(List.of(prepared.accepted(result)))
+                                        .thenApply(ignored -> processed(prepared, result))
+                                : CompletableFuture.completedFuture(Optional.of(rejected(result)));
+                    });
             var localEventHandlers = DefaultModelRepository.this.localEventHandlers;
             if (localEventHandlers != null && localEventHandlers.hasLocalHandlers()
                 && prepared.commit().getSubsteps().stream().anyMatch(ModelCommitStep::isPublishEvent)) {
@@ -2534,6 +2605,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             List<Outcome> committed = new ArrayList<>(results.size());
             for (int index = 0; index < results.size(); index++) {
                 Object context = contexts.get(index);
+                if (context instanceof ObservedCommit observed) {
+                    observed.observer().confirmed(observed.prepared().commit(), results.get(index));
+                    context = observed.prepared();
+                }
                 if (!(context instanceof Outcome prepared)) {
                     return CompletableFuture.failedFuture(
                             new IllegalArgumentException(
@@ -2736,17 +2811,29 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                              evaluation.steps().isEmpty() ? EventCreationTime.now().value()
                                      : evaluation.steps().getFirst().message().getContext(EventCreationTime.class)
                                              .orElseGet(EventCreationTime::now).value(),
-                             EventCause.current());
+                             EventCause.current(), null);
         }
 
         private Outcome doPrepare(
+                String commitId, CommitAttempt evaluation, ModelConflictPolicy conflictPolicy, boolean migration,
+                boolean existingEvent, Instant eventCreationTime, EventCause eventCause, Outcome rebase) {
+            if (protectedValueErasure) {
+                return DataProtectionInterceptor.prepareModelEvents(() -> buildCommit(
+                        commitId, evaluation, conflictPolicy, migration, existingEvent, eventCreationTime, eventCause, rebase));
+            }
+            return buildCommit(commitId, evaluation, conflictPolicy, migration, existingEvent, eventCreationTime,
+                               eventCause, rebase);
+        }
+
+        private Outcome buildCommit(
                 String commitId,
                 CommitAttempt evaluation,
                 ModelConflictPolicy conflictPolicy,
                 boolean migration,
                 boolean existingEvent,
                 Instant eventCreationTime,
-                EventCause eventCause) {
+                EventCause eventCause,
+                Outcome rebase) {
             Objects.requireNonNull(commitId, "commitId");
             if (commitId.isBlank()) {
                 throw new IllegalArgumentException("Model commit ID must not be blank");
@@ -2781,6 +2868,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
 
             List<ModelCommitStep> protocolSteps = new ArrayList<>();
+            boolean checkProtectedKeys = false;
             boolean hasDocumentProjections = false;
             Map<ModelCommitTarget, Change> preparedChanges = new IdentityHashMap<>();
             Map<String, Long> nextSequences = new LinkedHashMap<>();
@@ -2821,6 +2909,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     // A suppressed publication is simply not published; the direct mutation itself is unaffected.
                     if (publication != null) {
                         publication.setSource(source);
+                        checkProtectedKeys |= publication.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY);
                         publication = BinaryWire.prepareEnvelope(publication);
                         Change anchor = graphPublished.getFirst();
                         ModelCommitTarget publicationTarget = target(
@@ -2860,6 +2949,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     publishEvent = false;
                 }
                 if (event != null) {
+                    checkProtectedKeys |= event.getIndex() != null
+                                          || event.metadataContainsKey(DataProtectionInterceptor.METADATA_KEY);
                     event.setSource(source);
                     event = BinaryWire.prepareEnvelope(event);
                 }
@@ -2919,6 +3010,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             boolean possibleDuplicate = possibleDuplicate(evaluation, preparedChanges.values());
             if (protocolSteps.isEmpty()) {
+                if (rebase != null) { throw changedRebaseShape(); }
                 return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause);
             }
             CommitModels commit = new CommitModels(
@@ -2946,7 +3038,51 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
-            return new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+            // The producer switch controls new keys. Already managed references still require links on replay.
+            if (checkProtectedKeys) {
+                attachProtectedKeys(commit);
+            }
+            var outcome = new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+            return rebase == null ? outcome : preserveShape(rebase, outcome);
+        }
+
+        // Interpret protected fields only in the SDK, after all serialized dispatch interceptors.
+        private void attachProtectedKeys(CommitModels commit) {
+            List<List<String>> keys = null;
+            List<ModelCommitStep> steps = commit.getSubsteps();
+            for (int i = 0; i < steps.size(); i++) {
+                SerializedMessage event = originalEvent(steps.get(i).getEvent());
+                List<String> references = DataProtectionInterceptor.managedKeys(event);
+                if (references.isEmpty()) {
+                    continue;
+                }
+                String owner = event.getMetadataValue(DataProtectionInterceptor.NAMESPACE_METADATA_KEY);
+                if (owner == null || owner.isBlank() || !client.getEventStoreClient()
+                        .sameProtectedNamespaceForWrite(owner, ClientUtils.protectedNamespace(client))) {
+                    continue;
+                }
+                if (keys == null) {
+                    if (!client.getEventStoreClient().supportsProtectedValueErasure()) {
+                        throw new UnsupportedOperationException(
+                                "Cannot commit managed protected values without event store support");
+                    }
+                    keys = new ArrayList<>(Collections.nCopies(steps.size(), List.of()));
+                }
+                keys.set(i, references);
+            }
+            if (keys != null) {
+                commit.setProtectedValueKeys(keys);
+            }
+        }
+
+        // Upcasting can replace event metadata. For a published event, use the original tracked envelope.
+        private static SerializedMessage originalEvent(SerializedMessage event) {
+            if (event == null || event.getIndex() == null) { return event; }
+            Tracker tracker = Tracker.current.get();
+            if (tracker == null || tracker.getMessageType() != EVENT || tracker.getMessageBatch() == null) {
+                return event;
+            }
+            return tracker.originalMessage(event.getIndex(), event.getMessageId());
         }
 
         /**
@@ -2969,7 +3105,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         public Outcome prepareRetry(String commitId, Outcome original, CommitAttempt evaluation,
                                     ModelConflictPolicy policy) {
             return doPrepare(commitId, evaluation, policy, original.commit().isMigration(),
-                             original.existingEvent, original.eventCreationTime, original.eventCause);
+                             original.existingEvent, original.eventCreationTime, original.eventCause, null);
         }
 
         private Outcome prepareUpdated(String commitId, Outcome original, CommitAttempt evaluation,
@@ -2978,10 +3114,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 throw new IllegalArgumentException(
                         "Cannot rebase an empty model commit");
             }
-            Outcome rebased = doPrepare(
-                    commitId, evaluation, policy,
-                    original.commit().isMigration(), original.existingEvent, original.eventCreationTime,
-                    original.eventCause);
+            return doPrepare(commitId, evaluation, policy, original.commit().isMigration(), original.existingEvent,
+                             original.eventCreationTime, original.eventCause, original);
+        }
+
+        private Outcome preserveShape(Outcome original, Outcome rebased) {
             requireSameShape(original, rebased);
             CommitModels candidate = rebased.commit();
             CommitModels commit = new CommitModels(
@@ -3009,6 +3146,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             if (candidate instanceof io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
+            }
+            if (!candidate.getProtectedValueKeys().isEmpty()) {
+                commit.setProtectedValueKeys(candidate.getProtectedValueKeys());
             }
             return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
                                original.eventCause);

@@ -1,6 +1,6 @@
 Use `@ProtectData` when a field must stay out of the ordinary serialized payload. Fluxzero stores the value separately
 in KV, puts only a field-to-key reference in message metadata, serializes the field as `null`, and restores it for
-handling. Put `@DropProtectedData` only on the trusted handler that should consume the value for the last time.
+handling. Choose `@DropProtectedData` only at the last use of a protected value.
 
 ## Independent Model events
 
@@ -15,18 +15,66 @@ A trusted explicit handler can derive the permitted value and apply a Model upda
 `@Apply` must persist only that safe derived value. `@LocalOnly` prevents external command dispatch, not durable Model
 writes inside the handler; those events still require protected references.
 
-## Deletion happens before handler invocation
+## Erase protected Model data
 
-The interceptor order for a dropping handler is:
+Set `fluxzero.protectedData.manageLifecycle=true` (`FLUXZERO_PROTECTED_DATA_MANAGE_LIFECYCLE`) on the producer and
+automatic Model handler. Both this setting and the independent deletion setting below default to true
+from `fluxzero.defaults.version=2026.12.20` and false with older or missing versions.
 
-```text
-KV read -> inject protected value into a handler payload -> delete KV entry -> invoke handler
-```
+### Determine the last use
 
-Deletion is therefore not conditional on handler success. If validation, an invariant, or the handler
-body fails after restoration, the protected value remains deleted. A retry or later handler may receive `null`.
-Do not claim that deletion happens after the handler completes, and do not design retry correctness around recovering
-the raw value after a failed dropping handler.
+- When an automatic command becomes an event, unchanged protected fields can reuse the command keys.
+  The SDK supplies the final same-namespace keys per event in `CommitModels.protectedValueKeys`.
+  Only those explicit keys can be linked to the exact target Models. The Runtime treats event metadata
+  as opaque. An upgraded writer reports reused managed keys even with new registration disabled.
+  For a case-only alias, the peer must confirm whether it uses lowercase or exact names.
+  A foreign reference permits the commit and provides no retention or cleanup guarantee.
+- Automatic handling releases unused inputs after final processing, including technical errors that the
+  error handler returns. A no-op or a document write with `EventPublication.NEVER` can release all inputs.
+  Wait for retries, callbacks, asynchronous recovery, publication prerequisites and tracker position
+  acknowledgement. If recovery throws or a submitted Model commit has no confirmed outcome, retain inputs.
+  Crashes and manual positions can also leave values behind. The automatic consumer does not wait for
+  other consumers. They can receive `null` even on first delivery.
+- The SDK takes ownership information from the original tracked command. A metadata upcaster can
+  remove a field without hiding its unused key from cleanup. Split upcasts keep shared command inputs
+  even when one part succeeds. There is no expiry or backfill.
+- With a custom `@HandleCommand` calling `Fluxzero.assertAndApply(command)`, put `@DropProtectedData` on
+  that handler at last use. The event has its own references.
+
+### Choose permanent erasure
+
+`fluxzero.protectedData.dropOnModelDeletion` (`FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION`) controls
+the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require removal at the last link.
+Use `false` to retain values and give up later erasure through that Model. A later migration can
+link a retained key to another Model in the same namespace. Logical deletion preserves links.
+The SDK creates fresh keys. On reconnect, a storage retry can confirm a matching live value after a
+command cache miss. If the key is missing the write fails. Never reuse a key in a new request.
+If preparation fails before submission, the SDK requests release of the new event copies for that
+attempt. It tracks new event copies across rejected attempts and confirmed duplicates. At completion,
+the SDK keeps references from the accepted or uncertain attempt. The store checks ownership and
+links before releasing unused copies. Cleanup failure does not invalidate an accepted commit.
+
+Without `Fluxzero-Protected-Value-Erasure: 2`, new writes use ordinary protection and version-derived
+deletes retain values. Explicit deletion with `true` requires support, including a configured override.
+Upgrade every Runtime node and every writing SDK, including migration applications, before enabling
+producers. A new writer refuses a same-namespace managed reference when the event store cannot
+link it. Old writers omit the keys. A retry that becomes a no-op can erase values used by unlinked events.
+
+## Resolve the drop policy
+
+For a command, use the first declaration on the handler method or constructor, command type, then
+the command package or its ancestors, nearest first. Composed annotations work at each level.
+`@DropProtectedData(disabled = true)` retains inputs. A closer `@DropProtectedData` opts back in.
+Custom handlers retain inputs by default. Automatic Model handling follows the managed lifecycle
+above. Disabling cleanup leaves Model registration and permanent deletion intact.
+
+Passive handlers and passive consumers ignore command and package settings. A declaration on their
+own handler still applies. Events and other message types use only their own handler declaration.
+
+For custom handlers the SDK restores, validates and invokes the handler before deleting the values.
+Cleanup waits for a returned `CompletionStage`, including failure or cancellation. Validation rejection
+after restoration also triggers cleanup. A retry or later consumer may receive `null`. If deletion fails,
+the SDK logs the error and preserves the handler outcome. Monitor these errors for retained values.
 
 ## Model the trusted boundary
 
@@ -125,8 +173,7 @@ fixture.whenCommand(new OpenSupportTicket(ticketId, "person@example.test"))
 ```
 
 Add a second scenario whose dropping handler captures the same key and then throws. The post-action KV
-assertion is still `null`; that test records the pre-handler-deletion limitation instead of accidentally promising
-success-conditioned deletion.
+assertion is still `null`. Check the value inside the handler as well to verify the timing.
 
 ## Prove later-handler visibility with the right message shape
 

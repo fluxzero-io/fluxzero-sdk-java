@@ -64,6 +64,43 @@ import static org.mockito.Mockito.mock;
 class WebSocketEventStoreClientTest {
 
     @Test
+    void explicitProtectedDeletionAndConfirmedPlansRequireSupportOnTheSelectedSession() {
+        var client = new RecordingEventStoreClient();
+        var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);
+        var cascade = io.fluxzero.common.api.modeling.ModelDeletionCascade.DESCENDANTS;
+        var plan = new io.fluxzero.common.api.modeling.PlanModelDeletion("model", cascade, true);
+        var delete = io.fluxzero.common.api.modeling.DeleteModel.builder()
+                .deletionId("delete").modelId("model").cascade(cascade).dropProtectedData(true).build();
+        try {
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER, List.of("2")));
+            var commit = commit("protected");
+            commit.setProtectedValueKeys(List.of(List.of("fz-protected-1:secret")));
+            client.sessions = List.of(session);
+            assertFalse(client.sameProtectedNamespace("Tenant", "tenant"));
+            assertThrows(UnsupportedOperationException.class, () -> client.sameProtectedNamespaceForWrite("Tenant", "tenant"));
+            assertFalse(client.sameProtectedNamespaceForWrite("Tenant", "foreign"));
+            assertTrue(client.sameProtectedNamespaceForWrite("Tenant", "Tenant"));
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_NAMESPACE_HEADER, List.of("exact")));
+            assertFalse(client.sameProtectedNamespaceForWrite("Tenant", "tenant"));
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_ERASURE_HEADER, List.of("2"),
+                    io.fluxzero.common.websocket.WebSocketCapabilities.PROTECTED_VALUE_NAMESPACE_HEADER, List.of("lowercase")));
+            assertTrue(client.sameProtectedNamespace("Tenant", "tenant"));
+            assertTrue(client.sameProtectedNamespaceForWrite("Tenant", "tenant"));
+            assertFalse(client.sameProtectedNamespace("Tenant", "another"));
+            assertEquals(commit, client.adaptRequestForSession(commit, session));
+            assertEquals(plan, client.adaptRequestForSession(plan, session));
+            assertEquals(delete, client.adaptRequestForSession(delete, session));
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of());
+            assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(commit, session));
+            assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(plan, session));
+            assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(delete, session));
+        } finally { client.close(); }
+    }
+
+    @Test
     void capabilityLossOnTheSelectedSessionCompletesLocally() {
         var client = new RecordingEventStoreClient();
         var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);
@@ -453,6 +490,13 @@ class WebSocketEventStoreClientTest {
     private static final class RecordingEventStoreClient
             extends WebSocketEventStoreClient {
         private final List<Integer> sentBatchSizes = new ArrayList<>();
+
+        private List<io.fluxzero.sdk.common.websocket.WebsocketSession> sessions;
+
+        @Override
+        protected List<io.fluxzero.sdk.common.websocket.WebsocketSession> sessionsForCapabilities() {
+            return sessions == null ? super.sessionsForCapabilities() : sessions;
+        }
 
         private RecordingEventStoreClient() {
             super(

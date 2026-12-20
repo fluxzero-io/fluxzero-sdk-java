@@ -64,7 +64,7 @@ A silent refusal on reentry skips the original invocation. Changing sender canno
 unrestricted payload, an unrestricted destination and the same stateless handler.
 
 With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`, default from
-`fluxzero.defaults.version=2026.12.20`), compare the specific input and priority across visibility,
+`fluxzero.defaults.version=2026.12.21`), compare the specific input and priority across visibility,
 inheritance, passive attributes and context parameters. Preserve active answers and refusals when
 a passive fallback exists. Report a failed role lookup to the active caller, even for passive candidates. Include stateful roots and members after association
 lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false

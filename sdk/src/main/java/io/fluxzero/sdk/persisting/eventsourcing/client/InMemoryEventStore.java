@@ -65,6 +65,7 @@ import io.fluxzero.common.modeling.ModelCommitAssignment;
 import io.fluxzero.common.modeling.ModelCommitConflicts;
 import io.fluxzero.common.modeling.ModelRelationshipQueries;
 import io.fluxzero.sdk.persisting.eventsourcing.AggregateEventStream;
+import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.client.InMemoryMessageStore;
 
@@ -228,9 +229,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private ModelCommitMaterializer modelCommitMaterializer;
     private java.util.function.Consumer<Set<String>> modelErasureMaterializer = ignored -> { };
     private final Map<String, PendingModelErasure> pendingModelErasures = new ConcurrentHashMap<>();
-    private final Map<String, ModelDeletionResult>
-            modelDeletions =
-            new ConcurrentHashMap<>();
+    private record CompletedDeletion(String fingerprint, ModelDeletionResult result) {}
+    private final Map<String, CompletedDeletion> modelDeletions = new ConcurrentHashMap<>();
     private final Set<String> erasedModelTokens =
             ConcurrentHashMap.newKeySet();
     private final Map<String, Set<String>>
@@ -385,6 +385,19 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         } catch (Exception e) { return CompletableFuture.failedFuture(e); }
     }
 
+    private volatile InMemoryKeyValueStore protectedValues;
+
+    @Override
+    public boolean supportsProtectedValueErasure() {
+        var store = protectedValues;
+        return store != null && store.supportsProtectedValueErasure();
+    }
+
+    /** Binds this namespace's in-memory key-value store to its Model lifecycle. */
+    public void configureProtectedValues(InMemoryKeyValueStore store) {
+        protectedValues = store;
+    }
+
     @Override
     public CompletableFuture<CommitModelsResult> commitModels(CommitModels commit) {
         try {
@@ -421,6 +434,10 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 throw new UnsupportedOperationException("Model commit scheduling is not configured");
             }
             Map<Long, SerializedMessage> existingEvents = existingEvents(commit);
+            var protectedKeys = commit.getProtectedValueKeys();
+            if (!protectedKeys.isEmpty() && protectedValues == null) {
+                throw new UnsupportedOperationException("Protected value erasure unavailable");
+            }
             commit.getSubsteps().stream()
                     .flatMap(substep ->
                                      substep.getTargets()
@@ -593,6 +610,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             }
             Runnable schedulesStored = deadlineEffects
                     ? modelScheduleWriter.apply(commit.getDeadlineUpdates()) : null;
+            if (!protectedKeys.isEmpty()) {
+                protectedValues.link(commit);
+            }
             modelCommits.put(commit.getCommitId(), result);
             modelGraphProjectionSignals.add(
                     new ModelGraphProjectionSignal(
@@ -1058,17 +1078,15 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                 request.getMaxDepth(),
                 request.getMaxModels(),
                 boundary,
-                deletionFingerprint(
-                        request.getModelId(),
-                        request.getCascade(),
-                        ordered),
+                ModelRelationshipQueries.deletionFingerprint(
+                        request.getModelId(), request.getCascade(), ordered, request.isDropProtectedData()),
                 ordered.size(),
                 externallyShared,
                 memberships,
                 publishedEvents,
                 ordered.stream()
                         .limit(request.getMaxSampleSize())
-                        .toList());
+                        .toList(), request.isDropProtectedData());
     }
 
     @Override
@@ -1091,15 +1109,16 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private synchronized CompletableFuture<ModelDeletionResult> deleteModelSynchronized(DeleteModel request) {
         try {
             ModelCommitValidator.validate(request);
-            ModelDeletionResult duplicate =
-                    modelDeletions.get(
-                            request.getDeletionId());
+            // Bind retries to the same selection and policy without retaining the erased Model ID.
+            String fingerprint = deletionFingerprint(request.getModelId(), request.getCascade(),
+                    List.of(Objects.toString(request.getPlanFingerprint(), ""), Integer.toString(request.getMaxDepth()),
+                            Integer.toString(request.getMaxModels()), Boolean.toString(request.isDropProtectedData())));
+            CompletedDeletion duplicate = modelDeletions.get(request.getDeletionId());
             if (duplicate != null) {
-                return CompletableFuture
-                        .completedFuture(
-                                duplicate.forRequest(
-                                        request.getRequestId(),
-                                        true));
+                if (!duplicate.fingerprint().equals(fingerprint)) {
+                    throw new IllegalArgumentException("Deletion ID was already used for a different request");
+                }
+                return CompletableFuture.completedFuture(duplicate.result().forRequest(request.getRequestId(), true));
             }
             ModelDeletionPlan plan =
                     planModelDeletion(
@@ -1108,7 +1127,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                     request.getCascade(),
                                     request.getMaxDepth(),
                                     request.getMaxModels(),
-                                    0));
+                                    0, request.isDropProtectedData()));
             if (request.getCascade()
                 == ModelDeletionCascade.DESCENDANTS
                 && !plan.getFingerprint()
@@ -1231,6 +1250,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                                       .getParentId()));
             selected.forEach(modelNodeSchemaInvalidations::remove);
             modelNodeSchemaCompletions.values().forEach(nodes -> selected.forEach(nodes::remove));
+            if (protectedValues != null) {
+                protectedValues.erase(selected, request.isDropProtectedData());
+            }
             selected.forEach(modelHeads::remove);
             selected.forEach(modelHeadHistory::remove);
             selected.forEach(modelStreams::remove);
@@ -1260,9 +1282,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                             plan.getStoredEventMembershipCount(),
                             plan.getPublishedEventCount(),
                             false);
-            modelDeletions.put(
-                    request.getDeletionId(),
-                    result);
+            modelDeletions.put(request.getDeletionId(), new CompletedDeletion(fingerprint, result));
             modelUpdates.add(
                     new ModelUpdate(
                             ModelUpdateKind.HARD_DELETE,

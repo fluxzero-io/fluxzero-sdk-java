@@ -23,14 +23,36 @@ For a minimal command and its final-use handler, follow
 <Jdoclink className="ProtectData" /> marks a payload field whose value is stored separately when the message is
 published. The stored payload contains a reference; handlers receive the restored value.
 
-A local-only invocation without message logging can pass the value in memory without writing the vault.
+A local handler with `@LocalHandler(logMessage = false)` can receive the value in memory even when
+the key-value store is offline.
 `@LocalOnly` does not suppress Model or document writes performed by your handler.
 
 ## @DropProtectedData: remove when done
 
 <Jdoclink className="DropProtectedData" /> marks a handler as the final use of its payload’s protected values.
-The values are restored for that invocation and their retained copies are deleted. Subsequent processing cannot
-recover them. Do not rely on the annotation to retain data for retries after handler failure.
+The SDK restores the values for validation and keeps them available until the handler returns or its
+`CompletionStage` completes. It also deletes them if the handler fails, the stage is cancelled, or
+validation rejects the restored command before the handler runs. A retry may therefore receive `null`.
+If deletion fails, the SDK logs an error and preserves the handler result. The value can remain in storage.
+
+### Choose which commands to keep
+
+If several consumers need the same command, you can turn off command cleanup for a whole package
+and its subpackages in `package-info.java`.
+
+```java
+@DropProtectedData(disabled = true)
+package com.example.orders;
+
+import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
+```
+
+Use `@DropProtectedData` on an individual command to opt back in. The handler method or constructor
+takes precedence over the command type, followed by the nearest annotated command package. You can
+also compose these settings on your own annotations. Command settings do not carry over to events.
+
+A passive handler ignores command and package settings. It only drops values when its own method
+or constructor requests it. An active handler can still remove a value before a passive handler reads it.
 
 Protection does not redact values you copy into logs, Model state, documents or snapshots. See
 [Model state and protection boundaries](/docs/guides/modeling-and-persistence/model-state-boundaries/).
@@ -52,6 +74,100 @@ Model updates also protect their stored and published events. Reconstructing a M
 erased fields become `null`, so replay applies must tolerate missing private data. Custom serializers must describe
 their serialized property paths correctly; unsupported mappings fail before committing private values.
 See <Jdoclink className="ProtectData" /> and <Jdoclink className="Serializer" /> for these contracts.
+
+### Erase protected values with a Model
+
+With automatic command handling, put `@ProtectData` on sensitive fields. When a command becomes an
+event, the Model can keep a reference to each protected value it uses. Permanent deletion can remove
+a value when its last reference disappears. Returning `null` from `@Apply` preserves the history and its references.
+
+For example, to erase a customer and its managed values, request erasure explicitly. This requires a
+supporting Runtime and values registered when the events were written. A value shared with another Model
+remains available until that Model also releases it.
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    var repository = Fluxzero.get().modelRepository();
+    repository.deleteModel(customerId, ModelDeletionCascade.NONE, true).join();
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    val repository = Fluxzero.get().modelRepository()
+    repository.deleteModel(customerId, ModelDeletionCascade.NONE, true).join()
+    ```
+  </TabItem>
+</Tabs>
+
+With `fluxzero.defaults.version=2026.12.20` or later, both settings below default to true.
+Earlier or absent versions default to false. Set either independently.
+
+- `fluxzero.protectedData.manageLifecycle` (`FLUXZERO_PROTECTED_DATA_MANAGE_LIFECYCLE`) enables registration and
+  automatic command cleanup. Set it on both producer and Model writer.
+- `fluxzero.protectedData.dropOnModelDeletion` (`FLUXZERO_PROTECTED_DATA_DROP_ON_MODEL_DELETION`)
+  controls the default for permanent deletion. To override it, pass `true` or `false` as the third
+  argument to `deleteModel(id, ModelDeletionCascade.NONE, false)` or
+  `planDeletion(id, ModelDeletionCascade.DESCENDANTS, false)`. Check `plan.isDropProtectedData()`
+  before you [confirm the deletion plan](/docs/guides/modeling-and-persistence/model-state-boundaries/#deletion-versions-and-rollout).
+  Confirmation and retries use the planned choice, even after a configuration change.
+
+Choosing `false` unlinks the selected Models and keeps the values. A retained value can no longer be
+erased through the deleted Model. Other referencing Models still have their own links. If a later
+migration reuses the retained key in the same namespace, the new Model can erase the value when
+it removes the last link.
+
+The SDK generates a fresh key for each new protected value. After a reconnect, the Runtime can
+replay the cached storage result or confirm a matching stored value. If neither is available,
+the retry fails because the original write may have been lost or the value may already have been
+erased. A new dispatch uses fresh keys. The Runtime keeps no permanent list of erased keys.
+
+#### Rolling upgrades
+
+Without `Fluxzero-Protected-Value-Erasure: 2`, the SDK stores new values as ordinary protected values.
+When the version default requests erasure, a delete or plan keeps the values and the SDK logs a warning
+once per repository. An explicit `true` in the deletion property, method call or confirmed plan requires
+support and fails on an older peer.
+
+Before producers start creating managed keys, upgrade **every Model writer** (including replay and
+migration applications) and all Runtime nodes, including deletion workers. The SDK sends the keys to
+link with each event. Disabling registration stops creating managed keys and releasing unused inputs.
+An upgraded SDK still links existing managed keys when it reuses them. If the KV endpoint supports
+managed values but the event store cannot link them, the SDK rejects a Model commit that would
+leave a managed value unlinked in the same namespace. When two names differ only in case,
+the SDK requires the server to confirm its namespace rules before writing a managed reference.
+
+An older writer can store an event without reporting its keys. A later delete then misses those values.
+If the command is redelivered and becomes a no-op, automatic cleanup can also erase a key that event
+still uses. Keep writers upgraded while managed values are in use.
+
+#### Other command consumers
+
+A command that leaves the Model unchanged or updates a document without emitting an event can still have
+protected inputs. Automatic handling releases unused values once processing is final, even if a technical
+error was returned to the caller. For example, if an apply method throws and the error handler decides
+to continue, the SDK waits for the tracker to store its position before releasing the values.
+Other consumers may then receive `null` even on their first delivery.
+
+Retries keep the values until error handling finishes. If the error handler throws, or a submitted
+Model commit has no confirmed outcome, the SDK retains the values. A split upcast also keeps shared
+inputs because a sibling may still need them for a retry.
+
+If preparation fails before submission, the SDK tries to remove the new copies created for that attempt.
+After a conflict, the SDK waits for the final commit outcome before releasing unused event copies
+from earlier attempts. This also covers a retry that makes no change and a confirmed duplicate.
+An uncertain outcome, manual position management, a failed cleanup or a crash can leave values behind.
+There is no expiry or backfill.
+
+Use `@DropProtectedData(disabled = true)` to retain unused command inputs. This leaves Model links and
+permanent Model deletion unchanged. Your own `@HandleCommand` calling `Fluxzero.assertAndApply(command)`
+keeps the command values by default. Choose a last use on the handler, command or command package.
+The resulting event has separate references.
+
+The messages remain in their logs. A shared key is still readable through any referencing message until
+the last link is removed with erasure enabled. A Model can reference a value in another namespace, but
+that reference does not count as a link and cannot keep the value alive. Manage those values, historical
+unmarked values and independent copies separately.
 
 ## Missing protected data policies
 

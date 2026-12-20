@@ -48,6 +48,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -203,16 +204,16 @@ public class ProxyServer implements Registration {
 
         ForwardProxyConsumer.Lifecycle forwardProxy = ForwardProxyConsumer.startManaged(client);
         ProxyServer proxyServer;
+        ProxyRequestHandler handler = null;
         try {
+            handler = new ProxyRequestHandler(client);
             proxyServer = startHttpProxyOnly(
-                    getConfiguredPort(), new ProxyRequestHandler(client), forwardProxy, forwardProxy::force,
+                    getConfiguredPort(), handler, forwardProxy, forwardProxy::force,
                     Registration.noOp(), true, LifecycleState.STARTING,
                     config.healthEndpoint(), "0.0.0.0", client, forwardProxy, grace);
             proxyServer.probeRuntimeReadiness(client);
         } catch (RuntimeException | Error e) {
-            forwardProxy.force();
-            forwardProxy.cancel();
-            fluxzero.close(true);
+            rollbackStartup(forwardProxy, handler, () -> fluxzero.close(true), e);
             throw e;
         }
         logStarted(proxyServer);
@@ -284,10 +285,12 @@ public class ProxyServer implements Registration {
 
     static ProxyServer start(ProxyServerConfig config, String host, Client client, Duration grace) {
         ForwardProxyConsumer.Lifecycle forwardProxyConsumer = null;
+        ProxyRequestHandler handler = null;
         try {
             forwardProxyConsumer = ForwardProxyConsumer.startManaged(client);
+            handler = new ProxyRequestHandler(client);
             ProxyServer proxyServer = startHttpProxyOnly(
-                    config.port(), new ProxyRequestHandler(client), forwardProxyConsumer,
+                    config.port(), handler, forwardProxyConsumer,
                     forwardProxyConsumer::force, idempotent(client::shutDown), config.gracefulShutdown(),
                     LifecycleState.STARTING, config.healthEndpoint(), host, client, forwardProxyConsumer,
                     grace);
@@ -295,15 +298,33 @@ public class ProxyServer implements Registration {
             logStarted(proxyServer);
             return proxyServer;
         } catch (RuntimeException | Error e) {
-            try {
-                if (forwardProxyConsumer != null) {
-                    forwardProxyConsumer.force();
-                    forwardProxyConsumer.cancel();
-                }
-            } finally {
-                client.shutDown();
-            }
+            rollbackStartup(forwardProxyConsumer, handler, client::shutDown, e);
             throw e;
+        }
+    }
+
+    private static void rollbackStartup(ForwardProxyConsumer.Lifecycle forwarder, ProxyRequestHandler handler,
+                                        Runnable closeClient, Throwable failure) {
+        // The handler and forwarder share the request gateway. Keep it open for the bounded handoff.
+        try {
+            if (forwarder != null) {
+                forwarder.force();
+                awaitForcedShutdown(stopBackend(forwarder));
+            }
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+        try {
+            if (handler != null) {
+                handler.close(false);
+            }
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+        try {
+            closeClient.run();
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
         }
     }
 
@@ -410,9 +431,6 @@ public class ProxyServer implements Registration {
             server.start();
         } catch (Exception | Error e) {
             observed.cancel();
-            if (directional != null) {
-                try { proxyHandler.close(false); } catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
-            }
             try {
                 server.stop();
             } catch (Exception stopError) {
@@ -702,15 +720,7 @@ public class ProxyServer implements Registration {
                 thread.interrupt();
             }
             long deadline = System.nanoTime() + shutdownTimeout.toNanos();
-            CompletableFuture<Void> backendShutdown = new CompletableFuture<>();
-            Thread.ofVirtual().name("fluxzero-proxy-backend-shutdown").start(() -> {
-                try {
-                    shutdownRegistration.cancel();
-                    backendShutdown.complete(null);
-                } catch (Throwable e) {
-                    backendShutdown.completeExceptionally(e);
-                }
-            });
+            CompletableFuture<Void> backendShutdown = stopBackend(shutdownRegistration);
             try {
                 awaitDrainDelay(deadline);
                 server.setStopTimeout(gracefulShutdown
@@ -774,23 +784,52 @@ public class ProxyServer implements Registration {
         }
     }
 
+    private static CompletableFuture<Void> stopBackend(Registration registration) {
+        return CompletableFuture.runAsync(registration::cancel,
+                task -> Thread.ofVirtual().name("fluxzero-proxy-backend-shutdown").start(task));
+    }
+
     private void awaitBackendShutdown(CompletableFuture<Void> backendShutdown, long deadline) {
         try {
             backendShutdown.get(Math.max(1L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            return;
         } catch (TimeoutException e) {
             log.warn("Graceful proxy shutdown timed out after {}. Forcing remaining outbound requests to stop",
                      shutdownTimeout);
-            forceShutdown.run();
-            try {
-                backendShutdown.get(1L, TimeUnit.SECONDS);
-            } catch (Exception forceError) {
-                log.warn("Proxy backend did not stop after forced shutdown", forceError);
-            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            forceShutdown.run();
         } catch (ExecutionException e) {
             log.warn("Proxy backend failed during shutdown", e.getCause());
+            return;
+        }
+        forceShutdown.run();
+        awaitForcedShutdown(backendShutdown);
+    }
+
+    // Give the handoff the same bounded opportunity to finish on interrupt and on startup rollback.
+    // The limit must also hold if the shared CompletableFuture timer is busy running another callback.
+    static void awaitForcedShutdown(CompletableFuture<Void> backendShutdown) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        boolean interrupted = Thread.interrupted();
+        try {
+            for (;;) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new TimeoutException();
+                }
+                try {
+                    backendShutdown.get(remaining, TimeUnit.NANOSECONDS);
+                    return;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        } catch (ExecutionException | TimeoutException | CancellationException e) {
+            log.warn("Proxy backend did not stop after forced shutdown", e);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

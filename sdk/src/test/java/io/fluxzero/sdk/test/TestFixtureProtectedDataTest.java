@@ -26,6 +26,7 @@ import jakarta.annotation.Nullable;
 import io.fluxzero.sdk.publishing.dataprotection.DropProtectedData;
 import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
@@ -141,6 +142,33 @@ class TestFixtureProtectedDataTest {
 
     private static TestFixture fixture(boolean async, Object... handlers) {
         return async ? TestFixture.createAsync(handlers) : TestFixture.create(handlers);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void passiveConsumerIgnoresCommandDrop(boolean async) {
+        var handler = new PassiveCards();
+        fixture(async, new ForwardCards(), handler)
+                .whenCommand(new AddCard("wallet", "4111"))
+                .expectCommands(new VerifyCard("4111"));
+        assertEquals("4111", handler.seen.get());
+    }
+
+    @DropProtectedData record VerifyCard(@ProtectData String cardNumber) {}
+
+    static class ForwardCards {
+        @HandleCommand void handle(AddCard command) {
+            Fluxzero.sendAndForgetCommand(new VerifyCard(command.cardNumber()));
+        }
+    }
+
+    @Consumer(name = "passiveCards", passive = true)
+    static class PassiveCards {
+        final AtomicReference<String> seen = new AtomicReference<>();
+
+        @HandleCommand void handle(VerifyCard command) {
+            seen.set(command.cardNumber());
+        }
     }
 
     record AddCard(String walletId, @ProtectData String cardNumber) {

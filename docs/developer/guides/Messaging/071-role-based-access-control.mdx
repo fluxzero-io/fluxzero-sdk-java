@@ -266,7 +266,7 @@ HTTP selection uses the matched route, so two methods can share a GET route even
 or the class has WebSocket routes. WebSocket handshakes and frames keep their ordinary selection,
 including when they match an `ANY` route. The same applies to `@SocketEndpoint`.
 
-The broader rule is the default from `fluxzero.defaults.version=2026.12.20`. An explicit `false` keeps
+The broader rule is the default from `fluxzero.defaults.version=2026.12.21`. An explicit `false` keeps
 the narrower rule on newer defaults. Check each role before opting in, especially where a different
 method may change side effects or whether the caller receives a response.
 

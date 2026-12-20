@@ -1360,20 +1360,22 @@ public final class CommitAttempt {
         return (CompletableFuture) completion();
     }
 
-    void submit(Supplier<CompletableFuture<Object>> execution) {
+    CompletableFuture<Object> submit(Supplier<CompletableFuture<Object>> execution) {
         synchronized (this) {
             if (submitted) {
                 throw new IllegalStateException("Model commit attempt was awaited twice");
             }
             submitted = true;
         }
-        Objects.requireNonNull(execution.get(), "execution").whenComplete((value, failure) -> {
+        var running = Objects.requireNonNull(execution.get(), "execution");
+        running.whenComplete((value, failure) -> {
             if (failure == null) {
                 completion().complete(value);
             } else {
                 fail(failure);
             }
         });
+        return running;
     }
 
     void fail(Throwable failure) {

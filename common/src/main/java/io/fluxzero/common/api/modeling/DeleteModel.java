@@ -65,6 +65,10 @@ public class DeleteModel extends Command {
      */
     int maxModels;
 
+    /** Remove managed values losing their last Model reference. Requires server support when true. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    boolean dropProtectedData;
+
     /**
      * Requested delivery guarantee.
      */

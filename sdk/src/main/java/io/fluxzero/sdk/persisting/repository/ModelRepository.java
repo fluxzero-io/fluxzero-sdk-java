@@ -280,6 +280,29 @@ public interface ModelRepository extends Namespaced<ModelRepository> {
     }
 
     /**
+     * Plans deletion with an explicit choice overriding {@code fluxzero.protectedData.dropOnModelDeletion}.
+     * False unlinks the selected Models but leaves values in storage, unreachable via those Models.
+     * True deletes a value only when its last Model reference disappears. Confirmation uses the planned choice.
+     */
+    default ModelDeletionPlan planDeletion(@NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
+                                           boolean dropProtectedData) {
+        throw new UnsupportedOperationException("Explicit protected value policy is not supported");
+    }
+
+    /** Deletes one Model with an explicit value policy. Descendants require a confirmed plan. */
+    default CompletableFuture<ModelDeletionResult> deleteModel(
+            @NonNull Object modelId, @NonNull ModelDeletionCascade cascade, boolean dropProtectedData) {
+        return deleteModel(java.util.UUID.randomUUID().toString(), modelId, cascade, dropProtectedData);
+    }
+
+    /** Executes or resumes one deletion. Retries must use the same value policy. */
+    default CompletableFuture<ModelDeletionResult> deleteModel(
+            @NonNull String deletionId, @NonNull Object modelId, @NonNull ModelDeletionCascade cascade,
+            boolean dropProtectedData) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Explicit protected value policy is not supported"));
+    }
+
+    /**
      * Hard-deletes exactly one model.
      * <p>
      * Passing {@link ModelDeletionCascade#DESCENDANTS} without a confirmed plan is rejected. Use

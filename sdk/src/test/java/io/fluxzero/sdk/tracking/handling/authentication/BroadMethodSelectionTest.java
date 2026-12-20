@@ -111,8 +111,10 @@ class BroadMethodSelectionTest {
     }
 
     @ParameterizedTest
-    @CsvSource(nullValues = "-", value = {"-, -, false", "2026.12.19, -, false", "2026.12.20, -, true",
-            "2027.01.01, -, true", "2026.12.19, true, true", "2026.12.20, false, false"})
+    @CsvSource(nullValues = "-", value = {"-, -, false", "2026.12.19, -, false", "2026.12.20, -, false",
+            "2026.12.21, -, true",
+            "2027.01.01, -, true", "2026.12.19, true, true", "2026.12.20, false, false",
+            "2026.12.21, false, false"})
     void selectsPerApplication(String version, String enabled, boolean broad) {
         for (boolean sync : new boolean[]{true, false}) {
             var result = fixture(sync, CUSTOMER, new ExtraUser(), version, enabled).whenCommand(new Greet());
