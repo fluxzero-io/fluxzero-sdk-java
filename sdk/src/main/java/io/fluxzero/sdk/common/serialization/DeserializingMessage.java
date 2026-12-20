@@ -247,6 +247,35 @@ public class DeserializingMessage implements HasMessage {
     }
 
     /**
+     * Runs a deferred local invocation in its own batch. A captured message context does not own
+     * the completing thread's batch resources or its pending callbacks.
+     * @hidden
+     */
+    public void runInNewBatch(Runnable action) {
+        var previous = current.get();
+        var handlers = batchCompletionHandlers.get();
+        var resources = batchResources.get();
+        batchCompletionHandlers.remove();
+        batchResources.remove();
+        try {
+            current.set(this);
+            try {
+                action.run();
+            } catch (RuntimeException | Error failure) {
+                current.remove();
+                completeBatch(failure);
+                throw failure;
+            }
+            current.remove();
+            completeBatch(null);
+        } finally {
+            current.set(previous);
+            batchCompletionHandlers.set(handlers);
+            batchResources.set(resources);
+        }
+    }
+
+    /**
      * Captures the complete request context with this message bound as the current message.
      * <p>
      * This also works for framework paths that prepare an asynchronous callback outside a surrounding

@@ -25,6 +25,7 @@ import io.fluxzero.common.handling.HandlerMethodPreparation;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.MethodAlternatives;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import lombok.AccessLevel;
@@ -47,7 +48,8 @@ import java.util.stream.Stream;
  * @hidden
  */
 public final class HandlerAuthorization implements MethodAlternatives.Registration {
-    private ScopedValue<MethodAuthorization> current;
+    private final ScopedValue<MethodAuthorization> current = ScopedValue.newInstance();
+    private boolean active;
     private Map<Executable, Group> choices = Map.of();
     private final BiPredicate<DeserializingMessage, HandlerInvoker> expired;
     private final Function<DeserializingMessage, User> resolve;
@@ -75,14 +77,12 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
 
     /** Whether this registration needs per-request authorization during matching. */
     boolean active() {
-        return current != null;
+        return active;
     }
 
     /** Carries the original sender across interceptor continuations, including registrations without a tie. */
     void requireSenderBinding() {
-        if (current == null) {
-            current = ScopedValue.newInstance();
-        }
+        active = true;
     }
 
     /** An outer decorator may defer the call after selection. Check access again at authentication. */
@@ -107,7 +107,7 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
             }
         }
         // An interceptor can resume on another thread, even for a single method with a User parameter.
-        if (current == null && injectsUser(methods)) {
+        if (!active && injectsUser(methods)) {
             requireSenderBinding();
         }
         if (stateful && !restricted) {
@@ -287,10 +287,14 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
     }
 
     MethodAuthorization currentRequest() {
-        return current.get();
+        return current.isBound() ? current.get() : null;
     }
 
     MethodAuthorization request(DeserializingMessage message) {
+        boolean mayDefer = deferred || LocalHandlerRegistry.mayDefer(message);
+        if (!active && !mayDefer) {
+            return null;
+        }
         // Only a continuation for this exact replacement may reuse an earlier decision.
         // A nested dispatch from a resolver or a role provider starts a new request.
         if (current.isBound()) {
@@ -299,7 +303,7 @@ public final class HandlerAuthorization implements MethodAlternatives.Registrati
                 return resumed;
             }
         }
-        return new MethodAuthorization(current, stateful, resolve, message, deferred);
+        return new MethodAuthorization(current, stateful, resolve, message, mayDefer);
     }
 
     // Repository lookup and tracker ownership must precede any sender or role lookup.

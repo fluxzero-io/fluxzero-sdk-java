@@ -356,7 +356,7 @@ class BroadMethodSelectionTest {
         assertEquals(2, effects.get());
     }
 
-    enum WaitingHandler { LOOKUP_FAILURE, REVOKED, OPEN }
+    enum WaitingHandler { LOOKUP_FAILURE, REVOKED, CHANGED_USER, INTERCEPTOR_FAILURE, OPEN, CAPTURED_CONTEXT }
 
     @ParameterizedTest
     @EnumSource(WaitingHandler.class)
@@ -392,15 +392,23 @@ class BroadMethodSelectionTest {
                 return "last";
             }
         }
+        var sender = new AtomicReference<User>(user);
         var factory = new DefaultHandlerFactory(MessageType.COMMAND,
-                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                new AuthenticatingInterceptor(new FixedUserProvider(sender::get), true),
                 List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
                 type -> null, null, false, null);
-        HandlerInterceptor defer = (next, i) -> input -> gate.thenApply(ignored -> next.apply(input));
+        HandlerInterceptor defer = (next, i) -> input -> gate.thenApply(ignored -> {
+            var result = next.apply(input);
+            if (scenario == WaitingHandler.INTERCEPTOR_FAILURE) {
+                throw failure;
+            }
+            return result;
+        });
         var first = factory.createHandler(new First(), (c, e) -> true, List.of(defer)).orElseThrow();
         var registry = new LocalHandlerRegistry(factory, DispatchInterceptor.noOp);
         registry.registerHandler(first, (c, e) -> true);
-        if (scenario != WaitingHandler.OPEN) {
+        boolean open = scenario == WaitingHandler.OPEN || scenario == WaitingHandler.CAPTURED_CONTEXT;
+        if (!open && scenario != WaitingHandler.INTERCEPTOR_FAILURE) {
             registry.registerHandler(new Second(), (c, e) -> true);
         }
         registry.registerHandler(new Last(), (c, e) -> true);
@@ -409,9 +417,16 @@ class BroadMethodSelectionTest {
         var response = registry.handle(message, false).orElseThrow();
         assertFalse(response.isDone());
         admitted.set(false);
-        gate.complete(null);
+        if (scenario == WaitingHandler.CHANGED_USER) {
+            sender.set(new MockUser("reader"));
+        }
+        if (scenario == WaitingHandler.CAPTURED_CONTEXT) {
+            message.captureContext().run(() -> gate.complete(null));
+        } else {
+            gate.complete(null);
+        }
         assertTrue(response.isDone());
-        if (scenario == WaitingHandler.OPEN) {
+        if (open) {
             assertEquals("last", response.join());
             assertTrue(finished.get());
         } else {
@@ -419,6 +434,8 @@ class BroadMethodSelectionTest {
             if (scenario == WaitingHandler.LOOKUP_FAILURE) {
                 assertSame(failure, cause);
                 assertEquals(1, checks.get());
+            } else if (scenario == WaitingHandler.INTERCEPTOR_FAILURE) {
+                assertSame(failure, cause);
             } else {
                 assertTrue(cause instanceof UnauthorizedException);
             }

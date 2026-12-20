@@ -37,7 +37,6 @@ import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
-import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
 import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
 import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
@@ -168,14 +167,11 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     private boolean authorizeInvocation(DeserializingMessage message, HandlerDescriptor descriptor,
                                         User sender, MethodAuthorization request) {
         Class<?> type = message.getType() == null ? null : message.getPayloadClass();
-        boolean resumed = LocalHandlerRegistry.isResumed(message);
         if (request == null) {
-            return (!resumed || descriptor.getMethod() == null
-                    || assertAuthorized(descriptor.getTargetClass(), descriptor.getMethod(), sender))
-                   && (type == null || assertAuthorized(type, sender));
+            return type == null || assertAuthorized(type, sender);
         }
         boolean checkPayload = type != null && requiresAuthorization(type);
-        boolean checkMethod = resumed || request.recheckMethods(descriptor);
+        boolean checkMethod = request.recheckMethods(descriptor);
         if (!checkMethod && !checkPayload) {
             return true;
         }
@@ -407,7 +403,6 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             return new AuthorizingHandler(HandlerInterceptor.super.wrap(handler), null);
         }
         boolean silentMethods = selection == null || selection.hasSilentMethods();
-        var binding = selection != null && selection.active() ? selection : null;
         Handler<DeserializingMessage> skippable = new Handler.DelegatingHandler<>(handler) {
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
@@ -421,7 +416,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 if (invoker == null) {
                     return null;
                 }
-                var request = binding == null ? null : binding.currentRequest();
+                var request = selection == null ? null : selection.currentRequest();
                 // The first descriptor of a stateful call need not expose the member that may silently refuse.
                 if (payloadClass != null && canIgnoreSilently(payloadClass)
                     || silentMethods && request != null && request.hasMembers()
@@ -442,7 +437,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 return delegate.getConsumerFilter();
             }
         };
-        return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable), binding);
+        return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable), selection);
     }
 
     // The prepared prefix always ends with an unconditional fallback. Cache checks, never their outcomes.

@@ -469,14 +469,14 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         });
     }
 
-    private static final ScopedValue<DeserializingMessage> resumed = ScopedValue.newInstance();
+    private static final ScopedValue<DeserializingMessage> deferredLookup = ScopedValue.newInstance();
 
     /**
-     * Whether this request waited for a prior local responder before invocation.
+     * Whether this match may have to wait for an earlier local responder.
      * @hidden
      */
-    public static boolean isResumed(DeserializingMessage message) {
-        return resumed.isBound() && resumed.get() == message;
+    public static boolean mayDefer(DeserializingMessage message) {
+        return deferredLookup.isBound() && deferredLookup.get() == message;
     }
 
     private final class LocalRun {
@@ -497,9 +497,14 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             this.request = m.getMessageType().isRequest();
         }
 
+        private Optional<HandlerInvoker> match(Handler<DeserializingMessage> handler) {
+            return waiting == null ? handler.getInvoker(m)
+                    : ScopedValue.where(deferredLookup, m).call(() -> handler.getInvoker(m));
+        }
+
         private void invoke(List<Handler<DeserializingMessage>> handlers) {
             for (Handler<DeserializingMessage> handler : handlers) {
-                var invoker = handler.getInvoker(m);
+                var invoker = match(handler);
                 if (invoker.isPresent()) {
                     process(invoker.get());
                 }
@@ -512,7 +517,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         private List<HandlerInvoker> invokeLocalHandlers(List<Handler<DeserializingMessage>> handlers) {
             List<HandlerInvoker> standIns = new ArrayList<>();
             for (Handler<DeserializingMessage> handler : handlers) {
-                handler.getInvoker(m).ifPresent(invoker -> {
+                match(handler).ifPresent(invoker -> {
                     if (ClientUtils.isLocalHandler(invoker, m)) {
                         process(invoker);
                     } else {
@@ -652,43 +657,25 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                         }
                     }));
                 }
-                completion.source().whenComplete((result, error) -> {
+                completion.source().whenComplete(context.wrap((result, error) -> {
                     var response = completion.response();
                     try {
-                        if (completion.invoker().wasSkipped()) {
-                            if (resume && !response.isDone()) {
-                                var next = new LocalRun(m, publication != null);
-                                var previous = DeserializingMessage.getCurrent();
-                                context.run(() -> {
-                                    next.resume(waiting, previous);
-                                    next.forward(response, publication);
-                                });
-                            }
-                        } else {
-                            context.run(() -> {
-                                if (error == null) {
-                                    response.complete(result);
-                                } else {
-                                    response.completeExceptionally(error);
-                                }
-                            });
+                        if (error != null) {
+                            response.completeExceptionally(error);
+                        } else if (!completion.invoker().wasSkipped()) {
+                            response.complete(result);
+                        } else if (resume && !response.isDone()) {
+                            var next = new LocalRun(m, publication != null);
+                            m.runInNewBatch(() -> waiting.forEach(next::process));
+                            next.forward(response, publication);
                         }
                     } catch (Throwable e) {
                         response.completeExceptionally(e);
                     } finally {
                         decided.run();
                     }
-                });
+                }));
             }
-        }
-
-        private void resume(List<HandlerInvoker> remaining, DeserializingMessage previous) {
-            // Only a batch on the completing thread can own the callbacks of this invocation.
-            // The captured message may belong to a batch that has already finished.
-            DeserializingMessage.withCurrent(previous, () -> m.apply(message -> {
-                ScopedValue.where(resumed, m).run(() -> remaining.forEach(this::process));
-                return null;
-            }));
         }
 
         private void forward(CompletableFuture<Object> response, DeferredPublication publication) {
