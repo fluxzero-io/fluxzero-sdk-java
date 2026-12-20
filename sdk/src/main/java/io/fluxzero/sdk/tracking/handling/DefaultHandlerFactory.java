@@ -257,10 +257,9 @@ public class DefaultHandlerFactory implements HandlerFactory {
             if (HandlerDecorator.MergedDecorator.needsSenderBinding(decorator)) {
                 selection.requireSenderBinding();
             }
-            if (selection.active()) {
-                original = selection.bind(original);
-            }
-            var decorated = HandlerDecorator.MergedDecorator.wrap(decorator, original, authentication, selection);
+            // Graph subscription classification runs before authentication and only needs the structural match.
+            var bound = selection.active() ? selection.bind(original) : original;
+            var decorated = HandlerDecorator.MergedDecorator.wrap(decorator, bound, authentication, selection);
             return GraphChangeHandlerDecorator.wrapGraphChanges(decorated, messageType, original);
         }
         return GraphChangeHandlerDecorator.wrapGraphChanges(decorator.wrap(original), messageType, original);

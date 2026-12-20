@@ -17,6 +17,7 @@
 package io.fluxzero.sdk.modeling;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.handling.Handler;
@@ -30,6 +31,10 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
+import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
+import io.fluxzero.sdk.tracking.handling.authentication.User;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Parameter;
 import java.time.Clock;
@@ -85,6 +90,25 @@ class GraphEnvelopeContextTest {
     @Test void messageContextIgnoresUnrelatedProfile(){unrelatedProfileMustNotReachOrderHandler(new LogicalMessageContext());}
     @Test void envelopeContextMustIgnoreUnrelatedProfile(){unrelatedProfileMustNotReachOrderHandler(new EnvelopeContext());}
     @Test void envelopeFirstMustIgnoreUnrelatedProfile(){unrelatedProfileMustNotReachOrderHandler(new EnvelopeFirst());}
+
+    @Test
+    void explicitlyAuthenticatedGraphSubscriptionRetainsItsUserContext() {
+        class Subscription extends Observed {
+            @HandleEvent void on(Graph<Order> order, User user) {
+                assertNotNull(user);
+                calls.incrementAndGet();
+            }
+        }
+        var handler = new Subscription();
+        var users = new FixedUserProvider(new MockUser("reader"));
+        var builder = DefaultFluxzero.builder().registerUserProvider(users)
+                .addHandlerDecorator(new AuthenticatingInterceptor(users), MessageType.EVENT);
+        TestFixture.createAsync(builder, handler)
+                .whenCommand(new CreateProfile(new ProfileId("unrelated"))).expectNoErrors()
+                .expectThat(f -> assertEquals(0, handler.calls.get()))
+                .andThen().whenCommand(new CreateOrder(new OrderId("matching"))).expectNoErrors()
+                .expectThat(f -> assertEquals(1, handler.calls.get()));
+    }
 
     record Token(String value) {}
     static class DynamicContext extends Observed {

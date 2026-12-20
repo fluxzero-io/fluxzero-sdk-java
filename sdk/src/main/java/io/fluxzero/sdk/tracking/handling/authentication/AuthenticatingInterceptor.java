@@ -157,19 +157,19 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             return type == null || assertAuthorized(type, sender);
         }
         boolean checkPayload = type != null && requiresAuthorization(type);
-        boolean checkMethod = request.recheckMethod(descriptor);
+        boolean checkMethod = request.recheckMethods(descriptor);
         if (!checkMethod && !checkPayload) {
             return true;
         }
         // An outer interceptor may defer execution. Both the original and the current sender
         // must still qualify, including when a replacement supplied a different principal.
         if (checkPayload && !request.authorizePayload(type)
-            || checkMethod && !request.authorizeMethod(descriptor)) {
+            || checkMethod && !request.authorizeMethods(descriptor)) {
             return false;
         }
         User current = getCurrentUser(message);
         return current == sender || (!checkPayload || assertAuthorized(type, current))
-                && (!checkMethod || assertAuthorized(descriptor.getTargetClass(), descriptor.getMethod(), current));
+                && (!checkMethod || request.authorizeMethods(descriptor, current));
     }
 
     @Override

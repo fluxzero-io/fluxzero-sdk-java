@@ -359,9 +359,13 @@ public class HandlerInspector {
             this.inputConstraint = messageFilter.getLeastSpecificAllowedClass(
                     executable, methodAnnotationType).orElse(null);
             this.classForSpecificity = computeClassForSpecificity();
-            this.lowestSpecificityPriority = this.parameterResolvers.stream()
-                    .filter(ParameterResolver::determinesSpecificity)
-                    .mapToInt(ParameterResolver::specificityPriority).min().orElse(Integer.MAX_VALUE);
+            int lowest = Integer.MAX_VALUE;
+            for (var resolver : this.parameterResolvers) {
+                if (resolver.determinesSpecificity()) {
+                    lowest = Math.min(lowest, resolver.specificityPriority());
+                }
+            }
+            this.lowestSpecificityPriority = lowest;
             this.priority = getPriority(methodAnnotation);
             this.passive = isPassive(methodAnnotation);
             this.invoker = DefaultMemberInvoker.asInvoker(this.executable);
@@ -548,7 +552,7 @@ public class HandlerInspector {
         // message. Record the actual binding during matching, without running custom resolvers twice.
         private boolean ambiguousBindings() {
             for (int i = 0; i < parameters.length; i++) {
-                if (specificityResolverPlans[i].isEmpty()) {
+                if (parameterResolverPlans[i].size() < 2 || specificityResolverPlans[i].isEmpty()) {
                     continue;
                 }
                 int possible = 0;

@@ -25,14 +25,18 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerInspector;
+import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.MethodInvocationValidator;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Entry;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.Order;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.HandlerRepository;
 import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.publishing.RequestHandler;
 import io.fluxzero.sdk.publishing.correlation.DefaultCorrelationDataProvider;
@@ -44,6 +48,7 @@ import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
+import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Stateful;
@@ -64,8 +69,10 @@ import org.slf4j.LoggerFactory;
 import java.lang.reflect.Executable;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
 import static io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFallbackTest.*;
@@ -74,6 +81,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 class BroadMethodSelectionTest {
     private static final User ADMIN = new MockUser("admin");
@@ -182,6 +192,34 @@ class BroadMethodSelectionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void deferredInvocationRechecksExistingMembersBeforeRunningTheRoot(boolean broad) {
+        var permitted = new AtomicBoolean(true);
+        var user = new User() {
+            public String id() { return "reviewer"; }
+            public boolean hasRole(String role) { return permitted.get(); }
+        };
+        @Order(-1)
+        class Defer implements HandlerInterceptor {
+            @Override
+            public Function<DeserializingMessage, Object> interceptHandling(
+                    Function<DeserializingMessage, Object> next, HandlerInvoker invoker) {
+                return message -> {
+                    permitted.set(false);
+                    return next.apply(message);
+                };
+            }
+        }
+        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user))
+                .addHandlerDecorator(new Defer(), MessageType.COMMAND)
+                .replacePropertySource(previous -> key -> "fluxzero.auth.broadMethodSelection".equals(key)
+                        ? Boolean.toString(broad) : previous.get(key));
+        TestFixture.create(builder, OpenBasket.class).withProperty(USE_USER_ID_METADATA_PROPERTY, true)
+                .givenStateful(new OpenBasket("c", List.of(new Line("i")))).whenCommand(new Add("c", "i"))
+                .expectExceptionalResult(UnauthorizedException.class).expectNoEvents();
+    }
+
     @Stateful
     record Basket(@EntityId @Association String id, @Member List<Line> lines) {
         @HandleCommand @RequiresAnyRole("admin")
@@ -212,13 +250,45 @@ class BroadMethodSelectionTest {
             public String id() { return "reviewer"; }
             public boolean hasRole(String role) {
                 if (!role.equals("line")) return false;
-                return checks.incrementAndGet() == 1;
+                return checks.incrementAndGet() <= 2;
             }
         };
         fixture(sync, allowed, Basket.class).withProperty(USE_USER_ID_METADATA_PROPERTY, true)
                 .givenStateful(existing).whenCommand(new Add("c", "i"))
                 .expectOnlyEvents("root", "line");
+        // The fixture itself wraps authentication, so check both selection and continuation.
+        assertEquals(2, checks.get());
+    }
+
+    @Test
+    void directMemberInvocationChecksEachPolicyOnce() {
+        var checks = new AtomicInteger();
+        var effects = new AtomicInteger();
+        var user = new User() {
+            public String id() { return "reviewer"; }
+            public boolean hasRole(String role) { return checks.incrementAndGet() == 1; }
+        };
+        record Item(@EntityId @Association String itemId, AtomicInteger effects) {
+            @HandleCommand @RequiresAnyRole("line") void edit(Add add) { effects.incrementAndGet(); }
+        }
+        @Stateful record Cart(@EntityId @Association String id, @Member List<Item> items) {
+            @HandleCommand void add(Add add) { items.getFirst().effects().incrementAndGet(); }
+        }
+        var entry = new Entry<Cart>() {
+            public String getId() { return "c"; }
+            public Cart getValue() { return new Cart("c", List.of(new Item("i", effects))); }
+        };
+        var repository = mock(HandlerRepository.class);
+        doReturn(List.of(entry)).when(repository).findByAssociation(anyMap());
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(user), true),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> repository, null, false, null);
+        var handler = factory.createHandler(Cart.class, (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Add("c", "i")), MessageType.COMMAND, null);
+        handler.getInvoker(message).orElseThrow().invoke();
         assertEquals(1, checks.get());
+        assertEquals(2, effects.get());
     }
 
     @ParameterizedTest

@@ -70,21 +70,37 @@ final class MethodAuthorization {
         return result;
     }
 
-    boolean recheckMethod(HandlerDescriptor invoker) {
-        return deferred && invoker.getMethod() != null
-               && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod());
+    boolean recheckMethods(HandlerDescriptor invoker) {
+        return deferred && (policies != null && !policies.isEmpty() || invoker.getMethod() != null
+                && ValidationUtils.requiresAuthorization(invoker.getTargetClass(), invoker.getMethod()));
     }
 
-    boolean authorizeMethod(HandlerDescriptor invoker) {
-        if (previous != null) {
-            if (!previous.authorizeMethod(invoker)) {
+    boolean authorizeMethods(HandlerDescriptor invoker) {
+        for (var earlier = previous; earlier != null; earlier = earlier.previous) {
+            if (earlier.user() != user() && !authorizeMethods(invoker, earlier.user())) {
                 return false;
             }
-            if (previous.user() == user()) {
+        }
+        return authorizeMethods(invoker, user());
+    }
+
+    boolean authorizeMethods(HandlerDescriptor invoker, User sender) {
+        // A stateful invoker exposes only the first descriptor. Recheck all admitted members
+        // before any root effects, without reconsidering alternatives we already rejected.
+        if (policies != null) {
+            for (var entry : policies.entrySet()) {
+                var policy = entry.getKey();
+                if (entry.getValue() == Authorization.ALLOWED
+                    && !ValidationUtils.assertAuthorized(policy.target(), policy.method(), sender)) {
+                    return false;
+                }
+            }
+            if (decided(invoker)) {
                 return true;
             }
         }
-        return ValidationUtils.assertAuthorized(invoker.getTargetClass(), invoker.getMethod(), user());
+        return invoker.getMethod() == null
+               || ValidationUtils.assertAuthorized(invoker.getTargetClass(), invoker.getMethod(), sender);
     }
 
     boolean authorizePayload(Class<?> type) {
@@ -178,7 +194,7 @@ final class MethodAuthorization {
                 ignored -> ValidationUtils.authorization(target, method, user()));
     }
 
-    boolean decided(HandlerInvoker invoker) {
+    boolean decided(HandlerDescriptor invoker) {
         if (denied()) {
             return true;
         }
