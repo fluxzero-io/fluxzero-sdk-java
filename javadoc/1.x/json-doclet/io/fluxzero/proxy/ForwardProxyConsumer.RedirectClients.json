@@ -25,6 +25,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "stopped",
+    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$RedirectClients.stopped",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "RedirectClients",

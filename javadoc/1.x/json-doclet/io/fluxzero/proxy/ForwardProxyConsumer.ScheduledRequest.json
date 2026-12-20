@@ -28,15 +28,7 @@
   }, {
     "name" : "execution",
     "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$ScheduledRequest.execution",
-    "type" : "java.util.concurrent.atomic.AtomicReference<io.fluxzero.proxy.ForwardProxyConsumer.CancellableResponseFuture>",
-    "modifiers" : [ "final", "private" ],
-    "annotations" : [ ],
-    "documentation" : null,
-    "constantValue" : null
-  }, {
-    "name" : "executionCancellationRequested",
-    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$ScheduledRequest.executionCancellationRequested",
-    "type" : "boolean",
+    "type" : "io.fluxzero.proxy.ForwardProxyConsumer.CancellableResponseFuture",
     "modifiers" : [ "private", "volatile" ],
     "annotations" : [ ],
     "documentation" : null,

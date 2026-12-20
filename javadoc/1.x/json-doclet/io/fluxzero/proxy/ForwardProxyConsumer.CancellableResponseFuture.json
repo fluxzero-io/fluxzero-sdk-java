@@ -12,7 +12,23 @@
   "fields" : [ {
     "name" : "activeOperation",
     "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$CancellableResponseFuture.activeOperation",
-    "type" : "java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<?>>",
+    "type" : "java.util.concurrent.CompletableFuture<?>",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "owner",
+    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$CancellableResponseFuture.owner",
+    "type" : "io.fluxzero.proxy.ForwardProxyConsumer.ScheduledRequest",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "submissionLock",
+    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$CancellableResponseFuture.submissionLock",
+    "type" : "java.util.concurrent.locks.ReentrantLock",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -24,7 +40,12 @@
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "owner",
+      "type" : "io.fluxzero.proxy.ForwardProxyConsumer.ScheduledRequest",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -42,6 +63,32 @@
     "parameters" : [ {
       "name" : "mayInterruptIfRunning",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "submit",
+    "qualifiedName" : "io.fluxzero.proxy.ForwardProxyConsumer$CancellableResponseFuture#submit",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<byte[]>>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "clients",
+      "type" : "io.fluxzero.proxy.ForwardProxyConsumer.RedirectClients",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.RedirectPolicy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "request",
+      "type" : "java.net.http.HttpRequest",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
