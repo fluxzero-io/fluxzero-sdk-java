@@ -44,13 +44,18 @@ restriction and the fallbacks share the same access policy, keep the ordinary ma
 or silent skip stands when none qualify. A sender or role lookup exception takes precedence over a silent payload refusal.
 An unresolved sender ID rules out all alternatives, including `@NoUserRequired` and `@ForbidsUser`.
 Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
-separate consumer as a role fallback.
+separate consumer as a role fallback. A prepared context parameter such as `Metadata` or an explicit
+`@SenderId` cannot make a broader payload equally specific.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
 HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
 
 Prepared local queries check the dispatched user's roles on each invocation. Return `true` from
 `UserProvider.requiresMessageBasedLocalResolution()` if the message can yield a different identity
 or different permissions, even for the same user ID.
+
+An authenticated handler receives the same `User` in its parameter and in `User.getCurrent()`, including
+when an interceptor resumes with a message copy on another thread. In either selection mode, check the
+effective policy on each associated member before the root runs. Check newly added members when they appear.
 
 A decorator that needs the same invocation again should retain its matched invoker. An interceptor
 that re-enters authentication must satisfy the payload and method checks for the replacement sender.
@@ -62,8 +67,7 @@ With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELE
 inheritance, passive attributes and context parameters. A passive fallback cannot swallow an active
 request refusal. Include stateful roots and members after association
 lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false
-retains the narrow rule. Check the effective policy on each associated member, including members without
-alternatives and members added by the root. Expiration applies to each method separately. Socket endpoints and WebSocket frames keep their ordinary selection.
+retains the narrow rule. Expiration applies to each method separately. Socket endpoints and WebSocket frames keep their ordinary selection.
 
 ```java
 record GetAccess() {}

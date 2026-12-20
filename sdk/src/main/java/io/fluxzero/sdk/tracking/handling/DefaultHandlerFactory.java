@@ -46,6 +46,7 @@ import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.tracking.TrackSelf;
 import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
 import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
+import io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver;
 import io.fluxzero.sdk.web.ApiReferenceEndpoint;
 import io.fluxzero.sdk.web.DefaultWebRequestContext;
 import io.fluxzero.sdk.web.HandleWeb;
@@ -135,6 +136,7 @@ public class DefaultHandlerFactory implements HandlerFactory {
     private final MessageType messageType;
     private final HandlerDecorator defaultDecorator;
     private final List<ParameterResolver<? super DeserializingMessage>> parameterResolvers;
+    private final List<ParameterResolver<? super DeserializingMessage>> authenticatedResolvers;
     private final MessageFilter<? super DeserializingMessage> messageFilter;
     private final Class<? extends Annotation> handlerAnnotation;
     private final MethodInvocationValidator<? super DeserializingMessage> methodInvocationValidator;
@@ -171,6 +173,7 @@ public class DefaultHandlerFactory implements HandlerFactory {
         this.trackingMetricsEnabled = trackingMetricsEnabled;
         this.serializer = serializer;
         this.handlerAnnotation = getHandlerAnnotation(messageType);
+        this.authenticatedResolvers = authentication == null ? parameterResolvers : bindSender(parameterResolvers);
         var filter = computeMessageFilter();
         this.messageFilter = messageType == MessageType.SCHEDULE ? OWN_PERIODIC_PAYLOAD.and(filter) : filter;
     }
@@ -236,10 +239,10 @@ public class DefaultHandlerFactory implements HandlerFactory {
             && ReflectionUtils.getTypeAnnotation(type, SocketEndpoint.class) == null) {
             boolean stateful = ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null;
             boolean broad = authentication.broadMethodSelection();
-            if (broad || !stateful) {
-                selection = new MethodSelection((m, i) -> expiry != null && expiry.isExpiredForHandler(m, i),
-                                                broad, stateful && ifClass(target) != null);
-            }
+            // Compatibility mode keeps the original order for every @Stateful declaration.
+            // In broad mode an instance registered directly behaves like any other instance.
+            selection = new MethodSelection((m, i) -> expiry != null && expiry.isExpiredForHandler(m, i),
+                                            broad, stateful && (!broad || ifClass(target) != null));
         }
         var handler = selection == null ? buildHandler(target, config) : buildHandler(target, config, selection);
         if (handler == null) {
@@ -637,12 +640,23 @@ public class DefaultHandlerFactory implements HandlerFactory {
         };
     }
 
+    private List<ParameterResolver<? super DeserializingMessage>> bindSender(
+            List<ParameterResolver<? super DeserializingMessage>> resolvers) {
+        var result = new ArrayList<>(resolvers);
+        result.replaceAll(r -> r.getClass() == UserParameterResolver.class
+                ? ((UserParameterResolver) r).forAuthenticatedHandlers(handlerAnnotation) : r);
+        return result;
+    }
+
     private HandlerMatcher<Object, DeserializingMessage> matcher(
             Object target, HandlerConfiguration<DeserializingMessage> config,
             List<ParameterResolver<? super DeserializingMessage>> resolvers, MethodSelection selection) {
         if (selection == null) {
             return createHandlerMatcher(target, config, resolvers);
         }
+        // Only these matchers participate in the sender binding. Association lookup, socket
+        // endpoints and custom factories keep the original message-based resolvers.
+        resolvers = resolvers == parameterResolvers ? authenticatedResolvers : bindSender(resolvers);
         if (messageType == MessageType.WEBREQUEST) {
             return WebHandlerMatcher.create(target, resolvers, config, webRouteRegistry, selection);
         }

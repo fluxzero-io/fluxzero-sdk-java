@@ -14,6 +14,7 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
+import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -21,10 +22,13 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.tracking.handling.Stateful;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
@@ -70,8 +74,54 @@ class SenderAuthorizationTest {
         assertEquals(1, lookups.get());
     }
 
+    static class Identity {
+        @HandleCommand @RequiresAnyRole("admin") String edit(Request request, User user) { return "admin"; }
+        @HandleCommand String read(Request request, User user) { return identity(user); }
+    }
+
+    static class SingleIdentity {
+        @HandleCommand String read(Request request, User user) { return identity(user); }
+    }
+
+    @Stateful
+    static class DirectIdentity extends SingleIdentity {}
+
+    private static String identity(User user) {
+        assertSame(User.getCurrent(), user);
+        return user == null ? "anonymous" : user.hasRole("reader") ? "reader" : "other";
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void messageCopyCannotChangeTheInjectedSender(boolean sync) {
+        for (Object handler : List.of(new Identity(), new SingleIdentity(), new DirectIdentity())) {
+            lookups.set(0);
+            checkSender(sync, handler);
+        }
+    }
+
+    private void checkSender(boolean sync, Object handler) {
+        var builder = DefaultFluxzero.builder().registerUserProvider(users)
+                .addHandlerInterceptor((next, invoker) -> m -> CompletableFuture.supplyAsync(() -> admin.apply(() -> {
+                    var result = next.apply(m.withMetadata(m.getMetadata().with("sender", "unavailable")));
+                    assertSame(admin, User.getCurrent());
+                    return result;
+                }), Thread::startVirtualThread).join(), MessageType.COMMAND);
+        var fixture = sync ? TestFixture.create(builder, handler) : TestFixture.createAsync(builder, handler);
+        fixture.withProperty(USE_USER_ID_METADATA_PROPERTY, true);
+        fixture.whenCommand(new Message(new Request(), Metadata.of("sender", "reader"))).expectResult("reader");
+        assertEquals(1, lookups.get());
+        fixture.whenCommand(new Message(new Request(), Metadata.empty().withNull("sender"))).expectResult("anonymous");
+        assertEquals(1, lookups.get());
+    }
+
+    record ModeProbe() {}
+
     @LocalHandler
     static class Queries {
+        @HandleQuery @RequiresAnyRole("admin") String change(ModeProbe probe, User user) { return "admin"; }
+        @HandleQuery String inspect(ModeProbe probe) { return "open"; }
+
         @HandleQuery @RequiresAnyRole("admin") String edit(Request request) { return "admin"; }
         @HandleQuery @ForbidsUser String anonymous(Request request) { return "anonymous"; }
         @HandleQuery String read(Request request) { return "open"; }
@@ -80,9 +130,11 @@ class SenderAuthorizationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void localSelectionDistinguishesAnonymousFromUnresolved(boolean broad) {
-        TestFixture.create(DefaultFluxzero.builder().registerUserProvider(users), new Queries())
+        var builder = DefaultFluxzero.builder().registerUserProvider(users)
+                .replacePropertySource(previous -> key -> "fluxzero.auth.broadMethodSelection".equals(key)
+                        ? Boolean.toString(broad) : previous.get(key));
+        TestFixture.create(builder, new Queries())
                 .withProperty(USE_USER_ID_METADATA_PROPERTY, true)
-                .withProperty("fluxzero.auth.broadMethodSelection", broad)
                 .whenApplying(fc -> {
                     var gateway = fc.queryGateway();
                     var request = new Message(new Request());
@@ -91,6 +143,12 @@ class SenderAuthorizationTest {
                     assertEquals(1, lookups.get());
                     assertEquals("anonymous", gateway.sendAndWait(request.addUser(null)));
                     assertEquals("open", gateway.sendAndWait(request.addMetadata("sender", "reader")));
+                    var probe = new Message(new ModeProbe(), Metadata.of("sender", "reader"));
+                    if (broad) {
+                        assertEquals("open", gateway.sendAndWait(probe));
+                    } else {
+                        assertThrows(UnauthorizedException.class, () -> gateway.sendAndWait(probe));
+                    }
                     return null;
                 }).expectNoResult();
     }

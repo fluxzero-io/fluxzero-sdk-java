@@ -64,6 +64,34 @@ class HandlerInspectorSpecificityTest {
     }
 
     @Test
+    void preparedContextCannotContributeAPayloadTypeEvenWhenItMatchesTheInput() {
+        class Target {
+            @Handle void broad(Message context, MessageSuper payload) {}
+            @Handle void specific(Message payload, MessageSuper alsoPayload) {}
+        }
+        ParameterResolver<InputMessage> context = new ParameterResolver<>() {
+            @Override
+            public Function<InputMessage, Object> prepare(Parameter p, Annotation annotation) {
+                return resolve(p, annotation);
+            }
+
+            @Override
+            public Function<InputMessage, Object> resolve(Parameter p, Annotation annotation) {
+                return p.getDeclaringExecutable().getName().equals("broad") && p.getType() == Message.class
+                        ? ignored -> new Message() : null;
+            }
+        };
+        var methods = HandlerInspector.inspectMethods(Target.class, List.of(context, new InputPayloadResolver()),
+                HandlerConfiguration.<InputMessage>builder().methodAnnotation(Handle.class).build());
+        var specific = methods.getFirst();
+        var broad = methods.getLast();
+        assertEquals("specific", specific.getExecutable().getName());
+        assertEquals(MessageSuper.class, broad.getClassForSpecificity());
+        assertFalse(specific.hasSameSpecificity(broad, new InputMessage(new Message())));
+        assertFalse(specific.hasSamePreparedSpecificity(broad, new TestInput(new Message())));
+    }
+
+    @Test
     void unsupportedContextOnUnrelatedMethodDoesNotDisablePreparedSelection() {
         Handler<InputMessage> handler = HandlerInspector.createHandler(
                 new MixedPreparedFoo(), Handle.class,

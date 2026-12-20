@@ -155,6 +155,30 @@ class BroadMethodSelectionTest {
     }
 
     @Stateful
+    record OpenBasket(@EntityId @Association String id, @Member List<Line> lines) {
+        @HandleCommand
+        OpenBasket add(Add add) {
+            Fluxzero.publishEvent("root");
+            return lines.isEmpty() ? new OpenBasket(id, List.of(new Line(add.itemId()))) : this;
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void memberAuthorizationIsIndependentOfAlternativeSelection(boolean sync) {
+        var existing = new OpenBasket("c", List.of(new Line("i")));
+        for (String broad : List.of("false", "true")) {
+            fixture(sync, CUSTOMER, OpenBasket.class, null, broad).givenStateful(existing)
+                    .whenCommand(new Add("c", "i")).expectExceptionalResult(UnauthorizedException.class).expectNoEvents();
+            fixture(sync, new MockUser("line"), OpenBasket.class, null, broad).givenStateful(existing)
+                    .whenCommand(new Add("c", "i")).expectOnlyEvents("root", "line");
+            fixture(sync, CUSTOMER, OpenBasket.class, null, broad).givenStateful(new OpenBasket("c", List.of()))
+                    .whenCommand(new Add("c", "i")).expectExceptionalResult(UnauthorizedException.class)
+                    .expectOnlyEvents("root");
+        }
+    }
+
+    @Stateful
     record Basket(@EntityId @Association String id, @Member List<Line> lines) {
         @HandleCommand @RequiresAnyRole("admin")
         public void admin(Add add) { Fluxzero.publishEvent("admin"); }
@@ -307,15 +331,38 @@ class BroadMethodSelectionTest {
     @ValueSource(booleans = {true, false})
     void leadingContextDoesNotMakeASupertypeEquivalent(boolean sync) {
         for (Object target : List.of(new OtherParameterType(), new OtherParameterTypeSwapped())) {
-            boolean specific = io.fluxzero.common.reflection.ReflectionUtils.getAllMethods(target.getClass())
-                    .stream().filter(m -> m.isAnnotationPresent(HandleCommand.class)).findFirst().orElseThrow()
-                    .isAnnotationPresent(RequiresAnyRole.class);
-            var outcome = fixture(sync, CUSTOMER, target).whenCommand(new Greet());
-            if (specific) {
-                outcome.expectExceptionalResult(UnauthorizedException.class);
-            } else {
-                outcome.expectResult("general");
-            }
+            fixture(sync, ADMIN, target).whenCommand(new Greet()).expectResult("specific");
+            fixture(sync, CUSTOMER, target).whenCommand(new Greet()).expectExceptionalResult(UnauthorizedException.class);
+        }
+    }
+
+    static class SenderAndPayload {
+        @HandleCommand @RequiresAnyRole("admin") String edit(String command, Object payload) { return "admin"; }
+        @HandleCommand String read(@SenderId String sender, Object payload) { return "general"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void senderIdOfTheSameTypeAsThePayloadCannotMakeASupertypeEquivalent(boolean sync) {
+        for (String broad : List.of("false", "true")) {
+            fixture(sync, ADMIN, new SenderAndPayload(), null, broad).whenCommand("read").expectResult("admin");
+            fixture(sync, CUSTOMER, new SenderAndPayload(), null, broad).whenCommand("read")
+                    .expectExceptionalResult(UnauthorizedException.class);
+        }
+    }
+
+    static class GeneralMiddle {
+        @HandleCommand String a(Metadata metadata, Greet request) { return "open"; }
+        @HandleCommand String b(Metadata metadata, Object request) { return "general"; }
+        @HandleCommand @RequiresAnyRole("admin") String c(Metadata metadata, Greet request) { return "admin"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void leadingContextKeepsBothSpecificAlternatives(boolean sync) {
+        for (String broad : List.of("false", "true")) {
+            fixture(sync, ADMIN, new GeneralMiddle(), null, broad).whenCommand(new Greet()).expectResult("admin");
+            fixture(sync, CUSTOMER, new GeneralMiddle(), null, broad).whenCommand(new Greet()).expectResult("open");
         }
     }
 

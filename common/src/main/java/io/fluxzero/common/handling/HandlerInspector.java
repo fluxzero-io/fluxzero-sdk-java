@@ -18,6 +18,7 @@ package io.fluxzero.common.handling;
 import io.fluxzero.common.reflection.DefaultMemberInvoker;
 import io.fluxzero.common.reflection.MemberInvoker;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
@@ -290,6 +291,8 @@ public class HandlerInspector {
         private final boolean staticMethod;
         private final MemberInvoker invoker;
         private final boolean hasReturnType;
+        @Getter(AccessLevel.NONE)
+        private final Class<?> inputConstraint;
         private final Class<?> classForSpecificity;
         private final int lowestSpecificityPriority;
         private final Annotation methodAnnotation;
@@ -331,6 +334,8 @@ public class HandlerInspector {
             this.onlyPreparedParameterResolvers = onlyPreparedParameterResolvers(this.parameterResolverPlans);
             this.describeParameterRoles = config.describeParameterRoles().test(executable);
             this.validateMethodInvocation = config.methodInvocationValidator() != MethodInvocationValidator.noOp();
+            this.inputConstraint = messageFilter.getLeastSpecificAllowedClass(
+                    executable, methodAnnotationType).orElse(null);
             this.classForSpecificity = computeClassForSpecificity();
             this.lowestSpecificityPriority = this.parameterResolvers.stream()
                     .filter(ParameterResolver::determinesSpecificity)
@@ -635,17 +640,12 @@ public class HandlerInspector {
         private List<ParameterResolverPlan<M>>[] prepareSpecificityResolverPlans() {
             List<ParameterResolverPlan<M>>[] result = new List[parameterCount];
             for (int i = 0; i < parameterCount; i++) {
-                Map<ParameterResolver<? super M>, ParameterResolverPlan<M>> existingPlans = new IdentityHashMap<>();
-                for (ParameterResolverPlan<M> plan : parameterResolverPlans[i]) {
-                    existingPlans.put(plan.resolver(), plan);
-                }
+                // A prepared binding owns the parameter. Later resolvers cannot contribute
+                // a payload type to ordering or to the comparison of matching methods.
                 List<ParameterResolverPlan<M>> plans = new ArrayList<>();
-                for (ParameterResolver<? super M> resolver : parameterResolvers) {
-                    if (resolver.determinesSpecificity()) {
-                        ParameterResolverPlan<M> existing = existingPlans.get(resolver);
-                        plans.add(existing == null
-                                          ? new ParameterResolverPlan<>(resolver, null, parameters[i], methodAnnotation)
-                                          : existing);
+                for (var plan : parameterResolverPlans[i]) {
+                    if (plan.resolver().determinesSpecificity()) {
+                        plans.add(plan);
                     }
                 }
                 result[i] = List.copyOf(plans);
@@ -1087,31 +1087,32 @@ public class HandlerInspector {
         }
 
         protected Class<?> computeClassForSpecificity() {
-            Class<?> handlerType = messageFilter.getLeastSpecificAllowedClass(
-                    executable, methodAnnotationType).orElse(null);
-            for (Parameter p : parameters) {
-                for (ParameterResolver<? super M> r : parameterResolvers) {
-                    if (r.determinesSpecificity()) {
-                        Function<? super M, Object> resolver = r.resolve(p, methodAnnotation);
-                        if (resolver != null) {
-                            Class<?> parameterType = p.getType();
-                            if (handlerType != null && !handlerType.isAssignableFrom(parameterType)) {
-                                return handlerType;
-                            }
-                            return parameterType;
-                        }
+            for (int index = 0; index < parameters.length; index++) {
+                Parameter p = parameters[index];
+                for (var plan : specificityResolverPlans[index]) {
+                    if (plan.resolver().resolve(p, methodAnnotation) != null) {
+                        return inputType(p);
                     }
                 }
             }
-            return handlerType;
+            return inputConstraint;
+        }
+
+        private Class<?> inputType(Parameter parameter) {
+            Class<?> type = parameter.getType();
+            return inputConstraint == null || inputConstraint.isAssignableFrom(type) ? type : inputConstraint;
+        }
+
+        private Specificity moreSpecific(Specificity result, Parameter parameter, int priority) {
+            Class<?> candidate = inputType(parameter);
+            return result.type() == null || priority < result.priority()
+                   || priority == result.priority()
+                      && ReflectionUtils.getClassSpecificityComparator().compare(candidate, result.type()) < 0
+                    ? new Specificity(candidate, priority) : result;
         }
 
         protected Specificity computeSpecificity(M message) {
-            return computeSpecificity(message, classForSpecificity);
-        }
-
-        private Specificity computeSpecificity(M message, Class<?> constraint) {
-            Specificity result = new Specificity(constraint, Integer.MAX_VALUE);
+            Specificity result = new Specificity(inputConstraint, Integer.MAX_VALUE);
             for (int i = 0; i < parameters.length; i++) {
                 Parameter p = parameters[i];
                 for (ParameterResolverPlan<M> plan : specificityResolverPlans[i]) {
@@ -1127,17 +1128,7 @@ public class HandlerInspector {
                         resolver = r.resolve(p, methodAnnotation);
                     }
                     if (resolver != null) {
-                        Class<?> parameterType = p.getType();
-                        Class<?> candidate = constraint != null
-                                             && !constraint.isAssignableFrom(parameterType)
-                                             ? constraint : parameterType;
-                        if (result.type() == null
-                            || r.specificityPriority() < result.priority()
-                            || r.specificityPriority() == result.priority()
-                               && ReflectionUtils.getClassSpecificityComparator()
-                                       .compare(candidate, result.type()) < 0) {
-                            result = new Specificity(candidate, r.specificityPriority());
-                        }
+                        result = moreSpecific(result, p, r.specificityPriority());
                     }
                 }
             }
@@ -1150,10 +1141,7 @@ public class HandlerInspector {
 
         @SuppressWarnings("unchecked")
         private Specificity computeInputSpecificity(HandlerInput<M> input, boolean compareAlternatives) {
-            // Ranking can use the static ordering hint. A reusable tie must be established from the
-            // actual input, including resolvers that only contribute to specificity.
-            Class<?> constraint = compareAlternatives ? inputConstraint() : classForSpecificity;
-            Specificity result = new Specificity(constraint, Integer.MAX_VALUE);
+            Specificity result = new Specificity(inputConstraint, Integer.MAX_VALUE);
             for (int i = 0; i < parameters.length; i++) {
                 Parameter parameter = parameters[i];
                 for (ParameterResolverPlan<M> plan : specificityResolverPlans[i]) {
@@ -1175,17 +1163,7 @@ public class HandlerInspector {
                         }
                     }
                     if (resolution.resolver() != null) {
-                        Class<?> parameterType = parameter.getType();
-                        Class<?> candidate = constraint != null
-                                             && !constraint.isAssignableFrom(parameterType)
-                                ? constraint : parameterType;
-                        if (result.type() == null
-                            || resolver.specificityPriority() < result.priority()
-                            || resolver.specificityPriority() == result.priority()
-                               && ReflectionUtils.getClassSpecificityComparator()
-                                       .compare(candidate, result.type()) < 0) {
-                            result = new Specificity(candidate, resolver.specificityPriority());
-                        }
+                        result = moreSpecific(result, parameter, resolver.specificityPriority());
                     }
                 }
             }
@@ -1198,7 +1176,7 @@ public class HandlerInspector {
          * when neither is more specific than the other.
          */
         public boolean hasSameSpecificity(MethodHandlerMatcher<M> other, M message) {
-            return samePriority(other) && matchedInput(message).equals(other.matchedInput(message));
+            return samePriority(other) && computeSpecificity(message).equals(other.computeSpecificity(message));
         }
 
         /** Checks the same tie as {@link #hasSameSpecificity} for payload-class-stable input plans. */
@@ -1213,36 +1191,21 @@ public class HandlerInspector {
         }
 
         private void indexInputs(Map<Class<?>, List<MethodHandlerMatcher<M>>> byInput) {
-            Class<?> constraint = inputConstraint();
             boolean found = false;
             for (int i = 0; i < parameters.length; i++) {
-                for (var plan : parameterResolverPlans[i]) {
-                    if (plan.resolver().determinesSpecificity()) {
-                        Class<?> type = parameters[i].getType();
-                        Class<?> input = constraint == null || constraint.isAssignableFrom(type) ? type : constraint;
-                        var matches = byInput.computeIfAbsent(input, ignored -> new ArrayList<>());
-                        // The same input can contribute to multiple parameters of this method.
-                        if (matches.isEmpty() || matches.getLast() != this) {
-                            matches.add(this);
-                        }
-                        found = true;
-                        break;
+                if (!specificityResolverPlans[i].isEmpty()) {
+                    Class<?> input = inputType(parameters[i]);
+                    var matches = byInput.computeIfAbsent(input, ignored -> new ArrayList<>());
+                    // The same input can contribute to multiple parameters of this method.
+                    if (matches.isEmpty() || matches.getLast() != this) {
+                        matches.add(this);
                     }
+                    found = true;
                 }
             }
             if (!found) {
-                byInput.computeIfAbsent(constraint, ignored -> new ArrayList<>()).add(this);
+                byInput.computeIfAbsent(inputConstraint, ignored -> new ArrayList<>()).add(this);
             }
-        }
-
-        private Specificity matchedInput(M message) {
-            // The static ordering hint may be a leading context parameter. Only the actual payload resolver
-            // and an explicit allowed class can constrain the input type when comparing alternatives.
-            return computeSpecificity(message, inputConstraint());
-        }
-
-        private Class<?> inputConstraint() {
-            return messageFilter.getLeastSpecificAllowedClass(executable, methodAnnotationType).orElse(null);
         }
 
         protected int compareForMessage(MethodHandlerMatcher<M> other, M message) {

@@ -47,13 +47,7 @@ final class DecoratorMessage extends DeserializingMessage {
         continuation = match.map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
             @Override
             public Object invoke(BiFunction<Object, Object, Object> combiner) {
-                User prior = User.current.get();
-                try {
-                    User.current.set(request.user());
-                    return delegate.invoke(combiner);
-                } finally {
-                    User.current.set(prior);
-                }
+                return request.invokeAsSender(delegate, combiner);
             }
         });
         return match;

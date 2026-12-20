@@ -620,6 +620,13 @@ class AuthorizedMethodFallbackTest {
             return function.apply(m.withMetadata(
                     users.addToMetadata(users.removeFromMetadata(m.getMetadata()), ADMIN)));
         };
+        class Profile {
+            @HandleGet("/profile") String profile(User user) {
+                return user.hasRole("customer") ? "customer" : "wrong sender";
+            }
+        }
+        as(CUSTOMER, fixture(sync, DefaultFluxzero.builder().addHandlerInterceptor(
+                renaming, MessageType.WEBREQUEST), new Profile())).whenGet("/profile").expectWebResponse(ok("customer"));
         // Also for methods of a web route that declare other parameters
         assertNotEquals(restrictedFirst(WebOtherParameters.class), restrictedFirst(WebOtherParametersSwapped.class));
         for (Object handler : List.of(new WebOtherParameters(), new WebOtherParametersSwapped())) {
@@ -664,16 +671,10 @@ class AuthorizedMethodFallbackTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void aMethodWithAnotherParameterTypeDoesNotTakeOver(boolean sync) {
-        // The payload is the second parameter of both methods. The inspection order decides, as without restrictions
         for (Object handler : List.of(new OtherParameterType(), new OtherParameterTypeSwapped())) {
             var fixture = fixture(sync, handler);
-            if (restrictedFirst(handler.getClass())) {
-                as(ADMIN, fixture).whenCommand(new Greet()).expectResult("specific");
-                as(CUSTOMER, fixture).whenCommand(new Greet()).expectExceptionalResult(UnauthorizedException.class);
-            } else {
-                as(ADMIN, fixture).whenCommand(new Greet()).expectResult("general");
-                as(CUSTOMER, fixture).whenCommand(new Greet()).expectResult("general");
-            }
+            as(ADMIN, fixture).whenCommand(new Greet()).expectResult("specific");
+            as(CUSTOMER, fixture).whenCommand(new Greet()).expectExceptionalResult(UnauthorizedException.class);
         }
     }
 

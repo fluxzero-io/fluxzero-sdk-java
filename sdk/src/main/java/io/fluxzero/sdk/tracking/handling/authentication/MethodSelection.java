@@ -143,10 +143,25 @@ public final class MethodSelection {
 
     /** Registers effective policies even for members with a single method or route. */
     public void registerPolicies(List<MethodHandlerMatcher<DeserializingMessage>> methods) {
+        // An interceptor can resume on another thread, even for a single method with a User parameter.
+        if (current == null && injectsUser(methods)) {
+            current = ScopedValue.newInstance();
+        }
         if (stateful && !restricted) {
             restricted = methods.stream().anyMatch(
                     m -> ValidationUtils.requiresAuthorization(m.getTargetClass(), m.getExecutable()));
         }
+    }
+
+    private static boolean injectsUser(List<MethodHandlerMatcher<DeserializingMessage>> methods) {
+        for (var method : methods) {
+            for (var resolver : method.getParameterResolvers()) {
+                if (resolver.getClass() == UserParameterResolver.class) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** A single root without alternatives already has an authorization boundary of its own. */
@@ -162,7 +177,7 @@ public final class MethodSelection {
      */
     public Map<Executable, Group> groups(List<MethodHandlerMatcher<DeserializingMessage>> methods,
                                           Map<Executable, ?> routes) {
-        if (!mayHaveAlternatives(methods)) {
+        if (stateful && !broad || !mayHaveAlternatives(methods)) {
             return Map.of();
         }
         Map<Key, List<MethodHandlerMatcher<DeserializingMessage>>> grouped = new HashMap<>();

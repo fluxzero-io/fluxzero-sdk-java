@@ -220,7 +220,8 @@ request fails or is silently skipped. An exception while resolving the sender or
 selection, even if the payload would otherwise be skipped. If the sender ID no longer resolves, the
 request fails before any fallback can run. A less specific handler cannot take over.
 
-An interceptor that copies a message keeps the selected method. If the copy passes through authentication
+A `User` parameter receives the same user as `User.getCurrent()`, even when an interceptor passes
+a copy of the message to the selected method. If the copy passes through authentication
 again, its sender must also have access. Removing a role can therefore stop a call. Adding a role cannot
 promote a fallback to a restricted method. Each candidate keeps its own expiration policy.
 
@@ -232,6 +233,10 @@ By default, alternatives have the same declaring class, public visibility (both 
 parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
 if they declare the same set of routes. Static and instance methods stay separate, as do local and tracked
 methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` keep their existing order.
+
+In either mode, Fluxzero checks each associated `@Stateful` member before the root runs, even if the
+member has only one method. A member created by the root is checked as soon as it becomes available.
+An authorization failure at that point cannot undo earlier side effects of the root.
 
 ### Local queries
 
@@ -250,9 +255,6 @@ and different handler attributes such as `passive`. An explicitly selected passi
 respond. A passive fallback cannot replace a denied active request handler and hide its refusal.
 
 The broader rule also applies to `@Stateful` handlers and their members after association lookup.
-Every participating member must allow the sender, even when it has just one method. A known refusal
-stops the operation before the root runs. A member created by the root is checked when it becomes
-available. Operations already performed by the root may have side effects at that point.
 HTTP selection uses the matched route, so two methods can share a GET route even if one also handles POST
 or the class has WebSocket routes. WebSocket frames and `@SocketEndpoint` keep their existing selection.
 

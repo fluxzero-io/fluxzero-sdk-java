@@ -217,11 +217,26 @@ final class MethodAuthorization {
             @Override
             public Object invoke(BiFunction<Object, Object, Object> combiner) {
                 if (policies == null) {
-                    return delegate.invoke(combiner);
+                    return invokeAsSender(delegate, combiner);
                 }
                 invoking = true;
-                return select(() -> delegate.invoke(combiner));
+                return select(() -> invokeAsSender(delegate, combiner));
             }
         };
+    }
+
+    // An interceptor can call its continuation from a worker with a different active user.
+    Object invokeAsSender(HandlerInvoker invoker, BiFunction<Object, Object, Object> combiner) {
+        User prior = User.getCurrent();
+        User sender = user();
+        if (prior == sender) {
+            return invoker.invoke(combiner);
+        }
+        try {
+            User.current.set(sender);
+            return invoker.invoke(combiner);
+        } finally {
+            User.current.set(prior);
+        }
     }
 }
