@@ -25,6 +25,9 @@ import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.publishing.MetricsGateway;
 import io.fluxzero.sdk.publishing.GenericGateway;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
@@ -34,17 +37,22 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.CompletableFuture.completedFuture;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -271,6 +279,85 @@ class DefaultWebRequestGatewayTest {
     }
 
     @Test
+    void closingNativeGatewayCancelsRetryAfterWithoutAnOriginLimit() {
+        var httpClient = mock(HttpClient.class);
+        var busy = response(503, "busy");
+        when(busy.headers()).thenReturn(HttpHeaders.of(Map.of("Retry-After", List.of("50")), (k, v) -> true));
+        when(httpClient.sendAsync(any(), anyByteArrayBodyHandler())).thenReturn(completedFuture(busy));
+        var timer = new CompletableFuture<Void>();
+        var client = new NativeWebRequestClient(() -> httpClient, () -> httpClient, new JacksonSerializer(),
+                                                delay -> timer, 0, true);
+        var metrics = mock(MetricsGateway.class);
+        when(metrics.publish(any(), any(Metadata.class), any(Guarantee.class))).thenReturn(completedFuture(null));
+        var gateway = new DefaultWebRequestGateway(mock(GenericGateway.class), client, RedirectPolicy.ALLOW, metrics);
+        var result = gateway.send(WebRequest.get("https://example.com").build(),
+                                  WebRequestSettings.builder().useNativeHttpClient(true).maxRetries(1).build());
+        assertFalse(result.isDone());
+
+        gateway.close();
+
+        assertTrue(result.isCancelled());
+        assertTrue(timer.isCancelled());
+        assertTrue(result.cancel(true));
+        verify(metrics).publish(any(NativeWebRequestMetric.class), any(Metadata.class), any(Guarantee.class));
+        verify(httpClient).sendAsync(any(), anyByteArrayBodyHandler());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    void retryCannotResumeWhileCloseIsCancellingAnotherRequest(int originLimit) {
+        var http = mock(HttpClient.class);
+        var busy = response(503, "busy");
+        when(busy.headers()).thenReturn(HttpHeaders.of(Map.of("Retry-After", List.of("10")), (k, v) -> true));
+        when(http.sendAsync(any(), anyByteArrayBodyHandler())).thenReturn(completedFuture(busy));
+        var timers = List.of(new CompletableFuture<Void>(), new CompletableFuture<Void>());
+        var next = timers.iterator();
+        var client = new NativeWebRequestClient(() -> http, () -> http, new JacksonSerializer(),
+                                                delay -> next.next(), originLimit, true);
+        var settings = WebRequestSettings.builder().maxRetries(1).build();
+        var metrics = new ConcurrentLinkedQueue<NativeWebRequestMetric>();
+        var published = new CompletableFuture<Void>();
+        BiConsumer<NativeWebRequestMetric, String> record = (metric, query) -> {
+            metrics.add(metric);
+            published.complete(null);
+        };
+        var first = client.send(WebRequest.get("https://example.com/a").build(), settings, RedirectPolicy.ALLOW, record);
+        var second = client.send(WebRequest.get("https://example.com/b").build(), settings, RedirectPolicy.ALLOW, record);
+
+        // Hold the first cancellation callback until the other timer has run its continuation.
+        var callback = CompletableFuture.anyOf(first, second).handle((result, error) -> {
+            timers.get(first.isDone() ? 1 : 0).complete(null);
+            return published.orTimeout(2, SECONDS).join();
+        });
+        client.close();
+        callback.join();
+
+        assertTrue(first.isCancelled());
+        assertTrue(second.isCancelled());
+        verify(http, org.mockito.Mockito.times(2)).sendAsync(any(), anyByteArrayBodyHandler());
+        assertEquals(2, metrics.size());
+        assertTrue(metrics.stream().allMatch(m -> m.isCancelled() && m.getAttempts() == 1));
+    }
+
+    @Test
+    void closingNativeClientBeforeRetryRegistrationPreventsTheWait() {
+        var httpClient = mock(HttpClient.class);
+        var attempt = new CompletableFuture<HttpResponse<byte[]>>();
+        when(httpClient.sendAsync(any(), anyByteArrayBodyHandler())).thenReturn(attempt);
+        var client = new NativeWebRequestClient(() -> httpClient, () -> httpClient, new JacksonSerializer(),
+                                                delay -> { throw new AssertionError("Unexpected retry"); }, 0, true);
+        var pending = client.send(WebRequest.get("https://example.com").build(),
+                                  WebRequestSettings.builder().maxRetries(1).build());
+        client.close();
+
+        attempt.complete(response(503, "busy"));
+
+        assertThrows(java.util.concurrent.CancellationException.class,
+                     () -> pending.get(2, java.util.concurrent.TimeUnit.SECONDS));
+        verify(httpClient).sendAsync(any(), anyByteArrayBodyHandler());
+    }
+
+    @Test
     void retriesNativeTransportFailures() {
         GenericGateway delegate = mock(GenericGateway.class);
         HttpClient httpClient = mock(HttpClient.class);
@@ -328,6 +415,45 @@ class DefaultWebRequestGatewayTest {
         verify(httpClient).sendAsync(any(), anyByteArrayBodyHandler());
     }
 
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            # honor header, retries, local seconds, Retry-After, scheduled seconds (blank skips retry)
+            true,  0, 1,           1,
+            true,  0, 1,           86400,
+            false, 1, 1,           86400,       1
+            true,  1, 1,           60,          60
+            true,  1, 1,           61,
+            true,  1, 100,         90,          100
+            true,  1, 1,           10000000000,
+            true,  1, 10000000000, 1,
+            """)
+    void nativeRetryWaitRespectsTheBudgetAndLocalPolicy(boolean enabled, int retries, long local,
+                                                       String seconds, Long expected) {
+        var http = mock(HttpClient.class);
+        var busy = response(503, "unavailable");
+        when(busy.headers()).thenReturn(HttpHeaders.of(Map.of("Retry-After", List.of(seconds)), (k, v) -> true));
+        when(http.sendAsync(any(), anyByteArrayBodyHandler())).thenReturn(completedFuture(busy));
+        var delays = new ArrayList<Duration>();
+        var client = new NativeWebRequestClient(() -> http, () -> http, new JacksonSerializer(), delay -> {
+            delays.add(delay);
+            return completedFuture(null);
+        }, 0, enabled);
+        var gateway = new DefaultWebRequestGateway(mock(GenericGateway.class), client);
+        // Keep even the overflowing delays inside the deadline when a retry is available.
+        var settings = WebRequestSettings.builder().useNativeHttpClient(true).maxRetries(retries)
+                .retryDelay(Duration.ofSeconds(local))
+                .timeout(retries == 0 ? Duration.ofMinutes(1) : Duration.ofDays(146_000)).build();
+
+        var result = gateway.sendAndWait(WebRequest.get("https://example.com").build(), settings);
+
+        assertEquals(503, result.getStatus());
+        assertEquals(seconds, result.getHeader("Retry-After"));
+        assertEquals(Duration.ofSeconds(Long.parseLong(seconds)), result.retryAfter(Instant.EPOCH).orElseThrow());
+        assertArrayEquals("unavailable".getBytes(UTF_8), result.getPayload());
+        assertEquals(expected == null ? List.of() : List.of(Duration.ofSeconds(expected)), delays);
+        verify(http, org.mockito.Mockito.times(1 + delays.size())).sendAsync(any(), anyByteArrayBodyHandler());
+    }
+
     @Test
     void waitsAsynchronouslyBeforeNativeRetry() {
         GenericGateway delegate = mock(GenericGateway.class);
@@ -358,6 +484,50 @@ class DefaultWebRequestGatewayTest {
 
         assertEquals(200, result.join().getStatus());
         verify(httpClient, org.mockito.Mockito.times(2)).sendAsync(any(), anyByteArrayBodyHandler());
+    }
+
+    @Test
+    void nativeRetryAfterUsesApplicationDefaultsAndExplicitOverrides() {
+        String version = "fluxzero.defaults.version";
+        String override = DefaultWebRequestGateway.HONOR_RETRY_AFTER_PROPERTY;
+        assertFalse(honorRetryAfter(Map.of()));
+        assertFalse(honorRetryAfter(Map.of(version, "2026.12.16")));
+        assertTrue(honorRetryAfter(Map.of(version, "2026.12.17")));
+        assertTrue(honorRetryAfter(Map.of(version, "2027.01.01")));
+        assertTrue(honorRetryAfter(Map.of(version, "2026.12.16", override, " true ")));
+        assertFalse(honorRetryAfter(Map.of(version, "2026.12.17", override, "false")));
+        assertThrows(IllegalArgumentException.class, () -> honorRetryAfter(Map.of(version, "invalid")));
+        assertThrows(IllegalArgumentException.class, () -> honorRetryAfter(Map.of(override, "invalid")));
+    }
+
+    private boolean honorRetryAfter(Map<String, String> properties) {
+        return DefaultWebRequestGateway.resolveHonorRetryAfter(new SimplePropertySource(properties));
+    }
+
+    @Test
+    void nativeRetryHonorsEachResponseWithinTheOriginalDeadline() {
+        HttpClient httpClient = mock(HttpClient.class);
+        var busy = response(429, "busy");
+        var unavailable = response(503, "unavailable");
+        when(busy.headers()).thenReturn(HttpHeaders.of(Map.of("retry-after", List.of("10")), (k, v) -> true));
+        when(unavailable.headers()).thenReturn(HttpHeaders.of(Map.of("Retry-After", List.of("60")), (k, v) -> true));
+        when(httpClient.sendAsync(any(), anyByteArrayBodyHandler()))
+                .thenReturn(completedFuture(busy), completedFuture(unavailable));
+        var delays = new ArrayList<Duration>();
+        var client = new NativeWebRequestClient(() -> httpClient, () -> httpClient, new JacksonSerializer(), delay -> {
+            delays.add(delay);
+            return completedFuture(null);
+        }, 0, true);
+        var gateway = new DefaultWebRequestGateway(mock(GenericGateway.class), client);
+        var settings = WebRequestSettings.builder().useNativeHttpClient(true).maxRetries(2)
+                .retryableStatusCodes(Set.of(429, 503)).retryJitter(true).timeout(Duration.ofSeconds(60)).build();
+
+        var result = gateway.sendAndWait(WebRequest.get("https://example.com").build(), settings);
+
+        assertEquals(List.of(Duration.ofSeconds(10)), delays);
+        assertEquals(503, result.getStatus());
+        assertEquals("60", result.getHeader("Retry-After"));
+        assertArrayEquals("unavailable".getBytes(UTF_8), result.getPayload());
     }
 
     @Test
@@ -673,7 +843,7 @@ class DefaultWebRequestGatewayTest {
             return httpClient;
         };
         var client = new NativeWebRequestClient(factory, factory, new JacksonSerializer(),
-                ignored -> completedFuture(null), 1);
+                ignored -> completedFuture(null), 1, false);
         CompletableFuture<CompletableFuture<WebResponse>> sent = new CompletableFuture<>();
         Thread sender = new Thread(() -> {
             try {
