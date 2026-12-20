@@ -460,7 +460,6 @@ public class ApplicationProperties {
                 : Boolean.parseBoolean(configured.trim());
     }
 
-
     /**
      * Returns the active Fluxzero defaults version, or {@code null} when compatibility defaults are used.
      */

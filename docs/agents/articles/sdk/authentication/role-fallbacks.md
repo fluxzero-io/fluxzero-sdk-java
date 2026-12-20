@@ -49,7 +49,8 @@ With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELE
 `fluxzero.defaults.version=2026.12.20`), compare the specific input and priority across visibility,
 inheritance, passive attributes and context parameters. Include stateful roots and members after association
 lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false
-retains the narrow rule. Socket endpoints and WebSocket frames keep their ordinary selection.
+retains the narrow rule. Check the effective policy on each associated member, including members without
+alternatives and members added by the root. Expiration applies to each method separately. Socket endpoints and WebSocket frames keep their ordinary selection.
 
 ```java
 record GetAccess() {}

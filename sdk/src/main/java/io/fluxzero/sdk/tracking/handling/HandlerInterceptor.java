@@ -378,7 +378,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 public Object invoke(BiFunction<Object, Object, Object> combiner) {
                     return interceptor.interceptHandling(m -> {
                         if (m != message) {
-                            HandlerInvoker changedInvoker = invoker.rebind(
+                            HandlerInvoker changedInvoker = invoker.rebind(m,
                                     () -> InterceptedHandler.this.delegate.getInvokerOrNull(m));
                             if (changedInvoker == null) {
                                 throw new UnsupportedOperationException(
@@ -643,7 +643,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
                     ? delegate : new PreparedInterceptedHandler(delegate, interceptors.subList(
                             nextInterceptor, interceptors.size()));
             HandlerInvoker invoker = descriptor instanceof HandlerInvoker original
-                    ? original.rebind(() -> remaining.getInvokerOrNull(message)) : remaining.getInvokerOrNull(message);
+                    ? original.rebind(message, () -> remaining.getInvokerOrNull(message)) : remaining.getInvokerOrNull(message);
             if (invoker == null) {
                 throw new UnsupportedOperationException(
                         "Changing the payload type in a HandlerInterceptor is not supported.");

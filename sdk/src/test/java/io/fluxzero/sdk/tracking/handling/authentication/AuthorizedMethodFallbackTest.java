@@ -535,6 +535,36 @@ class AuthorizedMethodFallbackTest {
         assertTrue(userLookups.get() > 0);
     }
 
+    static class ExpireReader {
+        @HandleGet("/mixed") String first() { return "reader"; }
+        @HandleGet(value = "/mixed", skipExpiredRequests = false) @RequiresAnyRole("admin")
+        String second() { return "admin"; }
+    }
+
+    static class ExpireReaderSwapped {
+        @HandleGet(value = "/mixed", skipExpiredRequests = false) @RequiresAnyRole("admin")
+        String first() { return "admin"; }
+        @HandleGet("/mixed") String second() { return "reader"; }
+    }
+
+    @Test
+    void expirationAppliesToEachRouteCandidate() {
+        for (var target : List.of(new ExpireReader(), new ExpireReaderSwapped())) {
+            var factory = new DefaultHandlerFactory(MessageType.WEBREQUEST,
+                    new AuthenticatingInterceptor(new FixedUserProvider(ADMIN)), List.of(new PayloadParameterResolver()),
+                    MethodInvocationValidator.noOp(), type -> null, null, false, null);
+            var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
+            var sent = Instant.now().minusSeconds(40);
+            var request = WebRequest.builder().method(HttpRequestMethod.GET).url("/mixed").build();
+            var expired = new SerializedMessage(new Data<>(new byte[0], String.class.getName(), 0),
+                    request.getMetadata().with(RequestHandler.REQUEST_TIMEOUT_METADATA_KEY, 1_000L),
+                    "expired", sent.toEpochMilli());
+            expired.setIndex(IndexUtils.indexFromTimestamp(sent));
+            var message = new DeserializingMessage(expired, type -> "", MessageType.WEBREQUEST, null, null);
+            assertEquals("admin", handler.getInvoker(message).orElseThrow().invoke());
+        }
+    }
+
     static class Expiring {
         @HandleCommand(skipExpiredRequests = true)
         @RequiresAnyRole("admin")

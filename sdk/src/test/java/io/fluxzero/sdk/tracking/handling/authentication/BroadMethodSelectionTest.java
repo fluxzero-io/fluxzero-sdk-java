@@ -20,8 +20,13 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.handling.HandlerConfiguration;
+import io.fluxzero.common.handling.HandlerInspector;
 import io.fluxzero.common.handling.MethodInvocationValidator;
+import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -29,12 +34,16 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Member;
+import io.fluxzero.sdk.publishing.RequestHandler;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleCustom;
+import io.fluxzero.sdk.tracking.handling.Trigger;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
-import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
+import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.Stateful;
 import io.fluxzero.sdk.web.HandleGet;
@@ -49,9 +58,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Executable;
+import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFallbackTest.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -139,6 +150,72 @@ class BroadMethodSelectionTest {
                     .givenStateful(new OpenCustomer("c", List.of(new OpenPayment("p"), new OpenPayment("other"))))
                     .whenCommand(new Capture("p")).expectEvents(user == ADMIN ? "admin" : "others");
         }
+    }
+
+    @Stateful
+    record Basket(@EntityId @Association String id, @Member List<Line> lines) {
+        @HandleCommand @RequiresAnyRole("admin")
+        public void admin(Add add) { Fluxzero.publishEvent("admin"); }
+
+        @HandleCommand
+        Basket ordinary(Add add) {
+            Fluxzero.publishEvent("root");
+            return lines.isEmpty() ? new Basket(id, List.of(new Line(add.itemId()))) : this;
+        }
+    }
+
+    record Line(@EntityId @Association String itemId) {
+        @HandleCommand @RequiresAnyRole("line")
+        void review(Add add) { Fluxzero.publishEvent("line"); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void preflightsEveryAssociatedMethodBeforeInvokingTheRoot(boolean sync) {
+        var existing = new Basket("c", List.of(new Line("i")));
+        for (var user : List.of(CUSTOMER, ADMIN)) {
+            fixture(sync, user, Basket.class).givenStateful(existing).whenCommand(new Add("c", "i"))
+                    .expectExceptionalResult(UnauthorizedException.class).expectNoEvents();
+        }
+        var checks = new AtomicInteger();
+        User allowed = new User() {
+            public String id() { return "reviewer"; }
+            public boolean hasRole(String role) {
+                if (!role.equals("line")) return false;
+                return checks.incrementAndGet() == 1;
+            }
+        };
+        fixture(sync, allowed, Basket.class).givenStateful(existing).whenCommand(new Add("c", "i"))
+                .expectOnlyEvents("root", "line");
+        assertEquals(1, checks.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void newlyCreatedSingletonMemberAlsoRequiresAuthorization(boolean sync) {
+        fixture(sync, CUSTOMER, Basket.class).givenStateful(new Basket("c", List.of()))
+                .whenCommand(new Add("c", "i")).expectExceptionalResult(UnauthorizedException.class)
+                .expectOnlyEvents("root");
+    }
+
+    @Stateful
+    static class DirectRegistration {
+        @HandleCommand @RequiresAnyRole("admin") String edit(Greet query) { return "edit"; }
+        @HandleCommand String view(Greet query) { return "view"; }
+    }
+
+    @Test
+    void directInstanceUsesOrdinaryInvocationEvenIfTypeIsStateful() {
+        var sender = new AtomicReference<>(CUSTOMER);
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(sender::get), true),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        var handler = factory.createHandler(new DirectRegistration(), (c, e) -> true, List.of()).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+        assertEquals("view", handler.getInvoker(message).orElseThrow().invoke());
+        sender.set(ADMIN);
+        assertEquals("edit", handler.getInvoker(message).orElseThrow().invoke());
     }
 
     static class Routes {
@@ -239,38 +316,63 @@ class BroadMethodSelectionTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void asynchronousContinuationRebindsOnlyTheOriginalMethod(boolean sync) {
-        HandlerInterceptor copy = (next, invoker) -> m -> CompletableFuture.supplyAsync(
-                () -> next.apply(m.withMetadata(m.getMetadata().with("copy", "yes"))), Thread::startVirtualThread);
-        for (User user : List.of(ADMIN, CUSTOMER)) {
-            var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user))
-                    .addHandlerInterceptor(copy, MessageType.COMMAND);
-            var fixture = sync ? TestFixture.create(builder, new RestrictedFirst())
-                    : TestFixture.createAsync(builder, new RestrictedFirst());
-            // The synchronous fixture requires whenCommand to complete inline. Await the actual response
-            // of this deliberately deferred continuation before returning from the fixture action.
-            fixture.whenApplying(fc -> fc.commandGateway().send(new Greet()).join())
-                    .expectResult(user == ADMIN ? "hello admin" : "hello");
-        }
+    static class ExpireFirst {
+        @HandleCommand(skipExpiredRequests = true) String first(Greet command) { return "reader"; }
+        @HandleCommand @RequiresAnyRole("admin") String second(Greet command) { return "admin"; }
     }
 
-    static class Replacement {
-        @HandleCommand @RequiresAnyRole("admin")
-        String first(Greet greet) { return "admin"; }
-        @HandleCommand String ordinary(Greet greet) { return "ordinary"; }
-        @HandleCommand @RequiresAnyRole("admin")
-        String other(Change change) { throw new AssertionError("different method invoked"); }
+    static class ExpireSecond {
+        @HandleCommand @RequiresAnyRole("admin") String first(Greet command) { return "admin"; }
+        @HandleCommand(skipExpiredRequests = true) String second(Greet command) { return "reader"; }
     }
 
     @Test
-    void replacementCannotSwitchToAnUnrelatedMethod() {
-        HandlerInterceptor replace = (next, invoker) -> m -> next.apply(m.withPayload(new Change("a")));
-        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(CUSTOMER))
-                .addHandlerInterceptor(replace, MessageType.COMMAND);
-        TestFixture.create(builder, new Replacement()).whenCommand(new Greet())
-                .expectExceptionalResult(UnsupportedOperationException.class);
+    void anExpiredAlternativeCannotDropAnEligibleCommand() {
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(ADMIN), true),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        for (var target : List.of(new ExpireFirst(), new ExpireSecond())) {
+            var handler = factory.createHandler(target, (c, e) -> true, List.of()).orElseThrow();
+            var sent = Instant.now().minusSeconds(40);
+            var expired = new SerializedMessage(new Data<>(new byte[0], Greet.class.getName(), 0),
+                    Metadata.empty().with(RequestHandler.REQUEST_TIMEOUT_METADATA_KEY, 1_000L),
+                    "expired", sent.toEpochMilli());
+            expired.setIndex(IndexUtils.indexFromTimestamp(sent));
+            var message = new DeserializingMessage(expired, type -> new Greet(), MessageType.COMMAND, null, null);
+            assertEquals("admin", handler.getInvoker(message).orElseThrow().invoke());
+        }
+    }
+
+    static class PublicOnly {
+        @HandleCommand @NoUserRequired String a(Greet input) { return "short"; }
+        @HandleCommand String z(Greet input, Metadata metadata) { return "long"; }
+    }
+
+    static class Topics {
+        @HandleCustom("admin") @RequiresAnyRole("admin") void admin(Greet query) {}
+        @HandleCustom("reader") void a(Greet query) { Fluxzero.publishEvent("short"); }
+        @HandleCustom("reader") void z(Greet query, Metadata metadata) { Fluxzero.publishEvent("long"); }
+    }
+
+    static class Triggered {
+        @HandleCommand @Trigger(consumer = "other") @RequiresAnyRole("admin")
+        String admin(Greet input) { return "admin"; }
+        @HandleCommand String a(Greet input) { return "short"; }
+        @HandleCommand String z(Greet input, Metadata metadata) { return "long"; }
+
+        @HandleGet("/trigger") @Trigger(consumer = "other") @RequiresAnyRole("admin")
+        public String restricted() { return "admin"; }
+        @HandleGet("/trigger") String read() { return "reader"; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void filteredRestrictionsCannotReorderOrHideTheApplicableMethods(boolean sync) {
+        fixture(sync, ADMIN, new Topics()).whenCustom("reader", new Greet()).expectOnlyEvents("long");
+        var fixture = fixture(sync, ADMIN, new Triggered());
+        fixture.whenCommand(new Greet()).expectResult("long");
+        fixture.whenGet("/trigger").expectWebResponse(r -> "reader".equals(r.getPayloadAs(String.class)));
     }
 
     static class SharedContext {
@@ -289,9 +391,22 @@ class BroadMethodSelectionTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void distinguishesActualInputFromSharedContext(boolean sync) {
+        fixture(sync, CUSTOMER, new PublicOnly()).whenCommand(new Greet()).expectResult("long");
         fixture(sync, CUSTOMER, new SharedContext()).whenCommand(new Change("a")).expectResult("long");
         fixture(sync, ADMIN, new ExplicitInput()).whenCommand(new Greet()).expectResult("admin");
         fixture(sync, CUSTOMER, new ExplicitInput()).whenCommand(new Greet()).expectResult("reader");
+    }
+
+    @Test
+    void metadataDoesNotPutUnrelatedMessagesOnTheRoleSelectionPath() {
+        var methods = HandlerInspector.inspectMethods(SharedContext.class,
+                List.<ParameterResolver<? super DeserializingMessage>>of(
+                        new UserParameterResolver(new FixedUserProvider(ADMIN)),
+                        new MetadataParameterResolver(), new PayloadParameterResolver()),
+                HandlerConfiguration.<DeserializingMessage>builder()
+                        .methodAnnotation(HandleCommand.class).build());
+        var peers = HandlerInspector.potentialAlternatives(methods);
+        assertEquals(List.of("a", "z"), peers.keySet().stream().map(Executable::getName).sorted().toList());
     }
 
     static class SpecificInterfaces {

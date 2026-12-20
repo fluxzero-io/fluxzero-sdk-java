@@ -32,6 +32,7 @@ import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Collection;
 import java.util.IdentityHashMap;
@@ -222,6 +223,35 @@ public class HandlerInspector {
         return executables.stream().filter(m -> config.methodMatches(targetClass, m))
                 .map(m -> new MethodHandlerMatcher<M>(m, targetClass, parameterResolvers, config))
                 .sorted(MethodHandlerMatcher.comparator(config)).collect(toList());
+    }
+
+    /**
+     * Indexes methods that could resolve the same input, in the supplied preference order. A prepared context
+     * parameter such as metadata cannot identify a payload. Dynamic resolvers may admit several input types,
+     * so callers must still check applicability and {@link MethodHandlerMatcher#hasSameSpecificity} for the message.
+     * Methods without a possible peer have no entry.
+     */
+    public static <M> Map<Executable, List<MethodHandlerMatcher<M>>> potentialAlternatives(
+            List<MethodHandlerMatcher<M>> methods) {
+        Map<Class<?>, List<MethodHandlerMatcher<M>>> byInput = new HashMap<>();
+        for (var method : methods) {
+            for (var type : method.possibleInputs()) {
+                byInput.computeIfAbsent(type, ignored -> new ArrayList<>()).add(method);
+            }
+        }
+        Map<Executable, List<MethodHandlerMatcher<M>>> result = new HashMap<>();
+        for (var matches : byInput.values()) {
+            if (matches.size() > 1) {
+                for (var method : matches) {
+                    result.merge(method.executable, matches, (left, right) -> {
+                        var union = new HashSet<>(left);
+                        union.addAll(right);
+                        return methods.stream().filter(union::contains).toList();
+                    });
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -1155,6 +1185,25 @@ public class HandlerInspector {
             return priority == other.priority
                    && config.samePriorityMethodComparator().compare(executable, other.executable) == 0
                    && matchedInput(message).equals(other.matchedInput(message));
+        }
+
+        private Set<Class<?>> possibleInputs() {
+            Class<?> constraint = messageFilter.getLeastSpecificAllowedClass(executable, methodAnnotationType)
+                    .orElse(null);
+            Set<Class<?>> result = new HashSet<>();
+            for (int i = 0; i < parameters.length; i++) {
+                for (var plan : parameterResolverPlans[i]) {
+                    if (plan.resolver().determinesSpecificity()) {
+                        Class<?> type = parameters[i].getType();
+                        result.add(constraint == null || constraint.isAssignableFrom(type) ? type : constraint);
+                        break;
+                    }
+                }
+            }
+            if (result.isEmpty()) {
+                result.add(constraint);
+            }
+            return result;
         }
 
         private Specificity matchedInput(M message) {

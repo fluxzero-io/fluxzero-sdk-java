@@ -16,23 +16,38 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.handling.MethodInvocationValidator;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.common.HasMessage;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.exception.TechnicalException;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
+import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.PathParam;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HandlerSelectionFailureTest {
+    private static final User adminUser = new MockUser("admin"), ordinaryUser = new MockUser("customer");
+
+    record Change(String id) {}
+
     record Greet() {}
     record Other() {}
     static TestFixture fixture(boolean sync, User user, Object handler) {
@@ -52,6 +67,7 @@ class HandlerSelectionFailureTest {
         return ReflectionUtils.getAllMethods(clazz).stream().filter(m -> m.isAnnotationPresent(HandleCommand.class))
             .findFirst().orElseThrow().isAnnotationPresent(RequiresAnyRole.class);
     }
+
     @ParameterizedTest @ValueSource(booleans = {true, false})
     void transientFailure(boolean sync) {
         AtomicInteger calls = new AtomicInteger();
@@ -69,12 +85,85 @@ class HandlerSelectionFailureTest {
         assertEquals(1, calls.get(), "role checks");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void outerCopyDoesNotRetryAuthorization(boolean fail) {
+        var calls = new AtomicInteger();
+        User user = new User() {
+            public String id() { return "reader"; }
+            public boolean hasRole(String role) {
+                if (calls.incrementAndGet() > 1) return true;
+                if (fail) throw new IllegalStateException("lookup failed");
+                return false;
+            }
+        };
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(user)), List.of(new PayloadParameterResolver()),
+                MethodInvocationValidator.noOp(), type -> null, null, false, null);
+        HandlerInterceptor copy = (next, invoker) -> m -> next.apply(m.withMetadata(m.getMetadata().with("copy", "yes")));
+        Object target = firstRestricted(Pair.class) ? new Pair() : new PairSwapped();
+        var handler = factory.createHandler(target, (c, e) -> true, List.of(copy)).orElseThrow();
+        var message = new DeserializingMessage(new Message(new Greet()), MessageType.COMMAND, null);
+        var selected = handler.getInvoker(message).orElseThrow();
+        if (fail) {
+            assertEquals("lookup failed", assertThrows(IllegalStateException.class, () -> selected.invoke()).getMessage());
+        } else {
+            assertEquals("ordinary", selected.invoke());
+        }
+        assertEquals(1, calls.get());
+    }
+
+    @RequiresAnyRole("admin")
+    record ProtectedCommand() {}
+
+    static class ProtectedCommands {
+        @HandleCommand @RequiresAnyRole("admin") String edit(ProtectedCommand c) { return "edit"; }
+        @HandleCommand String view(ProtectedCommand c) { return "view"; }
+    }
+
+    @Test
+    void outerCopyCannotChangeTheSenderForThePayloadPolicy() {
+        var users = new FixedUserProvider(ordinaryUser) {
+            @Override
+            public User fromMessage(HasMessage message) {
+                return message.getMetadata().containsKey("changed") ? adminUser : ordinaryUser;
+            }
+        };
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND, new AuthenticatingInterceptor(users),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        HandlerInterceptor copy = (next, i) -> m -> next.apply(m.withMetadata(m.getMetadata().with("changed", "yes")));
+        var handler = factory.createHandler(new ProtectedCommands(), (c, e) -> true, List.of(copy)).orElseThrow();
+        var message = new DeserializingMessage(new Message(new ProtectedCommand()), MessageType.COMMAND, null);
+        var selected = handler.getInvoker(message).orElseThrow();
+        assertThrows(UnauthorizedException.class, () -> selected.invoke());
+    }
+
+    static class GeneralHandlers {
+        @HandleCommand @RequiresAnyRole("admin") String edit(Object c) { return "edit"; }
+        @HandleCommand String view(Object c) { return "view"; }
+    }
+
+    @Test
+    void replacementCannotDiscardAProtectedPayloadPolicyOnTheSameMethod() {
+        var factory = new DefaultHandlerFactory(MessageType.COMMAND,
+                new AuthenticatingInterceptor(new FixedUserProvider(ordinaryUser)),
+                List.of(new PayloadParameterResolver()), MethodInvocationValidator.noOp(),
+                type -> null, null, false, null);
+        HandlerInterceptor copy = (next, i) -> m -> next.apply(m.withPayload(new Greet()));
+        var handler = factory.createHandler(new GeneralHandlers(), (c, e) -> true, List.of(copy)).orElseThrow();
+        var message = new DeserializingMessage(new Message(new ProtectedCommand()), MessageType.COMMAND, null);
+        var selected = handler.getInvoker(message).orElseThrow();
+        assertThrows(UnsupportedOperationException.class, () -> selected.invoke());
+    }
+
     @RequiresUser
     static class Anonymous {
         @HandleCommand @RequiresAnyRole("admin") String admin(Greet c) { return "admin"; }
         @HandleCommand String members(Greet c) { return "member"; }
         @HandleCommand @NoUserRequired String visitors(Greet c) { return "guest"; }
     }
+
     @ParameterizedTest @ValueSource(booleans = {true, false})
     void explicitAnonymousFallback(boolean sync) {
         fixture(sync, null, new Anonymous()).whenCommand(new Greet()).expectResult("guest");
@@ -96,6 +185,7 @@ class HandlerSelectionFailureTest {
         @HandleGet("/orders/{id}") @RequiresAnyRole("admin") String get(@PathParam("id") String id) { return "admin"; }
         @HandleGet("/orders/{id}") String get() { return "guest"; }
     }
+
     @ParameterizedTest @ValueSource(booleans = {true, false})
     void webOverloads(boolean sync) {
         fixture(sync, new MockUser("admin"), new Overloads()).whenGet("/orders/1")
@@ -116,5 +206,39 @@ class HandlerSelectionFailureTest {
         fixture(true, new MockUser("admin"), FailsOnFirstConstruction.class).whenCommand(new Other())
                 .expectExceptionalResult(Throwable.class);
         assertEquals(1, FailsOnFirstConstruction.count.get(), "constructor calls");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void asynchronousContinuationRebindsOnlyTheOriginalMethod(boolean sync) {
+        HandlerInterceptor copy = (next, invoker) -> m -> CompletableFuture.supplyAsync(
+                () -> next.apply(m.withMetadata(m.getMetadata().with("copy", "yes"))), Thread::startVirtualThread);
+        for (User user : List.of(adminUser, ordinaryUser)) {
+            var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user))
+                    .addHandlerInterceptor(copy, MessageType.COMMAND);
+            var fixture = sync ? TestFixture.create(builder, new AuthorizedMethodFallbackTest.RestrictedFirst())
+                    : TestFixture.createAsync(builder, new AuthorizedMethodFallbackTest.RestrictedFirst());
+            // The synchronous fixture requires whenCommand to complete inline. Await the actual response
+            // of this deliberately deferred continuation before returning from the fixture action.
+            fixture.whenApplying(fc -> fc.commandGateway().send(new AuthorizedMethodFallbackTest.Greet()).join())
+                    .expectResult(user == adminUser ? "hello admin" : "hello");
+        }
+    }
+
+    static class Replacement {
+        @HandleCommand @RequiresAnyRole("admin")
+        String first(Greet greet) { return "admin"; }
+        @HandleCommand String ordinary(Greet greet) { return "ordinary"; }
+        @HandleCommand @RequiresAnyRole("admin")
+        String other(Change change) { throw new AssertionError("different method invoked"); }
+    }
+
+    @Test
+    void replacementCannotSwitchToAnUnrelatedMethod() {
+        HandlerInterceptor replace = (next, invoker) -> m -> next.apply(m.withPayload(new Change("a")));
+        var builder = DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(ordinaryUser))
+                .addHandlerInterceptor(replace, MessageType.COMMAND);
+        TestFixture.create(builder, new Replacement()).whenCommand(new Greet())
+                .expectExceptionalResult(UnsupportedOperationException.class);
     }
 }

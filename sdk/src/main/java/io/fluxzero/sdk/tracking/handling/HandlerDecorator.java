@@ -16,6 +16,8 @@ package io.fluxzero.sdk.tracking.handling;
 
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import lombok.AllArgsConstructor;
 
 /**
@@ -112,15 +114,14 @@ public interface HandlerDecorator {
             return decorator != null && decorator.getClass() == type ? type.cast(decorator) : null;
         }
 
-        static HandlerDecorator replace(HandlerDecorator decorator, HandlerDecorator original,
-                                        HandlerDecorator replacement) {
+        // Bind the policy at the existing authentication boundary without rebuilding the decorator chain.
+        static Handler<DeserializingMessage> wrap(HandlerDecorator decorator, Handler<DeserializingMessage> handler,
+                                                   AuthenticatingInterceptor authentication, MethodSelection selection) {
             if (decorator.getClass() == MergedDecorator.class) {
                 MergedDecorator pair = (MergedDecorator) decorator;
-                var first = replace(pair.first, original, replacement);
-                var second = replace(pair.second, original, replacement);
-                return first == pair.first && second == pair.second ? pair : new MergedDecorator(first, second);
+                return wrap(pair.first, wrap(pair.second, handler, authentication, selection), authentication, selection);
             }
-            return decorator == original ? replacement : decorator;
+            return decorator == authentication ? authentication.wrap(handler, selection) : decorator.wrap(handler);
         }
 
         @Override

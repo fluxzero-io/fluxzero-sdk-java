@@ -50,7 +50,7 @@ public interface HandlerInvoker extends HandlerDescriptor {
      * request-specific choices can preserve them across a thread handoff and reject an incompatible replacement.
      * The default uses the ordinary matcher. A null result means the replacement cannot be handled.
      */
-    default HandlerInvoker rebind(Supplier<HandlerInvoker> matcher) {
+    default HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
         return matcher.get();
     }
 
@@ -265,8 +265,8 @@ public interface HandlerInvoker extends HandlerDescriptor {
         protected final HandlerInvoker delegate;
 
         @Override
-        public HandlerInvoker rebind(Supplier<HandlerInvoker> matcher) {
-            return delegate.rebind(matcher);
+        public HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
+            return delegate.rebind(replacement, matcher);
         }
 
         @Override

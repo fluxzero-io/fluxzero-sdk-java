@@ -216,6 +216,9 @@ Fluxzero first selects the best match. Among equivalent methods, it prefers an a
 its own restriction, then an allowed method without one. Within each set, the first method by name
 wins. If none qualifies, the original match determines whether the request fails or is silently skipped.
 A role lookup failure stops selection. A less specific handler cannot take over.
+When a handler has role-specific alternatives, an interceptor can replace the message only if it still
+matches the authorized method. If either payload type has an access restriction, the type must stay
+the same. Each candidate keeps its own expiration policy.
 
 By default, alternatives have the same declaring class, public visibility (both public or both non-public),
 parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
@@ -229,6 +232,9 @@ specific methods with different visibility, inherited methods, extra context par
 and different handler attributes such as `passive`. The chosen method keeps its own response policy.
 
 The broader rule also applies to `@Stateful` handlers and their members after association lookup.
+Every participating member must allow the sender, even when it has just one method. A known refusal
+stops the operation before the root runs. A member created by the root is checked when it becomes
+available. Operations already performed by the root may have side effects at that point.
 HTTP selection uses the matched route, so two methods can share a GET route even if one also handles POST
 or the class has WebSocket routes. WebSocket frames and `@SocketEndpoint` keep their existing selection.
 

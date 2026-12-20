@@ -177,6 +177,9 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                     return policy.requiresInput() ? new BodyMethodMatcher(m, type, parameterResolvers, config, policy)
                             : new MethodHandlerMatcher<>(m, type, parameterResolvers, config);
                 }).toList();
+        if (selection != null) {
+            selection.registerPolicies(matchers);
+        }
         var result = new WebHandlerMatcher(handler, matchers, routeRegistry, selection);
         if (routeRegistry.sockets != null) {
             routeRegistry.sockets.registerFrameLimits(type, result.routes);
@@ -454,14 +457,20 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         private final WebPattern pattern;
         private MethodSelection.Group group, headGroup;
 
+        private MethodSelection.Group groupFor(DeserializingMessage message) {
+            return headGroup != group && HEAD.equals(getWebRequestContext(message).getMethod()) ? headGroup : group;
+        }
+
         @Override
         public boolean canHandle(DeserializingMessage message) {
-            return matcher.canHandle(message);
+            var selected = groupFor(message);
+            return selected == null ? matcher.canHandle(message) : selected.matchingMethods(message).findAny().isPresent();
         }
 
         @Override
         public Stream<Executable> matchingMethods(DeserializingMessage message) {
-            return matcher.matchingMethods(message);
+            var selected = groupFor(message);
+            return selected == null ? matcher.matchingMethods(message) : selected.matchingMethods(message);
         }
 
         @Override
@@ -469,8 +478,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
             if (group == null) {
                 return matcher.getInvoker(target, message);
             }
-            var selected = headGroup != group && HEAD.equals(getWebRequestContext(message).getMethod())
-                    ? headGroup : group;
+            var selected = groupFor(message);
             var winner = matcher.getInvokerOrNull(target, message);
             return Optional.ofNullable(selected == null ? winner : selected.select(target, message, winner));
         }
