@@ -1,12 +1,17 @@
 # Move a handler to another consumer
 
-A consumer remembers how far it is in the log. A handler that simply gets another `@Consumer` name starts in a
-new consumer at the end of the log, and what the old consumer had not handled yet is missed. To move a handler
-without missing a message, let the old consumer handle everything before a fixed index and the new consumer
-everything from that index.
+This guide shows how to move a handler from one consumer to another without missing a message. Use it when:
 
-The two consumers are set on the builder, not with `@Consumer`, because for a while the handler belongs to both.
-Take `@Consumer` off the handler classes involved.
+- one handler of a shared consumer needs a consumer of its own, for example because it is slow;
+- two consumers must become one;
+- a handler must handle the past again while it also goes on with new messages.
+
+A consumer remembers how far it is in the log. A handler that simply gets another `@Consumer` name starts in a
+new consumer at the end of the log, and what the old consumer had not handled yet is missed. So the move is
+done at a fixed index: the old consumer handles everything before it, the new consumer everything from it.
+
+For the time of the move the consumers are set on the builder, not with `@Consumer`, because the handler belongs
+to both for a while. Take `@Consumer` off the handler classes involved.
 
 ## 1. Choose the index
 
@@ -83,7 +88,7 @@ at all.
 
 If the moment has passed before every old instance was stopped, choose a later moment.
 
-## One handler in two consumers
+## Handle the past again while new messages go on
 
 To fill a view again while the handler goes on with new events, give the handler a second consumer that starts
 at the beginning and is not exclusive:
@@ -101,10 +106,13 @@ The handler now gets every event twice: once in its own consumer and once in `cu
 `exclusive(false)` the first consumer that names the handler is the only one that gets it. Use this only for a
 handler whose effect may happen twice, such as one that stores a document under its ID.
 
-## In a test
+## Test it
 
 The asynchronous fixture runs the consumers of a builder: `TestFixture.createAsync(builder, handlers)`. An index
 comes from the time of the fixture, so publish an event, move the time past the moment of `cutover` with
 `givenElapsedTime`, and publish another. The synchronous fixture has no consumers and shows nothing of this.
 
-Consumers in general: `/docs/sdk/manuals/consumers`. Every setting: the Javadoc of `ConsumerConfiguration`.
+## See also
+
+- `/docs/sdk/manuals/consumers`: consumers in general.
+- The Javadoc of `ConsumerConfiguration`: every setting.

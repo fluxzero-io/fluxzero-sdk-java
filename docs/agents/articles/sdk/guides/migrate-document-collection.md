@@ -1,9 +1,19 @@
 # Migrate a document collection
 
-Two changes need more than a change of the class: stored documents that get a new shape, and documents that go to
-another collection. This is about collections of the application's own; see `/docs/sdk/manuals/documents`.
+This guide shows how to change documents that are already in the store. Use it when:
 
-## 1. A new shape: revision and upcaster
+- a field of a document class is renamed, moved or gets another type;
+- a field gets `@Facet` or `@Sortable` and the documents that are already stored must be found with it;
+- documents must go to another collection.
+
+A change of the class alone only counts for documents that are stored from then on. The steps below bring the
+stored ones along. The example is a collection of release notes whose field `title` becomes `headline`.
+
+The guide is about collections of the application's own; see `/docs/sdk/manuals/documents`.
+
+## Give stored documents a new shape
+
+### 1. Raise the revision and add an upcaster
 
 ```java
 @Revision(1)
@@ -20,11 +30,10 @@ public class ReleaseNoteUpcaster {
 }
 ```
 
-A document that was stored with `title` is now read with `headline`. That is enough for code that reads one
-document. It is not enough for a search: the stored document still has the old shape, so a search on `headline`
-does not find it, and a search on `title` still does.
+A document that was stored with `title` is now read with `headline`. A search does not see this yet: the stored
+document still has the old shape, so a search on `headline` does not find it and a search on `title` still does.
 
-## 2. Store the documents again in the new shape
+### 2. Store the documents again
 
 ```java
 @Consumer(name = "release-notes-to-revision-1", minIndex = 0)
@@ -36,36 +45,55 @@ public class ReleaseNoteMigration {
 }
 ```
 
-- The method gets every stored document, already through the upcaster, and the document it returns is stored
-  in the current revision. After that a search on `headline` finds it.
-- A document that already has the current revision is not stored again, so the handler does not go round in
-  circles and may stay in the application.
-- `minIndex = 0` with a new consumer name makes the handler start at the first document; see
-  `/docs/sdk/manuals/consumers`.
+The handler gets every stored document, already through the upcaster. The document it returns is stored in the
+current revision, and from then on a search on `headline` finds it.
 
-## 3. Another collection
+- `minIndex = 0` with a new consumer name lets the handler start at the first document; see
+  `/docs/sdk/manuals/consumers`.
+- A document that already has the current revision is not stored again. The handler therefore does nothing for
+  new documents and can stay until the next clean-up.
+- To let the consumer stop by itself, add `maxIndexExclusive` with the moment from which the application stored
+  the new revision, for example `IndexUtils.indexFromTimestamp(...)` of the time the release went live. Every
+  document after that already has the new shape. This is optional.
+
+### A new `@Facet` or `@Sortable`
+
+The steps are the same, without the upcaster: put the annotation on the field, raise `@Revision`, and add the
+handler of step 2. Without a higher revision the handler does not store the documents again, and a search on the
+facet keeps missing the old ones.
+
+## Move documents to another collection
 
 ```java
-Fluxzero.search("release-notes").move("release-archive").join();
+public class ReleaseNoteArchiving {
+    @HandleCommand
+    void handle(ArchiveReleaseNotes command) {
+        Fluxzero.search("release-notes").move("release-archive");
+    }
+}
 ```
 
-- With conditions only the documents that match are moved: `Fluxzero.search("release-notes")
-  .match("ARCHIVED", "status").move("release-archive")`. One document by its ID:
+When the handler is done, the documents are in `release-archive`. No `join()` is needed: the consumer of the
+handler waits for the move before it counts the command as done.
+
+- With conditions only the documents that match are moved:
+  `Fluxzero.search("release-notes").match("ARCHIVED", "status").move("release-archive")`.
+- One document by its ID:
   `Fluxzero.get().documentStore().moveDocument(buildId, "release-notes", "release-archive")`.
 - A search by class looks in the collection that `@Searchable` names. When the whole collection gets another
   name, change `@Searchable` in the same release, or the application finds nothing after the move.
 - A `@HandleDocument` handler of the target collection gets the moved documents, as if they were stored there.
-- Run the move once, in a command handler that an operator calls. Count first with the same conditions, and
-  check both collections afterwards.
 
-## Tests
+## Test it
 
-Test the upcaster on its own with a JSON file of the old shape: `whenUpcasting(...)`, see
-`/docs/sdk/manuals/versioning`. A move is tested through the queries of the application: one that reads the
-target collection finds the document, one that reads the old collection does not.
+- **The upcaster:** `whenUpcasting(...)` with a JSON file of the old shape; see `/docs/sdk/manuals/versioning`.
+- **A move:** through the queries of the application. The query that reads the target collection finds the
+  document, and the query that reads the old collection does not.
+- **A handler that stores documents again:** only the asynchronous fixture, `TestFixture.createAsync(...)`, gives
+  a handler the documents that were stored before it was registered.
 
-A handler that is registered later only gets the documents that are already stored in the asynchronous
-fixture, `TestFixture.createAsync(...)`.
+## See also
 
-Deleting documents or a whole collection: `/docs/sdk/manuals/documents`. All maintenance operations:
-`/docs/sdk/operations/search-maintenance`.
+- `/docs/sdk/manuals/documents`: storing, finding and deleting documents.
+- `/docs/sdk/manuals/versioning`: revisions and upcasters for every stored type.
+- `/docs/sdk/operations/search-maintenance`: all maintenance operations.

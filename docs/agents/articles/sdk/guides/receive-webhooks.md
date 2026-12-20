@@ -1,8 +1,12 @@
 # Receive webhooks
 
-A webhook is a web endpoint that another system calls. It differs from an endpoint for the application's own
-screens in three ways: there is no signed-in user, the caller proves itself with a signature over the body, and
-the caller speaks of its own identifiers and may deliver the same thing twice.
+This guide shows how to receive a call from another system, such as a payment provider that reports a payment.
+Use it when another system calls the application at a URL that you give it.
+
+Such an endpoint differs from one for the application's own screens: there is no signed-in user, the caller
+proves itself with a signature over the body, and the caller uses its own identifiers and may deliver the same
+thing twice. The steps below build the endpoint, link the caller's identifier to the application's own, and test
+both. The example is a payment provider, PSP for short, that confirms a payment.
 
 ## 1. An open endpoint that publishes what the other system says
 
@@ -104,4 +108,8 @@ Fluxzero.sendCommandAndWait(new Message(new MarkInvoicePaid(invoiceId, reference
   `invoice.withPaymentId(reference)`, changes nothing and publishes no event. Do not refuse it with a rule: the
   caller would keep sending it.
 
-Endpoints in general: `/docs/sdk/manuals/web`. Who sends what: `/docs/sdk/manuals/users`.
+## See also
+
+- `/docs/sdk/manuals/web`: endpoints in general.
+- `/docs/sdk/manuals/stateful`: a process that waits for another system.
+- `/docs/sdk/manuals/users`: who the sender of a message is.
