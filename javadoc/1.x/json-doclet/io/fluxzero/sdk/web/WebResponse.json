@@ -572,6 +572,25 @@
     "varArgs" : true,
     "documentation" : " Retains only the specified headers from the current WebResponse. Any headers not listed in the provided header\n names will be removed.\n\n @param headerNames the names of headers to be retained in the WebResponse\n @return a new WebResponse instance containing only the specified headers\n"
   }, {
+    "name" : "retryAfter",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebResponse#retryAfter",
+    "returnType" : "java.util.Optional<java.time.Duration>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "now",
+      "type" : "java.time.@lombok.NonNull Instant",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Reads the server's minimum delay from a single {@code Retry-After} header, independently of retry settings.\n Pass the response receipt time as {@code now} to evaluate HTTP dates. Delay seconds are returned as given,\n capped at {@link Long#MAX_VALUE} seconds. Check your time budget before adding the delay to an instant.\n\n @return an empty optional for a missing, repeated or malformed value, or a nonnegative delay\n         (zero for an expired date or an explicit zero)\n"
+  }, {
     "name" : "serialize",
     "qualifiedName" : "io.fluxzero.sdk.web.WebResponse#serialize",
     "returnType" : "io.fluxzero.common.api.SerializedMessage",

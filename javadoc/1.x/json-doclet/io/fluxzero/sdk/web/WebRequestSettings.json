@@ -118,7 +118,7 @@
       "annotationType" : "lombok.NonNull",
       "values" : {}
     } ],
-    "documentation" : " HTTP response statuses that may trigger a retry when {@link #maxRetries} is positive. Defaults to common\n transient server failures: 500, 502, 503, and 504. Configure an empty set to retry transport failures only, or\n provide a custom set for destination-specific response statuses. Other responses are returned immediately.\n",
+    "documentation" : " HTTP response statuses that may trigger a retry when {@link #maxRetries} is positive. Defaults to common\n transient server failures: 500, 502, 503, and 504. Configure an empty set to retry transport failures only, or\n provide a custom set for destination-specific response statuses. Other responses are returned immediately.\n The forward proxy returns a final response with a single valid {@code Retry-After} without retrying,\n even if the delay is zero. The caller can use {@link WebResponse#retryAfter(java.time.Instant)} to decide\n when to try again.\n",
     "constantValue" : null
   }, {
     "name" : "timeout",
