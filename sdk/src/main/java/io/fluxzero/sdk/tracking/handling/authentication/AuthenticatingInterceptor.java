@@ -22,25 +22,39 @@ import io.fluxzero.common.handling.HandlerInput;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.HandlerMethodApplicability;
 import io.fluxzero.common.handling.HandlerMethodPlan;
-import io.fluxzero.common.handling.HandlerMethodPreparation;
 import io.fluxzero.common.handling.HandlerMethodPlanner;
+import io.fluxzero.common.handling.HandlerMethodPreparation;
+import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
+import io.fluxzero.sdk.scheduling.SchedulingInterceptor;
+import io.fluxzero.sdk.tracking.handling.CompositeLocalPlan;
+import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
-import io.fluxzero.sdk.tracking.handling.LocalRolePlan;
+import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
+import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
+import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
+import io.fluxzero.sdk.tracking.handling.validation.ValidatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization;
+import io.fluxzero.sdk.tracking.metrics.HandlerMonitor;
 import lombok.AllArgsConstructor;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -307,10 +321,83 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     }
 
     /**
-     * Binds a registration's method choices to this authorization boundary.
+     * Restricted declarations must be compared using the actual bound inputs.
      * @hidden
      */
-    public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler, MethodSelection selection) {
+    public static boolean requiresResolvedInput(Class<?> type, Executable method) {
+        return requiresAuthorization(type, method);
+    }
+
+    /**
+     * Resolves injected users from the same sender that this interceptor authenticated.
+     * @hidden
+     */
+    public List<ParameterResolver<? super DeserializingMessage>> bindSender(
+            List<ParameterResolver<? super DeserializingMessage>> resolvers, Class<? extends Annotation> handlerAnnotation) {
+        var result = new ArrayList<>(resolvers);
+        result.replaceAll(r -> r.getClass() == UserParameterResolver.class
+                ? ((UserParameterResolver) r).forAuthenticatedHandlers(handlerAnnotation) : r);
+        return result;
+    }
+
+    /**
+     * Builds the per-registration rules for the factory, before matching any messages.
+     * @hidden
+     */
+    public HandlerAuthorization registration(boolean stateful, boolean registeredClass,
+                                             BiPredicate<DeserializingMessage, HandlerInvoker> expired) {
+        return new HandlerAuthorization(this::getAuthorizingUser, expired, broadMethodSelection,
+                                        stateful && (!broadMethodSelection || registeredClass));
+    }
+
+    /**
+     * Binds one registration to this interceptor at its original position in the chain.
+     * @hidden
+     */
+    public Handler<DeserializingMessage> wrap(List<HandlerDecorator> chain, Handler<DeserializingMessage> handler,
+                                             HandlerAuthorization selection) {
+        int boundary = chain.indexOf(this);
+        if (boundary < 0) {
+            throw new IllegalStateException("The configured authentication interceptor is missing from the handler chain");
+        }
+        for (int i = 0; i < chain.size(); i++) {
+            if (needsSenderBinding(chain.get(i))) {
+                selection.requireSenderBinding();
+                if (i < boundary) {
+                    selection.deferAuthorization();
+                }
+                break;
+            }
+        }
+        if (selection.active()) {
+            handler = selection.bind(handler);
+        }
+        // Build inside out. Only decorators inside authentication can reuse the current decision.
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            var decorator = chain.get(i);
+            if (i == boundary) {
+                handler = wrap(handler, selection);
+            } else if (i > boundary && decorator != HandlerDecorator.noOp && !(decorator instanceof HandlerInterceptor)) {
+                handler = selection.decorate(decorator, handler);
+            } else {
+                handler = decorator.wrap(handler);
+            }
+        }
+        return handler;
+    }
+
+    // Unknown decorators can replace a message or resume on a different worker on either side
+    // of authentication. Only the exact built-in implementations keep the original sender in place.
+    private static boolean needsSenderBinding(HandlerDecorator decorator) {
+        var type = decorator.getClass();
+        return decorator != HandlerDecorator.noOp && type != AuthenticatingInterceptor.class && type != HandlerMonitor.class
+               && type != RequestGraphResponseInterceptor.class && type != DataProtectionInterceptor.class
+               && type != ContentFilterInterceptor.class && type != ValidatingInterceptor.class
+               && type != SchedulingInterceptor.class && type != ErrorReportingInterceptor.class;
+    }
+
+    private Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler,
+                                              HandlerAuthorization selection) {
         if (!usesDefaultInterception()) {
             // Custom interception owns its completion semantics; retain its existing wrapping contract.
             return new AuthorizingHandler(HandlerInterceptor.super.wrap(handler), null);
@@ -352,6 +439,22 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             }
         };
         return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable), binding);
+    }
+
+    // The prepared prefix always ends with an unconditional fallback. Cache checks, never their outcomes.
+    private CompositeLocalPlan authorizeLocal(CompositeLocalPlan plan) {
+        var methods = plan.methods();
+        var checks = methods.subList(0, methods.size() - 1).stream()
+                .map(m -> ValidationUtils.prepareAuthorization(m.getTargetClass(), m.getMethod())).toList();
+        return plan.selectWith(input -> {
+            User user = input.getUser(userProvider);
+            for (int i = 0; i < checks.size(); i++) {
+                if (checks.get(i).apply(user) == Authorization.ALLOWED) {
+                    return i;
+                }
+            }
+            return checks.size();
+        });
     }
 
     private boolean usesDefaultInterception() {
@@ -455,7 +558,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     @AllArgsConstructor
     private class AuthorizingHandler implements Handler<DeserializingMessage> {
         private final Handler<DeserializingMessage> delegate;
-        private final MethodSelection selection;
+        private final HandlerAuthorization selection;
 
         @Override
         public io.fluxzero.common.api.tracking.ConsumerFilter getConsumerFilter() {
@@ -469,7 +572,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
 
         @Override
         public HandlerInvoker getInvokerOrNull(DeserializingMessage m) {
-            var request = selection == null ? null : selection.request(m, () -> getAuthorizingUser(m));
+            var request = selection == null ? null : selection.request(m);
             var invoker = request == null ? delegate.getInvokerOrNull(m) : request.select(() -> delegate.getInvokerOrNull(m));
             if (invoker == null) {
                 return null;
@@ -587,9 +690,9 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         return preparation;
                     }
                     HandlerMethodPlan<DeserializingMessage> plan = preparation.plan();
-                    if (plan instanceof LocalRolePlan local) {
+                    if (plan instanceof CompositeLocalPlan local) {
                         return localExecution && selection != null
-                                ? HandlerMethodPreparation.prepared(local.authorize(userProvider))
+                                ? HandlerMethodPreparation.prepared(authorizeLocal(local))
                                 : HandlerMethodPreparation.unsupported();
                     }
                     if (selection != null && selection.hasAlternatives(plan.getMethod())) {

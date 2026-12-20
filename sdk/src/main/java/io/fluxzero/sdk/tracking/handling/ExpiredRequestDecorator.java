@@ -64,14 +64,19 @@ class ExpiredRequestDecorator implements HandlerDecorator {
 
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
-                Optional<HandlerInvoker> invoker = delegate.getInvoker(message);
-                if (invoker.isEmpty() || !isExpiredForHandler(message, invoker.get())) {
+                return Optional.ofNullable(getInvokerOrNull(message));
+            }
+
+            @Override
+            public HandlerInvoker getInvokerOrNull(DeserializingMessage message) {
+                var invoker = delegate.getInvokerOrNull(message);
+                if (invoker == null || !isExpiredForHandler(message, invoker)) {
                     return invoker;
                 }
                 if (publishMetrics) {
-                    publishIgnoreMessageMetric(message, invoker.get().getMethod(), invoker.get().getTargetClass());
+                    publishIgnoreMessageMetric(message, invoker.getMethod(), invoker.getTargetClass());
                 }
-                return Optional.empty();
+                return null;
             }
 
             @Override

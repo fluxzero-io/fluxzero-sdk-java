@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static io.fluxzero.common.ObjectUtils.rethrow;
@@ -42,13 +43,13 @@ final class MethodAuthorization {
     private final boolean deferred;
     private Object replacement;
     private MethodAuthorization previous;
-    private Supplier<User> resolve;
+    private Function<DeserializingMessage, User> resolve;
     private User user;
     private Authorization refusal;
     private Throwable failure;
 
     MethodAuthorization(ScopedValue<MethodAuthorization> scope, boolean stateful,
-                        Supplier<User> resolve, DeserializingMessage original, boolean deferred) {
+                        Function<DeserializingMessage, User> resolve, DeserializingMessage original, boolean deferred) {
         this.scope = scope;
         this.policies = stateful ? new HashMap<>() : null;
         this.resolve = resolve;
@@ -56,7 +57,7 @@ final class MethodAuthorization {
         this.deferred = deferred;
     }
 
-    MethodAuthorization resume(DeserializingMessage message, Supplier<User> sender) {
+    MethodAuthorization resume(DeserializingMessage message, Function<DeserializingMessage, User> sender) {
         if (message != replacement) {
             return null;
         }
@@ -121,7 +122,7 @@ final class MethodAuthorization {
 
     User user() {
         if (resolve != null) {
-            user = resolve.get();
+            user = resolve.apply(original);
             resolve = null;
         }
         return user;
@@ -231,7 +232,7 @@ final class MethodAuthorization {
                     throw new UnsupportedOperationException("Replacing a message cannot change its protected payload type");
                 }
                 var copy = new MethodAuthorization(scope, policies != null,
-                                                   MethodAuthorization.this::user, message, deferred);
+                                                   ignored -> MethodAuthorization.this.user(), message, deferred);
                 copy.replacement = replacement;
                 copy.previous = previous;
                 copy.selected = changedType ? null : selected;

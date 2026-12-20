@@ -16,15 +16,10 @@ package io.fluxzero.sdk.tracking.handling;
 
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
-import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
-import io.fluxzero.sdk.scheduling.SchedulingInterceptor;
-import io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor;
-import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
-import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
-import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
-import io.fluxzero.sdk.tracking.handling.validation.ValidatingInterceptor;
-import io.fluxzero.sdk.tracking.metrics.HandlerMonitor;
 import lombok.AllArgsConstructor;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Functional interface for decorating {@link Handler} instances that process {@link DeserializingMessage} objects.
@@ -107,49 +102,24 @@ public interface HandlerDecorator {
     class MergedDecorator implements HandlerDecorator {
         private final HandlerDecorator first, second;
 
-        // Only traverse compositions built by andThen. User decorators own their wrapping semantics.
-        static <T extends HandlerDecorator> T find(HandlerDecorator decorator, Class<T> type) {
-            if (decorator != null && decorator.getClass() == MergedDecorator.class) {
-                MergedDecorator pair = (MergedDecorator) decorator;
-                T result = find(pair.first, type);
-                return result == null ? find(pair.second, type) : result;
+        // Preserve the outer-to-inner order of andThen. A custom wrapper owns its entire chain.
+        static List<HandlerDecorator> components(HandlerDecorator chain) {
+            if (chain.getClass() != MergedDecorator.class) {
+                return List.of(chain);
             }
-            return decorator != null && decorator.getClass() == type ? type.cast(decorator) : null;
+            List<HandlerDecorator> result = new ArrayList<>();
+            append(chain, result);
+            return result;
         }
 
-        // Unknown decorators can replace a message or resume on a different worker on either side
-        // of authentication. Only the exact built-in implementations keep the original sender in place.
-        static boolean needsSenderBinding(HandlerDecorator decorator) {
-            var type = decorator.getClass();
-            if (type == MergedDecorator.class) {
-                var pair = (MergedDecorator) decorator;
-                return needsSenderBinding(pair.first) || needsSenderBinding(pair.second);
-            }
-            return decorator != noOp && type != AuthenticatingInterceptor.class && type != HandlerMonitor.class
-                   && type != RequestGraphResponseInterceptor.class && type != DataProtectionInterceptor.class
-                   && type != ContentFilterInterceptor.class && type != ValidatingInterceptor.class
-                   && type != SchedulingInterceptor.class && type != ErrorReportingInterceptor.class;
-        }
-
-        // Bind the policy at the existing authentication boundary without rebuilding the decorator chain.
-        static Handler<DeserializingMessage> wrap(HandlerDecorator decorator, Handler<DeserializingMessage> handler,
-                                                   AuthenticatingInterceptor authentication, MethodSelection selection) {
+        private static void append(HandlerDecorator decorator, List<HandlerDecorator> result) {
             if (decorator.getClass() == MergedDecorator.class) {
-                MergedDecorator pair = (MergedDecorator) decorator;
-                var inner = wrap(pair.second, handler, authentication, selection);
-                if (find(pair.second, AuthenticatingInterceptor.class) == authentication) {
-                    if (needsSenderBinding(pair.first)) {
-                        selection.deferAuthorization();
-                    }
-                    return pair.first.wrap(inner);
-                }
-                return wrap(pair.first, inner, authentication, selection);
+                var pair = (MergedDecorator) decorator;
+                append(pair.first, result);
+                append(pair.second, result);
+            } else {
+                result.add(decorator);
             }
-            if (decorator == authentication) {
-                return authentication.wrap(handler, selection);
-            }
-            return decorator == noOp || decorator instanceof HandlerInterceptor
-                    ? decorator.wrap(handler) : selection.decorate(decorator, handler);
         }
 
         @Override

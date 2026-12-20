@@ -39,7 +39,6 @@ import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.publishing.routing.RoutingKey;
 import io.fluxzero.sdk.tracking.Tracker;
-import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.SneakyThrows;
@@ -133,7 +132,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
     List<StatefulMember> statefulMembers;
 
     @Getter(AccessLevel.NONE)
-    MethodSelection selection;
+    BiFunction<DeserializingMessage, HandlerInvoker, HandlerInvoker> afterRouting;
 
     public StatefulHandler(Class<?> targetClass,
                            HandlerMatcher<Object, DeserializingMessage> handlerMatcher,
@@ -154,7 +153,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
                     Function<Executable, ? extends java.lang.annotation.Annotation> methodAnnotationProvider,
                     BiFunction<Class<?>, List<ParameterResolver<? super DeserializingMessage>>, HandlerMatcher<Object, DeserializingMessage>>
                             memberHandlerMatcherFactory,
-                    Serializer serializer, MethodSelection selection) {
+                    Serializer serializer, MethodAlternatives.Registration registration) {
         this.targetClass = targetClass;
         this.handlerMatcher = handlerMatcher;
         this.repository = repository;
@@ -167,10 +166,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
         this.entityHelper = new DefaultEntityHelper(this.parameterResolvers, false);
         this.statefulMembers = memberHandlerMatcherFactory == null
                                ? List.of() : discoverStatefulMembers(targetClass, "", new HashSet<>());
-        if (selection != null && !statefulMembers.isEmpty()) {
-            selection.includeMembers();
-        }
-        this.selection = selection != null && selection.active() ? selection : null;
+        this.afterRouting = registration == null ? null : registration.afterRouting(!statefulMembers.isEmpty());
     }
 
     // Use the same discovered members and context resolvers as invocation. Associations cannot narrow wire types.
@@ -245,7 +241,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
     }
 
     private Optional<HandlerInvoker> resolve(Optional<HandlerInvoker> match, DeserializingMessage message) {
-        return selection == null ? match : match.map(i -> selection.resolve(message, i));
+        return afterRouting == null ? match : match.map(i -> afterRouting.apply(message, i));
     }
 
     protected static class StatefulHandlerSearchMessage extends DeserializingMessage

@@ -419,7 +419,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
          * plan, however, contains interceptor instances and therefore belongs to this wrapper. Keeping that plan in
          * an instance-owned ClassValue would let a target Class retain the plan, which in turn retains this wrapper.
          */
-        private final ConcurrentHashMap<PreparedPolicyKey, PreparedInterceptorPlan> preparedInterceptors =
+        private final ConcurrentHashMap<PreparedPolicyKey, PreparedPolicyEntry> preparedInterceptors =
                 new ConcurrentHashMap<>();
         private final ConcurrentHashMap<HandlerMethod<DeserializingMessage>,
                 Optional<HandlerMethod<DeserializingMessage>>> interceptedMethods = new ConcurrentHashMap<>();
@@ -613,7 +613,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
             if (!source.isPrepared()) {
                 return source;
             }
-            HandlerMethodPlan<DeserializingMessage> result = source.plan() instanceof LocalRolePlan local
+            HandlerMethodPlan<DeserializingMessage> result = source.plan() instanceof CompositeLocalPlan local
                     ? local.map(m -> prepareHandlerMethodPlan(m, preparedInput))
                     : prepareHandlerMethodPlan(source.plan(), preparedInput);
             return result == null ? HandlerMethodPreparation.unsupported()
@@ -660,7 +660,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 return prepareInterceptors(handler);
             }
             PreparedPolicyEntry cached = lastPreparedPolicy;
-            if (cached != null && cached.targetClass() == targetClass && cached.method() == method) {
+            if (cached != null && cached.key().targetClass() == targetClass && cached.key().method() == method) {
                 return cached.plan();
             }
             return cachePreparedInterceptors(handler, targetClass, method);
@@ -668,10 +668,14 @@ public interface HandlerInterceptor extends HandlerDecorator {
 
         private PreparedInterceptorPlan cachePreparedInterceptors(
                 HandlerDescriptor handler, Class<?> targetClass, Executable method) {
-            PreparedInterceptorPlan result = preparedInterceptors.computeIfAbsent(
-                    new PreparedPolicyKey(targetClass, method), ignored -> prepareInterceptors(handler));
-            lastPreparedPolicy = new PreparedPolicyEntry(targetClass, method, result);
-            return result;
+            var key = new PreparedPolicyKey(targetClass, method);
+            var entry = preparedInterceptors.get(key);
+            if (entry == null) {
+                entry = preparedInterceptors.computeIfAbsent(
+                        key, k -> new PreparedPolicyEntry(k, prepareInterceptors(handler)));
+            }
+            lastPreparedPolicy = entry;
+            return entry.plan();
         }
 
         @SuppressWarnings("unchecked")
@@ -728,8 +732,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
             private static final PreparedInterceptorPlan noOp = new PreparedInterceptorPlan(null, true, true);
         }
 
-        private record PreparedPolicyEntry(Class<?> targetClass, Executable method,
-                                           PreparedInterceptorPlan plan) {
+        private record PreparedPolicyEntry(PreparedPolicyKey key, PreparedInterceptorPlan plan) {
         }
 
         private record PreparedPolicyKey(Class<?> targetClass, Executable method) {

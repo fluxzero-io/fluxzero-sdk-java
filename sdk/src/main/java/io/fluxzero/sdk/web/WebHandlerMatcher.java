@@ -27,8 +27,8 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.MessageDescription;
 import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import io.fluxzero.sdk.tracking.handling.MessageParameterResolver;
+import io.fluxzero.sdk.tracking.handling.MethodAlternatives;
 import io.fluxzero.sdk.tracking.handling.Trigger;
-import io.fluxzero.sdk.tracking.handling.authentication.MethodSelection;
 import io.fluxzero.sdk.tracking.handling.authentication.SenderId;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 
@@ -156,12 +156,12 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     }
 
     /**
-     * Registers the routes once and compiles any role choices against that same route table.
+     * Registers the routes once and compiles any alternative matchers against that same route table.
      * @hidden
      */
     public static WebHandlerMatcher create(
             Object handler, List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
-            HandlerConfiguration<DeserializingMessage> config, Object routeRegistry, MethodSelection selection) {
+            HandlerConfiguration<DeserializingMessage> config, Object routeRegistry, MethodAlternatives.Registration selection) {
         if (!(routeRegistry instanceof WebRouteRegistry registry)) {
             throw new IllegalArgumentException("Route registry must be created by WebHandlerMatcher.createRouteRegistry()");
         }
@@ -171,7 +171,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     private static WebHandlerMatcher create(Object handler, Class<?> type,
                                              List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
                                              HandlerConfiguration<DeserializingMessage> config,
-                                             WebRouteRegistry routeRegistry, MethodSelection selection) {
+                                             WebRouteRegistry routeRegistry, MethodAlternatives.Registration selection) {
         var matchers = concat(getAllMethods(type).stream(), stream(type.getDeclaredConstructors()))
                 .filter(m -> config.methodMatches(type, m))
                 .map(m -> {
@@ -179,8 +179,8 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                     return policy.requiresInput() ? new BodyMethodMatcher(m, type, parameterResolvers, config, policy)
                             : new MethodHandlerMatcher<>(m, type, parameterResolvers, config);
                 }).toList();
-        if (selection != null) {
-            selection.registerPolicies(matchers);
+        if (selection != null && !selection.register(matchers)) {
+            selection = null;
         }
         var result = new WebHandlerMatcher(handler, matchers, routeRegistry, selection);
         if (routeRegistry.sockets != null) {
@@ -316,7 +316,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     }
 
     private WebHandlerMatcher(Object handler, List<MethodHandlerMatcher<DeserializingMessage>> methodHandlerMatchers,
-                              WebRouteRegistry routeRegistry, MethodSelection selection) {
+                              WebRouteRegistry routeRegistry, MethodAlternatives.Registration selection) {
         this.routeRegistry = routeRegistry;
         boolean hasAnyHandlers = false;
         List<WebPattern> registeredPatterns = new ArrayList<>();
@@ -330,7 +330,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 routes.add(pattern, new WebMethodMatcher(m, pattern));
             }
         }
-        if (selection != null && MethodSelection.mayHaveAlternatives(methodHandlerMatchers)
+        if (selection != null
             && (selection.broad() || registeredPatterns.stream().noneMatch(p -> isWebsocket(p.getMethod())))) {
             groupRoutes(selection);
         }
@@ -341,7 +341,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     private record Route(String method, String origin, String path) {}
     private record Declaration(Route route, boolean passive, WebBodyPolicy body) {}
 
-    private void groupRoutes(MethodSelection selection) {
+    private void groupRoutes(MethodAlternatives.Registration selection) {
         Map<Executable, Set<Declaration>> declarations = new HashMap<>();
         Map<Route, List<WebMethodMatcher>> byRoute = new HashMap<>();
         routes.values().distinct().forEach(m -> {
@@ -462,40 +462,33 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     static final class WebMethodMatcher implements WebRouteHandler {
         private final MethodHandlerMatcher<DeserializingMessage> matcher;
         private final WebPattern pattern;
-        private MethodSelection.Group group, headGroup;
+        private HandlerMatcher<Object, DeserializingMessage> group, headGroup;
 
-        private MethodSelection.Group groupFor(DeserializingMessage message) {
+        private HandlerMatcher<Object, DeserializingMessage> matcherFor(DeserializingMessage message) {
             if (group == null) {
-                return null;
+                return matcher;
             }
-            // ANY also matches WebSocket traffic. Only HTTP requests participate in role selection.
+            // ANY also matches WebSocket traffic. Only HTTP requests participate in route grouping.
             var method = getWebRequestContext(message).getMethod();
             if (isWebsocket(method)) {
-                return null;
+                return matcher;
             }
-            return HEAD.equals(method) ? headGroup : group;
+            return HEAD.equals(method) ? (headGroup == null ? matcher : headGroup) : group;
         }
 
         @Override
         public boolean canHandle(DeserializingMessage message) {
-            var selected = groupFor(message);
-            return selected == null ? matcher.canHandle(message) : selected.matchingMethods(message).findAny().isPresent();
+            return matcherFor(message).canHandle(message);
         }
 
         @Override
         public Stream<Executable> matchingMethods(DeserializingMessage message) {
-            var selected = groupFor(message);
-            return selected == null ? matcher.matchingMethods(message) : selected.matchingMethods(message);
+            return matcherFor(message).matchingMethods(message);
         }
 
         @Override
         public Optional<HandlerInvoker> getInvoker(Object target, DeserializingMessage message) {
-            if (group == null) {
-                return matcher.getInvoker(target, message);
-            }
-            var selected = groupFor(message);
-            var winner = matcher.getInvokerOrNull(target, message);
-            return Optional.ofNullable(selected == null ? winner : selected.select(target, message, winner));
+            return matcherFor(message).getInvoker(target, message);
         }
     }
 

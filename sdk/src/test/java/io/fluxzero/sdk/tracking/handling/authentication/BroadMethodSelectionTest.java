@@ -72,6 +72,8 @@ import org.slf4j.LoggerFactory;
 import java.lang.reflect.Executable;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -302,6 +304,26 @@ class BroadMethodSelectionTest {
         invoker.invoke();
         assertTrue(invoker.wasSkipped());
         assertFalse(invoker.isSkipPending());
+        assertEquals(2, checks.get());
+        assertEquals(2, effects.get());
+
+        // Release the callback only after invoke has returned, on a different worker.
+        checks.set(0);
+        var gate = new CompletableFuture<Void>();
+        Thread caller = Thread.currentThread();
+        HandlerInterceptor async = (next, i) -> input -> gate.thenApplyAsync(ignored -> {
+            assertFalse(Thread.currentThread() == caller);
+            return next.apply(input);
+        });
+        var pending = factory.createHandler(Cart.class, (c, e) -> true, List.of(async))
+                .orElseThrow().getInvoker(message).orElseThrow();
+        var completion = (CompletableFuture<?>) pending.invoke();
+        assertTrue(pending.isSkipPending());
+        assertEquals(1, checks.get());
+        gate.complete(null);
+        completion.orTimeout(10, TimeUnit.SECONDS).join();
+        assertTrue(pending.wasSkipped());
+        assertFalse(pending.isSkipPending());
         assertEquals(2, checks.get());
         assertEquals(2, effects.get());
 
