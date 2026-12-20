@@ -38,6 +38,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.function.IntConsumer;
+import java.util.function.ObjIntConsumer;
 
 /** Allocation-bounded primitive I/O shared by compact transports and persisted messages. */
 public final class BinaryWire {
@@ -166,6 +169,104 @@ public final class BinaryWire {
     /** Returns the size of a native envelope when embedded as one length-delimited wire value. */
     public static int nestedEnvelopeSize(SerializedMessage message) {
         return Math.addExact(Integer.BYTES, envelopeSize(message));
+    }
+
+    /**
+     * Reports the full capacity of native envelopes and borrowed byte ranges. Inspecting a decoded
+     * envelope leaves its payload and metadata lazy. For ordinary and prepared messages, inspecting
+     * metadata may encode it via {@link Metadata#toData()}. Ordinary values and copies made from ranges
+     * need separate accounting.
+     *
+     * @param message the message to inspect
+     * @param previousKey an opaque key from the previous visit, or null. Consecutive envelopes in a
+     *                    shared frame can reuse this key without allocating a wrapper per message.
+     * @param visitor receives the key and byte count of each buffer. A private envelope has a null key.
+     *                Shared keys retain their arrays and compare equal for the same array identity.
+     * @return false without visiting if replaced content can still retain hidden original values
+     */
+    public static boolean visitBackingBuffers(SerializedMessage message, Object previousKey,
+                                               ObjIntConsumer<Object> visitor) {
+        if (message instanceof EncodedMessage encoded) {
+            if (encoded.dataChanged || encoded.metadataChanged) {
+                return false;
+            }
+            if (encoded.hasDeferredContent()) {
+                BufferKey key = previousKey instanceof BufferKey previous && previous.bytes == encoded.bytes
+                        ? previous : new BufferKey(encoded.bytes);
+                visitor.accept(key, encoded.bytes.length);
+                return true;
+            }
+            visitor.accept(null, encoded.bytes.length);
+        }
+        var payload = message.getData().byteArrayView();
+        var metadata = message.getMetadata();
+        var attributes = metadata == null ? null : metadata.toData().byteArrayView();
+        if (payload != null) {
+            visitor.accept(new BufferKey(payload.array()), payload.array().length);
+        }
+        if (attributes != null && (payload == null || attributes.array() != payload.array())) {
+            visitor.accept(new BufferKey(attributes.array()), attributes.array().length);
+        }
+        return true;
+    }
+
+    /**
+     * Tracks retained payload copies across native envelopes for one owner. Concurrent readers may make
+     * temporary copies. The sink receives the payload length once on first copy and the opposite
+     * delta on release. Releasing before the first copy cancels the notification.
+     * <p>
+     * The sink can run concurrently on reader and owner threads. It must be thread-safe, non-blocking
+     * and must not throw. A message may retain the sink until it is copied or released.
+     */
+    public static final class PayloadCopies {
+        private final IntConsumer sink;
+
+        // These identity tokens are shared by all slices belonging to this sink.
+        private final Object sending = new Object();
+        private final Object sent = new Object();
+
+        /** Creates a shared registration for a single owner of native payloads. */
+        public PayloadCopies(IntConsumer sink) {
+            this.sink = Objects.requireNonNull(sink);
+        }
+
+        /**
+         * Registers a payload before its first {@code getData()} call. Only one owner at a time
+         * can register a payload. Pair each successful registration with one {@link #release}.
+         *
+         * @return the payload length in bytes, or zero if the caller must account for copies itself
+         */
+        public int track(SerializedMessage message) {
+            return message instanceof EncodedMessage e && e.payloadLength > 0 && e.hasDeferredContent()
+                   && !e.dataChanged && EncodedMessage.PAYLOAD.compareAndSet(e, null, this) ? e.payloadLength : 0;
+        }
+
+        /** Releases a successful registration. An in-flight notification may finish balancing its deltas. */
+        public void release(SerializedMessage message) {
+            if (message instanceof EncodedMessage e
+                    && (e.payload != this || !EncodedMessage.PAYLOAD.compareAndSet(e, this, null))
+                    && e.payload instanceof ByteSlice slice) {
+                // Once exposed, a slice cannot change owners. Cancel its current state in one exchange.
+                Object state = slice.copyState;
+                if ((state == this || state == sending || state == sent)
+                        && ByteSlice.COPY.getAndSet(slice, null) == sent) {
+                    sink.accept(-e.payloadLength);
+                }
+            }
+        }
+
+        private void report(ByteSlice slice) {
+            if (ByteSlice.COPY.compareAndSet(slice, this, sending)) {
+                sink.accept(slice.length);
+                if (!ByteSlice.COPY.compareAndSet(slice, sending, sent)) {
+                    sink.accept(-slice.length);
+                }
+            }
+        }
+    }
+
+    // Record equality uses array identity without exposing the bytes.
+    private record BufferKey(byte[] bytes) {
     }
 
     /** Prepares a message once for reuse by an enclosing transport codec. */
@@ -1203,6 +1304,10 @@ public final class BinaryWire {
         private volatile boolean sourceDecoded;
         private volatile boolean targetDecoded;
         private volatile boolean messageIdDecoded;
+        // The first getData transfers the shared tracker to the slice without allocating a registration.
+        private static final AtomicReferenceFieldUpdater<EncodedMessage, Object> PAYLOAD =
+                AtomicReferenceFieldUpdater.newUpdater(EncodedMessage.class, Object.class, "payload");
+        private volatile Object payload;
         private volatile Data<byte[]> decodedData;
         private volatile Metadata decodedMetadata;
         private volatile boolean metadataDecoded;
@@ -1276,6 +1381,10 @@ public final class BinaryWire {
             metadataDecoded = true;
         }
 
+        private boolean hasDeferredContent() {
+            return super.getData() == DEFERRED_DATA;
+        }
+
         private EncodedMessage serializationView() {
             // Share immutable envelope bytes, but keep any decoding performed by Jackson on the short-lived view.
             EncodedMessage view = new EncodedMessage(bytes, offset, length);
@@ -1340,12 +1449,24 @@ public final class BinaryWire {
             }
             Data<byte[]> result = decodedData;
             if (result == null) {
-                Data.ByteArrayView payload = payloadLength < 0 ? null
-                        : new ByteSlice(bytes, payloadOffset, payloadLength);
+                Data.ByteArrayView payload = payloadLength < 0 ? null : payloadSlice();
                 decodedData = result = new Data<>(payload == null ? () -> null : payload,
                                                   dataType(), dataRevision, dataFormat());
             }
             return result;
+        }
+
+        private ByteSlice payloadSlice() {
+            Object state = payload;
+            while (!(state instanceof ByteSlice)) {
+                ByteSlice slice = new ByteSlice(bytes, payloadOffset, payloadLength);
+                slice.copyState = state;
+                if (PAYLOAD.compareAndSet(this, state, slice)) {
+                    return slice;
+                }
+                state = payload;
+            }
+            return (ByteSlice) state;
         }
 
         @Override
@@ -1626,6 +1747,9 @@ public final class BinaryWire {
         private final byte[] bytes;
         private final int offset;
         private final int length;
+        private static final AtomicReferenceFieldUpdater<ByteSlice, Object> COPY =
+                AtomicReferenceFieldUpdater.newUpdater(ByteSlice.class, Object.class, "copyState");
+        private volatile Object copyState;
         private volatile byte[] materialized;
 
         private ByteSlice(byte[] bytes, int offset, int length) {
@@ -1653,7 +1777,11 @@ public final class BinaryWire {
         public byte[] get() {
             byte[] result = materialized;
             if (result == null) {
-                materialized = result = Arrays.copyOfRange(bytes, offset, offset + length);
+                result = Arrays.copyOfRange(bytes, offset, offset + length);
+                if (copyState instanceof PayloadCopies tracker) {
+                    tracker.report(this);
+                }
+                materialized = result;
             }
             return result;
         }
