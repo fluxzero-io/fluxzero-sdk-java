@@ -22,12 +22,15 @@ import io.fluxzero.common.handling.DefaultHandler;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerFilter;
+import io.fluxzero.common.handling.HandlerInput;
 import io.fluxzero.common.handling.HandlerInspector;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.HandlerMatcher;
 import io.fluxzero.common.handling.HandlerMethod;
+import io.fluxzero.common.handling.HandlerMethodApplicability;
 import io.fluxzero.common.handling.HandlerMethodPlan;
 import io.fluxzero.common.handling.HandlerMethodPlanner;
+import io.fluxzero.common.handling.HandlerMethodPreparation;
 import io.fluxzero.common.handling.MessageFilter;
 import io.fluxzero.common.handling.MethodInvocationValidator;
 import io.fluxzero.common.handling.ParameterResolver;
@@ -651,6 +654,16 @@ public class DefaultHandlerFactory implements HandlerFactory {
             return new HandlerInspector.ObjectHandlerMatcher<>(methods, config.invokeMultipleMethods());
         }
         return new HandlerInspector.ObjectHandlerMatcher<>(methods, false) {
+            @Override
+            protected HandlerMethodPreparation<DeserializingMessage> prepareWinner(
+                    HandlerInput<DeserializingMessage> input,
+                    List<HandlerMethodApplicability<DeserializingMessage>> candidates, int selected) {
+                var winner = candidates.get(selected).preparation();
+                var group = groups.get(winner.plan().getMethod());
+                return group != null && input instanceof LocalExecution execution && !(target instanceof Class<?>)
+                       && messageType == MessageType.QUERY ? group.prepare(execution, candidates) : winner;
+            }
+
             @Override
             public HandlerInvoker getInvokerOrNull(Object instance, DeserializingMessage message) {
                 var winner = super.getInvokerOrNull(instance, message);

@@ -1144,9 +1144,16 @@ public class HandlerInspector {
             return result;
         }
 
-        @SuppressWarnings("unchecked")
         private Specificity computeInputSpecificity(HandlerInput<M> input) {
-            Specificity result = new Specificity(classForSpecificity, Integer.MAX_VALUE);
+            return computeInputSpecificity(input, false);
+        }
+
+        @SuppressWarnings("unchecked")
+        private Specificity computeInputSpecificity(HandlerInput<M> input, boolean compareAlternatives) {
+            // Ranking can use the static ordering hint. A reusable tie must be established from the
+            // actual input, including resolvers that only contribute to specificity.
+            Class<?> constraint = compareAlternatives ? inputConstraint() : classForSpecificity;
+            Specificity result = new Specificity(constraint, Integer.MAX_VALUE);
             for (int i = 0; i < parameters.length; i++) {
                 Parameter parameter = parameters[i];
                 for (ParameterResolverPlan<M> plan : specificityResolverPlans[i]) {
@@ -1159,11 +1166,19 @@ public class HandlerInspector {
                     if (resolution == null) {
                         return null;
                     }
+                    if (compareAlternatives) {
+                        boolean stable = resolution.matched()
+                                ? resolver.isPayloadClassKey(parameter, methodAnnotation, input)
+                                : resolver.isNoMatchPayloadClassKey(parameter, methodAnnotation, input);
+                        if (!stable || resolver.getInputCacheKey(parameter, methodAnnotation, input) == null) {
+                            return null;
+                        }
+                    }
                     if (resolution.resolver() != null) {
                         Class<?> parameterType = parameter.getType();
-                        Class<?> candidate = classForSpecificity != null
-                                             && !classForSpecificity.isAssignableFrom(parameterType)
-                                ? classForSpecificity : parameterType;
+                        Class<?> candidate = constraint != null
+                                             && !constraint.isAssignableFrom(parameterType)
+                                ? constraint : parameterType;
                         if (result.type() == null
                             || resolver.specificityPriority() < result.priority()
                             || resolver.specificityPriority() == result.priority()
@@ -1183,14 +1198,22 @@ public class HandlerInspector {
          * when neither is more specific than the other.
          */
         public boolean hasSameSpecificity(MethodHandlerMatcher<M> other, M message) {
+            return samePriority(other) && matchedInput(message).equals(other.matchedInput(message));
+        }
+
+        /** Checks the same tie as {@link #hasSameSpecificity} for payload-class-stable input plans. */
+        public boolean hasSamePreparedSpecificity(MethodHandlerMatcher<M> other, HandlerInput<M> input) {
+            var match = computeInputSpecificity(input, true);
+            return match != null && samePriority(other) && match.equals(other.computeInputSpecificity(input, true));
+        }
+
+        private boolean samePriority(MethodHandlerMatcher<M> other) {
             return priority == other.priority
-                   && config.samePriorityMethodComparator().compare(executable, other.executable) == 0
-                   && matchedInput(message).equals(other.matchedInput(message));
+                   && config.samePriorityMethodComparator().compare(executable, other.executable) == 0;
         }
 
         private void indexInputs(Map<Class<?>, List<MethodHandlerMatcher<M>>> byInput) {
-            Class<?> constraint = messageFilter.getLeastSpecificAllowedClass(executable, methodAnnotationType)
-                    .orElse(null);
+            Class<?> constraint = inputConstraint();
             boolean found = false;
             for (int i = 0; i < parameters.length; i++) {
                 for (var plan : parameterResolverPlans[i]) {
@@ -1215,8 +1238,11 @@ public class HandlerInspector {
         private Specificity matchedInput(M message) {
             // The static ordering hint may be a leading context parameter. Only the actual payload resolver
             // and an explicit allowed class can constrain the input type when comparing alternatives.
-            return computeSpecificity(message, messageFilter.getLeastSpecificAllowedClass(
-                    executable, methodAnnotationType).orElse(null));
+            return computeSpecificity(message, inputConstraint());
+        }
+
+        private Class<?> inputConstraint() {
+            return messageFilter.getLeastSpecificAllowedClass(executable, methodAnnotationType).orElse(null);
         }
 
         protected int compareForMessage(MethodHandlerMatcher<M> other, M message) {
@@ -2124,11 +2150,22 @@ public class HandlerInspector {
                 if (selected == noMatch) {
                     preparation = HandlerMethodPreparation.noMatch();
                 } else {
-                    preparation = applicability.get(selected).preparation();
+                    preparation = payloadClassKey ? prepareWinner(input, applicability, selected)
+                            : applicability.get(selected).preparation();
                 }
             }
             return preparation.isUnsupported() ? HandlerMethodApplicability.unsupported()
                     : HandlerMethodApplicability.cacheable(key, payloadClassKey, preparation);
+        }
+
+        /**
+         * Finalizes a payload-class-stable match after all methods have been prepared and ranked.
+         * The default uses the ordinary winner. Implementations may retain equally ranked candidates
+         * for a decision that must be repeated for each invocation.
+         */
+        protected HandlerMethodPreparation<M> prepareWinner(
+                HandlerInput<M> input, List<HandlerMethodApplicability<M>> candidates, int selected) {
+            return candidates.get(selected).preparation();
         }
 
         private static final int UNSUPPORTED_SELECTION = -2;

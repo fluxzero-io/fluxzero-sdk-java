@@ -41,11 +41,16 @@ When multiple methods in the same class handle the same input with identical par
 an allowed fallback. The fallback inherits class and package policy unless it overrides it with
 `@NoUserRequired`. Break ties by method name and then signature. If no applicable method has its own
 restriction and the fallbacks share the same access policy, keep the ordinary match. The original denial
-or silent skip stands when none qualify. A lookup failure takes precedence over a silent payload refusal.
+or silent skip stands when none qualify. A sender or role lookup exception takes precedence over a silent payload refusal.
 Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
 separate consumer as a role fallback.
 The same rule applies to identical HTTP route sets with different parameters, including eligible automatic
 HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
+
+For synchronous local queries, reuse prepared methods and check the current sender on each call.
+Keep `UserProvider.canReuseUserForMethodSelection(user)` at its default of false unless the dispatched
+user and the sender resolved from the message always have equivalent identity and permissions.
+An ID match alone gives no such guarantee. A provider requiring message-based resolution keeps that path.
 
 A decorator that needs the same invocation again should retain its matched invoker. An interceptor
 that re-enters authentication must satisfy the payload and method checks for the replacement sender.

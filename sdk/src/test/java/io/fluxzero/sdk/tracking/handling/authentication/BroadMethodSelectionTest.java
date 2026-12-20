@@ -65,6 +65,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
 import static io.fluxzero.sdk.tracking.handling.authentication.AuthorizedMethodFallbackTest.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -186,7 +187,8 @@ class BroadMethodSelectionTest {
                 return checks.incrementAndGet() == 1;
             }
         };
-        fixture(sync, allowed, Basket.class).givenStateful(existing).whenCommand(new Add("c", "i"))
+        fixture(sync, allowed, Basket.class).withProperty(USE_USER_ID_METADATA_PROPERTY, true)
+                .givenStateful(existing).whenCommand(new Add("c", "i"))
                 .expectOnlyEvents("root", "line");
         assertEquals(1, checks.get());
     }

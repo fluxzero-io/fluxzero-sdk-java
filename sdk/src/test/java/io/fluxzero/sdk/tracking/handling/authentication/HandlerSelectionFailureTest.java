@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -86,7 +87,8 @@ class HandlerSelectionFailureTest {
         };
         Object handler = firstRestricted(Pair.class) ? new Pair() : new PairSwapped();
         assertTrue(firstRestricted(handler.getClass()));
-        fixture(sync, user, handler).whenCommand(new Greet()).expectExceptionalResult(
+        fixture(sync, user, handler).withProperty(USE_USER_ID_METADATA_PROPERTY, true)
+                .whenCommand(new Greet()).expectExceptionalResult(
                 e -> e instanceof TechnicalException || "lookup failed".equals(e.getMessage()));
         assertEquals(1, calls.get(), "role checks");
     }

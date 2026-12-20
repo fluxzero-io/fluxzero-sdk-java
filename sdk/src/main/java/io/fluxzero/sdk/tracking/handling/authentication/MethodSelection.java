@@ -17,15 +17,20 @@ package io.fluxzero.sdk.tracking.handling.authentication;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInspector;
-import io.fluxzero.common.handling.HandlerMethodPlanner;
 import io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher;
 import io.fluxzero.common.handling.HandlerInvoker;
+import io.fluxzero.common.handling.HandlerMethodApplicability;
+import io.fluxzero.common.handling.HandlerMethodPlan;
+import io.fluxzero.common.handling.HandlerMethodPreparation;
+import io.fluxzero.common.handling.HandlerMethodPlanner;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.routing.RoutingKey;
 import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
+import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.tracking.handling.LocalRolePlan;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization;
 import lombok.extern.slf4j.Slf4j;
@@ -255,6 +260,40 @@ public final class MethodSelection {
             this.http = http;
         }
 
+        /** Prepares an ordered set of local restrictions ending in an unconditional fallback. */
+        public HandlerMethodPreparation<DeserializingMessage> prepare(
+                LocalExecution input, List<HandlerMethodApplicability<DeserializingMessage>> candidates) {
+            Object payload = input.getPayload();
+            if (stateful || http || plan.access[0] != Access.OWN || payload == null
+                || ValidationUtils.requiresAuthorization(payload.getClass())) {
+                return HandlerMethodPreparation.unsupported();
+            }
+            var available = new HashMap<Executable, HandlerMethodPlan<DeserializingMessage>>();
+            for (var candidate : candidates) {
+                if (candidate.preparation().isPrepared()) {
+                    var method = candidate.preparation().plan();
+                    available.put(method.getMethod(), method);
+                }
+            }
+            // Only a complete prefix ending in an open method can never need the ordinary refusal path.
+            var ordered = new ArrayList<HandlerMethodPlan<DeserializingMessage>>();
+            for (int i = 0; i < plan.access.length; i++) {
+                var method = plan.methods.get(i);
+                var prepared = available.get(method.getExecutable());
+                // A stored sender ID may differ from the resolved user's ID.
+                if (prepared == null || prepared.isPassive() || plan.access[i] == Access.INHERITED
+                    || method.getParameterResolvers().stream().anyMatch(SenderIdParameterResolver.class::isInstance)
+                    || !original.hasSamePreparedSpecificity(method, input)) {
+                    break;
+                }
+                ordered.add(prepared);
+                if (plan.access[i] == Access.OPEN) {
+                    return HandlerMethodPreparation.prepared(new LocalRolePlan(ordered));
+                }
+            }
+            return HandlerMethodPreparation.unsupported();
+        }
+
         /** All potential route matches, for association discovery without a sender lookup. */
         public Stream<Executable> matchingMethods(DeserializingMessage message) {
             return plan.methods.stream().flatMap(m -> m.matchingMethods(message));
@@ -262,8 +301,7 @@ public final class MethodSelection {
 
         /** Keeps the ordinary winner when no equally specific method admits the sender. */
         public HandlerInvoker select(Object target, DeserializingMessage message, HandlerInvoker winner) {
-            // The planner only needs the structural winner. The authentication boundary rejects
-            // reusable plans for methods in a group.
+            // Preparation starts with the structural winner. A sender choice belongs to the invocation.
             if (!current.isBound()) {
                 return winner;
             }

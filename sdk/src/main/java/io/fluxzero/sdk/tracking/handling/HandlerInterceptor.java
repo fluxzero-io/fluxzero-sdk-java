@@ -613,7 +613,9 @@ public interface HandlerInterceptor extends HandlerDecorator {
             if (!source.isPrepared()) {
                 return source;
             }
-            HandlerMethodPlan<DeserializingMessage> result = prepareHandlerMethodPlan(source.plan(), preparedInput);
+            HandlerMethodPlan<DeserializingMessage> result = source.plan() instanceof LocalRolePlan local
+                    ? local.map(m -> prepareHandlerMethodPlan(m, preparedInput))
+                    : prepareHandlerMethodPlan(source.plan(), preparedInput);
             return result == null ? HandlerMethodPreparation.unsupported()
                     : HandlerMethodPreparation.prepared(result);
         }

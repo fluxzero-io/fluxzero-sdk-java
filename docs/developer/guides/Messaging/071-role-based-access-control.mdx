@@ -216,8 +216,8 @@ Fluxzero first selects the best match. Among equivalent methods, it prefers an a
 its own restriction, then an allowed method without one. Within each set, the first method by name
 wins. If no applicable method has its own restriction and all fallbacks share the same access policy,
 Fluxzero keeps the ordinary match. If no method qualifies, the original match determines whether the
-request fails or is silently skipped. A role lookup failure stops selection, even if the payload would
-otherwise be skipped. A less specific handler cannot take over.
+request fails or is silently skipped. An exception while resolving the sender or checking a role stops
+selection, even if the payload would otherwise be skipped. A less specific handler cannot take over.
 
 An interceptor that copies a message keeps the selected method. If the copy passes through authentication
 again, its sender must also have access. Removing a role can therefore stop a call. Adding a role cannot
@@ -231,6 +231,16 @@ By default, alternatives have the same declaring class, public visibility (both 
 parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
 if they declare the same set of routes. Static and instance methods stay separate, as do local and tracked
 methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` keep their existing order.
+
+### Local queries
+
+For a synchronous local query with role alternatives, Fluxzero can prepare the matching methods once.
+It checks the current sender on every call. By default, it resolves that sender from the message.
+
+A `UserProvider` can return `true` from `canReuseUserForMethodSelection(user)` to check the dispatched
+user directly. Only do this when resolving the message would preserve the same identity and access,
+including role revocations. For example, leave the default in place if a lookup by ID can return
+updated roles. `requiresMessageBasedLocalResolution()` still takes precedence.
 
 ### Select across declarations
 

@@ -389,7 +389,8 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             }
             if (preparation.isPrepared()) {
                 HandlerMethodPlan<DeserializingMessage> candidate = preparation.plan();
-                if (candidate.isPassive() || selected != null || logMessage(candidate)) {
+                if (selected != null || candidate.isPassive() || (candidate instanceof LocalRolePlan local
+                        ? local.requiresLogging(this::logMessage) : logMessage(candidate))) {
                     return PreparedLocalPlan.unsupported;
                 }
                 selected = candidate;

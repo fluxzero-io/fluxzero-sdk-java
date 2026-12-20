@@ -14,9 +14,12 @@
 
 package io.fluxzero.sdk.tracking.handling.authentication;
 
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.LocalClient;
@@ -26,6 +29,8 @@ import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +40,7 @@ import static io.fluxzero.sdk.publishing.DefaultRequestHandler.SHUTDOWN_TIMEOUT_
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -177,6 +183,162 @@ class LocalAuthorizationTest {
                 assertEquals("outer", f.commandGateway().sendAndWait(new NestedRequest(false)));
                 return null;
             });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void dispatchUserCannotOverrideTheMessageSender(boolean requireMessage) {
+        var sender = new MockUser("reader");
+        var provider = new FixedUserProvider(new MockUser("admin")) {
+            @Override public User fromMessage(HasMessage message) { return sender; }
+            @Override public boolean requiresMessageBasedLocalResolution() { return requireMessage; }
+            @Override public boolean canReuseUserForMethodSelection(User user) {
+                return requireMessage || super.canReuseUserForMethodSelection(user);
+            }
+        };
+        try (var fluxzero = localQueries(provider)) {
+            var gateway = fluxzero.queryGateway();
+            assertSame(sender, gateway.sendAndWait(new Request()));
+            assertSame(sender, gateway.sendAndWait(new Request()));
+            assertSame(sender, gateway.send(new Request()).join());
+            assertEquals(List.of("read", "read", "read"), invocations);
+            assertNull(User.getCurrent());
+        }
+    }
+
+    @Test
+    void senderLookupFailureCannotGrantTheActiveUsersRoles() {
+        var failure = new IllegalStateException("user store unavailable");
+        var provider = new FixedUserProvider(new MockUser("admin")) {
+            @Override public User fromMessage(HasMessage message) { throw failure; }
+        };
+        try (var fluxzero = localQueries(provider)) {
+            var gateway = fluxzero.queryGateway();
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> gateway.sendAndWait(new Request())));
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                                             () -> gateway.sendAndWait(new Message(new Request()))));
+            assertTrue(invocations.isEmpty());
+            assertNull(User.getCurrent());
+        }
+    }
+
+    @Test
+    void senderIdCanDifferFromTheResolvedUsersId() {
+        @LocalHandler
+        class Handler {
+            @HandleQuery @RequiresAnyRole("admin")
+            String edit(Request request, @SenderId String senderId) { return "edit"; }
+
+            @HandleQuery
+            String read(Request request, @SenderId String senderId) { return senderId; }
+        }
+        var provider = new FixedUserProvider(new MockUser("reader")) {
+            @Override public String getUserId(HasMessage message) { return "stored"; }
+        };
+        try (var fluxzero = DefaultFluxzero.builder().registerUserProvider(provider).build(LocalClient.newInstance(null))) {
+            var gateway = fluxzero.queryGateway();
+            gateway.registerHandler(new Handler());
+            assertEquals("stored", gateway.sendAndWait(new Message(new Request())));
+            assertEquals("stored", gateway.sendAndWait(new Request()));
+        }
+    }
+
+    @Test
+    void preparedChoicesRecheckRevokedRolesAndNeverRetryAFailedLookup() {
+        var failure = new IllegalStateException("lookup");
+        var completions = new ArrayList<Throwable>();
+        class Principal implements User {
+            String role = "admin";
+            int checks;
+            @Override public String id() { return "one"; }
+            @Override public boolean hasRole(String role) {
+                checks++;
+                if (this.role == null) {
+                    DeserializingMessage.whenBatchCompletes(completions::add);
+                    throw failure;
+                }
+                return role.equals(this.role);
+            }
+        }
+        var principal = new Principal();
+        var provider = new FixedUserProvider(principal) {
+            int lookups;
+            @Override public boolean canReuseUserForMethodSelection(User user) { return user == principal; }
+            @Override public User fromMessage(HasMessage message) {
+                lookups++;
+                return principal;
+            }
+        };
+        try (var fluxzero = localQueries(provider)) {
+            var gateway = fluxzero.queryGateway();
+            var query = new Request();
+            assertSame(principal, gateway.sendAndWait(query));
+            principal.role = "staff";
+            assertSame(principal, gateway.sendAndWait(query));
+            principal.role = "reader";
+            assertSame(principal, gateway.sendAndWait(query));
+            principal.role = null;
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> gateway.sendAndWait(query)));
+            assertEquals(List.of(failure), completions);
+            principal.role = "admin";
+            assertSame(principal, gateway.sendAndWait(query));
+            assertEquals(0, provider.lookups);
+            assertEquals(7, principal.checks); // 1 admin, 2 staff, 2 reader, 1 failure, 1 admin
+            assertEquals(List.of("admin", "staff", "read", "admin"), invocations);
+            assertNull(User.getCurrent());
+        }
+    }
+
+    @Test
+    void preparedChoicesCannotUseALeadingContextToPromoteABroaderMethod() {
+        @LocalHandler
+        class Handler {
+            @HandleQuery @RequiresAnyRole("admin")
+            String edit(Metadata metadata, Request request, Object payload) { return "edit"; }
+
+            @HandleQuery
+            String read(Metadata metadata, Object payload) { return "read"; }
+        }
+        var builder = DefaultFluxzero.builder().replacePropertySource(previous -> new SimplePropertySource(
+                Map.of("fluxzero.auth.broadMethodSelection", "true")).andThen(previous));
+        user = new MockUser("reader");
+        try (var fluxzero = createFluxzero(builder, new Handler())) {
+            var gateway = fluxzero.queryGateway();
+            assertThrows(UnauthorizedException.class, () -> gateway.sendAndWait(new Message(new Request())));
+            assertThrows(UnauthorizedException.class, () -> gateway.sendAndWait(new Request()));
+        }
+    }
+
+    private Fluxzero localQueries(UserProvider provider) {
+        var fluxzero = DefaultFluxzero.builder().registerUserProvider(provider).build(LocalClient.newInstance(null));
+        fluxzero.queryGateway().registerHandler(new Choices());
+        return fluxzero;
+    }
+
+    @LocalHandler
+    class Choices {
+        @HandleQuery @RequiresAnyRole("admin")
+        User admin(Request request) {
+            invocations.add("admin");
+            return User.getCurrent();
+        }
+
+        @HandleQuery @RequiresAnyRole("staff")
+        User staff(Request request) {
+            invocations.add("staff");
+            return User.getCurrent();
+        }
+
+        @HandleQuery
+        User read(Request request) {
+            invocations.add("read");
+            return User.getCurrent();
+        }
+
+        @HandleQuery
+        String unrelated(PublicRequest request) {
+            return "other";
         }
     }
 

@@ -509,6 +509,15 @@ public class ValidationUtils {
         return authorize(user, requiredRolesForMethodCache.apply(target, method));
     }
 
+    /**
+     * Binds the effective role requirements once while checking the supplied user on every invocation.
+     * @hidden
+     */
+    public static Function<User, Authorization> prepareAuthorization(Class<?> target, Executable method) {
+        var roles = requiredRolesForMethodCache.apply(target, method);
+        return user -> authorize(user, roles);
+    }
+
     private static Authorization authorize(@Nullable User user, RequiredRole[] requiredRoles) {
         if (requiredRoles == null || containsNoUserRequired(requiredRoles)) {
             return Authorization.ALLOWED;

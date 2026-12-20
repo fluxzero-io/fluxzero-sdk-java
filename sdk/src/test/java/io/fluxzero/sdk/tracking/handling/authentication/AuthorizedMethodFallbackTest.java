@@ -65,6 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -251,7 +252,9 @@ class AuthorizedMethodFallbackTest {
             as(CUSTOMER, fixture).whenQuery(query).expectResult("others");
             // A payload that is not tracked is handled where it is sent, so the failure is not wrapped
             boolean local = sync || query.getClass().getAnnotation(TrackSelf.class) == null;
-            as(FAILING, fixture).whenQuery(query).expectExceptionalResult(failedLookup(local));
+            // Resolve the anonymous test sender by ID so its own role lookup runs.
+            as(FAILING, fixture.withProperty(USE_USER_ID_METADATA_PROPERTY, true))
+                    .whenQuery(query).expectExceptionalResult(failedLookup(local));
         }
     }
 
@@ -716,12 +719,14 @@ class AuthorizedMethodFallbackTest {
     void aFailingRoleLookupIsReportedAndNotAnsweredByAnotherMethod(boolean sync) {
         // Whichever method the inspection order puts first
         for (Object handler : List.of(new RestrictedFirst(), new UnrestrictedFirst())) {
-            as(FAILING, fixture(sync, handler)).whenCommand(new Greet())
+            as(FAILING, fixture(sync, handler).withProperty(USE_USER_ID_METADATA_PROPERTY, true))
+                    .whenCommand(new Greet())
                     .expectExceptionalResult(failedLookup(sync));
             // An error is reported too, and does not leave the request unanswered
-            as(BROKEN, fixture(sync, handler)).whenCommand(new Greet()).expectExceptionalResult(
-                    sync ? e -> e instanceof AssertionError && "lookup broke".equals(e.getMessage())
-                            : e -> e instanceof TechnicalException);
+            as(BROKEN, fixture(sync, handler).withProperty(USE_USER_ID_METADATA_PROPERTY, true))
+                    .whenCommand(new Greet()).expectExceptionalResult(
+                            sync ? e -> e instanceof AssertionError && "lookup broke".equals(e.getMessage())
+                                    : e -> e instanceof TechnicalException);
         }
     }
 
@@ -760,7 +765,7 @@ class AuthorizedMethodFallbackTest {
         for (Object handler : List.of(new RestrictedFirst(), new UnrestrictedFirst(), new ProtectedHandler())) {
             lookups.set(0);
             var fixture = fixture(sync, DefaultFluxzero.builder().addHandlerInterceptor(
-                    copying, MessageType.COMMAND), handler);
+                    copying, MessageType.COMMAND), handler).withProperty(USE_USER_ID_METADATA_PROPERTY, true);
             if (handler instanceof ProtectedHandler) {
                 as(customer, fixture).whenCommand(new Secret("x")).expectResult("customer x");
             } else {
@@ -805,7 +810,8 @@ class AuthorizedMethodFallbackTest {
         assertNotEquals(adminFirst(AdminThenSupport.class), adminFirst(SupportThenAdmin.class));
         for (Object handler : List.of(new AdminThenSupport(), new SupportThenAdmin())) {
             as(support, fixture(sync, DefaultFluxzero.builder().addHandlerInterceptor(
-                    rebuilding, MessageType.COMMAND), handler)).whenCommand(new Greet()).expectResult("support");
+                    rebuilding, MessageType.COMMAND), handler).withProperty(USE_USER_ID_METADATA_PROPERTY, true))
+                    .whenCommand(new Greet()).expectResult("support");
         }
     }
 

@@ -29,8 +29,9 @@ import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
-import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
+import io.fluxzero.sdk.tracking.handling.LocalRolePlan;
 import lombok.AllArgsConstructor;
 
 import java.lang.annotation.Annotation;
@@ -226,7 +227,21 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         };
     }
 
+    private User getLocalAuthorizingUser(LocalExecution input) {
+        var user = input.getUser(userProvider);
+        if (user == null || !userProvider.canReuseUserForMethodSelection(user)) {
+            user = getAuthorizingUser(input.getMessage(), true);
+            // The selected method, its arguments and its interceptors must see the same sender.
+            input.setUser(user);
+        }
+        return user;
+    }
+
     protected User getAuthorizingUser(DeserializingMessage m) {
+        return getAuthorizingUser(m, false);
+    }
+
+    private User getAuthorizingUser(DeserializingMessage m, boolean selectingMethod) {
         Optional<RefreshableUser> refreshableUser = m.getContext(RefreshableUser.class);
         if (refreshableUser.isPresent()) {
             return refreshUser(refreshableUser.get(), m);
@@ -234,7 +249,11 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         User user;
         try {
             user = userProvider.fromMessage(m);
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            // A failed lookup must never choose a method using the active user's privileges.
+            if (selectingMethod) {
+                throw failure;
+            }
             user = null;
         }
         if (user == null) {
@@ -411,7 +430,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 HandlerInvoker invoker = delegate.getInvokerOrNull(m);
                 return invoker == null ? null : authorize(m, invoker, null);
             }
-            var request = selection.request(m, () -> getAuthorizingUser(m));
+            var request = selection.request(m, () -> getAuthorizingUser(m, true));
             var invoker = request.select(() -> delegate.getInvokerOrNull(m));
             return invoker == null ? null : authorize(m, invoker, request);
         }
@@ -526,6 +545,12 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         return preparation;
                     }
                     HandlerMethodPlan<DeserializingMessage> plan = preparation.plan();
+                    if (plan instanceof LocalRolePlan local) {
+                        return localExecution && selection != null
+                                ? HandlerMethodPreparation.prepared(
+                                        local.authorize(AuthenticatingInterceptor.this::getLocalAuthorizingUser))
+                                : HandlerMethodPreparation.unsupported();
+                    }
                     if (selection != null && selection.hasAlternatives(plan.getMethod())) {
                         return HandlerMethodPreparation.unsupported();
                     }

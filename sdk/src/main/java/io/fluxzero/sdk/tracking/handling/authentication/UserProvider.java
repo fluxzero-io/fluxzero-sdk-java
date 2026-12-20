@@ -60,6 +60,19 @@ public interface UserProvider {
     }
 
     /**
+     * Whether a local choice between equally specific methods can check roles directly on the dispatched user.
+     * Opt in only if writing and resolving the sender always preserves the identity and authorization of this
+     * user, including revocations. The default resolves the sender from the message for each such choice.
+     * {@link #requiresMessageBasedLocalResolution()} takes precedence.
+     *
+     * @param user the user chosen for this local dispatch, including a possible system user
+     * @return whether the dispatched user is authoritative for method selection
+     */
+    default boolean canReuseUserForMethodSelection(User user) {
+        return false;
+    }
+
+    /**
      * Default {@code UserProvider} discovered via {@link ServiceLoader}. If multiple providers are found, they are
      * chained using {@link #andThen(UserProvider)}. May be {@code null} if no provider is registered.
      */
