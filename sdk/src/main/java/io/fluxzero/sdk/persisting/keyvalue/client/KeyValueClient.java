@@ -75,7 +75,8 @@ public interface KeyValueClient extends AutoCloseable {
 
     /**
      * Stores a new message-owned value, eligible for last-Model erasure. An identical write is idempotent
-     * while the message owns the value. A managed key must never be reissued after erasure.
+     * while the message owns the value. Callers must generate a fresh key for each new value.
+     * The store keeps no record of erased keys.
      */
     default CompletableFuture<Void> putProtectedValue(String messageId, String key, Data<byte[]> value) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException("Protected value erasure unavailable"));

@@ -124,6 +124,8 @@ class ProtectedValueErasureTest {
         var value = new Data<>(new byte[]{42}, "secret", 0, "application/json");
         store.putProtectedValue("command", key, value).join();
         store.putProtectedValue("command", key, value).join();
+        store.verifyProtectedValue("command", key, value).join();
+        assertTrue(store.verifyProtectedValue("other", key, value).isCompletedExceptionally());
         for (String id : List.of("a", "b")) {
             var target = ModelCommitTarget.builder().modelId(id).build();
             var step = new ModelCommitStep(null, false, List.of(target));
@@ -135,7 +137,8 @@ class ProtectedValueErasureTest {
             store.releaseProtectedValues("command", List.of(key)).join();
             assertEquals(id.equals("a") ? value : null, store.getValue(key));
         }
-        assertTrue(store.putProtectedValue("command", key, value).isCompletedExceptionally());
+        assertTrue(store.verifyProtectedValue("command", key, value).isCompletedExceptionally());
+        assertNull(store.getValue(key));
         for (String other : List.of("fz-protected-1:released", "fz-protected-1:dropped")) {
             store.putProtectedValue("command", other, value).join();
             if (other.endsWith("released")) {
@@ -143,7 +146,7 @@ class ProtectedValueErasureTest {
             } else {
                 store.deleteValue(other, io.fluxzero.common.Guarantee.STORED).join();
             }
-            assertTrue(store.putProtectedValue("command", other, value).isCompletedExceptionally());
+            assertTrue(store.verifyProtectedValue("command", other, value).isCompletedExceptionally());
             assertNull(store.getValue(other));
         }
     }

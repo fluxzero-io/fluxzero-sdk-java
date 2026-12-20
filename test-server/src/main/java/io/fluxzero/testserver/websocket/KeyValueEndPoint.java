@@ -23,6 +23,7 @@ import io.fluxzero.common.api.keyvalue.ReleaseProtectedValues;
 import io.fluxzero.common.api.keyvalue.StoreProtectedValue;
 import io.fluxzero.common.api.keyvalue.StoreValueIfAbsent;
 import io.fluxzero.common.api.keyvalue.StoreValues;
+import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import lombok.AllArgsConstructor;
 
@@ -51,6 +52,12 @@ public class KeyValueEndPoint extends WebsocketEndpoint {
     @Handle
     CompletableFuture<Void> handle(StoreProtectedValue command) {
         var pair = command.getValue();
+        if (command.isPossibleDuplicate()) {
+            if (keyValueStore instanceof InMemoryKeyValueStore store) {
+                return store.verifyProtectedValue(command.getMessageId(), pair.getKey(), pair.getValue());
+            }
+            throw new UnsupportedOperationException("Cannot confirm protected value");
+        }
         return keyValueStore.putProtectedValue(command.getMessageId(), pair.getKey(), pair.getValue());
     }
 

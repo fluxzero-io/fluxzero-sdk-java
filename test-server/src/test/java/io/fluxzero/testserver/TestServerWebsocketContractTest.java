@@ -18,7 +18,10 @@ package io.fluxzero.testserver;
 import com.sun.management.HotSpotDiagnosticMXBean;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.keyvalue.KeyValuePair;
+import io.fluxzero.common.api.keyvalue.StoreProtectedValue;
 import io.fluxzero.common.api.modeling.AwaitModelGraphProjection;
 import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
@@ -72,6 +75,7 @@ import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.persisting.eventsourcing.AggregateEventStream;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
+import io.fluxzero.sdk.persisting.keyvalue.client.WebsocketKeyValueClient;
 import io.fluxzero.sdk.persisting.search.SearchHit;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
@@ -103,7 +107,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -526,6 +532,48 @@ class TestServerWebsocketContractTest {
         } finally {
             client.shutDown();
             rawSession.close();
+        }
+    }
+
+    @Test
+    void lostProtectedWriteAcknowledgementIsRetriedWithoutRecreatingDroppedData() throws Exception {
+        var config = clientConfig("protected-reconnect", UUID.randomUUID().toString(), null);
+        WebSocketClient client = WebSocketClient.newInstance(config);
+        var lostResponse = new CompletableFuture<WebsocketSession>();
+        var attempts = new CopyOnWriteArrayList<Boolean>();
+        try (var kv = new WebsocketKeyValueClient(ServiceUrlBuilder.keyValueUrl(config), client) {
+            @Override
+            protected void handleMessage(byte[] bytes, WebsocketSession session, ReceiveTiming timing) {
+                if (!lostResponse.complete(session)) { super.handleMessage(bytes, session, timing); }
+            }
+
+            @Override
+            protected Request adaptRequestForSession(Request request, WebsocketSession session) {
+                if (request instanceof StoreProtectedValue store) { attempts.add(store.isPossibleDuplicate()); }
+                return super.adaptRequestForSession(request, session);
+            }
+
+            @Override
+            protected Duration retryOutstandingRequestsDelay() { return Duration.ZERO; }
+
+            CompletableFuture<Void> retryWithoutCache(KeyValuePair pair) {
+                var retry = new StoreProtectedValue("owner", pair);
+                retry.markPossibleDuplicate();
+                return sendCommand(retry);
+            }
+        }) {
+            var pair = new KeyValuePair("fz-protected-1:" + UUID.randomUUID(), data("secret"));
+            var stored = kv.putProtectedValue("owner", pair.getKey(), pair.getValue());
+            await(lostResponse).close(new WebsocketCloseReason(WebsocketCloseReason.UNEXPECTED_CONDITION, "lost ack"));
+            await(stored);
+            assertEquals(List.of(false, true), attempts);
+            await(kv.retryWithoutCache(pair));
+            assertEquals(pair.getValue(), kv.getValue(pair.getKey()));
+            await(kv.deleteValue(pair.getKey(), STORED));
+            assertThrows(ExecutionException.class, () -> await(kv.retryWithoutCache(pair)));
+            assertNull(kv.getValue(pair.getKey()));
+        } finally {
+            client.shutDown();
         }
     }
 

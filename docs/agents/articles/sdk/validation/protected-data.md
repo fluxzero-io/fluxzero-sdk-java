@@ -47,7 +47,8 @@ from `fluxzero.defaults.version=2026.12.20` and false with older or missing vers
 the default. Use `deleteModel(id, ModelDeletionCascade.NONE, true)` to require removal at the last link.
 Use `false` to retain values and give up later erasure through that Model. A later migration can
 link a retained key to another Model in the same namespace. Logical deletion preserves links.
-The Runtime permanently reserves issued keys to prevent storage retries from restoring erased values.
+The SDK creates fresh keys. On reconnect, a storage retry can confirm a matching live value after a
+command cache miss. If the key is missing the write fails. Never reuse a key in a new request.
 If preparation fails before submission, the SDK requests release of the new event copies for that
 attempt. It tracks new event copies across rejected attempts and confirmed duplicates. At completion,
 the SDK keeps references from the accepted or uncertain attempt. The store checks ownership and

@@ -14,17 +14,32 @@
 
 package io.fluxzero.common.api.keyvalue;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
+import io.fluxzero.common.api.RetryAwareRequest;
 import lombok.EqualsAndHashCode;
+import lombok.RequiredArgsConstructor;
 import lombok.Value;
+import lombok.experimental.NonFinal;
 
 /** Stores a fresh protected value owned by a message. Never replaces an existing value. */
 @Value
+@RequiredArgsConstructor
 @EqualsAndHashCode(callSuper = true)
-public class StoreProtectedValue extends Command {
+public class StoreProtectedValue extends Command implements RetryAwareRequest {
     String messageId;
     KeyValuePair value;
+
+    /** After a reconnect, a cache miss may only confirm a live write, never recreate an erased value. */
+    @NonFinal
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    volatile boolean possibleDuplicate;
+
+    @Override
+    public void markPossibleDuplicate() {
+        possibleDuplicate = true;
+    }
 
     @Override
     public Guarantee getGuarantee() {

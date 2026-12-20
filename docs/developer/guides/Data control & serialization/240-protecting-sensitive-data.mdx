@@ -94,8 +94,12 @@ Earlier or absent versions default to false. Set either independently.
 Choosing `false` unlinks the selected Models and keeps the values. A retained value can no longer be
 erased through the deleted Model. Other referencing Models still have their own links. If a later
 migration reuses the retained key in the same namespace, the new Model can erase the value when
-it removes the last link. After erasure, the Runtime keeps the opaque key reserved to prevent
-a delayed storage retry from restoring the value.
+it removes the last link.
+
+The SDK generates a fresh key for each new protected value. After a reconnect, the Runtime can
+replay the cached storage result or confirm a matching stored value. If neither is available,
+the retry fails because the original write may have been lost or the value may already have been
+erased. A new dispatch uses fresh keys. The Runtime keeps no permanent list of erased keys.
 
 #### Rolling upgrades
 

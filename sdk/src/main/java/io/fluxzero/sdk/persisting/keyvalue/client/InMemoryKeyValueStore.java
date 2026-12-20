@@ -37,8 +37,6 @@ public class InMemoryKeyValueStore implements KeyValueClient {
 
     private final Map<String, Data<byte[]>> values;
 
-    // Only the opaque key survives a drop. A delayed store must never resurrect the payload.
-    private final Set<String> retired = new HashSet<>();
     private final Map<String, String> owners = new HashMap<>();
     private final Map<String, Set<String>> models = new HashMap<>();
     private final Map<String, Set<String>> references = new HashMap<>();
@@ -51,17 +49,19 @@ public class InMemoryKeyValueStore implements KeyValueClient {
         if (!key.startsWith(ProtectedValueKeys.PREFIX) || messageId == null || messageId.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a managed key and message id"));
         }
-        if (retired.contains(key)) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Protected key already in use"));
-        }
         Data<byte[]> previous = values.putIfAbsent(key, value);
         if (previous != null) {
-            return messageId.equals(owners.get(key)) && previous.equals(value)
-                    ? CompletableFuture.completedFuture(null)
-                    : CompletableFuture.failedFuture(new IllegalStateException("Protected key already in use"));
+            return verifyProtectedValue(messageId, key, value);
         }
         owners.put(key, messageId);
         return CompletableFuture.completedFuture(null);
+    }
+
+    /** Checks a transport retry without inserting a missing key. */
+    public synchronized CompletableFuture<Void> verifyProtectedValue(String messageId, String key, Data<byte[]> value) {
+        return messageId != null && messageId.equals(owners.get(key)) && value.equals(values.get(key))
+                ? CompletableFuture.completedFuture(null)
+                : CompletableFuture.failedFuture(new IllegalStateException("Cannot confirm protected value"));
     }
 
     @Override
@@ -101,7 +101,6 @@ public class InMemoryKeyValueStore implements KeyValueClient {
                     models.remove(key);
                     if (dropProtectedData) {
                         owners.remove(key);
-                        retired.add(key);
                         values.remove(key);
                     } else {
                         // Retain provenance for future links, without permitting a delayed command release.
@@ -113,10 +112,7 @@ public class InMemoryKeyValueStore implements KeyValueClient {
     }
 
     private void detach(String key) {
-        if (owners.containsKey(key)) {
-            owners.remove(key);
-            retired.add(key);
-        }
+        owners.remove(key);
         Set<String> linked = models.remove(key);
         if (linked != null) {
             for (String id : linked) {
