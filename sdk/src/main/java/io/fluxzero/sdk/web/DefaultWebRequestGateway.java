@@ -317,11 +317,11 @@ public class DefaultWebRequestGateway extends AbstractNamespaced<WebRequestGatew
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            if (!super.cancel(mayInterruptIfRunning)) {
-                return false;
+            // Public completion callbacks can run inline and resume a pending retry.
+            if (!isDone()) {
+                requestFuture.cancel(mayInterruptIfRunning);
             }
-            requestFuture.cancel(mayInterruptIfRunning);
-            return true;
+            return super.cancel(mayInterruptIfRunning);
         }
     }
 
