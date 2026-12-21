@@ -74,10 +74,10 @@ can then send as any user ID without creating the user first.
 
 - **An ID without a profile.** The user has no role: `@RequiresUser` lets it pass, and a required role refuses
   it with an `UnauthorizedException`.
-- **A provider that returns `null` for an unknown ID.** The message is then handled as sent without a user:
-  `Sender` is `null` while a `UserId` parameter still gets the stored ID, `@RequiresUser` refuses it with an
-  `UnauthenticatedException`, and the provider logs a warning. A test that sends as that ID fails with `User ...
-  could not be provided`. Return a user without a role instead.
+- **A provider that returns `null` for a stored sender ID.** Handling fails with an `UnauthenticatedException`,
+  even on a public handler; the unresolved sender is not anonymous. The provider logs a warning. Initial fixture
+  lookup can fail earlier with `User ... could not be provided`. Return a user without a role for an identified
+  user without a profile.
 - **Without `ResolvesUsersById`.** The message stores the whole user. A handler then sees the role as it was
   when the message was sent, and `getUserById` is not asked.
 - **A `Sender` object in a test.** With `ResolvesUsersById` the provider still looks the user up: the role of the

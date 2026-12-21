@@ -23,8 +23,8 @@ does what you need, such as a size limit on a web request body or a stricter che
 Before writing the first class of a kind, read `/docs/sdk/essentials/example-app`: one small application with the
 package layout and a complete Model, command, query, handler, stateful handler, web endpoint and test.
 
-This page and the manuals describe an application on the newest defaults: `fluxzero.defaults.version` is set to
-the current version, as in the starter application. An application on older defaults can behave differently in
+This manual set assumes Fluxzero Cloud, which keeps the Runtime current. The application uses the newest defaults: `fluxzero.defaults.version` is set to
+the current date in `yyyy.MM.dd` format (for example `2026.12.21`), as in the starter application. An application on older defaults can behave differently in
 details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists what changed in which version.
 
 ## Domain modelling
@@ -33,7 +33,7 @@ details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists 
 | --- | --- | --- |
 | Domain state that is stored and changed by commands | An immutable `@Model` record for each thing with its own identity, such as an order, a shipment or a task; never one Model that contains the others | `/docs/sdk/manuals/model` |
 | The descriptive data of a Model, which a user enters and edits | One value record, such as `OrderDetails`, as a field of the Model and of the commands that set it; ID, owner and status stay fields of the Model | `/docs/sdk/manuals/model` |
-| The identity of a Model | `@EntityId` on a field of its typed ID class, such as `OrderId` | `/docs/sdk/manuals/ids` |
+| The identity of a Model | `@EntityId` on the Model's ID field, whose type extends `Id<T>`, such as `OrderId` | `/docs/sdk/manuals/ids` |
 | A Model that belongs to another, such as a task in a project | Its own `@Model` with a `@Parent` field holding the owner's typed ID; the owner gets no collection field | `/docs/sdk/manuals/parent` |
 | A Model that belongs to several others, such as a task in a project and in a sprint | One `@Parent` field per owner | `/docs/sdk/manuals/parent` |
 | Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/manuals/parent` |
@@ -150,7 +150,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | --- | --- | --- |
 | Test behavior with given, when and expect | `TestFixture.create()` | `/docs/sdk/manuals/test-fixture` |
 | A command, event, result, request body or anything else that a test gives or expects | A JSON file under `src/test/resources`, passed by its absolute resource path, such as `"/ordering/place-order.json"`, to any given, when or expect method | `/docs/sdk/testing/json-fixtures` |
-| A query in a test | Its constructor | `/docs/sdk/essentials/example-app` |
+| A small query in a test | Its constructor; use a JSON fixture for a larger query | `/docs/sdk/essentials/example-app` |
 | An expected error | The constant from the domain's errors interface: `expectExceptionalResult(OrderErrors.notPaid)` | `/docs/sdk/essentials/example-app` |
 | A business rule | One test that expects the error of that rule, and one in which the command passes. Every rule has them | `/docs/sdk/manuals/assert-legal` |
 | A JSON file that differs from another in a few fields | `"@extends": "/ordering/place-order.json"` and only those fields | `/docs/sdk/manuals/test-json` |
@@ -251,7 +251,7 @@ does ask for one.
 | Use `Instant.now()` | `Fluxzero.currentTime()` |
 | Mock Fluxzero with Mockito | `TestFixture` |
 | Check the stored state of a Model in a test, for example with `Fluxzero.loadModel` | Expect what a caller can observe: the events, the result of a query or the response of an endpoint |
-| Build commands, events or expected results with constructors in a test | A JSON file; only a query uses its constructor |
+| Build commands, events or expected results with constructors in a test | A JSON file; a small query may use its constructor |
 | Build a technical construct of your own, such as idempotency handling, a workflow engine, a retry mechanism or a cache | Keep it simple: the nearest standard construct, and an issue in the SDK repository for what is missing |
 
 ## Guides
@@ -266,10 +266,10 @@ does ask for one.
 | Send updates over WebSocket | `/docs/sdk/manuals/websocket` |
 | Use a message log of your own | `/docs/sdk/manuals/custom-topics` |
 | Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/manuals/consumers` |
-| Correct errors afterwards | `/docs/sdk/manuals/errors` |
+| Repair earlier failures within a fixed range | `/docs/sdk/guides/repair-failed-messages` |
 | Choose what happens when a handler fails | `/docs/sdk/manuals/consumers` |
 | Split a consumer, or merge two consumers | `/docs/sdk/guides/move-handler-between-consumers` |
-| Handle the past again while new messages go on | `/docs/sdk/guides/replay-while-live` |
+| Rebuild a current view while new changes continue | `/docs/sdk/guides/replay-while-live` |
 | Intercept messages | `/docs/sdk/manuals/interceptors` |
 | Add a custom handler parameter | `/docs/sdk/manuals/parameters` |
 | Publish and handle metrics | `/docs/sdk/manuals/metrics` |

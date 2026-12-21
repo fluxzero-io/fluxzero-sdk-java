@@ -27,7 +27,7 @@ classes of one package share a consumer per kind of message.
 | Need | Use |
 | --- | --- |
 | Slow work that must not hold up other handlers | An own consumer for the class |
-| More work at the same time | `threads = 4`; messages about the same thing stay in order |
+| More work at the same time | `threads = 4`; equal routing keys retain their ordering |
 | The same consumer for a whole package | `@Consumer` in `package-info.java` |
 | Try again when a handler fails | `errorHandler = RetryingErrorHandler.class` |
 | Handle messages that are already in the log | A new name and `minIndex = 0` |
@@ -49,7 +49,7 @@ public class OrderStatistics {
 ```
 
 A consumer with a new name starts at the end of the log and only gets what comes after. `minIndex = 0` lets it
-start at the beginning, so it handles every message that was ever stored. This is how a new view is filled, and
+start at the beginning of the retained log. This is how a new view is filled, and
 how a changed handler is run again: give it a new name. `maxIndexExclusive` ends the range;
 `IndexUtils.indexFromTimestamp(instant)` gives the index of a moment.
 
@@ -58,9 +58,9 @@ how a changed handler is run again: give it a new name. `maxIndexExclusive` ends
 | `errorHandler` | What it does |
 | --- | --- |
 | `LoggingErrorHandler` (the standard) | Logs the failure and goes on with the next message |
-| `RetryingErrorHandler` | Tries a technical error up to five times, then goes on; a functional error is not tried again |
-| `ForeverRetryingErrorHandler` | Keeps trying a technical error; nothing else of this consumer is handled meanwhile |
-| `ThrowingErrorHandler` | Stops the consumer until the application restarts |
+| `RetryingErrorHandler` | Makes up to five retries after an eligible failure, then goes on; an initial functional error is excluded |
+| `ForeverRetryingErrorHandler` | Keeps retrying eligible failures; the affected tracker/batch waits |
+| `ThrowingErrorHandler` | Stops the affected tracker until explicit restart; other trackers may continue |
 
 The standard is right for most handlers: a failure is logged, an `@HandleError` method can react, and the work
 can be repaired later; see `/docs/sdk/manuals/errors`.
@@ -73,13 +73,15 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
 - **A new name forgets the position.** Renaming a consumer makes a new one, which starts at the end of the log
   and misses what was not handled under the old name.
 - **Handling the past again repeats the effects.** A handler that sends mail or calls another party does that
-  again for every old message. Filling a view again is safe; anything that reaches outside needs a check first.
+  again for old messages. A mutable view also needs a safe writer: an old write can overwrite newer state.
+  Follow `/docs/sdk/guides/replay-while-live` for a current view; external effects need their own idempotency contract.
 - **Order with more threads.** Messages with the same routing key, such as the commands and events of one Model,
   are handled in order. Messages about different things are not.
 - **A returned future.** The consumer goes on with the next messages before the future is done.
   `awaitAsyncResults = true` makes it wait.
-- **In a test.** The fixture runs every consumer, and a consumer that is registered later reads the test's log
-  from the beginning, with or without `minIndex`.
+- **In a test.** Use the asynchronous fixture for consumer behavior. Fixture registration and synthetic Given
+  data do not prove a later deployment's historical positions; qualify those with retained logs and a fresh
+  consumer when that is the claim.
 
 ## Do not
 

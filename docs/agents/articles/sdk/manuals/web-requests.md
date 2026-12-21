@@ -59,7 +59,7 @@ public class PartnerStub {
 
 TestFixture.create(new PartnerStub())
         .whenQuery(new GetPartnerOrder("p1"))
-        .expectResult(new PartnerOrder("p1", "shipped"))
+        .expectResult("/partner/shipped-order.json")
         .expectWebRequest(request -> request.getPath().endsWith("/orders/p1"));
 ```
 

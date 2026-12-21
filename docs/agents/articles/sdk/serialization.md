@@ -1,21 +1,5 @@
 Use serialization guidance before changing a payload, document, Model state, or stateful handler type that may already be stored. Historical messages are immutable; compatibility is handled during deserialization.
 
-Jackson serializes constants with a class body using their declaring enum's type and revision, including enum types
-in inferred collection/map signatures. Legacy constant-subclass names remain readable when the class is available;
-upcasters still match the original stored type and revision before enum resolution. Working custom subtype, map-key
-and container codecs retain their existing type contracts. This applies equally to Java and Kotlin enum constants.
-
-Polymorphic ID properties (`Id<?>` / Kotlin `Id<*>`, or abstract ID classes) retain a discriminator automatically:
-Model IDs use `{"name":"project","id":"owner-a"}` with their logical Model name; non-Model IDs use
-`{"@class":"example.ExternalId","id":"owner-a"}`. Concrete ID properties and standalone IDs remain scalar.
-Each named Model must declare its concrete ID class as `@EntityId`. `@Parent(types=...)` restricts which Models may
-be decoded; outside parents a Model type argument or the generated Model index provides the mapping.
-Explicit Jackson type contracts/custom serializers keep precedence. Unknown or ambiguous discriminators fail closed.
-Discriminated values use the concrete ID's custom deserializer when configured, retaining the enclosing property context.
-Upgrade readers before writers; upcast ambiguous old polymorphic scalars and renamed non-Model `@class` values at
-their enclosing payload revision. See [Java Graph relations](models/graphs-java.md) and
-[Kotlin Graph relations](models/graphs-kotlin.md).
-
 Default path:
 
 - Add fields in a backward-compatible way when possible.
@@ -93,13 +77,13 @@ NDJSON and fixture versus direct `JsonUtils` resource reads.
 ```java
 TestFixture.create().registerCasters(new ProjectUpcaster())
         .whenUpcasting("/project/project-rev1.json")
-        .expectResult(new Project(new ProjectId("project-1"), new ProjectDetails("Legacy name")));
+        .expectResult("/project/project-current.json");
 ```
 
 The example's current `Project` is revision **2**, the resource is revision **1**, and the caster consumes revision
 **1**. `ProjectDetails` is `record ProjectDetails(String name) {}`; the application's `ProjectId` is an `Id<Project>`.
-For Kotlin use `.registerCasters(ProjectUpcaster())` and `.expectResult(Project(ProjectId("project-1"),
-ProjectDetails("Legacy name")))`; class matchers take `Project::class.java`, not `Project::class`.
+The current JSON resource contains the same ID and name under `details`. Use JSON for the expected result in
+both languages; Kotlin class matchers take `Project::class.java`, not `Project::class`.
 
 Test event replay separately: register a caster for each changed historical `@Apply` event and use
 `givenModelEvents(modelId, oldSerializedEvent, ...)`. A Model-state caster alone does not migrate its creation event.
@@ -118,3 +102,21 @@ before/after queries and the distinction between these representations.
 
 Use `Decimal` for scale-independent numerical equality and exact browser JSON transport. See the linked Decimal article
 for the full BigDecimal API, numeric document indexing, constraints and migration boundaries.
+
+## Stored type representation
+
+Jackson serializes constants with a class body using their declaring enum's type and revision, including enum types
+in inferred collection/map signatures. Legacy constant-subclass names remain readable when the class is available;
+upcasters still match the original stored type and revision before enum resolution. Working custom subtype, map-key
+and container codecs retain their existing type contracts. This applies equally to Java and Kotlin enum constants.
+
+Polymorphic ID properties (`Id<?>` / Kotlin `Id<*>`, or abstract ID classes) retain a discriminator automatically:
+Model IDs use `{"name":"project","id":"owner-a"}` with their logical Model name; non-Model IDs use
+`{"@class":"example.ExternalId","id":"owner-a"}`. Concrete ID properties and standalone IDs remain scalar.
+Each named Model must declare its concrete ID class as `@EntityId`. `@Parent(types=...)` restricts which Models may
+be decoded; outside parents a Model type argument or the generated Model index provides the mapping.
+Explicit Jackson type contracts/custom serializers keep precedence. Unknown or ambiguous discriminators fail closed.
+Discriminated values use the concrete ID's custom deserializer when configured, retaining the enclosing property context.
+Upgrade readers before writers; upcast ambiguous old polymorphic scalars and renamed non-Model `@class` values at
+their enclosing payload revision. See [Java Graph relations](models/graphs-java.md) and
+[Kotlin Graph relations](models/graphs-kotlin.md).

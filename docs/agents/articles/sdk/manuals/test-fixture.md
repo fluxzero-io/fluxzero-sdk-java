@@ -19,15 +19,15 @@ class OrderTest {
     @Test
     void anOrderCanBePaid() {
         fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
-                .whenCommand(new MarkOrderPaid(orderId))
+                .whenCommand("/ordering/mark-order-paid.json")
                 .expectEvents(MarkOrderPaid.class);
     }
 
     @Test
     void aCancelledOrderCannotBePaid() {
         fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
-                .givenCommands(new CancelOrder(orderId))
-                .whenCommand(new MarkOrderPaid(orderId))
+                .givenCommands("/ordering/cancel-order.json")
+                .whenCommand("/ordering/mark-order-paid.json")
                 .expectExceptionalResult(OrderErrors.cancelled);
     }
 }
@@ -36,7 +36,8 @@ class OrderTest {
 Commands and queries that handle themselves need nothing more. Handler classes are given to the fixture:
 `TestFixture.create(new OrderNotifier(), new ShippingRates())`.
 
-A payload is a JSON file on the test classpath or an object. Use a file for anything with more than a few fields:
+Use a JSON file on the test classpath for commands, events, expected values and request bodies, even when they
+have only one field. A small query may use its constructor. For example, `/ordering/place-order.json`:
 
 ```json
 {
@@ -82,10 +83,10 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 | No error | `expectNoErrors()` |
 | A refusal | `expectExceptionalResult(OrderErrors.cancelled)`, or a class such as `ValidationException.class` |
 | A result | `expectResult(value)`, `expectResult("/ordering/order.json")`, `expectResult(r -> r.size() == 1)`, `expectNoResult()` |
-| A Model changed | `expectEvents(MarkOrderPaid.class)` or `expectEvents(new MarkOrderPaid(orderId))`; the payload of an applied command is the event |
+| A Model changed | `expectEvents(MarkOrderPaid.class)` or `expectEvents("/ordering/mark-order-paid.json")`; the payload of an applied command is the event |
 | Nothing changed | `expectNoEvents()` |
 | A handler sent a command | `expectCommands(...)`, `expectNoCommands()` |
-| A command was scheduled | `expectScheduledCommands(new MarkOrderPaid(orderId))` |
+| A command was scheduled | `expectScheduledCommands("/ordering/mark-order-paid.json")` |
 | Something else | `expectThat(fluxzero -> ...)`, `expectTrue(fluxzero -> ...)` |
 
 An expected message is an object, a class, a JSON file or a predicate. Expectations can be chained, and
@@ -95,7 +96,7 @@ An expected message is an object, a class, a JSON file or a predicate. Expectati
 
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
-        .whenCommand(new MarkOrderPaid(orderId))
+        .whenCommand("/ordering/mark-order-paid.json")
         .expectNoErrors()
         .andThen()
         .whenQuery(new GetOrder(orderId))
@@ -142,8 +143,8 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 | Test a rule only for the case that it refuses | Also the case that it passes |
 | Expect an error by its message text | The error constant, such as `OrderErrors.cancelled` |
 | Wait or sleep for something that happens later | `whenTimeElapses` |
-| Build a large payload in Java | A JSON file |
-| Expect only these messages, such as `expectOnlyEvents(...)` | `expectEvents(...)`: a test that fails when a later change adds a message breaks without reason |
+| Build commands or expected payloads with constructors | A JSON file; constructors are for small queries |
+| Require an exact message set when extra messages are irrelevant | `expectEvents(...)`; use `expectOnlyEvents(...)` when the exact set is the contract |
 
 ## Types
 

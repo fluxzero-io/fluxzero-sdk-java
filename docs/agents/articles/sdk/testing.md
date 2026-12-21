@@ -47,7 +47,9 @@ Use the fixture APIs rather than mocking internals:
 
 Do not directly call `@Apply`, `@AssertLegal`, or handler methods as the main proof of domain behavior. Such calls bypass dispatch metadata, validation, authorization, event storage, and replay. A narrow unit test may supplement a fixture scenario, but each product rule must be proven through its real Fluxzero command/query boundary.
 
-JSON fixtures use Fluxzero serialization metadata such as `@class` and `@extends`. Keep JSON examples close to the domain test resources and use them when historical payload shape matters.
+Use JSON resources for commands, events and expected payloads, with serialization metadata such as `@class`
+and `@extends`. A small query may use its constructor; use JSON for larger queries too. Keep resources next to the
+domain test package. The same convention applies to current behavior and historical payloads.
 
 For registered types, `@class` may be a unique simple name or distinguishing suffix; otherwise use an FQN. Use
 `@revision` for historical serialized roots, and type aliases for compatible historical class/package renames.

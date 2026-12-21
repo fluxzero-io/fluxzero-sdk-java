@@ -58,7 +58,7 @@ The old shape is a JSON file with the type and the revision it was stored with:
 TestFixture.create(new RenameProductUpcaster())
         .givenCommands("/catalog/add-product.json")
         .whenCommand("/catalog/rename-product-revision-0.json")
-        .expectEvents(new RenameProduct(new ProductId("p1"), new ProductDetails("Desk lamp")));
+        .expectEvents("/catalog/rename-product.json");
 ```
 
 The file goes through the upcaster and then through the application, as stored data does. To test the upcaster

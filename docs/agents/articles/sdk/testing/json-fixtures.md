@@ -1,5 +1,5 @@
 Use a JSON fixture resource for every command, event, expected result, request body or other payload that a test
-gives or expects. Pass it by its absolute resource path to any given, when or expect method. Only a query is built
+gives or expects. Pass it by its absolute resource path to any given, when or expect method. A small query may be built
 with its constructor.
 
 ## Store complete type information
@@ -54,7 +54,7 @@ a fresh application without manual reseeding.
 
 ```java
 fixture.givenCommands("/setup/widget-baseline.json")
-        .whenCommand(new RenameWidget(widgetId, "Updated"))
+        .whenCommand("/widget/rename-updated.json")
         .expectOnlyEvents(WidgetRenamed.class);
 ```
 

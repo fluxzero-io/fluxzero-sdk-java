@@ -53,6 +53,7 @@ public record CustomerDetails(@ProtectData String name, @ProtectData String emai
 public record EraseCustomer(@NotNull CustomerId customerId) {
 }
 
+@Component
 public class CustomerErasure {
     @HandleCommand
     void handle(EraseCustomer command) {
@@ -77,18 +78,18 @@ A second `EraseCustomer`, or one for a customer that never existed, does nothing
 
 ```java
 TestFixture.create(new CustomerErasure())
-        .givenCommands(new RegisterCustomer(customerId, details), new EraseCustomer(customerId))
+        .givenCommands("/customers/register.json", "/customers/erase.json")
         .whenQuery(new GetCustomer(customerId))
         .expectNoResult();
 
 TestFixture.create(new CustomerErasure())
         .withProperty("fluxzero.test.restoreProtectedData", "false")
-        .whenCommand(new RegisterCustomer(customerId, details))
-        .expectEvents(new RegisterCustomer(customerId, null));
+        .whenCommand("/customers/register.json")
+        .expectEvents("/customers/register-redacted.json");
 ```
 
 `GetCustomer` is the application's query for one customer. The second test shows what is stored: the event
-without the details.
+without the details. The redacted fixture has the same customer ID and no `details` field.
 
 ## Keep in mind
 

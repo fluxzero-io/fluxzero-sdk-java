@@ -1,69 +1,75 @@
-# Handle the past again while new messages go on
+# Rebuild a current view while new changes continue
 
-This guide shows how to let a handler handle old messages again without holding up the new ones. Use it when a
-view must be filled again, or a changed handler must see the past again, and the handler may not fall behind on
-what happens now.
+Use this to reconstruct a searchable view from retained Model history without pausing its live updates. Start
+with the current-state writer in `/docs/sdk/search/current-projections`: one EVENT consumer owns the row, and
+refresh messages carry IDs. The writer loads current source state and deletes the row when its source is gone.
 
-**The simple way is often enough.** A handler with a new consumer name and `minIndex = 0` handles the whole log
-again and then goes on with new messages; see `/docs/sdk/manuals/consumers`. Until it has caught up, new messages
-wait. Follow this guide only when that wait is a problem.
+This procedure requires retained history for the selected range. It cannot restore erased Models or reconstruct
+facts that the application no longer retains.
 
-## 1. Give the handler a second consumer for the past
+## 1. Keep the existing writer
+
+Keep `ProjectUpdates` and `ProjectOverview` running with their existing consumer names. The writer must handle
+repeated and delayed `RefreshProject` messages, including one for a deleted project. Do not run a second writer
+that stores historical snapshots beside it: a stable document ID prevents duplicate rows, but an older write
+can still replace a newer value or resurrect a deleted row.
+
+## 2. Send refresh signals from a bounded replay
 
 ```java
-@Consumer(name = "customer-index-rebuild", minIndex = 0, maxIndexExclusive = Rebuild.UNTIL, exclusive = false)
-public class CustomerIndex {
-    @HandleEvent
-    void handle(RegisterCustomer event) {
-        Fluxzero.index(new CustomerSummary(event.customerId(), event.details().name()));
-    }
-}
-
-public class Rebuild {
-    /** 2027-01-15T08:00:00Z in milliseconds since 1970, as an index. */
+@Component
+@Consumer(name = "project-overview-rebuild-20270115", minIndex = 0,
+          maxIndexExclusive = ProjectOverviewRebuild.UNTIL,
+          errorHandler = ForeverRetryingErrorHandler.class)
+public class ProjectOverviewRebuild {
+    // 2027-01-15T08:00:00Z, chosen before this repair starts.
     public static final long UNTIL = 1_800_000_000_000L << 16;
+
+    @HandleEvent
+    void refresh(Graph<Project> graph) {
+        Project source = graph.get();
+        if (source == null && graph.previous() != null) {
+            source = graph.previous().get();
+        }
+        if (source != null) {
+            Fluxzero.publishEvent(new RefreshProject(source.projectId()));
+        }
+    }
 }
 ```
 
-- `exclusive = false` lets the handler be in two consumers. It stays in the consumer it had, which goes on with
-  new messages, and it is in `customer-index-rebuild` as well, which starts at the beginning of the log.
-- `maxIndexExclusive` ends the second consumer. Take the moment of the release: everything after it is handled by
-  the first consumer. Without it the handler gets every new message twice, for as long as the annotation is
-  there.
-- An annotation needs a constant, so the index is written as a number: the time in milliseconds, shifted 16
-  bits. `IndexUtils.indexFromTimestamp(instant)` gives the same number.
+The temporary consumer reads old Project changes and publishes IDs into the existing writer's stream. Its
+historic Graph is used only to identify the project. The writer reads current state, so processing an old change
+after a new one converges to the current row. A deletion identifies its project through the previous Graph.
 
-## 2. Make sure the handler may run twice
+Choose a new consumer name and a fixed exclusive end before the rebuild starts. The value is milliseconds since
+1970 shifted 16 bits; `IndexUtils.indexFromTimestamp(instant)` computes it. Keep the normal live observers active
+throughout. Do not reset their positions or add the rebuild annotation to the row-writing class.
 
-The messages before the moment of the release are handled twice: once in the past by the first consumer, and
-once now by the second. The two consumers also run at the same time, so an old message can be handled after a
-newer one.
+The signal consumer must not skip failed publications. The example uses
+`ForeverRetryingErrorHandler` for the same retry boundary as the live signal consumer. Retrying these ID-only refreshes is safe; monitor lag and fix permanent failures.
 
-- A handler that stores a document under its ID is fine when the document only depends on that one message.
-- A handler that sends mail, calls another system or sends a command does that again. Do not use this guide for
-  it without a check in the handler.
-- A handler whose result depends on the order of messages can end with an old value over a newer one. Use the
-  simple way for it.
+## 3. Reconcile and remove the temporary consumer
 
-## 3. Clean up
+After the bounded consumer has finished, let the writer drain its refreshes. Compare source IDs and stored row
+IDs, including rows whose source has been deleted. If retained history does not cover that cohort, enumerate
+those IDs under an explicit bounded reconciliation procedure and send them through the same writer. A scan of
+only existing source Models cannot remove orphan rows. Do not call an offset-paged scan of changing data a fixed
+snapshot.
 
-When the second consumer has reached its end, remove the `@Consumer` annotation, or put back the one the class had.
+Check the application's query results, then remove `ProjectOverviewRebuild`. Reaching the replay end alone is
+not evidence that every row is correct or that all writer effects have completed.
 
 ## Test it
 
-Use the asynchronous fixture; the synchronous one has no consumers. Give an event, and expect its effect twice,
-or once when the effect is a document under an ID:
-
-```java
-TestFixture.createAsync(new CustomerIndex())
-        .atFixedTime(Instant.parse("2027-01-15T07:59:00Z"))
-        .givenEvents("/customers/register-ann.json")
-        .whenQuery(new FindCustomers("Ann"))
-        .expectResult(result -> result.size() == 1);
-```
+In an asynchronous fixture, build current source state with JSON commands, then send a delayed refresh and
+assert the latest row through a query. Delete a source, send the refresh again and assert that the row stays
+absent. Move a child and assert both affected rows. Test rebuilding a missing row and removing an orphan row.
+These tests establish convergence; qualify a real historical replay separately against retained logs and the
+chosen consumer bounds.
 
 ## See also
 
-- `/docs/sdk/manuals/consumers`: a new name and `minIndex = 0`, the simple way.
-- `/docs/sdk/guides/move-handler-between-consumers`: move a handler at a fixed index.
-- `/docs/sdk/guides/migrate-document-collection`: store documents again in a new shape.
+- `/docs/sdk/search/current-projections`: the single writer and current read boundary.
+- `/docs/sdk/manuals/consumers`: ordinary replay from a new consumer name.
+- `/docs/sdk/guides/migrate-document-collection`: rewriting stored documents in a new shape.

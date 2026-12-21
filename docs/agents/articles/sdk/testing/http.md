@@ -42,25 +42,24 @@ private TestFixture fixture() {
                     new ProjectEndpoint(), CreateUser.class,
                     CreateProject.class, GetProject.class)
             .givenCommands(
-                    new CreateUser(editorId, "Editor", Role.EDITOR),
-                    new CreateUser(viewerId, "Viewer", Role.VIEWER));
+                    "/users/create-editor.json", "/users/create-viewer.json");
 }
 
 fixture().whenPostByUser(editorId, "/api/projects",
-                new CreateProjectRequest("project-1", "First project"))
+                "/projects/create-request.json")
         .expectWebResult(response -> response.getStatus() == 200
                 && new ProjectId("project-1").equals(
                         response.<ProjectId>getPayloadAs(ProjectId.class)));
 
 fixture().givenCommandsByUser(editorId,
-                new CreateProject(new ProjectId("project-1"), "First project"))
+                "/projects/create.json")
         .whenGetByUser(viewerId, "/api/projects/project-1")
         .expectWebResult(response -> response.getStatus() == 200
                 && new ProjectId("project-1").equals(
                         response.<Project>getPayloadAs(Project.class).projectId()));
 
 fixture().whenPostByUser(viewerId, "/api/projects",
-                new CreateProjectRequest("forbidden", "Forbidden"))
+                "/projects/create-forbidden-request.json")
         .expectExceptionalResult(UnauthorizedException.class)
         .expectWebResponse(response -> response.getStatus() == 401);
 ```

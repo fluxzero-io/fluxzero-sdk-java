@@ -31,6 +31,13 @@ public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails d
 }
 
 public record ExpireOrder(@NotNull OrderId orderId) {
+    @AssertLegal
+    void assertAwaitingPayment(Order order) {
+        if (order.status() != OrderStatus.AWAITING_PAYMENT) {
+            throw OrderErrors.notAwaitingPayment;
+        }
+    }
+
     @Apply
     Order apply(Order order) {
         return order.withStatus(OrderStatus.CANCELLED);
@@ -50,6 +57,9 @@ the Model and does the rest:
 So nothing is scheduled or cancelled by hand. Placing the order sets the deadline; paying it makes the method
 return `null`, which cancels it. When the time comes, `ExpireOrder` arrives as an ordinary command, with its own
 `@Apply` and rules. It is sent as the system user.
+
+Cancelling a deadline cannot recall a command that is already delivered. The command keeps its `@AssertLegal`
+rule, so a paid order cannot be cancelled by a delayed expiry.
 
 The method only reads the Model. It does not send, load or look at the clock.
 
@@ -107,7 +117,7 @@ again with the same ID replaces it.
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .whenTimeElapses(Duration.ofMinutes(30))
-        .expectCommands(new ExpireOrder(orderId));
+        .expectCommands("/ordering/expire-order.json");
 ```
 
 `whenTimeElapses` and `givenElapsedTime` move the clock and run what became due. `expectScheduledCommands(payload)`
@@ -133,7 +143,7 @@ not come after the change that cancels it.
 | Schedule in `@Apply` | `@Deadline`; `@Apply` only returns the new state |
 | Cancel a deadline by hand when the state changes | Let the deadline method return `null` for that state |
 | Handle the payload of a deadline with `@HandleSchedule` | `@Apply` in the payload; it arrives as a command |
-| Check in the deadline's command whether it is still wanted | The deadline was cancelled when it stopped being wanted; rules that remain go in `@AssertLegal` |
+| Assume cancellation recalls a delivered command | Keep the state-dependent `@AssertLegal` rule on the deadline command |
 | Use a thread, a timer or `sleep` | One of the ways above |
 | Read the clock in a deadline method | `delay`, `cron` or a `Schedule` with a time from the Model |
 
@@ -141,6 +151,7 @@ not come after the change that cancels it.
 
 ```java
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.scheduling.Deadline;
 import io.fluxzero.sdk.scheduling.Periodic;
 import io.fluxzero.sdk.scheduling.Schedule;

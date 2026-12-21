@@ -45,9 +45,8 @@ Forwarding an existing `Message` preserves its metadata.
 Use exact custom-message assertions for the publisher, then a handler scenario for consumption:
 
 ```java
-fixture.whenCommand(trigger)
-        .expectOnlyCustom("external-signals",
-                new ExternalSignal("source-42", "REFRESH"));
+fixture.whenCommand("/signals/refresh.json")
+        .expectOnlyCustom("external-signals", "/signals/external-refresh.json");
 ```
 
 A passing handler unit test does not prove that production publishes to the same topic.

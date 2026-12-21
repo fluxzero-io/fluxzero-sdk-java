@@ -39,7 +39,7 @@ does, and otherwise the full name.
 | What is expected | `expectEvents(...)`, `expectCommands(...)`, `expectResult("/catalog/product.json")` |
 | The body of a web request | `whenPost("/products/p1", "/catalog/product-body.json")` |
 
-A query can be a file too, but it is usually one ID: `whenQuery(new GetProduct(productId))` reads better.
+A small query, such as one ID, may use its constructor: `whenQuery(new GetProduct(productId))` reads better.
 
 ## A file that differs in a few fields
 

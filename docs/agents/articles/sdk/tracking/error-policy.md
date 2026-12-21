@@ -119,6 +119,7 @@ of effect attempts and the final consumer-visible state; an exception assertion 
 behavior. Use a local runtime or supported tracker observation for position advancement, because a synchronous unit
 call to `ErrorHandler.handleError(...)` does not exercise consumer tracking.
 
-For a tracked search projection, use an asynchronous `TestFixture.spy()` scenario to fail the actual
-`DocumentStore.index(...)` call and verify whether the tracking client stores the failing position. Keep that focused
-failure test beside the ordinary successful replacement and public-query scenarios.
+For a tracked search projection, fail the storage path the writer actually uses and verify whether the tracking
+client stores the failing position. Automatic Stateful persistence may use an already-wired internal repository,
+so an application-facing `DocumentStore.index(...)` spy alone may not intercept it. Keep that failure test beside
+successful replacement and public-query scenarios; see `/docs/sdk/search/current-projections`.

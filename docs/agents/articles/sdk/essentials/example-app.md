@@ -81,13 +81,12 @@ public class OrderId extends Id<Order> {
 ```java
 package com.example.shop.ordering.api.model;
 
+import io.fluxzero.common.Decimal;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
-import java.math.BigDecimal;
-
-public record OrderDetails(@NotBlank String deliveryAddress, @NotNull @Positive BigDecimal amount) {
+public record OrderDetails(@NotBlank String deliveryAddress, @NotNull @Positive Decimal amount) {
 }
 ```
 
@@ -105,7 +104,7 @@ import io.fluxzero.sdk.modeling.Parent;
 
 @Model
 public record Shipment(@EntityId ShipmentId shipmentId,
-                       @Parent(pathInParent = "shipments") OrderId orderId,
+                       @Parent(required = true, pathInParent = "shipments") OrderId orderId,
                        String carrier) {
 }
 ```
@@ -216,7 +215,8 @@ public record ShipOrder(@NotNull ShipmentId shipmentId, @NotNull OrderId orderId
 }
 ```
 
-The deadline command. `@InterceptApply` returns `null` to ignore it when the order is no longer waiting.
+The deadline command checks the state too. Cancelling a deadline cannot recall a command that has already been
+delivered; `@AssertLegal` refuses it when the order is no longer awaiting payment.
 
 ```java
 package com.example.shop.ordering.api;
@@ -224,13 +224,15 @@ package com.example.shop.ordering.api;
 import com.example.shop.ordering.api.model.Order;
 import com.example.shop.ordering.api.model.OrderStatus;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.modeling.AssertLegal;
 import jakarta.validation.constraints.NotNull;
 
 public record ExpireOrder(@NotNull OrderId orderId) {
-    @InterceptApply
-    Object ignoreUnlessAwaitingPayment(Order order) {
-        return order.status() == OrderStatus.AWAITING_PAYMENT ? this : null;
+    @AssertLegal
+    void assertAwaitingPayment(Order order) {
+        if (order.status() != OrderStatus.AWAITING_PAYMENT) {
+            throw OrderErrors.notAwaitingPayment;
+        }
     }
 
     @Apply
@@ -288,6 +290,7 @@ in the command log.
 package com.example.shop.payments.api;
 
 import com.example.shop.ordering.api.OrderId;
+import io.fluxzero.common.Decimal;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
@@ -296,9 +299,7 @@ import io.fluxzero.sdk.web.WebRequest;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
-import java.math.BigDecimal;
-
-public record RequestPayment(@NotNull OrderId orderId, @NotNull @Positive BigDecimal amount)
+public record RequestPayment(@NotNull OrderId orderId, @NotNull @Positive Decimal amount)
         implements Request<String> {
     @HandleCommand
     String handle() {
@@ -514,7 +515,7 @@ class OrderEndpoint {
 
 Every test is given, when, expect on a `TestFixture`. Commands, events, results and request bodies are JSON files:
 a string that ends in `.json` is loaded as a resource. The path starts with `/`, so it does not depend on the package
-of the test class. Only a query is created with its
+of the test class. Only a small query is created with its
 constructor, and an expected error is the constant from the errors interface. The `...ByUser` variants set the
 sender; the starter app's user provider must be able to resolve it.
 
@@ -576,6 +577,7 @@ import com.example.shop.authentication.Sender;
 import com.example.shop.authentication.UserId;
 import com.example.shop.ordering.api.FindOrders;
 import com.example.shop.ordering.api.OrderErrors;
+import com.example.shop.ordering.api.model.Order;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
@@ -610,6 +612,21 @@ class OrderTest {
         fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
                 .whenCommandByUser(manager, "/ordering/ship-order.json")
                 .expectExceptionalResult(OrderErrors.notPaid);
+    }
+
+    @Test
+    void anUnknownOrderCannotBeShipped() {
+        fixture.whenCommandByUser(manager, "/ordering/ship-order.json")
+                .expectExceptionalResult(ModelErrors.parentNotFound(Order.class));
+    }
+
+    @Test
+    void aDeliveredExpiryCannotExpireAPaidOrder() {
+        fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
+                .givenCommands("/ordering/mark-order-paid.json")
+                .whenCommand("/ordering/expire-order.json")
+                .expectExceptionalResult(OrderErrors.notAwaitingPayment)
+                .expectNoEvents();
     }
 
     @Test

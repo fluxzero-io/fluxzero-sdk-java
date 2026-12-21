@@ -32,6 +32,9 @@ public record ShipOrder(ShipmentId shipmentId, OrderId orderId, String carrier) 
 }
 ```
 
+The `Shipment` Model uses `@Parent(required = true)` on `orderId`, so an unknown order is refused too.
+A rule that takes a missing Model is skipped; the required relation supplies the existence check.
+
 Write one method per rule, each with its own error. The errors of a domain are constants in one interface, so that a
 test expects exactly the rule that refused:
 

@@ -125,3 +125,12 @@ asynchronously; AWAIT applies to ordinary Model commits.
 Property-qualified Model mutation identity selection uses `fluxzero.model.aliasTargets`, enabled by defaults version
 `2026.10.18` or later. An explicit boolean wins in either direction. Keep it disabled until both SDK and Runtime support
 identity selection; see the actions guide for selector and result contracts.
+
+## Packed Model substeps
+
+The SDK advertises its supported packed Model membership versions during the WebSocket handshake. A supporting
+Runtime uses lossless v8 for non-zero substeps; older peers retain their existing representation. This is capability
+negotiation, independent of application properties and `fluxzero.defaults.version`. Full memberships are compacted
+only for capable receiving sessions. New clients still read old replies; zero-only responses and Graph-embedded
+event pages retain their representation. No stored-data migration is involved. Request-count and payload-byte
+limits keep their meaning, including metadata in total response size. Fluxzero Cloud owns Runtime compatibility.

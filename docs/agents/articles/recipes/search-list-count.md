@@ -1,6 +1,6 @@
 Use this recipe when a product asks for a browse page, text search, filters, sorting, pagination, totals, or grouped counts.
 
-1. Include `ModelPersistence.DOCUMENT` on the Model, or maintain a separate searchable projection.
+1. Set `@Model(searchable = true)` on the Model, or maintain a separate `@Stateful` searchable view.
 2. Put `@Sortable` on fields used for sorting, numeric/range filtering, or existence checks.
 3. Model the user intent as a typed `Request<T>`.
 4. Build every supplied filter in `Fluxzero.search(...)` inside the query handler.
@@ -10,10 +10,9 @@ Use this recipe when a product asks for a browse page, text search, filters, sor
 ```java
 import io.fluxzero.common.search.Sortable;
 import io.fluxzero.sdk.modeling.Model;
-import io.fluxzero.sdk.modeling.ModelPersistence;
 import io.fluxzero.sdk.modeling.EntityId;
 
-@Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT})
+@Model(searchable = true)
 public record KnowledgeArticle(
         @EntityId @Sortable ArticleId articleId,
         @Sortable String title,
@@ -66,19 +65,16 @@ For grouped product statistics, prefer facets or aggregations over loading docum
 Never implement a user-facing search as `fetchAll(...).stream().filter(...).sorted(...)`. That moves work and memory use into the application, bypasses indexed behavior, and becomes incorrect once pagination or a large collection matters. `fetchAll()` remains acceptable for genuinely small, bounded, complete-set contracts. Read complete lists and pagination for page metadata, stable ordering, WebSocket snapshot completeness, and a test with more documents than one page.
 
 ```java
-var access = new KnowledgeArticle(new ArticleId("access"), "Access policy", "Identity rules", Topic.SECURITY, Visibility.PUBLISHED);
-var backup = new KnowledgeArticle(new ArticleId("backup"), "Backup guide", "Recovery steps", Topic.SECURITY, Visibility.PUBLISHED);
-
 TestFixture.create()
-        .givenDocument(backup)
-        .givenDocument(access)
-        .whenSearching(KnowledgeArticle.class,
-                search -> search.match(Topic.SECURITY, true, "topic")
-                                .sortBy("title"))
-        .expectResult(List.of(access, backup));
+        .givenCommands("/articles/create-backup.json", "/articles/create-access.json")
+        .whenQuery("/articles/browse-security.json")
+        .expectResult("/articles/security-page.json");
 ```
 
-The reversed seed order makes this test prove the `@Sortable title` path and ascending sort instead of merely proving membership. Also send `BrowseArticles` through `whenQuery(...)` to verify the typed contract. Keep the direct `whenSearching(...)` scenario because a query-result assertion alone does not show which indexed constraints the application is expected to use.
+The browse resource contains `@class`, `term`, `topic`, `offset` and `limit`; its expected page includes the same
+paging metadata and ordered articles. Reverse the creation order relative to the expected sort so this test
+proves ordering as well as membership. Add another page and a filtered total. The query must use indexed
+constraints; inspect its implementation rather than assuming a correct result proves efficient execution.
 
 When chaining sort keys, read compound search sorting: the first key is primary and each later key only breaks ties.
-Include duplicate primary values in the direct search test so a reversed key order cannot pass accidentally.
+Include duplicate primary values in the query test so a reversed key order cannot pass accidentally.

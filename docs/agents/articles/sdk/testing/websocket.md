@@ -40,7 +40,7 @@ For a live view, prove two separate sequences. First seed domain state, open the
 ```java
 fixture.registerHandlers(ArticleHandlers.class, KnowledgeSocket.class)
         .givenWebRequest(socket(WS_OPEN, "knowledge-session", null))
-        .whenCommand(new PublishArticle(articleId, "New article"))
+        .whenCommand("/articles/publish.json")
         .expectWebResponse(response ->
                 "knowledge-session".equals(response.getMetadata().get("sessionId"))
                         && response.getPayload() instanceof ArticlePublished);

@@ -120,7 +120,7 @@ An optional reference is `@Nullable`; `couponId` may be `null`:
 public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details, CouponId couponId) {
     @Apply
     Order apply(@Nullable Coupon coupon, UserId customerId, Instant timestamp) {
-        BigDecimal discount = coupon == null ? null : coupon.discount();
+        Decimal discount = coupon == null ? null : coupon.discount();
         return new Order(orderId, customerId, details, OrderStatus.AWAITING_PAYMENT, timestamp, discount);
     }
 }

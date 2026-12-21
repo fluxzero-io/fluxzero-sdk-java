@@ -132,12 +132,12 @@ public class OrderProjector {
 
 An `@HandleEvent` method whose only payload parameter is a `Graph<T>` is called for every change of that Model
 and of the Models below it, whatever command made the change. Use it for what has to follow every change, such as
-keeping a copy elsewhere up to date. `previous()` is the graph before the change; it holds no Model when the change
-created it. More is in `/docs/sdk/entities/graph-events`.
+keeping a copy elsewhere up to date. `previous()` is the Graph before the change; it is `null` when the change
+created the Model. More is in `/docs/sdk/entities/graph-events`.
 
 ## Edge cases
 
-- **A Model that does not exist.** `Fluxzero.loadGraph(id)` never fails: `get()` is `null` and the lists are empty.
+- **A Model that does not exist.** An absent Model gives a Graph whose `get()` is `null`; absence itself does not fail the load.
 - **Only what is reachable through `@Parent`.** A graph follows `@Parent` fields. A Model that only holds the ID of
   another Model, without `@Parent`, is not in its graph; load it by its own ID.
 - **A `@GraphProperty` is only in the document of a graph.** It is computed when a `Graph<T>` becomes JSON, also

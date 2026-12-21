@@ -63,26 +63,13 @@ exception.
 
 ## Repair failures afterwards
 
-Every failure is kept in the error log together with the message that caused it. An `@HandleError` method is
-therefore more than a reaction at the moment itself: it is a way to repair what went wrong earlier. After a bug is
-fixed, a handler that reads the error log from before the bug gets every message that failed, and can offer it
-again:
+After fixing the cause, run a temporary error consumer over a fixed historical range. Filter by the original
+payload, message type and failing consumer. Wait for the repaired operation to finish. Keep new failures outside
+the range so a failed repair cannot feed itself.
 
-```java
-@Component
-@Consumer(name = "retry-failed-emails", minIndex = 0)
-public class RetryFailedEmails {
-    @HandleError
-    void handle(Throwable error, @Trigger SendEmail command) {
-        Fluxzero.sendAndForgetCommand(command);
-    }
-}
-```
-
-This works for any message and any failure, without a queue that was set up in advance. `minIndex` says from where
-in the log the consumer starts; without it a new consumer only gets new failures. A message that fails again
-comes back to this handler, so offer it again only when the cause is fixed. Remove the handler when the repair is
-done, and make sure that handling a message twice does no harm.
+Follow `/docs/sdk/guides/repair-failed-messages` for that procedure. For a temporary failure during ordinary
+processing, use the built-in retry policy on the original consumer; see `/docs/sdk/tracking/error-policy`.
+Do not implement retry by immediately resending every message from an unbounded error consumer.
 
 ## Edge cases
 

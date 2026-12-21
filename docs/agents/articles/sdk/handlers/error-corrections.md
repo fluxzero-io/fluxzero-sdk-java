@@ -1,99 +1,59 @@
-Use error handlers when a tracked handler failure must produce a deliberate retry, compensation, correction event, or durable operational record. Do not wrap every handler in broad `try/catch`; let Fluxzero report an unhandled failure to the error stream, then react from a focused `@HandleError` consumer.
+# React to a reported handler failure
 
-## Relate the error to its trigger
+Use `@HandleError` when a failure needs an application reaction, such as recording that receipt delivery failed.
+Let the original handler throw. Fluxzero reports its error; a separate handler can inspect the error and the
+message that caused it. Ordinary transient retries belong to the original consumer's built-in error policy.
 
-`@HandleError` consumes error messages. Add `@Trigger` to inject the command, query, or event whose handler failed:
+## Match the failed operation
 
 ```java
-@FunctionalInterface
-interface ReceiptGateway {
-    void send(OrderId orderId);
-}
-
 @Component
-@Consumer(name = "receipt-delivery")
-final class ReceiptDeliveryHandler {
-    private final ReceiptGateway gateway;
-
-    ReceiptDeliveryHandler(ReceiptGateway gateway) {
-        this.gateway = gateway;
-    }
-
-    @HandleEvent
-    void deliver(OrderPaid event) {
-        gateway.send(event.orderId());
-    }
-
+@Consumer(name = "receipt-delivery-failures")
+public class ReceiptFailures {
     @HandleError
-    void correct(Throwable error, @Trigger OrderPaid event) {
-        Fluxzero.publishEvent(new ReceiptDeliveryFailed(
-                event.orderId(), error.getMessage()));
+    @Trigger(value = OrderPaid.class, messageType = MessageType.EVENT,
+             consumer = "receipt-delivery")
+    void failed(Throwable error, @Trigger OrderPaid event) {
+        Fluxzero.sendCommandAndWait(new MarkReceiptUndelivered(event.orderId()));
     }
 }
 ```
 
-The error parameter describes the reported failure; the `@Trigger` parameter is the original payload. A handler may omit the error parameter when only the trigger matters. If the trigger type is not compatible, the handler is skipped.
+`OrderPaid` is the event handled by `receipt-delivery`; `MarkReceiptUndelivered` is a domain command that records
+the failure idempotently. It does not send the receipt again. Its rule and transition own the business meaning
+of that state. Register both the original delivery handler and this reaction in production and in the fixture.
 
-Use trigger filters when one broad method could otherwise react to unrelated failures:
+Keep `Throwable` even when the code does not inspect it. The error log can also contain application log entries
+with the same trigger; a trigger-only method can react twice to one failure. The parameter-level `@Trigger`
+injects the original payload. The method-level annotation restricts its type, message type and failing consumer.
+A correction's own failure must not match the same reaction.
 
-```java
-@HandleError
-@Trigger(
-        value = OrderPaid.class,
-        messageType = MessageType.EVENT,
-        consumer = "receipt-delivery")
-void correct(@Trigger OrderPaid event) {
-    // publish one idempotent correction
-}
-```
+An error reaction does not turn the original request into a success or roll back earlier effects. It is a later
+operation and can itself be delivered again. Use a stable business identity and an idempotent transition. For an
+external call, use a named local command through the web gateway, as in `/docs/sdk/manuals/web-requests`.
 
-`@HandleError.allowedClasses` filters the error payload class actually published to the error log. Fluxzero preserves `FunctionalException` and `TechnicalException`, but wraps other uncaught failures such as `IllegalStateException` in `TechnicalException` before publishing them. The fixture may still expose the original thrown error to `expectError(...)`; do not copy that original class into `allowedClasses` unless it is also the published payload. `@Trigger.value`, `messageType`, and `consumer` filter the originating message. Do not confuse the two sides.
+## Error type versus trigger type
 
-## Choose retry, compensation, or correction deliberately
+`@HandleError.allowedClasses` filters the error payload, while `@Trigger` filters the originating message.
+Functional exceptions retain their type. Other uncaught failures are published as `TechnicalException`, so
+`IllegalStateException` is not a suitable error-log filter even when that is what the original handler threw.
+Use `Throwable` for the general technical-failure reaction above.
 
-| Response | Use when | Required safety |
-| --- | --- | --- |
-| Retry original trigger | The operation is transient and safe to repeat | Bounded attempts, backoff/scheduling, and idempotency |
-| Compensation | Earlier business effects need an explicit inverse action | Correlation to the completed effect and duplicate protection |
-| Correction event/document | Users or operators need a durable replacement/failure record | Stable identity so replay overwrites or deduplicates correctly |
-| Observe only | The normal error stream and alerting are sufficient | No extra business side effect |
+The fixture can expose the original exception through `expectError(...)`; that observation does not change the
+payload type in the error log. See `/docs/sdk/manuals/errors` for the sender's error boundary.
 
-An error handler does not turn the original request into a success. It adds follow-up behavior after the failure was reported. Avoid immediate blind resend from `@HandleError`; an unchanged poison message can create a retry loop. Prefer a scheduled, counted retry or a durable correction when recovery is not guaranteed.
+## Test the reaction through the failing handler
 
-Error consumers can replay. Any email, payment, outgoing request, command, or published correction must therefore be idempotent or use a stable business key. Review tracking and runtime interaction before resetting or renaming the consumer.
+Use `TestFixture.createAsync` with an external HTTP stub that fails deterministically. Drive the real command or
+event with a JSON resource. Assert the original error, the `MarkReceiptUndelivered` command, and the final state
+through a query. Keep a successful delivery test beside it. Repeating the same error must leave one business
+outcome; a failure from a different consumer must not change that outcome.
 
-Local-only handlers are not the normal error-reporting path. Use a tracked `@Consumer` when the correction must be durable and replayable.
+Do not invoke the error method directly as the integration proof: that skips error publication and trigger
+lookup. Do not inject a mock gateway just to bypass the real local integration command.
 
-## Prove both the failure and the correction
+## Repair after the cause is fixed
 
-Use an asynchronous fixture so error reporting and the `@HandleError` consumer participate. Inject a deterministic failing adapter; do not contact a real service:
-
-```java
-var delivery = new ReceiptDeliveryHandler(
-        orderId -> { throw new IllegalStateException("gateway unavailable"); });
-
-TestFixture.createAsync(delivery, ReceiptProjection.class)
-        .whenEvent(new OrderPaid(orderId))
-        .expectError(IllegalStateException.class)
-        .expectEvent((ReceiptDeliveryFailed event) ->
-                event.orderId().equals(orderId))
-        .andThen()
-        .whenQuery(new GetReceiptStatus(orderId))
-        .expectResult(ReceiptStatus.FAILED);
-```
-
-Assert the original error with `expectError(...)`, the compensation/correction message, and the final observable document/query/outgoing request separately. Seeing only the error does not prove recovery; seeing only a published correction does not prove that the real failing handler and trigger routing produced it.
-
-Keep a successful control beside the failure scenario when the same handler normally produces a product-visible delivery or projection. Prove three rows independently: a successful adapter produces the ordinary notification/document, a failing adapter reports the error and emits the correction, and the public query/feed observes the final ordinary or corrected record. A correction-only test can pass even when the normal trigger-to-delivery path or the projection is disconnected.
-
-Add a no-duplicate scenario when the product promises exactly-once visible correction. Replaying or redelivering the trigger should not produce duplicate payments, emails, documents, or user-facing feed entries.
-
-
-Default HTTP error mapping preserves deliberate functional and validation messages, but maps deserialization
-failures to a fixed 400 request-format message and unexpected technical errors to a fixed 500 message. Preserve
-original causes for internal diagnosis. Validation paths and map keys identify failing fields; do not blindly
-remove them or rewrite custom validation messages. Application-written logs, explicit responses and custom
-response mappers remain application-controlled, in both Java and Kotlin.
-
-Console error reporting limits automatic web request metadata to the method and bounded path, omitting headers,
-session data, origin, query and fragment. Correlation data and explicit application diagnostics remain available.
+Use `/docs/sdk/guides/repair-failed-messages` for a temporary consumer with fixed historical bounds. Use
+`/docs/sdk/tracking/error-policy` for built-in retries during ordinary processing. An unbounded error consumer
+that immediately resends its trigger can consume its own new failures indefinitely.

@@ -15,6 +15,10 @@ A custom row is useful when derived stage, eligibility or financial signals must
 
 ## One writer, several invalidation sources
 
+The example's `Project` is an event-sourced `@Model(searchable = true)` with a typed `ProjectId`. Searchability
+is required by the `@HandleDocument Graph<Project>` observer even when no application query searches Project
+directly. Its children are independent Models with `@Parent`; `PolicyId` identifies another retained Model.
+
 For a projection refreshed by documents, deletion events and schedules, publish a small refresh event from each source. Only one EVENT consumer writes the row. `singleTracker = true` on a class does not serialize different message-type streams into one writer. The refresh payload identifies the source; it does not carry an old snapshot to install.
 
 ```java
@@ -71,10 +75,17 @@ For display-only expiration, store the deadline and compare it with query time. 
 
 Rebuild by sending refreshes for source IDs and stored row IDs, including rows whose source no longer exists. A source-only scan cannot remove orphan rows. Bound the scan, use durable continuation for a large cohort, and use the same writer rather than a second indexer. Changes during enumeration require a defined reconciliation/catch-up boundary; offset paging is not a point-in-time cohort. Retained Models, not the projection, supply the facts. Rebuild after schema/index changes deliberately; annotation changes do not backfill old documents.
 
-## Qualify the complete recipe
+## Test the lifecycle
 
-`CurrentProjectionRecipeTest` exercises root changes, child moves, source deletion, delayed/repeated refreshes, cold reconstruction, stale-row cleanup, scheduled expiration, shared policy invalidation and a helper reading an older pinned boundary after a concurrent commit. Synchronous and asynchronous variants cover the lifecycle; a storage-failure test proves retry and no consumer advance past the failing input before storage succeeds. `StatefulGraphProjectionTest` separately characterizes direct Graph-document factory replacement; it is not the complete lifecycle example.
+Drive commands from JSON fixtures and observe the row through the application's query. Cover creation, a child
+change, a child moving between parents, source deletion, a repeated refresh and a delayed refresh after deletion.
+Test a missing row reconstructed from retained Models and an orphan row removed by a rebuild. Use both fixture
+modes when the single-writer consumer boundary is part of the requirement.
 
-Inject automatic Stateful persistence failure at the storage client used by `HandlerRepository`. A spy on the application-facing `Fluxzero.documentStore()` is not a replacement for every already-wired internal repository dependency. Install stubs in the when phase: the fixture resets spies before that phase. For failure after earlier successful inputs, permit positions below the failing index and forbid positions at or beyond it; `never storePosition` is appropriate only for the first isolated input.
+For time or unrelated dependencies, add the corresponding schedule or dependency change; neither happens merely
+because a Graph is materialized. Verify that unrelated changes do not refresh every row. Failure tests must exercise
+the storage client used by automatic Stateful persistence and prove that the writer does not advance past an
+uncommitted row; spying only on an application-facing document-store helper may miss that path.
 
-Keep the original large pagination and recovery scenarios. Add operation-count assertions for unrelated changes and genuine shared dependencies; measure unchanged workloads after correction. Do not hide repeated calculation behind `commitInBatch`: batching can reduce writes, not the work done to produce them.
+Use `/docs/sdk/guides/replay-while-live` to send historical refresh signals through this same writer. Never let a
+second consumer install old event snapshots into its collection.

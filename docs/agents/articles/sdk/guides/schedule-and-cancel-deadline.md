@@ -22,12 +22,22 @@ The payload is sent as a command at `expiresAt`. Handle it like any other comman
 
 ```java
 public record ExpireBookingHold(HoldId holdId) {
+    @AssertLegal
+    void assertUnconfirmed(BookingHold hold) {
+        if (hold.confirmed()) {
+            throw BookingErrors.alreadyConfirmed;
+        }
+    }
+
     @Apply
     BookingHold apply(BookingHold hold) {
         return null;
     }
 }
 ```
+
+`BookingErrors.alreadyConfirmed` is the domain's `IllegalCommandException` constant. Cancellation stops pending
+work; this rule also protects a confirmed hold from an expiry command that has already been delivered.
 
 ## What changes the schedule
 
@@ -59,10 +69,13 @@ the first match.
 ```java
 TestFixture.create()
         .atFixedTime(start)
-        .givenCommands(new PlaceBookingHold(holdId, start.plus(Duration.ofMinutes(15))))
-        .whenCommand(new ConfirmBookingHold(holdId))
+        .givenCommands("/booking/place-hold.json")
+        .whenCommand("/booking/confirm-hold.json")
         .expectOnlyActiveScheduledCommands();
 ```
+
+The place-hold fixture gives `expiresAt` fifteen minutes after `start`. Also send `"/booking/expire-hold.json"`
+after confirmation and expect `BookingErrors.alreadyConfirmed` and no events.
 
 Assert the complete set of active scheduled commands after creation, after a change and after cancellation. Use
 `whenTimeElapses(...)` to prove that the command arrives.

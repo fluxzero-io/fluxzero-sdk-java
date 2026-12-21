@@ -1556,8 +1556,8 @@
     },
     {
       "path": "/docs/sdk/authentication/http-identity",
-      "title": "Production HTTP Identity Boundary",
-      "summary": "Map real proxy-forwarded session cookies or validated bearer tokens to an application Sender; distinguish identity establishment from user lookup and role enforcement.",
+      "title": "Establish a browser user's identity",
+      "summary": "Establish browser identity through the BFF session boundary and distinguish real credential tests from trusted ByUser helpers.",
       "source": "articles/sdk/authentication/http-identity.md",
       "symbols": [
         "UserProvider.fromMessage",
@@ -1612,6 +1612,10 @@
         {
           "description": "signed-in frontend completion workflow",
           "path": "/docs/recipes/add-authenticated-frontend"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
         }
       ]
     },
@@ -1666,8 +1670,8 @@
     },
     {
       "path": "/docs/sdk/authentication/authorization",
-      "title": "Authorization",
-      "summary": "Map validated identity claims to application-owned Sender objects, roles, user Models, and package-level security defaults.",
+      "title": "Connect identity to application permissions",
+      "summary": "Connect current Model-backed roles to the standard Sender provider, payload permissions and ownership rules.",
       "source": "articles/sdk/authentication/authorization.md",
       "symbols": [
         "Sender",
@@ -1733,6 +1737,14 @@
         {
           "path": "/docs/sdk/authentication/role-fallbacks",
           "description": "Exclude roles, choose an explicit role branch and test absent or roleless callers"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
         }
       ]
     },
@@ -1867,8 +1879,8 @@
     },
     {
       "path": "/docs/sdk/messages/commands/self-handling",
-      "title": "Tracked And Local Self-Handling Commands",
-      "summary": "Distinguish immediate local command dispatch from @TrackSelf production runtime ingress and prove the tracked consumer with an asynchronous fixture.",
+      "title": "Local commands for external operations",
+      "summary": "Implement named local external operations and keep automatic Model commands free of pass-through handlers.",
       "source": "articles/sdk/messages/commands/self-handling.md",
       "symbols": [
         "@HandleCommand",
@@ -1901,6 +1913,18 @@
         {
           "description": "Use local command/query handlers for external API interactions without service-bean injection or unnecessary tracking",
           "path": "/docs/sdk/web/outbound-requests"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
         }
       ]
     },
@@ -2653,8 +2677,8 @@
     },
     {
       "path": "/docs/sdk/handlers/error-corrections",
-      "title": "Error Corrections And Compensation",
-      "summary": "Use @HandleError and @Trigger for idempotent correction, compensation, or bounded retry, then test the reported error and observable recovery.",
+      "title": "React to a reported handler failure",
+      "summary": "Match reported failures by error and trigger, apply idempotent corrections and keep recovery bounded.",
       "source": "articles/sdk/handlers/error-corrections.md",
       "symbols": [
         "@HandleError",
@@ -2671,24 +2695,20 @@
       ],
       "links": [
         {
-          "description": "Choose handler placement discovery and execution boundaries",
-          "path": "/docs/sdk/handlers"
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
         },
         {
-          "description": "events and specialized handlers",
-          "path": "/docs/sdk/messages/events"
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         },
         {
-          "description": "consumer replay and idempotency",
-          "path": "/docs/sdk/tracking"
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair a bounded set of failed messages"
         },
         {
-          "description": "Reason about delivery scaling replay and application boundaries",
-          "path": "/docs/sdk/runtime-interaction"
-        },
-        {
-          "description": "Write TestFixture scenarios for domain behavior and adapters",
-          "path": "/docs/recipes/test-behavior"
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
         }
       ]
     },
@@ -2841,8 +2861,8 @@
     },
     {
       "path": "/docs/sdk/scheduling",
-      "title": "Scheduling",
-      "summary": "Use Fluxzero scheduling with deterministic time, then prove deadline delivery, cleanup, stale or duplicate handling, and the correct reconstruction boundary.",
+      "title": "Delayed and periodic work",
+      "summary": "Use Model deadlines for state-owned work, periodic payloads for repetition and explicit schedules for unowned work.",
       "source": "articles/sdk/scheduling.md",
       "symbols": [
         "Fluxzero.schedule(...)",
@@ -2914,6 +2934,14 @@
         {
           "description": "Control periodic start continuation errors cancellation and fixture time",
           "path": "/docs/sdk/scheduling/periodic-controls"
+        },
+        {
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Schedule and cancel a deadline"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
         }
       ]
     },
@@ -3179,6 +3207,22 @@
         {
           "path": "/docs/sdk/testing/http-stubs",
           "description": "Configure HTTP stubs with production-consistent consumer defaults"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Current Stateful search projections"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/tracking/consumer-filtering",
+          "description": "Consumer delivery filters and long reads"
+        },
+        {
+          "path": "/docs/sdk/tracking/lifecycle",
+          "description": "Tracker context, cancellation and shutdown"
         }
       ]
     },
@@ -5485,13 +5529,17 @@
         {
           "description": "Use canonical SDK property names while retaining uppercase and legacy aliases",
           "path": "/docs/sdk/configuration/property-names"
+        },
+        {
+          "path": "/docs/sdk/configuration/client-lifecycle",
+          "description": "Application client lifecycle"
         }
       ]
     },
     {
       "path": "/docs/sdk/configuration/properties",
-      "title": "Application Property Access And Fixture Overrides",
-      "summary": "Use ApplicationProperties accessors, validate typed settings at the boundary, inject them into handlers, and override them deterministically with TestFixture.",
+      "title": "Read and test application properties",
+      "summary": "Read deployment values through ApplicationProperties at the integration boundary and test fixture-scoped overrides.",
       "source": "articles/sdk/configuration/properties.md",
       "symbols": [
         "ApplicationProperties.refresh()",
@@ -5545,6 +5593,26 @@
         {
           "description": "Build a first Model command and fixture test",
           "path": "/docs/recipes/create-app"
+        },
+        {
+          "path": "/docs/sdk/configuration/property-names",
+          "description": "SDK Property Names"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/testing/http-stubs",
+          "description": "External HTTP stubs and consumers"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "Intercepting Model Application"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search Document And Collection Maintenance"
         }
       ]
     },
@@ -6551,6 +6619,10 @@
         {
           "description": "Fail an actual projection write and inspect position storage",
           "path": "/docs/sdk/testing/tracked-projection-failures"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Current Stateful search projections"
         }
       ]
     },
@@ -8213,6 +8285,10 @@
         {
           "path": "/docs/sdk/models/state-boundaries",
           "description": "Understand persistence and protection"
+        },
+        {
+          "path": "/docs/sdk/models/temporal-graphs",
+          "description": "Temporal Graphs"
         }
       ]
     },
@@ -8258,7 +8334,7 @@
     },
     {
       "path": "/docs/sdk/search/current-projections",
-      "title": "Current Stateful search projections",
+      "title": "Current searchable projections",
       "summary": "Choose Graph versus custom rows; qualify one-writer current projections with pinned reads, dependency invalidation, deletion, schedules, rebuild and storage retry.",
       "source": "articles/sdk/search/current-projections.md",
       "symbols": [
@@ -8270,24 +8346,8 @@
       ],
       "links": [
         {
-          "path": "/docs/sdk/search",
-          "description": "Choose indexed representation and query filters"
-        },
-        {
-          "path": "/docs/sdk/manuals/stateful",
-          "description": "@Stateful"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-search",
-          "description": "Understand Graph search and materialization costs"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-events",
-          "description": "Observe every root and descendant transition"
-        },
-        {
-          "path": "/docs/sdk/testing/tracked-projection-failures",
-          "description": "Qualify storage failure and consumer advancement"
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Rebuild a current view while new changes continue"
         }
       ]
     },
@@ -8411,278 +8471,6 @@
           "description": "Example application"
         },
         {
-          "path": "/docs/sdk/models",
-          "description": "Models and Graphs"
-        },
-        {
-          "path": "/docs/sdk/entities/ids",
-          "description": "Typed IDs"
-        },
-        {
-          "path": "/docs/sdk/entities/relationships",
-          "description": "Independent Model Relationships"
-        },
-        {
-          "path": "/docs/sdk/models/state-java",
-          "description": "Model state and lifecycle (Java)"
-        },
-        {
-          "path": "/docs/sdk/manuals/apply",
-          "description": "@Apply"
-        },
-        {
-          "path": "/docs/sdk/manuals/assert-legal",
-          "description": "@AssertLegal"
-        },
-        {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Model commands and atomic commits (Java)"
-        },
-        {
-          "path": "/docs/sdk/entities/assert-legal",
-          "description": "Legal Assertions"
-        },
-        {
-          "path": "/docs/sdk/models/graphs-java",
-          "description": "Model relationships and lazy Graphs (Java)"
-        },
-        {
-          "path": "/docs/sdk/validation",
-          "description": "Validation And Data Protection"
-        },
-        {
-          "path": "/docs/sdk/messages/queries",
-          "description": "Queries"
-        },
-        {
-          "path": "/docs/sdk/messages/queries/self-handling",
-          "description": "Self-Handling Query Placement"
-        },
-        {
-          "path": "/docs/sdk/messages/commands/self-handling",
-          "description": "Tracked And Local Self-Handling Commands"
-        },
-        {
-          "path": "/docs/sdk/web/outbound-requests",
-          "description": "Outbound HTTP Integrations"
-        },
-        {
-          "path": "/docs/sdk/messages",
-          "description": "Messages"
-        },
-        {
-          "path": "/docs/sdk/messages/events",
-          "description": "Events"
-        },
-        {
-          "path": "/docs/sdk/handlers",
-          "description": "Handlers"
-        },
-        {
-          "path": "/docs/sdk/tracking",
-          "description": "Tracking And Replay Operations"
-        },
-        {
-          "path": "/docs/sdk/handlers/error-corrections",
-          "description": "Error Corrections And Compensation"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-events",
-          "description": "Graph Change Subscriptions"
-        },
-        {
-          "path": "/docs/sdk/handlers/specialized",
-          "description": "Specialized Handler Types"
-        },
-        {
-          "path": "/docs/sdk/search/current-projections",
-          "description": "Current Stateful search projections"
-        },
-        {
-          "path": "/docs/sdk/manuals/stateful",
-          "description": "@Stateful"
-        },
-        {
-          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
-          "description": "Schedule and cancel a deadline"
-        },
-        {
-          "path": "/docs/sdk/scheduling/periodic-controls",
-          "description": "Periodic Scheduling Controls"
-        },
-        {
-          "path": "/docs/sdk/scheduling",
-          "description": "Scheduling"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Model configuration"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-search",
-          "description": "Choosing Model and Graph queries"
-        },
-        {
-          "path": "/docs/recipes/search-list-count",
-          "description": "Recipe: Search, List, And Count"
-        },
-        {
-          "path": "/docs/sdk/search/sorting",
-          "description": "Compound Search Sorting"
-        },
-        {
-          "path": "/docs/sdk/search/facets",
-          "description": "Facet Filters And Counts"
-        },
-        {
-          "path": "/docs/sdk/web",
-          "description": "Web Endpoints"
-        },
-        {
-          "path": "/docs/sdk/web/routing-and-binding",
-          "description": "Web Routing And Parameter Binding"
-        },
-        {
-          "path": "/docs/sdk/authentication/authorization",
-          "description": "Authorization"
-        },
-        {
-          "path": "/docs/sdk/serialization",
-          "description": "Serialization And Schema Evolution"
-        },
-        {
-          "path": "/docs/sdk/configuration/properties",
-          "description": "Application Property Access And Fixture Overrides"
-        },
-        {
-          "path": "/docs/sdk/serialization/decimal",
-          "description": "Exact Decimal values"
-        },
-        {
-          "path": "/docs/sdk/models/conflicts",
-          "description": "Model and Graph read conflicts"
-        },
-        {
-          "path": "/docs/sdk/testing",
-          "description": "Testing"
-        },
-        {
-          "path": "/docs/sdk/testing/json-fixtures",
-          "description": "JSON Fixtures And Custom Message Assertions"
-        },
-        {
-          "path": "/docs/sdk/testing/scenario-phases",
-          "description": "TestFixture Scenario Phases And Exact Assertions"
-        },
-        {
-          "path": "/docs/sdk/testing/http-authentication",
-          "description": "HTTP Authentication Boundary Testing"
-        },
-        {
-          "path": "/docs/sdk/testing/http-stubs",
-          "description": "External HTTP stubs and consumers"
-        },
-        {
-          "path": "/docs/sdk/entities/intercept-apply",
-          "description": "Intercepting Model Application"
-        },
-        {
-          "path": "/docs/sdk/models/recipes-java",
-          "description": "Model recipes (Java)"
-        },
-        {
-          "path": "/docs/sdk/models/temporal-graphs",
-          "description": "Temporal Graphs"
-        },
-        {
-          "path": "/docs/sdk/messages/commands",
-          "description": "Commands"
-        },
-        {
-          "path": "/docs/sdk/messages/local-only",
-          "description": "Fail-Closed Local Dispatch"
-        },
-        {
-          "path": "/docs/sdk/messages/custom-topics",
-          "description": "Custom Message Topics"
-        },
-        {
-          "path": "/docs/sdk/extensions/interceptors",
-          "description": "Dispatch Handler And Batch Interceptors"
-        },
-        {
-          "path": "/docs/sdk/configuration/advanced-builder",
-          "description": "Advanced Application Builder Configuration"
-        },
-        {
-          "path": "/docs/sdk/search/manual-indexing",
-          "description": "Manual Indexing And Stable Document IDs"
-        },
-        {
-          "path": "/docs/sdk/search/document-lifecycle",
-          "description": "Search Document Lifecycle"
-        },
-        {
-          "path": "/docs/sdk/web/advanced-transport",
-          "description": "Advanced Web Transport"
-        },
-        {
-          "path": "/docs/sdk/web/api-discovery",
-          "description": "Generated API Discovery"
-        },
-        {
-          "path": "/docs/sdk/validation/protected-data",
-          "description": "Protected Data Lifecycle And Testing"
-        },
-        {
-          "path": "/docs/sdk/configuration/encrypted-properties",
-          "description": "Encrypted Configuration Properties"
-        },
-        {
-          "path": "/docs/sdk/metrics",
-          "description": "Custom Metrics"
-        },
-        {
-          "path": "/docs/sdk/metrics/built-in",
-          "description": "Built-In SDK And Runtime Metrics"
-        },
-        {
-          "path": "/docs/sdk/testing/revisioned-json",
-          "description": "Revisioned JSON, Arrays and NDJSON"
-        },
-        {
-          "path": "/docs/sdk/testing/websocket",
-          "description": "WebSocket Testing"
-        },
-        {
-          "path": "/docs/sdk/tracking/error-policy",
-          "description": "Consumer Error Policies"
-        },
-        {
-          "path": "/docs/sdk/entities/global-invariants",
-          "description": "Global Business Invariants Across Models"
-        },
-        {
-          "path": "/docs/sdk/workflows/correlation",
-          "description": "Durable correlation"
-        },
-        {
-          "path": "/docs/sdk/operations/search-maintenance",
-          "description": "Search Document And Collection Maintenance"
-        },
-        {
-          "path": "/docs/sdk/models/migration",
-          "description": "Model deletion and erasure"
-        },
-        {
-          "path": "/docs/recipes/test-behavior",
-          "description": "Recipe: Test Behavior"
-        },
-        {
-          "path": "/docs/sdk/testing/http",
-          "description": "Routed HTTP Endpoint Testing"
-        },
-        {
           "path": "/docs/sdk/manuals/model",
           "description": "@Model"
         },
@@ -8695,48 +8483,28 @@
           "description": "@Parent"
         },
         {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
           "path": "/docs/sdk/manuals/graph",
           "description": "Graph<T>"
-        },
-        {
-          "path": "/docs/sdk/manuals/queries",
-          "description": "Queries"
-        },
-        {
-          "path": "/docs/sdk/manuals/test-fixture",
-          "description": "TestFixture"
-        },
-        {
-          "path": "/docs/sdk/manuals/handlers",
-          "description": "Handlers"
-        },
-        {
-          "path": "/docs/sdk/manuals/parameters",
-          "description": "What a method can receive"
         },
         {
           "path": "/docs/sdk/manuals/validation",
           "description": "Validation"
         },
         {
-          "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
         },
         {
-          "path": "/docs/sdk/manuals/scheduling",
-          "description": "Deadlines and scheduling"
-        },
-        {
-          "path": "/docs/sdk/manuals/web",
-          "description": "Web endpoints"
-        },
-        {
-          "path": "/docs/sdk/manuals/search",
-          "description": "Search"
-        },
-        {
-          "path": "/docs/sdk/manuals/errors",
-          "description": "Errors"
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
@@ -8747,60 +8515,116 @@
           "description": "Send messages"
         },
         {
-          "path": "/docs/sdk/manuals/versioning",
-          "description": "Change the shape of stored data"
-        },
-        {
-          "path": "/docs/sdk/manuals/filter-content",
-          "description": "Show each user what they may see"
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
           "description": "Give handlers their own consumer"
         },
         {
-          "path": "/docs/sdk/manuals/configuration",
-          "description": "Read configuration values"
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         },
         {
-          "path": "/docs/sdk/manuals/protected-data",
-          "description": "Keep sensitive values out of the message log"
-        },
-        {
-          "path": "/docs/sdk/manuals/intercept-apply",
-          "description": "Change a command before it is applied"
-        },
-        {
-          "path": "/docs/sdk/manuals/test-json",
-          "description": "Test data in JSON files"
+          "path": "/docs/sdk/manuals/graph-history",
+          "description": "Earlier states of a Model"
         },
         {
           "path": "/docs/sdk/manuals/websocket",
           "description": "Keep a browser up to date over a WebSocket"
         },
         {
-          "path": "/docs/sdk/manuals/custom-topics",
-          "description": "Messages on a topic of your own"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/manuals/metrics",
-          "description": "Publish and handle metrics"
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
         },
         {
-          "path": "/docs/sdk/manuals/interceptors",
-          "description": "Add behavior around every message"
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Schedule and cancel a deadline"
         },
         {
-          "path": "/docs/sdk/manuals/local-handling",
-          "description": "Handle a message where it is sent"
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Show each user what they may see"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/testing/json-fixtures",
+          "description": "JSON Fixtures And Custom Message Assertions"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/manuals/configuration",
+          "description": "Read configuration values"
+        },
+        {
+          "path": "/docs/sdk/manuals/json-utils",
+          "description": "Convert objects to and from JSON"
+        },
+        {
+          "path": "/docs/sdk/manuals/decimal",
+          "description": "Money and other exact decimal values"
+        },
+        {
+          "path": "/docs/sdk/manuals/constraints",
+          "description": "Constraints that come with the SDK"
+        },
+        {
+          "path": "/docs/sdk/manuals/intercept-apply",
+          "description": "Change a command before it is applied"
         },
         {
           "path": "/docs/sdk/manuals/routing-key",
           "description": "Handle messages about one thing in order"
         },
         {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
+        },
+        {
+          "path": "/docs/sdk/manuals/custom-topics",
+          "description": "Messages on a topic of your own"
+        },
+        {
+          "path": "/docs/sdk/manuals/interceptors",
+          "description": "Add behavior around every message"
+        },
+        {
           "path": "/docs/sdk/manuals/memoize",
           "description": "Remember a computed value for a while"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Store a searchable document that is not a Model"
         },
         {
           "path": "/docs/sdk/manuals/serve-static",
@@ -8811,44 +8635,32 @@
           "description": "Document endpoints with OpenAPI"
         },
         {
-          "path": "/docs/sdk/manuals/graph-history",
-          "description": "Earlier states of a Model"
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Keep sensitive values out of the message log"
         },
         {
-          "path": "/docs/sdk/manuals/constraints",
-          "description": "Constraints that come with the SDK"
-        },
-        {
-          "path": "/docs/sdk/manuals/documents",
-          "description": "Store a searchable document that is not a Model"
-        },
-        {
-          "path": "/docs/sdk/manuals/decimal",
-          "description": "Money and other exact decimal values"
-        },
-        {
-          "path": "/docs/sdk/manuals/json-utils",
-          "description": "Convert objects to and from JSON"
-        },
-        {
-          "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "path": "/docs/sdk/manuals/metrics",
+          "description": "Publish and handle metrics"
         },
         {
           "path": "/docs/sdk/guides/receive-webhooks",
           "description": "Receive webhooks"
         },
         {
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair a bounded set of failed messages"
+        },
+        {
           "path": "/docs/sdk/guides/move-handler-between-consumers",
           "description": "Move a handler to another consumer"
         },
         {
-          "path": "/docs/sdk/guides/migrate-document-collection",
-          "description": "Migrate a document collection"
-        },
-        {
           "path": "/docs/sdk/guides/replay-while-live",
           "description": "Handle the past again while new messages go on"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
         },
         {
           "path": "/docs/sdk/guides/erase-personal-data",
@@ -9773,24 +9585,16 @@
       ],
       "links": [
         {
-          "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair a bounded set of failed messages"
         },
         {
-          "path": "/docs/sdk/manuals/assert-legal",
-          "description": "@AssertLegal"
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
         },
         {
-          "path": "/docs/sdk/manuals/validation",
-          "description": "Validation"
-        },
-        {
-          "path": "/docs/sdk/manuals/handlers",
-          "description": "Handlers"
-        },
-        {
-          "path": "/docs/sdk/manuals/test-fixture",
-          "description": "TestFixture"
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
         },
         {
           "path": "/docs/sdk/handlers/error-corrections",
@@ -10651,30 +10455,24 @@
     },
     {
       "path": "/docs/sdk/guides/replay-while-live",
-      "title": "Handle the past again while new messages go on",
-      "summary": "Guide for a handler that handles old messages again in a second, non-exclusive consumer while its own consumer goes on with new messages, and for when the simple way with a new consumer name is enough.",
+      "title": "Rebuild a current view while new changes continue",
+      "summary": "Replay historical Model changes as refresh IDs into one current-state writer without overwriting newer results.",
       "source": "articles/sdk/guides/replay-while-live.md",
       "symbols": [
         "@Consumer",
-        "exclusive",
-        "minIndex",
         "maxIndexExclusive",
-        "replay",
-        "rebuild a view",
-        "IndexUtils.indexFromTimestamp"
+        "Graph.previous()",
+        "Fluxzero.publishEvent",
+        "ForeverRetryingErrorHandler"
       ],
       "links": [
         {
-          "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Current Stateful search projections"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
           "description": "Give handlers their own consumer"
-        },
-        {
-          "path": "/docs/sdk/guides/move-handler-between-consumers",
-          "description": "Move a handler to another consumer"
         },
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
@@ -10907,6 +10705,89 @@
         {
           "path": "/docs/sdk/manuals/test-fixture",
           "description": "TestFixture"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/repair-failed-messages",
+      "title": "Repair a bounded set of failed messages",
+      "summary": "Repair a selected historical error range with trigger filters, one-off attempts and a fixed end that excludes new repair failures.",
+      "source": "articles/sdk/guides/repair-failed-messages.md",
+      "symbols": [
+        "@HandleError",
+        "@Trigger",
+        "Consumer.minIndex",
+        "Consumer.maxIndexExclusive",
+        "Fluxzero.sendCommandAndWait"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/handlers/error-corrections",
+          "description": "Error Corrections And Compensation"
+        },
+        {
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/tracking/consumer-filtering",
+      "title": "Consumer delivery filters and long reads",
+      "summary": "Handler-derived delivery selection, serializer and interceptor extensions, compatibility and diagnostic overrides.",
+      "source": "articles/sdk/tracking/consumer-filtering.md",
+      "symbols": [
+        "fluxzero.tracking.consumerFiltering",
+        "fluxzero.tracking.maxWaitDuration",
+        "BatchInterceptor.preservingConsumerFilter",
+        "WebRequestRoute.update"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Return to the owning SDK topic"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/tracking/lifecycle",
+      "title": "Tracker context, cancellation and shutdown",
+      "summary": "Observe the current batch and understand bounded registration cancellation, consumer drain and segment handover.",
+      "source": "articles/sdk/tracking/lifecycle.md",
+      "symbols": [
+        "Tracker.current()",
+        "fluxzero.shutdown.trackingTimeoutMillis",
+        "DisconnectTracker"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Return to the owning SDK topic"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/configuration/client-lifecycle",
+      "title": "Application client lifecycle",
+      "summary": "Run cleanup before gateway closure and preserve handler dependencies through Spring shutdown.",
+      "source": "articles/sdk/configuration/client-lifecycle.md",
+      "symbols": [
+        "Fluxzero.beforeShutdown",
+        "Client.prepareShutdown",
+        "Fluxzero.close()"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/configuration",
+          "description": "Return to the owning SDK topic"
         }
       ]
     }

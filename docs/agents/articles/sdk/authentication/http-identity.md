@@ -1,99 +1,56 @@
-Use this when a real HTTP or WebSocket client must establish the `User` consumed by `@RequiresUser`, role annotations, and `Sender` injection. Keep four provider responsibilities distinct:
+# Establish a browser user's identity
 
-| Method | Responsibility |
-| --- | --- |
-| `fromMessage(...)` | Authenticate an incoming request or consume an already trusted Fluxzero `$user` |
-| `getUserById(...)` | Resolve an already identified user, primarily for fixture `...ByUser(id, ...)` helpers and application lookup |
-| `refreshUser(...)` | Reload roles/profile for an identity that was already established |
-| `getSystemUser()` | Supply the trusted internal identity for non-human work |
+For a browser application, use the BFF session flow in `/docs/sdk/authentication/idp-bff`: the server validates the
+identity-provider callback and stores tokens server-side; the browser receives an opaque HTTP-only session cookie.
+The proxy forwards that cookie but does not authenticate it. `@RequiresUser` enforces an established identity;
+it does not turn a cookie into one.
 
-`getUserById(...)` is lookup, not HTTP authentication. Extending `AbstractUserProvider` without overriding `fromMessage(...)` only reads a complete user already stored in `$user` metadata. `ProxyServer` forwards request headers and cookies as `WebRequest` metadata; it does not validate them or turn them into `$user`. Likewise, `@RequiresUser` rejects or permits an identity but does not establish one.
+## Resolve the session at the provider boundary
 
-## Choose one mechanism or deliberately support both
-
-For browser applications, prefer the BFF flow: validate the IDP callback on the server, store tokens server-side, and send the browser an opaque HTTP-only session cookie. For API clients, validate an `Authorization: Bearer ...` access token with the configured issuer, audience, signature keys, expected token use when the issuer supplies/requires it, `iat`, `nbf`, expiry, and tenant rules. Never treat a raw header, cookie value, query parameter, or client-supplied user ID as an authenticated subject. Validation does not tell a client how to obtain the credential; read the client credential and first-user lifecycle before implementing this boundary.
-
-After validation, map the trusted subject to the application-owned user profile and roles. A provider can make that boundary explicit with application adapters:
+Extend the application's provider from `/docs/sdk/manuals/users` with `fromMessage`. The following method assumes
+that the BFF already provides `AppSessionStore.sender(metadata)`, which validates and looks up its opaque session.
+That is an application integration, not an SDK cookie parser or a substitute for the login flow.
 
 ```java
-interface BearerAuthenticator {
-    Optional<UserId> verifyBearerToken(String token);
-}
-
-@Component
-final class SenderProvider extends AbstractUserProvider
-        implements RefreshingUserProvider<Sender> {
-    private final BearerAuthenticator tokens;
-
-    SenderProvider(BearerAuthenticator tokens) {
-        super(Sender.class);
-        this.tokens = tokens;
+@Override
+public User fromMessage(HasMessage message) {
+    if (containsUser(message.getMetadata())) {
+        return super.fromMessage(message);
     }
-
-    @Override
-    public User fromMessage(HasMessage message) {
-        User alreadyTrusted = super.fromMessage(message);
-        if (alreadyTrusted != null) {
-            return alreadyTrusted;
-        }
-
-        if (!(message.toMessage() instanceof WebRequest)) {
-            return null;
-        }
-
-        Metadata metadata = message.getMetadata();
-        Optional<Sender> sessionSender = AppSessionStore.sender(metadata);
-        if (sessionSender.isPresent()) {
-            return refreshUser(sessionSender.get(), message);
-        }
-
-        Optional<UserId> userId = WebRequest.getHeader(metadata, "Authorization")
-                .flatMap(this::verifyBearerHeader);
-        return userId.map(this::getUserById).orElse(null);
+    if (!(message.toMessage() instanceof WebRequest)) {
+        return null;
     }
-
-    private Optional<UserId> verifyBearerHeader(String header) {
-        String[] parts = header.strip().split("\\s+", 2);
-        return parts.length == 2
-               && parts[0].equalsIgnoreCase("Bearer")
-               && !parts[1].isBlank()
-                ? tokens.verifyBearerToken(parts[1]) : Optional.empty();
-    }
-
-    @Override
-    public User getUserById(Object rawUserId) {
-        UserId userId = rawUserId instanceof UserId typed
-                ? typed : new UserId(rawUserId.toString());
-        UserProfile profile = Fluxzero.loadModel(userId, UserProfile.class).get();
-        return profile == null ? null : new Sender(profile.userId(), profile.role());
-    }
-
-    @Override
-    public Sender refreshUser(Sender sender, HasMessage message) {
-        return sender == null ? null : (Sender) getUserById(sender.userId());
-    }
-
-    @Override
-    public User getSystemUser() {
-        return Sender.system;
-    }
+    return AppSessionStore.sender(message.getMetadata())
+            .map(sender -> getUserById(sender.userId()))
+            .orElse(null);
 }
 ```
 
-The snippet is intentionally dual-mode because some applications accept both their BFF session cookie and API bearer tokens. For a cookie-only application, remove `BearerAuthenticator` and the header branch. For a bearer-only application, remove the `AppSessionStore.sender(metadata)` branch. If an application uses a different opaque cookie store, read it with `WebRequest.getCookie(...)` and validate that opaque value server-side.
+Keep explicit Fluxzero user metadata authoritative, including an explicit anonymous marker. `super.fromMessage`
+reads trusted complete-user metadata or resolves a stored ID; it does not validate HTTP credentials. Only inspect
+raw cookies for a real `WebRequest`. A command with similarly named metadata must not authenticate itself as an
+HTTP request. Never treat a raw cookie value, query parameter or client-supplied user ID as a validated subject.
 
-`BearerAuthenticator` is an application security boundary, not permission to implement token validation by string splitting. Splitting the authorization scheme from its credentials is only header parsing; the authenticator must still verify the token cryptographically and semantically with `TokenValidators` and the configured `OidcTenantConfig`. First respect `super.fromMessage(...)` so trusted identity propagated from a parent Fluxzero message is not re-authenticated as if it were a new HTTP request. Then require an actual `WebRequest` before inspecting raw headers or cookies; otherwise a command or event carrying similarly named metadata could establish an HTTP identity.
+Resolve the session's identity against current application roles. An identified subject without a profile remains
+roleless as described in `/docs/sdk/authentication/authorization`; creating its profile requires the application's
+explicit provisioning policy. For already established sessions, use `RefreshingUserProvider` when their embedded
+user state needs refreshing. The provider's `getSystemUser()` is for trusted internal work, not an anonymous visitor.
 
-For WebSockets, authenticate the opening handshake through the same cookie or bearer path. Established frames reuse the session identity and `RefreshingUserProvider` can refresh application roles; document which handshake header or cookie the client must send.
+## Test the real credential boundary
 
-## Completion checklist
+Make login and callback endpoints explicitly public. Protect the API package and its payloads. Test a raw
+`whenWebRequest` carrying a valid session cookie, a missing cookie and an invalid/expired cookie. Verify the resolved
+identity and then test role and ownership denials separately. A `...ByUser` helper writes trusted user metadata and
+bypasses this entire credential-establishment step; passing those tests alone does not prove browser login works.
 
-- The app chose BFF cookie, validated bearer behavior, or an intentional dual-mode combination and includes only the matching dependencies and configuration.
-- The client has a documented login or configured external-issuer acquisition path; an internal token helper is not that path.
-- BFF login/callback/session endpoints are explicitly public with `@NoUserRequired`; protected API packages use `@RequiresUser`.
-- `fromMessage(...)` handles the chosen real request credential, while `getUserById(...)` and `refreshUser(...)` map it to current application state.
-- Local/test startup includes the matching IDP stub or deterministic validator.
-- OpenAPI declares the actual cookie/bearer scheme and WebSocket documentation describes handshake credentials.
-- Raw credential, missing credential, invalid credential, lookup, role, and ownership behavior are tested as separate boundaries.
+Use `/docs/sdk/testing/http-authentication` for fixture patterns and
+`/docs/sdk/authentication/local` for the local IDP. The session endpoint and served OpenAPI must describe the cookie
+actually used. Authenticate the WebSocket opening handshake through the same session path; subsequent frames
+reuse the established session identity.
 
-A provider with only `getUserById(...)` can pass every `when...ByUser(...)` authorization test and still reject every external proxy request. Read HTTP authentication boundary testing before claiming the frontend sign-in path works.
+## API clients
+
+A bearer-token API is a separate credential flow. Use the existing IDP client's validation facilities and the
+configured issuer, audience and token-use contract; do not copy a browser session into a bearer parser. Follow
+`/docs/sdk/authentication/client-lifecycle` before adding that flow. Add a second mechanism only when the product
+needs it, with its own raw-credential tests and published authentication scheme.
