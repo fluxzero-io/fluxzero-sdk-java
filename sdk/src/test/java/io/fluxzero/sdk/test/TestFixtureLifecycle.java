@@ -17,13 +17,15 @@
 package io.fluxzero.sdk.test;
 
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.configuration.client.Client;
 
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -50,16 +52,40 @@ final class TestFixtureLifecycle {
     private static final Map<Thread, Set<TestFixture>> unscopedFixtures = new ConcurrentHashMap<>();
     private static final Set<Fluxzero> closedFixtureInstances =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
-    private static final Set<Client> ownedClients =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final ReferenceQueue<Object> releasedResources = new ReferenceQueue<>();
+    private static final Set<Resource> ownedResources = new HashSet<>();
     private static final Executor shutdownExecutor = newWorkerPool("TestFixture-shutdown", 64);
 
     private TestFixtureLifecycle() {
     }
 
-    static void claimClient(Client client) {
-        if (!ownedClients.add(client.unwrap())) {
-            throw new IllegalStateException("This client already belongs to a fixture. Supply a fresh client.");
+    static synchronized void claim(Object resource, String name) {
+        for (var released = releasedResources.poll(); released != null; released = releasedResources.poll()) {
+            ownedResources.remove(released);
+        }
+        if (!ownedResources.add(new Resource(resource))) {
+            throw new IllegalStateException("This " + name + " already belongs to a fixture. Supply a fresh " + name + ".");
+        }
+    }
+
+    // Clients and mutable builders belong to a fixture by identity, regardless of their equals/hashCode.
+    private static final class Resource extends WeakReference<Object> {
+        private final int hash;
+
+        Resource(Object resource) {
+            super(resource, releasedResources);
+            hash = System.identityHashCode(resource);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            Object value = get();
+            return this == other || value != null && other instanceof Resource that && that.refersTo(value);
         }
     }
 

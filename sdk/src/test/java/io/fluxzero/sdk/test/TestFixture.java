@@ -496,9 +496,7 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         // A custom builder without a snapshot contract can only be used once.
         return () -> {
-            if (builder.propertySource() instanceof FixturePropertySource) {
-                throw new IllegalStateException("Create a fresh fixture with a new custom FluxzeroBuilder");
-            }
+            TestFixtureLifecycle.claim(builder, "custom builder");
             return builder;
         };
     }
@@ -523,7 +521,7 @@ public class TestFixture implements Given<TestFixture>, When {
                         Client client, boolean synchronous, boolean spying, boolean productionUserProvider,
                         TestFixture source) {
         FixtureFluxzero.checkNotHandling();
-        TestFixtureLifecycle.claimClient(client);
+        TestFixtureLifecycle.claim(client.unwrap(), "client");
         this.builderFactory = builderFactory;
         this.observationTestId = source == null
                 ? TestFixtureObservationRecorder.currentTestId() : source.observationTestId;

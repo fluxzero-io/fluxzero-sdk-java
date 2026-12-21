@@ -17,6 +17,7 @@ package io.fluxzero.sdk.test;
 
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.caching.DefaultCache;
 import io.fluxzero.sdk.scheduling.Schedule;
@@ -24,6 +25,7 @@ import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import io.fluxzero.sdk.web.HandlePost;
 import io.fluxzero.sdk.web.WebRequest;
+import lombok.experimental.Delegate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -42,6 +44,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TestFixtureIsolationTest {
     private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
+
+    @Test
+    void customBuilderRemainsSingleUseEvenAfterReplacingItsPropertySource() {
+        var builder = new CustomBuilder();
+        var original = builder.propertySource();
+        var first = TestFixture.create(builder);
+        builder.replacePropertySource(ignored -> original);
+        assertThrows(IllegalStateException.class, () -> TestFixture.create(builder));
+        assertThrows(IllegalStateException.class, first::async);
+        first.whenExecuting(fc -> fc.eventGateway().publish("first")).expectOnlyEvents("first");
+    }
+
+    private static class CustomBuilder implements FluxzeroBuilder {
+        @Delegate
+        private final FluxzeroBuilder delegate = DefaultFluxzero.builder();
+    }
 
     @Test
     void fixtureNeverReplacesTheGlobalApplication() {
