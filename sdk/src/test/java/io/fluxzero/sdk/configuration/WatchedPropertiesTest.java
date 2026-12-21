@@ -28,12 +28,16 @@ import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.application.SimplePropertySource;
+import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.encryption.DefaultEncryption;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.ConsumerHandlingMode;
+import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
@@ -64,10 +68,103 @@ import java.util.function.Supplier;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class WatchedPropertiesTest {
     @TempDir
     Path root;
+
+    @Test
+    void configuresTheActualConsumerFromTheInitialWatchSnapshot() throws Exception {
+        String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
+        var file = write("mode", key + "=ASYNC");
+        try (var app = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive()
+                .makeApplicationInstance(false).replacePropertySource(i -> source("watch:" + file))
+                .build(LocalClient.newInstance())) {
+            app.registerHandlers(new Object() {
+                @HandleCommand
+                String handle(String command) {
+                    return Tracker.current().orElseThrow().getConfiguration().getHandlingMode() + "/" + getProperty(key);
+                }
+            });
+            assertEquals("ASYNC/ASYNC", app.commandGateway().send("before").get(5, TimeUnit.SECONDS));
+            app.execute(f -> assertTrue(writeAndRefresh(file, key + "=SYNC")));
+            assertEquals("ASYNC/SYNC", app.commandGateway().send("after").get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void capturesTheInitialDefaultsVersionIncludingFileAliases() throws Exception {
+        var file = write("defaults", "FLUXZERO_DEFAULTS_VERSION=2026.06.20\ncopy=${fluxzero.defaults.version}");
+        withProperties(source("watch:" + file), f -> {
+            assertEquals("2026.06.20", getProperty(DEFAULTS_VERSION_PROPERTY));
+            assertEquals(ConsumerHandlingMode.ASYNC, f.configuration().defaultConsumerConfigurations()
+                    .get(MessageType.WEBREQUEST).getHandlingMode());
+            assertTrue(writeAndRefresh(file, "fluxzero.defaults.version=2025.01.01\ncopy=${fluxzero.defaults.version}"));
+            assertEquals("2026.06.20", getProperty(DEFAULTS_VERSION_PROPERTY));
+            assertEquals("2026.06.20", getProperty("FLUXZERO_DEFAULTS_VERSION"));
+            assertEquals("2026.06.20", getProperty("copy"));
+        });
+    }
+
+    @Test
+    void refreshDuringComponentConstructionDoesNotSplitTheStartupSnapshot() throws Exception {
+        String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
+        var file = write("mode", key + "=ASYNC");
+        var clock = new DelegatingClock();
+        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        var scheduler = new InMemoryTaskScheduler("watch", clock, DirectExecutorService.newInstance(), false);
+        var changed = new AtomicBoolean();
+        var settings = source("watch:" + file).andThen(onLookup(DEFAULT_DELIVERY_GUARANTEE_PROPERTY, () -> {
+            if (changed.compareAndSet(false, true)) {
+                assertDoesNotThrow(() -> Files.writeString(file, key + "=SYNC"));
+                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(3601), ZoneOffset.UTC));
+            }
+            return null;
+        }));
+        try (var app = builder(settings).replaceTaskScheduler(c -> scheduler).build(LocalClient.newInstance())) {
+            assertEquals(ConsumerHandlingMode.ASYNC, app.configuration().defaultConsumerConfigurations()
+                    .get(MessageType.COMMAND).getHandlingMode());
+            assertEquals("ASYNC", app.configuration().propertySource().get(key));
+            assertEquals("SYNC", app.propertySource().get(key));
+            app.execute(f -> assertEquals(2, reloadMetrics().get(1).appliedRevision()));
+        }
+    }
+
+    @Test
+    void invalidComponentSettingsReleaseTheStartupSubscriptionsAndClient() throws Exception {
+        var file = write("mode", ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY + "=invalid");
+        assertFailedStartupReleasesResources("watch:" + file);
+        assertFailedStartupReleasesResources(root.resolve("missing") + ",watch:" + file);
+    }
+
+    @Test
+    void closesCachesOnceIfComponentConfigurationFailsBeforeHandover() throws Exception {
+        var file = write("mode", ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY + "=invalid");
+        var cache = mock(Cache.class);
+        when(cache.isEmpty()).thenReturn(true);
+        var builder = builder(source("watch:" + file)).replaceCache(cache).withModelCache(cache);
+        assertThrows(IllegalArgumentException.class, () -> builder.build(LocalClient.newInstance()));
+        verify(cache).close();
+    }
+
+    private void assertFailedStartupReleasesResources(String locations) {
+        var client = LocalClient.newInstance();
+        var stopped = new AtomicInteger();
+        client.beforeShutdown(stopped::incrementAndGet);
+        var scheduler = new InMemoryTaskScheduler();
+        try {
+            assertThrows(IllegalArgumentException.class, () -> builder(source(locations))
+                    .replaceTaskScheduler(c -> scheduler).build(client));
+            assertTrue(scheduler.getScheduledDeadlines().isEmpty());
+            assertEquals(1, stopped.get());
+        } finally {
+            scheduler.shutdown();
+            client.shutDown();
+        }
+    }
 
     @Test
     void onlyResolvesStaticValuesReferencedByTheWatchedFile() throws Exception {
@@ -428,14 +525,18 @@ class WatchedPropertiesTest {
     @Test
     void startupDefaultsRemainConsistentInFixedAndLiveReferences() throws Exception {
         var fixed = write("fixed", "version=${fluxzero.defaults.version:absent}");
-        var live = write("live", "FLUXZERO_DEFAULTS_VERSION=2026.11.01\ncopy=${version}");
+        var live = write("live", "copy=${version}");
+        String updated = "FLUXZERO_DEFAULTS_VERSION=2026.11.01\ncopy=${version}";
         try (var app = start(source(fixed + ",watch:" + live))) {
+            app.execute(f -> assertTrue(writeAndRefresh(live, updated)));
             assertNull(app.propertySource().get("FLUXZERO_DEFAULTS_VERSION"));
             assertNull(app.propertySource().get(DEFAULTS_VERSION_PROPERTY));
             assertEquals("absent", app.propertySource().get("copy"));
         }
+        Files.writeString(live, "copy=${version}");
         var exact = new SimplePropertySource(Map.of("FLUXZERO_DEFAULTS_VERSION", "2026.01.01"));
         try (var app = start(source(fixed + ",watch:" + live).andThen(exact))) {
+            app.execute(f -> assertTrue(writeAndRefresh(live, updated)));
             assertNull(getDefaultsVersion(app.propertySource()));
             assertEquals("2026.01.01", app.propertySource().get("FLUXZERO_DEFAULTS_VERSION"));
             assertEquals("absent", app.propertySource().get("copy"));

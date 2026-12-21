@@ -19,8 +19,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.ConsumerHandlingMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -34,8 +38,32 @@ import static io.fluxzero.sdk.configuration.ApplicationProperties.*;
 import static io.fluxzero.sdk.configuration.WatchedPropertiesTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-@Isolated("Temporarily enables DEBUG on the shared configuration logger")
+@Isolated("Temporarily changes the configuration logger or JVM configuration locations")
 class ConfigurationDiagnosticsTest {
+    @Test
+    void reopensWatchedFilesBeforeConfiguringComponentsFromAReusedSource(@TempDir Path root) throws Exception {
+        String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
+        var file = Files.writeString(root.resolve("app.properties"), key + "=SYNC");
+        String previous = System.setProperty("fluxzero.config.locations", "watch:" + file);
+        DefaultPropertySource source;
+        try {
+            source = new DefaultPropertySource();
+        } finally {
+            if (previous == null) {
+                System.clearProperty("fluxzero.config.locations");
+            } else {
+                System.setProperty("fluxzero.config.locations", previous);
+            }
+        }
+        Files.writeString(file, key + "=ASYNC");
+        try (var app = builder(source).build(LocalClient.newInstance())) {
+            assertEquals("ASYNC", app.propertySource().get(key));
+            assertEquals(ConsumerHandlingMode.ASYNC, app.configuration().defaultConsumerConfigurations()
+                    .get(MessageType.COMMAND).getHandlingMode());
+            assertEquals("SYNC", source.get(key));
+        }
+    }
+
     @Test
     void onlyFixtureStartupUsesDebug(@TempDir Path root) throws Exception {
         var file = Files.writeString(root.resolve("page.properties"), "size=10");

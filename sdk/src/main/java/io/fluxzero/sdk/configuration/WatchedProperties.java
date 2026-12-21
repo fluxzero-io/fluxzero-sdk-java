@@ -15,6 +15,9 @@
 package io.fluxzero.sdk.configuration;
 
 import io.fluxzero.common.FileWatcher;
+import io.fluxzero.common.ObjectUtils;
+import io.fluxzero.common.TaskScheduler;
+import io.fluxzero.common.ThrowingRunnable;
 import io.fluxzero.common.WatchedFile;
 import io.fluxzero.common.application.DecryptingPropertySource;
 import io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.LiveFiles;
@@ -36,7 +39,7 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 final class WatchedProperties extends DecryptingPropertySource {
     private final LiveFiles files;
     private final boolean fixture;
-    private final Map<String, String> startup = new HashMap<>();
+    private Map<String, String> startup = Map.of();
     private final Map<Integer, WatchedFile> subscriptions = new HashMap<>();
     private final Set<Integer> rejected = new HashSet<>();
     private final Map<Integer, Properties> ready = new HashMap<>();
@@ -44,6 +47,8 @@ final class WatchedProperties extends DecryptingPropertySource {
     private final ReentrantLock batchValidator = new ReentrantLock();
     private final Map<Integer, FileWatcher.Update> metrics = new HashMap<>();
     private Clock clock;
+    private FileWatcher watcher;
+    private volatile Fluxzero owner;
     private final Instant[] appliedAt;
     private volatile Snapshot current;
     private boolean closed;
@@ -55,11 +60,6 @@ final class WatchedProperties extends DecryptingPropertySource {
         this.files = files;
         this.base = base;
         this.fixture = fixture;
-        // An exact-only source may expose the uppercase name without opting into versioned defaults.
-        // Copying that alias into a file layer would make the canonical name resolve as well.
-        String version = base.get(ApplicationProperties.DEFAULTS_VERSION_PROPERTY);
-        startup.put(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, version);
-        startup.put("FLUXZERO_DEFAULTS_VERSION", version == null ? null : base.get("FLUXZERO_DEFAULTS_VERSION"));
         current = new Snapshot(files.fixedLayers(), null);
         appliedAt = new Instant[current.layers.length];
     }
@@ -92,14 +92,21 @@ final class WatchedProperties extends DecryptingPropertySource {
         return snapshot().substituteProperties(properties);
     }
 
-    void start(Fluxzero application) {
-        application.beforeShutdown(this::stop);
-        clock = application.taskScheduler().clock();
+    FileWatcher watcher() {
+        return watcher;
+    }
+
+    // Register before reading, so changes during component construction cannot fall into a gap.
+    DecryptingPropertySource start(TaskScheduler scheduler) {
+        clock = scheduler.clock();
+        watcher = new FileWatcher(scheduler, ApplicationProperties.watchSettings(this),
+                                  update -> execute(update::log));
         for (int i = 0; i < appliedAt.length; i++) {
             int index = i;
             var path = files.watchedPath(i);
             if (path != null) {
-                var file = application.watchFile(path, change -> apply(index, change), update -> report(index, update));
+                var file = watcher.watch(path, change -> execute(() -> apply(index, change)),
+                                         update -> execute(() -> report(index, update)));
                 var initial = file.lastUpdate();
                 if (initial == null || initial.appliedRevision() == 0) {
                     throw new IllegalArgumentException("Cannot load configuration source " + (i + 1));
@@ -107,12 +114,6 @@ final class WatchedProperties extends DecryptingPropertySource {
                 subscriptions.put(i, file);
             }
         }
-        activateInitial().forEach((source, update) ->
-                ConfigurationDiagnostics.report(source - 1, appliedAt.length, update, fixture));
-    }
-
-    // A later file can satisfy a reference in the first. Only the complete snapshot is visible.
-    private Map<Integer, FileWatcher.Update> activateInitial() {
         try {
             return activate(Map.of());
         } catch (RuntimeException | StackOverflowError e) {
@@ -120,9 +121,38 @@ final class WatchedProperties extends DecryptingPropertySource {
         }
     }
 
-    private synchronized void stop() {
-        closed = true;
-        notifyAll();
+    boolean attached() {
+        return owner != null;
+    }
+
+    void attach(Fluxzero application) {
+        application.beforeShutdown(this::close);
+        Map<Integer, FileWatcher.Update> initial;
+        synchronized (this) {
+            owner = application;
+            initial = Map.copyOf(metrics);
+        }
+        initial.forEach((source, update) ->
+                ConfigurationDiagnostics.report(source - 1, appliedAt.length, update, fixture));
+    }
+
+    private void execute(ThrowingRunnable task) {
+        var application = owner;
+        if (application == null) {
+            ObjectUtils.run(task);
+        } else {
+            application.execute(f -> task.run());
+        }
+    }
+
+    void close() {
+        synchronized (this) {
+            closed = true;
+            notifyAll();
+        }
+        if (watcher != null) {
+            watcher.close();
+        }
     }
 
     private void report(int index, FileWatcher.Update update) {
@@ -136,7 +166,7 @@ final class WatchedProperties extends DecryptingPropertySource {
                 }
                 update = activated(index, update);
                 var previous = metrics.put(index + 1, update);
-                if (current.source == null) {
+                if (owner == null) {
                     notifyAll();
                     if (update.appliedRevision() > 0) {
                         return;
@@ -245,7 +275,16 @@ final class WatchedProperties extends DecryptingPropertySource {
         }
     }
 
-    private Map<Integer, FileWatcher.Update> activate(Map<Integer, Properties> changes) {
+    private static Map<String, String> startupDefaults(DecryptingPropertySource source) {
+        // An uppercase key on an exact-only source must not opt in to versioned defaults.
+        String version = source.get(ApplicationProperties.DEFAULTS_VERSION_PROPERTY);
+        var result = new HashMap<String, String>();
+        result.put(ApplicationProperties.DEFAULTS_VERSION_PROPERTY, version);
+        result.put("FLUXZERO_DEFAULTS_VERSION", version == null ? null : source.get("FLUXZERO_DEFAULTS_VERSION"));
+        return result;
+    }
+
+    private DecryptingPropertySource activate(Map<Integer, Properties> changes) {
         while (true) {
             Snapshot snapshot;
             Properties[] next;
@@ -254,15 +293,17 @@ final class WatchedProperties extends DecryptingPropertySource {
                     awaitRevisions();
                 }
                 if (cancelled(changes)) {
-                    return Map.of();
+                    return null;
                 }
                 snapshot = current;
                 next = snapshot.layers.clone();
                 changes.forEach((i, layer) -> next[i] = layer);
             }
             DecryptingPropertySource resolved;
+            Map<String, String> pinned;
             try {
                 resolved = files.resolve(next, startup);
+                pinned = snapshot.source == null ? startupDefaults(resolved) : startup;
             } catch (RuntimeException | AssertionError | StackOverflowError e) {
                 synchronized (this) {
                     if (snapshot != current) {
@@ -271,7 +312,7 @@ final class WatchedProperties extends DecryptingPropertySource {
                     if (changes.size() > 1) {
                         // Each participant retries its own file after a rejected combination.
                         changes.forEach((i, value) -> ready.computeIfPresent(i, (k, v) -> v == value ? null : v));
-                        return Map.of();
+                        return null;
                     }
                     rejected.addAll(changes.keySet());
                 }
@@ -280,12 +321,13 @@ final class WatchedProperties extends DecryptingPropertySource {
             var now = clock.instant();
             synchronized (this) {
                 if (cancelled(changes)) {
-                    return Map.of();
+                    return null;
                 }
                 if (snapshot != current) {
                     continue;
                 }
                 if (snapshot.source == null) {
+                    startup = pinned;
                     Arrays.fill(appliedAt, now);
                     metrics.replaceAll((source, update) -> activated(source - 1, update));
                 }
@@ -297,7 +339,7 @@ final class WatchedProperties extends DecryptingPropertySource {
                 rejected.removeAll(changes.keySet());
                 // A previously unresolved reference can now be valid without new bytes on disk.
                 rejected.forEach(i -> subscriptions.get(i).requestRefresh());
-                return snapshot.source == null ? Map.copyOf(metrics) : Map.of();
+                return resolved;
             }
         }
     }

@@ -355,6 +355,9 @@ public class DefaultFluxzero implements Fluxzero {
     }
 
     private FileWatcher createFileWatcher() {
+        if (propertySource instanceof WatchedProperties watched) {
+            return watched.watcher();
+        }
         var result = new FileWatcher(taskScheduler, ApplicationProperties.watchSettings(propertySource),
                                      update -> execute(f -> update.log()));
         var cleanup = beforeShutdown(result::close);
@@ -480,7 +483,9 @@ public class DefaultFluxzero implements Fluxzero {
         private boolean disableKeepalive;
         private UserProvider userProvider = UserProvider.defaultUserProvider;
         private IdentityProvider identityProvider = IdentityProvider.defaultIdentityProvider;
-        private PropertySource propertySource = DefaultPropertySource.getInstance();
+        @Getter(AccessLevel.NONE)
+        private PropertySource configuredSource = DefaultPropertySource.getInstance();
+        private PropertySource propertySource = configuredSource;
         private ConsumerHandlingMode defaultConsumerHandlingMode = DEFAULT;
         private HostMetricsConfiguration hostMetricsConfiguration;
 
@@ -555,7 +560,8 @@ public class DefaultFluxzero implements Fluxzero {
 
         @Override
         public FluxzeroBuilder replacePropertySource(UnaryOperator<PropertySource> replacer) {
-            propertySource = replacer.apply(propertySource);
+            configuredSource = replacer.apply(configuredSource);
+            propertySource = configuredSource;
             resetResolvedConsumerConfigurations();
             return this;
         }
@@ -939,18 +945,48 @@ public class DefaultFluxzero implements Fluxzero {
 
         @Override
         public Fluxzero build(@NonNull Client client) {
+            propertySource = configuredSource;
+            PropertySource applicationProperties;
+            WatchedProperties pending = null;
+            var cleanup = new ArrayList<Runnable>();
+            try {
+                applicationProperties = ApplicationProperties.liveSource(configuredSource);
+                if (applicationProperties instanceof WatchedProperties watched) {
+                    pending = watched;
+                    // Use one revision for all components, even if a refresh arrives during build.
+                    propertySource = DeserializingMessage.withoutRequest(() -> watched.start(taskScheduler()));
+                    return build(client, watched, cleanup::add);
+                }
+            } catch (RuntimeException | Error failure) {
+                propertySource = configuredSource;
+                if (pending == null || !pending.attached()) {
+                    if (pending != null) {
+                        cleanup.addFirst(pending::close);
+                    }
+                    if (taskScheduler != null) {
+                        cleanup.add(taskScheduler::shutdown);
+                    }
+                    cleanup.add(client::shutDown);
+                    cleanupAfterFailedBuild(failure, cleanup);
+                }
+                throw failure;
+            }
+            return build(client, applicationProperties, ignored -> {});
+        }
+
+        private Fluxzero build(Client client, PropertySource applicationProperties, Consumer<Runnable> onFailure) {
             var deliveryGuarantee = ApplicationProperties.getDefaultDeliveryGuarantee(propertySource);
             PropertySource shutdownProperties = propertySource;
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.
             Duration trackingShutdownTimeout = trackingShutdownTimeout(shutdownProperties);
             configureTypeAliases();
-            var applicationProperties = ApplicationProperties.liveSource(propertySource);
             TaskScheduler taskScheduler = taskScheduler();
             if (client.unwrap() instanceof LocalClient localClient) {
                 localClient.setClock(clock);
             }
             Cache configuredCache = resolveCache();
             Cache cache = configuredCache.isEmpty() ? configuredCache : configuredCache.rebuild();
+            onFailure.accept(cache::close);
             Cache configuredModelCache =
                     disableAutomaticModelCaching
                             ? NoOpCache.INSTANCE
@@ -964,9 +1000,13 @@ public class DefaultFluxzero implements Fluxzero {
                                     == configuredCache
                                     ? cache
                                     : configuredModelCache.rebuild();
+            if (modelCache != cache) {
+                onFailure.accept(modelCache::close);
+            }
             Cache configuredRelationshipsCache = initialRelationshipsCache();
             Cache relationshipsCache = configuredRelationshipsCache.isEmpty()
                     ? configuredRelationshipsCache : configuredRelationshipsCache.rebuild();
+            onFailure.accept(relationshipsCache::close);
             Map<MessageType, DispatchInterceptor> dispatchChains =
                     Arrays.stream(MessageType.values()).collect(toMap(identity(), m -> DispatchInterceptor.noOp));
             Map<MessageType, HandlerDecorator> handlerChains =
@@ -1464,9 +1504,9 @@ public class DefaultFluxzero implements Fluxzero {
             }
 
             try {
-                if (fluxzero.propertySource() instanceof WatchedProperties watched) {
+                if (applicationProperties instanceof WatchedProperties watched) {
                     DeserializingMessage.withoutRequest(() -> {
-                        fluxzero.execute(watched::start);
+                        fluxzero.execute(watched::attach);
                         return null;
                     });
                 }
@@ -1519,20 +1559,28 @@ public class DefaultFluxzero implements Fluxzero {
                 }
 
             } catch (RuntimeException | Error failure) {
-                // A cancelled startup must still drain and close the resources it already acquired.
-                boolean interrupted = Thread.interrupted();
-                try {
-                    fluxzero.close(true);
-                } catch (RuntimeException cleanupFailure) {
-                    failure.addSuppressed(cleanupFailure);
-                } finally {
-                    if (interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
+                cleanupAfterFailedBuild(failure, List.of(() -> fluxzero.close(true)));
                 throw failure;
             }
             return fluxzero;
+        }
+
+        // A cancelled startup must still drain and close the resources it already acquired.
+        private static void cleanupAfterFailedBuild(Throwable failure, List<Runnable> tasks) {
+            boolean interrupted = Thread.interrupted();
+            try {
+                for (Runnable task : tasks) {
+                    try {
+                        task.run();
+                    } catch (RuntimeException cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
 
         private void configureTypeAliases() {
