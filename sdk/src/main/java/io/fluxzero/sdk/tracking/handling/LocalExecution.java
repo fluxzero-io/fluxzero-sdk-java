@@ -28,6 +28,7 @@ import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
  * Holds the state of one payload-first local handler invocation.
@@ -200,6 +201,23 @@ public final class LocalExecution implements LocalHandlerInput {
         result = null;
         resultFuture = null;
         resultMessage = null;
+    }
+
+    /**
+     * Run independent work without exposing or materializing the active payload-first invocation.
+     * @hidden
+     */
+    public static <T> T withoutCurrent(Supplier<T> task) {
+        var previous = current.get();
+        if (previous == null || !previous.active) {
+            return task.get();
+        }
+        current.remove();
+        try {
+            return task.get();
+        } finally {
+            current.set(previous);
+        }
     }
 
     /**

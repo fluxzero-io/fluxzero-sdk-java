@@ -15,6 +15,8 @@
 
 package io.fluxzero.sdk.configuration;
 
+import io.fluxzero.common.FileWatcher;
+import io.fluxzero.common.ThrowingRunnable;
 import io.fluxzero.common.application.DecryptingPropertySource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.application.SimplePropertySource;
@@ -23,10 +25,19 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
+import static io.fluxzero.sdk.configuration.WatchedPropertiesTest.writeAndRefresh;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -68,6 +79,139 @@ class ApplicationPropertiesTest {
                 .andThen()
                 .whenApplying(fc -> ApplicationProperties.getProperty("sdk.foo"))
                 .expectResult("barOverride");
+    }
+
+    @Test
+    void refreshesAndDecryptsApplicationProperties(@TempDir Path temp) throws Exception {
+        var file = Files.writeString(temp.resolve("live.json"), "{}");
+        var source = new SimplePropertySource(Map.of("fluxzero.config.locations", "watch:" + file,
+                                                     ApplicationProperties.CONFIG_WATCH_MODE_PROPERTY, "FILE",
+                                                     "code", "original"));
+        withFixedClock(new DecryptingPropertySource(source, encryption), () -> {
+            assertEquals("original", ApplicationProperties.getProperty("code"));
+            String inner = encryption.encrypt("inner");
+            assertTrue(writeAndRefresh(file, "{\"code\":\"" + encryption.encrypt(inner) + "\"}"));
+            assertEquals(inner, ApplicationProperties.getProperty("code"));
+            assertTrue(writeAndRefresh(file, "{\"code\":\"" + encryption.encrypt("changed") + "\"}"));
+            assertEquals("changed", ApplicationProperties.getProperty("code"));
+            assertTrue(writeAndRefresh(file, """
+                    {"code":"changed","example.mode":"manual"}
+                    """));
+            assertEquals("manual", ApplicationProperties.getProperty("example.mode"));
+            var applied = ApplicationProperties.reloadMetrics().get(1);
+            assertEquals(FileWatcher.Status.APPLIED, applied.status());
+            assertEquals(Instant.EPOCH, applied.appliedAt());
+            assertFalse(ApplicationProperties.refresh());
+            assertEquals(applied, ApplicationProperties.reloadMetrics().get(1));
+            assertFalse(writeAndRefresh(file, """
+                    {"code":"rejected","other":"encrypted|unknown|private"}
+                    """));
+            assertEquals("changed", ApplicationProperties.getProperty("code"));
+            var rejected = ApplicationProperties.reloadMetrics().get(1);
+            assertEquals(FileWatcher.Status.REJECTED, rejected.status());
+            assertEquals(applied.appliedAt(), rejected.appliedAt());
+            assertEquals(applied.revision(), rejected.appliedRevision());
+            assertFalse(writeAndRefresh(file, "[]"));
+            assertEquals("changed", ApplicationProperties.getProperty("code"));
+            assertTrue(writeAndRefresh(file, "{}"));
+            assertEquals("original", ApplicationProperties.getProperty("code"));
+        });
+    }
+
+    @Test
+    void refreshesConcurrentLayersAgainstTheLastCommittedSnapshot(@TempDir Path temp) throws Exception {
+        var first = Files.writeString(temp.resolve("first.properties"), "");
+        var second = Files.writeString(temp.resolve("second.properties"), "");
+        var validating = new CountDownLatch(2);
+        var settings = new SimplePropertySource(Map.of("fluxzero.config.locations", "watch:" + first + ",watch:" + second,
+                                                       "fluxzero.config.watchMode", "FILE"));
+        PropertySource source = key -> {
+            if (!key.equals("firstInput") && !key.equals("secondInput")) {
+                return settings.get(key);
+            }
+            validating.countDown();
+            try {
+                if (!validating.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Independent validations did not start");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return key;
+        };
+        withWatchedFiles(source, () -> {
+            Files.writeString(first, "one=${firstInput}\norder=first");
+            Files.writeString(second, "two=${secondInput}\norder=second");
+            assertTrue(ApplicationProperties.refresh());
+            assertEquals("firstInput", ApplicationProperties.getProperty("one"));
+            assertEquals("secondInput", ApplicationProperties.getProperty("two"));
+            assertEquals("second", ApplicationProperties.getProperty("order"));
+            assertEquals(2, ApplicationProperties.reloadMetrics().get(1).appliedRevision());
+            assertEquals(2, ApplicationProperties.reloadMetrics().get(2).appliedRevision());
+        });
+    }
+
+    @Test
+    void keepsRequiredFilesAndRevealsLowerLayersOnOptionalRemoval(@TempDir Path temp) throws Exception {
+        var required = Files.writeString(temp.resolve("base.properties"),
+                                         "size=20\nbanner=" + "${size}".repeat(257));
+        var overrides = Files.writeString(temp.resolve("override.json"), "{\"size\":50}");
+        var source = new SimplePropertySource(Map.of("fluxzero.config.locations", "watch:" + required + ",watch:optional:" + overrides,
+                                                     "fluxzero.config.watchMode", "FILE"));
+        withWatchedFiles(source, () -> {
+            assertEquals("50", ApplicationProperties.getProperty("size"));
+            assertFalse(writeAndRefresh(overrides, "{\"size\":\"" + "x".repeat(8192) + "\"}"));
+            assertEquals("50".repeat(257), ApplicationProperties.getProperty("banner"));
+            Files.delete(overrides);
+            assertTrue(ApplicationProperties.refresh());
+            assertEquals("20", ApplicationProperties.getProperty("size"));
+            var status = ApplicationProperties.reloadMetrics();
+            assertEquals(FileWatcher.Status.REMOVED, status.get(2).status());
+            assertThrows(UnsupportedOperationException.class, status::clear);
+            Files.delete(required);
+            assertFalse(ApplicationProperties.refresh());
+            assertEquals("20", ApplicationProperties.getProperty("size"));
+            assertEquals(FileWatcher.Status.UNAVAILABLE, ApplicationProperties.reloadMetrics().get(1).status());
+            assertFalse(writeAndRefresh(required, "size=40\nkey=\\uXYZ0"));
+            assertTrue(writeAndRefresh(required, "size=80"));
+            assertEquals("80", ApplicationProperties.getProperty("size"));
+        });
+        assertTrue(ApplicationProperties.reloadMetrics().isEmpty());
+    }
+
+    @Test
+    void liveOverridesCannotChangeTheSelectedDefaultsVersion(@TempDir Path temp) throws Exception {
+        var file = Files.writeString(temp.resolve("live.json"), "{}");
+        var source = new SimplePropertySource(Map.of("fluxzero.config.locations", "watch:" + file,
+                                                     "fluxzero.config.watchMode", "FILE",
+                                                     "fluxzero.defaults.version", "2026.01.01"));
+        withFixedClock(source, () -> {
+            assertTrue(writeAndRefresh(file, """
+                    {"fluxzero.defaults.version":"2026.12.16","copy":"${fluxzero.defaults.version}","example":"before"}
+                    """));
+            assertEquals("2026.01.01", ApplicationProperties.getProperty("copy"));
+            assertFalse(ApplicationProperties.defaultsVersionAtLeast(LocalDate.of(2026, 12, 16)));
+            assertFalse(writeAndRefresh(file, """
+                    {"example":"after","a.b":1,"a":{"b":2}}
+                    """));
+            assertEquals("before", ApplicationProperties.getProperty("example"));
+        });
+    }
+
+    private static void withWatchedFiles(PropertySource source, ThrowingRunnable test) {
+        try (var app = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive().disableAutomaticTracking()
+                .replacePropertySource(ignored -> source).build(LocalClient.newInstance())) {
+            app.execute(f -> test.run());
+        }
+    }
+
+    private static void withFixedClock(PropertySource source, ThrowingRunnable test) {
+        try (var app = DefaultFluxzero.builder().disableShutdownHook().makeApplicationInstance(false)
+                .replacePropertySource(ignored -> source).build(LocalClient.newInstance())) {
+            app.withClock(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+            app.execute(f -> test.run());
+        }
     }
 
     @Test

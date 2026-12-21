@@ -14,11 +14,16 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.ThrowingFunction;
+import io.fluxzero.common.WatchedFile;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.publishing.WebRequestGateway;
 import lombok.experimental.Delegate;
+
+import java.nio.file.Path;
+import java.util.function.Consumer;
 
 final class FixtureFluxzero implements Fluxzero {
 
@@ -29,6 +34,18 @@ final class FixtureFluxzero implements Fluxzero {
     FixtureFluxzero(Fluxzero delegate) {
         this.delegate = delegate;
         this.webRequestGateway = new FixtureWebRequestGateway(delegate.webRequestGateway());
+    }
+
+    @Override
+    public WatchedFile watchFile(Path path, ThrowingConsumer<FileWatcher.Change> onChange) {
+        return Fluxzero.super.watchFile(path, onChange);
+    }
+
+    @Override
+    public WatchedFile watchFile(Path path, ThrowingConsumer<FileWatcher.Change> onChange,
+                                 Consumer<FileWatcher.Update> observer) {
+        return delegate.watchFile(path, change -> execute(f -> onChange.accept(change)),
+                                  observer == null ? null : update -> execute(f -> observer.accept(update)));
     }
 
     @Override

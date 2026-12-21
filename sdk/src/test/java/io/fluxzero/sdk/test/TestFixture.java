@@ -603,7 +603,12 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private record FixturePropertySource(Map<String, String> properties, PropertySource base, AtomicBoolean cleaningUp)
-            implements PropertySource {
+            implements PropertySource.Decorator {
+        @Override
+        public PropertySource withBase(PropertySource base) {
+            return new FixturePropertySource(properties, base, cleaningUp);
+        }
+
         @Override
         public String get(String name) {
             return ofNullable(properties.get(name)).or(() -> ofNullable(base.get(name)))

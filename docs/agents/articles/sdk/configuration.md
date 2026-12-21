@@ -22,7 +22,9 @@ Property precedence is:
 6. Fluxzero defaults from classpath `fluxzero.json` and `fluxzero.properties`.
 7. Spring Environment as the final fallback when Spring Boot is active.
 
-`FLUXZERO_CONFIG_LOCATIONS` accepts comma-separated `file:/path/to/config.properties`, plain file paths, and `classpath:config.properties` locations. Prefix a location with `optional:` when a missing file should be ignored; later listed locations override earlier ones.
+`FLUXZERO_CONFIG_LOCATIONS` accepts comma-separated `file:/path/to/config.properties`, plain file paths, and `classpath:config.properties` locations. Later locations override earlier ones.
+Use `optional:` to allow a missing file. Use `watch:` or `watch:optional:` for
+live property lookups on individual local files. See `/docs/sdk/configuration/properties`.
 
 Use `fluxzero.base-url`, `fluxzero.application.name`, `fluxzero.namespace`, `fluxzero.application.id`,
 `fluxzero.task.id` and `fluxzero.client.id` for the core client settings. Their uppercase environment/file/JVM

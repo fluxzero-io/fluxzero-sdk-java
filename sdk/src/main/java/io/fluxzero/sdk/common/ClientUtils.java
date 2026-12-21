@@ -18,6 +18,7 @@ package io.fluxzero.sdk.common;
 import io.fluxzero.common.DefaultMemoizingBiFunction;
 import io.fluxzero.common.DefaultMemoizingFunction;
 import io.fluxzero.common.DefaultMemoizingSupplier;
+import io.fluxzero.common.LogMarkers;
 import io.fluxzero.common.MemoizingBiFunction;
 import io.fluxzero.common.MemoizingFunction;
 import io.fluxzero.common.MemoizingSupplier;
@@ -43,7 +44,6 @@ import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.Marker;
-import org.slf4j.MarkerFactory;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
@@ -111,13 +111,9 @@ public class ClientUtils {
     };
 
     /**
-     * A marker used to denote specific log entries that should be ignored or treated differently, typically to bypass
-     * error handling in logging frameworks.
-     * <p>
-     * This marker is created using the {@code MarkerFactory} with the identifier "ignoreError". It can be useful in
-     * scenarios where certain log messages need to be flagged for exclusion from error-reporting workflows.
+     * Alias for {@link LogMarkers#ignoreError}. Marks a log entry for exclusion from error reporting.
      */
-    public static final Marker ignoreMarker = MarkerFactory.getMarker("ignoreError");
+    public static final Marker ignoreMarker = LogMarkers.ignoreError;
 
     /** Returns the concrete namespace used for protected references, including the default WebSocket namespace. */
     public static String protectedNamespace(Client client) {

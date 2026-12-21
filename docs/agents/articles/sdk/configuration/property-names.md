@@ -25,7 +25,7 @@ client. The proxy's application name still uses only the preferred `FLUXZERO_APP
 Client builders, `ClientConfig.fromProperties(...)` and Spring client selection accept the same connection names.
 Explicit programmatic values keep precedence. `LocalClient` continues to use its default source for its own identity;
 this change does not give it another application's properties. Bootstrap `ENVIRONMENT`, `ENCRYPTION_KEY` and
-`FLUXZERO_CONFIG_LOCATIONS` retain their separate existing behavior and timing. File sources remain snapshots.
+`FLUXZERO_CONFIG_LOCATIONS` retain their separate existing behavior and timing. Only local locations prefixed with `watch:` opt into live property lookups.
 
 ## Name reference
 

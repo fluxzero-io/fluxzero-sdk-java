@@ -16,12 +16,14 @@
 package io.fluxzero.sdk;
 
 import com.fasterxml.jackson.databind.node.TextNode;
+import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.ThrowingFunction;
+import io.fluxzero.common.WatchedFile;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.search.SearchQuery;
@@ -89,6 +91,7 @@ import io.fluxzero.sdk.web.WebResponse;
 import lombok.NonNull;
 import lombok.SneakyThrows;
 
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -102,6 +105,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -2052,6 +2056,28 @@ public interface Fluxzero extends AutoCloseable {
      * Returns the {@link TaskScheduler} of this Fluxzero instance.
      */
     TaskScheduler taskScheduler();
+
+    /**
+     * Watch one local file until cancellation or SDK shutdown. The callback receives the initial
+     * state synchronously, including absence. Registration does not propagate the calling request's
+     * {@link ThreadLocalContext} to the callback. This instance is current during callbacks, including
+     * those on a background thread. Validate before changing application state. Throwing rejects the delivery.
+     * Use the returned handle for diagnostics, a manual refresh or cancellation.
+     *
+     * @see FileWatcher#watch(Path, ThrowingConsumer)
+     */
+    default WatchedFile watchFile(Path path, ThrowingConsumer<FileWatcher.Change> onChange) {
+        return watchFile(path, onChange, null);
+    }
+
+    /**
+     * Watch one file with a delivery observer. A null observer logs diagnostics through SLF4J.
+     * Custom clients can opt in by delegating to a {@link FileWatcher} that they own and close.
+     */
+    default WatchedFile watchFile(Path path, ThrowingConsumer<FileWatcher.Change> onChange,
+                                  Consumer<FileWatcher.Update> observer) {
+        throw new UnsupportedOperationException("Local file watching is unavailable");
+    }
 
     /**
      * Returns the memoization store of this Fluxzero instance.

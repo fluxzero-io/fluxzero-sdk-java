@@ -16,15 +16,17 @@
 package io.fluxzero.sdk.configuration;
 
 import io.fluxzero.common.DelegatingClock;
+import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.InMemoryTaskScheduler;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.TaskScheduler;
+import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.ThrowingRunnable;
+import io.fluxzero.common.WatchedFile;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
-import io.fluxzero.common.application.DecryptingPropertySource;
 import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.caching.Cache;
@@ -142,6 +144,7 @@ import lombok.NonNull;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -162,6 +165,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -337,6 +341,31 @@ public class DefaultFluxzero implements Fluxzero {
         return executor.assertLegal(update);
     }
 
+    @Getter(value = AccessLevel.PRIVATE, lazy = true)
+    private final FileWatcher fileWatcher = createFileWatcher();
+
+    @Override
+    public WatchedFile watchFile(Path path, @NonNull ThrowingConsumer<FileWatcher.Change> onChange,
+                                 Consumer<FileWatcher.Update> observer) {
+        ThrowingConsumer<FileWatcher.Change> handler = change -> execute(f -> onChange.accept(change));
+        // The initial read and settings diagnostics belong to this client, never to the registering request.
+        return DeserializingMessage.withoutRequest(() -> apply(owner -> observer == null
+                ? fileWatcher().watch(path, handler)
+                : fileWatcher().watch(path, handler, update -> execute(f -> observer.accept(update)))));
+    }
+
+    private FileWatcher createFileWatcher() {
+        var result = new FileWatcher(taskScheduler, ApplicationProperties.watchSettings(propertySource),
+                                     update -> execute(f -> update.log()));
+        var cleanup = beforeShutdown(result::close);
+        if (closed.get()) {
+            cleanup.cancel();
+            result.close();
+            throw new IllegalStateException("Fluxzero is closed");
+        }
+        return result;
+    }
+
     @Override
     public Registration beforeShutdown(Runnable task) {
         cleanupTasks.add(task);
@@ -357,9 +386,7 @@ public class DefaultFluxzero implements Fluxzero {
             } catch (Exception e) {
                 log.error("Encountered an error during shutdown", e);
             } finally {
-                if (Fluxzero.applicationInstance.get() == this) {
-                    Fluxzero.applicationInstance.set(null);
-                }
+                Fluxzero.applicationInstance.compareAndSet(this, null);
             }
             if (!silently) {
                 log.info("Completed shutdown");
@@ -917,6 +944,7 @@ public class DefaultFluxzero implements Fluxzero {
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.
             Duration trackingShutdownTimeout = trackingShutdownTimeout(shutdownProperties);
             configureTypeAliases();
+            var applicationProperties = ApplicationProperties.liveSource(propertySource);
             TaskScheduler taskScheduler = taskScheduler();
             if (client.unwrap() instanceof LocalClient localClient) {
                 localClient.setClock(clock);
@@ -1427,54 +1455,83 @@ public class DefaultFluxzero implements Fluxzero {
                             aggregateRepository, snapshotStore,
                             eventStore, keyValueStore, documentStore.get(), messageScheduler, userProvider,
                             cache, serializer, resolvedCorrelationDataProvider, identityProvider,
-                            propertySource instanceof DecryptingPropertySource dps
-                                    ? dps : new DecryptingPropertySource(propertySource),
-                            clock, taskScheduler, client, shutdownHandler);
+                            applicationProperties, clock, taskScheduler, client,
+                            shutdownHandler);
 
             commandModelRepository.configureOwningApplication(fluxzero);
             if (fluxzero instanceof DefaultFluxzero defaultFluxzero) {
                 defaultFluxzero.modelCommitExecutor.set(modelCommitHandlerRegistry);
             }
 
-            if (makeApplicationInstance) {
-                Fluxzero.applicationInstance.set(fluxzero);
+            try {
+                if (fluxzero.propertySource() instanceof WatchedProperties watched) {
+                    DeserializingMessage.withoutRequest(() -> {
+                        fluxzero.execute(watched::start);
+                        return null;
+                    });
+                }
+
+                if (makeApplicationInstance) {
+                    Fluxzero.applicationInstance.set(fluxzero);
+                }
+
+                Optional.ofNullable(forwardingWebConsumer).ifPresent(c -> c.start(fluxzero));
+
+                if (!disableScheduledCommandHandler) {
+                    fluxzero.registerHandlers(new ScheduledCommandHandler());
+                }
+
+                //start host metrics collection if enabled
+                if (hostMetricsConfiguration != null) {
+                    new HostMetricsCollector(hostMetricsConfiguration, fluxzero).start();
+                }
+
+                //perform a controlled shutdown when the vm exits
+                if (!disableShutdownHook) {
+                    var hook = Thread.ofPlatform().name("fluxzero-shutdown").unstarted(fluxzero::close);
+                    getRuntime().addShutdownHook(hook);
+                    fluxzero.beforeShutdown(() -> {
+                        try {
+                            getRuntime().removeShutdownHook(hook);
+                        } catch (IllegalStateException ignored) {
+                            // JVM shutdown is already in progress.
+                        }
+                    });
+                }
+
+                if (!disableKeepalive) {
+                    var thread = Thread.ofPlatform().daemon(false).name("fluxzero-keepalive")
+                            .start(() -> {
+                                try {
+                                    Thread.sleep(Long.MAX_VALUE);
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                            });
+                    fluxzero.beforeShutdown(thread::interrupt);
+                }
+
+                if (!disableApplicationLifecycleMetrics && clientMetricsEnabled(client)) {
+                    ApplicationLifecycleMetrics lifecycleMetrics =
+                            new ApplicationLifecycleMetrics(metricsGateway, client, clock);
+                    fluxzero.beforeShutdown(lifecycleMetrics::stop);
+                    lifecycleMetrics.start();
+                }
+
+            } catch (RuntimeException | Error failure) {
+                // A cancelled startup must still drain and close the resources it already acquired.
+                boolean interrupted = Thread.interrupted();
+                try {
+                    fluxzero.close(true);
+                } catch (RuntimeException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                } finally {
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                throw failure;
             }
-
-            Optional.ofNullable(forwardingWebConsumer).ifPresent(c -> c.start(fluxzero));
-
-            if (!disableScheduledCommandHandler) {
-                fluxzero.registerHandlers(new ScheduledCommandHandler());
-            }
-
-            //start host metrics collection if enabled
-            if (hostMetricsConfiguration != null) {
-                new HostMetricsCollector(hostMetricsConfiguration, fluxzero).start();
-            }
-
-            //perform a controlled shutdown when the vm exits
-            if (!disableShutdownHook) {
-                getRuntime().addShutdownHook(Thread.ofPlatform().name("fluxzero-shutdown").unstarted(fluxzero::close));
-            }
-
-            if (!disableKeepalive) {
-                var thread = Thread.ofPlatform().daemon(false).name("fluxzero-keepalive")
-                        .start(() -> {
-                            try {
-                                Thread.sleep(Long.MAX_VALUE);
-                            } catch (InterruptedException e) {
-                                Thread.currentThread().interrupt();
-                            }
-                        });
-                fluxzero.beforeShutdown(thread::interrupt);
-            }
-
-            if (!disableApplicationLifecycleMetrics && clientMetricsEnabled(client)) {
-                ApplicationLifecycleMetrics lifecycleMetrics =
-                        new ApplicationLifecycleMetrics(metricsGateway, client, clock);
-                fluxzero.beforeShutdown(lifecycleMetrics::stop);
-                lifecycleMetrics.start();
-            }
-
             return fluxzero;
         }
 
