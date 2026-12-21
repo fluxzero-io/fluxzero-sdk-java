@@ -17,7 +17,10 @@ package io.fluxzero.sdk.web;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.web.apidoc.excluded.ExcludedApiDocHandler;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.lang.reflect.Type;
 import java.util.List;
 
@@ -45,6 +48,16 @@ class ApiDocExtractorTest {
         assertParameter(endpoint, "X-Tenant", WebParameterSource.HEADER, String.class);
         assertParameter(endpoint, "session", WebParameterSource.COOKIE, String.class);
         assertParameter(endpoint, "comment", WebParameterSource.FORM, String.class);
+    }
+
+    @Test
+    void excludesAutowiredParametersFromRequestBodies() {
+        var endpoints = ApiDocExtractor.extract(InjectedHandler.class).endpoints();
+        assertEquals(3, endpoints.size());
+        for (var endpoint : endpoints) {
+            assertEquals(endpoint.path().equals("/service-only") ? List.of() : List.of(CreateReading.class),
+                         endpoint.requestBodies().stream().map(ApiDocRequestBody::type).toList(), endpoint.path());
+        }
     }
 
     @Test
@@ -124,6 +137,24 @@ class ApiDocExtractorTest {
                 User user) {
             return null;
         }
+    }
+
+    @ApiDoc
+    static class InjectedHandler {
+        interface Service {}
+
+        @Autowired
+        @Retention(RetentionPolicy.RUNTIME)
+        @interface Injected {}
+
+        @HandlePost("/service-first")
+        void first(@Autowired Service service, CreateReading body) {}
+
+        @HandlePost("/service-last")
+        void last(CreateReading body, @Autowired Service service) {}
+
+        @HandlePost("/service-only")
+        void only(@Injected Service service) {}
     }
 
     @Path("/optional")
