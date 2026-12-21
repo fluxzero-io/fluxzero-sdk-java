@@ -41,6 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * A {@link PropertySource} that loads extra configuration from locations declared through
@@ -78,6 +79,7 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
     public static final String CONFIG_MAX_CONCURRENT_READS_PROPERTY = "fluxzero.config.maxConcurrentReads";
 
     final boolean live;
+    private final Set<Object> watchedKeys;
     private final Limits limits;
     final List<ConfigLocation> locations;
     PropertySource resolver;
@@ -104,22 +106,44 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         limits = live ? readLimits(EnvironmentVariablesSource.INSTANCE.andThen(new SystemPropertiesSource())
                                            .andThen(PropertySource.join(resources))) : null;
         fixed = live ? new Properties[locations.size()] : null;
+        watchedKeys = live ? mixedKeys(locations) : null;
         for (int i = 0; i < locations.size(); i++) {
             var location = locations.get(i);
             var values = location.watched ? loadWatched(location, limits) : loadLocation(location);
             if (live && !location.watched) {
                 fixed[i] = values;
             }
-            properties.putAll(values);
+            merge(properties, values, watchedKeys, location.watched);
         }
     }
 
-    private FluxzeroAdditionalPropertiesSource(Properties properties) {
+    private FluxzeroAdditionalPropertiesSource(Properties properties, Set<Object> watchedKeys) {
         super(properties, true);
+        this.watchedKeys = watchedKeys;
         locations = List.of();
         live = true;
         fixed = null;
         limits = null;
+    }
+
+    // Only mixed lists need an index. Track the winning live declarations, never the unbounded static keys.
+    private static Set<Object> mixedKeys(List<ConfigLocation> locations) {
+        return locations.stream().allMatch(ConfigLocation::watched) ? null : new HashSet<>();
+    }
+
+    private static void merge(Properties result, Properties layer, Set<Object> watchedKeys, boolean watched) {
+        result.putAll(layer);
+        if (watchedKeys != null) {
+            if (watched) {
+                watchedKeys.addAll(layer.keySet());
+            } else {
+                watchedKeys.removeAll(layer.keySet());
+            }
+        }
+    }
+
+    boolean watched(String name) {
+        return live && (watchedKeys == null || watchedKeys.contains(propertyName(name)));
     }
 
     /** Resolves positive startup limits from the source that supplies the file list. */
@@ -221,21 +245,25 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
                 capacity = Math.min(16_384, capacity + layer.size());
             }
             var combined = new Properties(capacity);
-            for (var layer : layers) {
-                combined.putAll(layer);
+            var watchedKeys = mixedKeys(locations);
+            for (int i = 0; i < layers.length; i++) {
+                merge(combined, layers[i], watchedKeys, locations.get(i).watched);
             }
-            var snapshot = overlay(combined, base, fileLayer, startup);
+            var snapshot = overlay(combined, base, fileLayer, startup, watchedKeys);
             var resolver = base.bind(snapshot.delegate());
             var decrypt = fileLayer.validator(base.getEncryption());
             for (int i = 0; i < layers.length; i++) {
                 if (locations.get(i).watched) {
-                    var values = new FluxzeroAdditionalPropertiesSource(layers[i]);
+                    var values = new FluxzeroAdditionalPropertiesSource(layers[i], null);
                     var resolved = new SubstitutingPropertySource(values, resolver, true);
-                    SubstitutingPropertySource.validate(key -> decrypt.apply(resolved.get(key)), layers[i], true);
+                    SubstitutingPropertySource.validate(key -> decrypt.apply(resolved.get(key)), layers[i].keySet(), true);
                 }
             }
-            // Fixed layers keep their usual substitution semantics but may now form a cycle with a live value.
-            SubstitutingPropertySource.validate(snapshot, combined, false);
+            // Validate effective values through custom decorators as well. A pinned absence removes the key.
+            if (watchedKeys != null) {
+                watchedKeys.retainAll(combined.keySet());
+            }
+            SubstitutingPropertySource.validate(snapshot, watchedKeys == null ? combined.keySet() : watchedKeys, false);
             return snapshot;
         }
     }
@@ -276,10 +304,10 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
     }
 
     static DecryptingPropertySource overlay(Properties properties, DecryptingPropertySource base,
-                                             FileLayer fileLayer, Map<String, String> startup) {
+                                             FileLayer fileLayer, Map<String, String> startup, Set<Object> watchedKeys) {
         // Preserve the startup settings once per snapshot. The original layers still undergo full validation.
         startup.forEach((name, value) -> properties.compute(name, (key, previous) -> value));
-        var values = new FluxzeroAdditionalPropertiesSource(properties);
+        var values = new FluxzeroAdditionalPropertiesSource(properties, watchedKeys);
         var source = fileLayer.snapshot().apply(values);
         // Resolve references before decryption. Preserve custom lookup behavior at both boundaries.
         values.resolver = base.bind(source);

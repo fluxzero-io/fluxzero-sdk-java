@@ -15,7 +15,6 @@
 package io.fluxzero.common.application;
 
 import java.util.HashSet;
-import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -31,9 +30,12 @@ class SubstitutingPropertySource implements PropertySource {
 
     private static final class Expansion {
         final boolean strict;
+        boolean bounded;
+        int depth;
 
         Expansion(boolean strict) {
             this.strict = strict;
+            bounded = strict;
         }
 
         int remaining = 2 * 1024 * 1024;
@@ -47,9 +49,9 @@ class SubstitutingPropertySource implements PropertySource {
         }
     }
 
-    static void validate(PropertySource source, Properties properties, boolean strict) {
+    static void validate(PropertySource source, Set<Object> keys, boolean strict) {
         ScopedValue.where(expansion, new Expansion(strict)).run(() -> {
-            for (Object name : properties.keySet()) {
+            for (Object name : keys) {
                 source.require((String) name);
             }
         });
@@ -73,24 +75,33 @@ class SubstitutingPropertySource implements PropertySource {
             return value;
         }
 
+        boolean watched = delegate instanceof FluxzeroAdditionalPropertiesSource files && files.watched(name);
         if (live && !expansion.isBound()) {
-            return ScopedValue.where(expansion, new Expansion(false)).call(() -> resolve(name, value))
-                    .replace("$${", "${");
+            var scope = new Expansion(false);
+            String result = ScopedValue.where(expansion, scope).call(() -> resolve(name, value, watched));
+            return scope.bounded ? result.replace("$${", "${") : result;
         }
-        return resolve(name, value);
+        return resolve(name, value, watched);
     }
 
-    private String resolve(String name, String value) {
+    private String resolve(String name, String value, boolean watched) {
         Set<String> names = resolving.get();
-        if (expansion.isBound() && names.size() >= 32) {
-            throw new IllegalArgumentException("Live property references nested too deeply");
-        }
         if (!names.add(name)) {
             throw new IllegalStateException("Recursive substitution detected for property \"%s\"".formatted(name));
         }
         try {
-            return substituteOrOriginal(value, resolver);
+            if (watched) {
+                var scope = expansion.get();
+                scope.bounded = true;
+                if (++scope.depth > 32) {
+                    throw new IllegalArgumentException("Live property references nested too deeply");
+                }
+            }
+            return substituteOrOriginal(value, resolver, watched);
         } finally {
+            if (watched) {
+                expansion.get().depth--;
+            }
             names.remove(name);
             if (names.isEmpty()) {
                 resolving.remove();
@@ -103,19 +114,20 @@ class SubstitutingPropertySource implements PropertySource {
             return template;
         }
         // Keep escaped placeholders intact until all nested lookups and substitution passes have finished.
-        return ScopedValue.where(expansion, new Expansion(true)).call(() -> substituteOrOriginal(template, resolver))
-                .replace("$${", "${");
+        return ScopedValue.where(expansion, new Expansion(true))
+                .call(() -> substituteOrOriginal(template, resolver, false)).replace("$${", "${");
     }
 
-    private static String substituteOrOriginal(String template, PropertySource resolver) {
+    private static String substituteOrOriginal(String template, PropertySource resolver, boolean watched) {
         String current = template;
         Expansion limit = expansion.isBound() ? expansion.get() : null;
         int passes = 0;
         while (true) {
-            if (limit != null && ++passes > 32) {
+            if (limit != null && limit.bounded && ++passes > 32) {
                 throw new IllegalArgumentException("Live property substitution did not converge");
             }
-            Matcher matcher = (limit == null ? substitutionPattern : livePlaceholder).matcher(current);
+            // Static declarations use legacy dollar handling. Preserve escaped values returned by live references.
+            Matcher matcher = (watched ? livePlaceholder : substitutionPattern).matcher(current);
             StringBuilder result = new StringBuilder();
             boolean found = false;
             while (matcher.find()) {
@@ -127,7 +139,8 @@ class SubstitutingPropertySource implements PropertySource {
                     }
                     return template;
                 }
-                if (limit != null) {
+                if (limit != null && limit.bounded) {
+                    watched |= value.contains("$${");
                     limit.accept(value);
                 }
                 matcher.appendReplacement(result, Matcher.quoteReplacement(value));
@@ -138,7 +151,7 @@ class SubstitutingPropertySource implements PropertySource {
             matcher.appendTail(result);
             String next = result.toString();
             if (next.equals(current)) {
-                if (limit != null) {
+                if (limit != null && limit.bounded) {
                     throw new IllegalArgumentException("Recursive live property");
                 }
                 return next;

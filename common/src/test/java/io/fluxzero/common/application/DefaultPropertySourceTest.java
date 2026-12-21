@@ -56,6 +56,34 @@ class DefaultPropertySourceTest {
     }
 
     @Test
+    void unrelatedWatchDoesNotLimitStaticReferences() throws Exception {
+        var chain = new StringBuilder("v0=ok\n");
+        for (int i = 1; i <= 34; i++) {
+            chain.append("v").append(i).append("=${v").append(i - 1).append("}\n");
+        }
+        assertStaticLookup(writeSecrets(chain.toString()), "v34", "ok");
+    }
+
+    @Test
+    void unrelatedWatchPreservesStaticDollarEscaping() throws Exception {
+        assertStaticLookup(writeSecrets("region=eu\nlabel=$${region}"), "label", "$eu");
+    }
+
+    private void assertStaticLookup(String fixed, String key, String expected) throws IOException {
+        var live = Files.writeString(tempDir.resolve("live"), "port=8080");
+        withSource(source -> assertEquals(expected, source.get(key)), CONFIG_LOCATIONS_PROPERTY, fixed);
+        withSource(source -> {
+            var files = liveFiles(source);
+            var layers = files.fixedLayers();
+            layers[1] = asProperties("port=8081");
+            var snapshot = files.resolve(layers, Map.of());
+            assertEquals(expected, snapshot.get(key));
+            assertEquals(expected, snapshot.substituteProperties("${" + key + "}"));
+            assertEquals(expected, source.get(key));
+        }, CONFIG_LOCATIONS_PROPERTY, fixed + ",watch:" + live);
+    }
+
+    @Test
     void fromSystemProperty() {
         withSource(source -> assertEquals("bar", source.get("foo")), "foo", "bar");
     }
@@ -351,7 +379,7 @@ class DefaultPropertySourceTest {
 
     private PropertySource overlay(DecryptingPropertySource base, String contents, Map<String, String> startup) {
         return FluxzeroAdditionalPropertiesSource.overlay(asProperties(contents), base,
-                                                          DefaultPropertySource.fileLayer(base.delegate()), startup);
+                                                          DefaultPropertySource.fileLayer(base.delegate()), startup, null);
     }
 
     @Test

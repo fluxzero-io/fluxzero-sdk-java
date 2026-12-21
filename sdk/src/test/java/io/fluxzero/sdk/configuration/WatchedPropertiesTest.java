@@ -70,6 +70,46 @@ class WatchedPropertiesTest {
     Path root;
 
     @Test
+    void onlyResolvesStaticValuesReferencedByTheWatchedFile() throws Exception {
+        var fixed = write("fixed", "region=eu\nkey=region\nSITE_LABEL=$${${key}}\nunused=${unused}\nref=${copy}");
+        var live = write("live", "copy=${site.label}");
+        withProperties(source(fixed + ",watch:" + live), f -> {
+            assertEquals("$eu", getProperty("site.label"));
+            assertEquals("$eu", substituteProperties("$${region}"));
+            assertEquals("$eu", getProperty("ref"));
+            assertFalse(writeAndRefresh(live, "copy=${ref}"));
+            assertEquals("$eu", getProperty("copy"));
+            assertTrue(writeAndRefresh(live, "SITE_LABEL=$${region}\ncopy=${site.label}"));
+            assertEquals("${region}", getProperty("copy"));
+            assertTrue(writeAndRefresh(live, "copy=${site.label}"));
+            assertEquals("$eu", getProperty("copy"));
+        });
+    }
+
+    @Test
+    void validatesTheEffectiveLiveValuesThroughTheConfiguredDecorator() throws Exception {
+        record Ports(PropertySource base) implements PropertySource.Decorator {
+            public PropertySource withBase(PropertySource source) {
+                return new Ports(source);
+            }
+
+            public String get(String key) {
+                String value = base.get(key);
+                if ("port".equals(key) && value != null) {
+                    Integer.parseInt(value);
+                }
+                return value;
+            }
+        }
+        var file = write("live", "port=8080\nregion=eu");
+        withProperties(new Ports(source("watch:" + file)), f -> {
+            assertFalse(writeAndRefresh(file, "port=invalid\nregion=us"));
+            assertEquals("8080", getProperty("port"));
+            assertEquals("eu", getProperty("region"));
+        });
+    }
+
+    @Test
     void mixesFourKindsOfFilesAndReopensTheCurrentFilesOnRestart() throws Exception {
         var fixed = write("fixed", "token=A");
         var optional = root.resolve("optional");
@@ -479,6 +519,7 @@ class WatchedPropertiesTest {
     @Test
     void slowLookupInAnUnchangedLayerDoesNotBlockIndependentChanges() throws Exception {
         var fixed = write("fixed", "setting=${custom}");
+        var dependent = write("dependent", "copy=${setting}");
         var first = write("first", "a=before");
         var second = write("second", "b=before");
         var block = new AtomicBoolean();
@@ -490,7 +531,8 @@ class WatchedPropertiesTest {
             return "custom";
         });
         try (var pool = Executors.newVirtualThreadPerTaskExecutor();
-             var app = start(source(fixed + ",watch:" + first + ",watch:" + second).andThen(custom))) {
+             var app = start(source(fixed + ",watch:" + first + ",watch:" + second + ",watch:" + dependent)
+                                     .andThen(custom))) {
             Files.writeString(first, "a=after");
             Files.writeString(second, "b=after");
             block.set(true);
