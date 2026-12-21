@@ -202,12 +202,21 @@ cached root. Reading `get()` before `children(...)` therefore does not hide alre
 Typed lazy loads pin on their first storage read; an untyped load pins when it resolves the root identity.
 Once pinned, that Graph stays on its snapshot: use a new view to observe later commits.
 
-A mutation may start from a coherent cached boundary. Successful decisions validate their relevant read dependencies
-at commit: RETRY reevaluates after a conflict; FAIL rejects. An assertion that already rejects is not refreshed or
-retried merely because newer state might allow it. Existing injection paths can establish freshness up front, but a
-manual Graph discovered during apply keeps the attempt's boundary; it does not force a read-RPC on every ordinary
-cache-only command. Relationships remain lazy. Pending state belongs to the owning repository family and namespace,
-never another application's cache or batch. See the invariant example at `/docs/sdk/entities/assert-legal`.
+A plain-value mutation may start from a coherent cached boundary. When a selected assertion declares the target as
+`Graph<T>`, a new independent mutation with no already selected boundary starts from storage-current state before
+assertions run. This also covers synchronous `loadCurrentGraph` reads of Models whose IDs the assertion discovers
+from the target value, provided they use the same repository and namespace. A preceding current read in the handler
+is not required: the new mutation establishes its own starting snapshot. Merely invoking
+`loadCurrentGraph(...).assertAndApply(...)` while keeping plain assertion parameters does not provide this guarantee.
+
+Graph injection cannot advance an already pinned attempt or an earlier substep's boundary. Current shortcuts share
+that boundary and staged values; explicit historical reads and replay retain their existing context. Successful
+decisions validate their relevant read dependencies at commit: RETRY reevaluates after a conflict; FAIL rejects.
+An assertion that already rejects is not refreshed or retried merely because newer state might allow it. Thus Graph
+injection can avoid rejecting on stale cached input, but it does not prevent conflicts from later concurrent writes.
+The ordinary plain-value cache path remains unchanged and relationships stay lazy. Pending state belongs to the
+owning repository family and namespace, never another application's cache or batch.
+See the invariant example at `/docs/sdk/entities/assert-legal`.
 
 DOCUMENT-only mutations read authoritative documents without replaying published history. A simple single-target
 write using built-in RETRY needs no extra namespace head read unless it requests an additional transactional
