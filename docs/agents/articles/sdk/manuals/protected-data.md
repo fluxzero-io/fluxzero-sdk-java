@@ -67,21 +67,24 @@ the card number and throws it away. The Model is the same when it is loaded afte
 
 ## Edge cases
 
-- **The value is deleted before the handler runs.** With `@DropProtectedData` the value is gone also when the
-  handler fails. A second attempt gets `null`: a consumer that tries again gets the value the first time and
-  `null` every time after. Do not build a retry on getting the value again.
-- **Nothing else removes the value.** A stored value stays until a handler with `@DropProtectedData` gets the
-  message. Deleting a Model does not remove it. So a command or query with a protected field always has a
-  dropping handler: the one that uses the value.
+- **The value is gone after the first attempt.** With `@DropProtectedData` the handler has the value while it
+  runs, and the value is deleted when the handler ends, also when it fails. A second attempt gets `null`. Do not
+  build a retry on getting the value again.
+- **What else removes the value.** Deleting a Model for good removes the protected values of its events, from
+  defaults version `2026.12.20`; see `/docs/sdk/guides/erase-personal-data`. Nothing else does. So a value that
+  must be gone right after its use, such as a card number, always has a dropping handler: the one that uses it.
 - **Another handler of the same message.** A handler that runs after the dropping handler gets `null`.
 - **A protected field in a command with `@Apply`.** `@Apply` gets the value and the stored event has `null`.
   But `@Apply` runs again when the Model is loaded, and after the value is thrown away it gets `null` then: what
-  the Model took from the value is lost. So put what may stay in an event of its own, as above, and do not
-  use the protected field in `@Apply`.
+  the Model took from the value is lost. So for a value that a handler drops, put what may stay in an event of
+  its own, as above, and do not use the protected field in `@Apply`. Personal data that stays as long as the
+  Model and goes with it is another case: there `@Apply` uses the field, and the value is erased by deleting
+  the Model.
 - **What is copied is not protected.** A value that `@Apply` puts in the Model, that a handler puts in another
   message, a document or a log line, is stored there as it is. Only the annotated field is protected.
-- **A field inside a field.** Every step of the path needs `@ProtectData`: the field that holds the value object
-  and the field inside it.
+- **A field that holds a value object.** `@ProtectData` on such a field alone protects nothing. Put it also on
+  the type of the value object, to store the whole value apart, or on the fields inside it that are sensitive.
+  Every step of the path needs the annotation.
 - **In a test.** `expectEvents` and the other expectations compare the protected field with its value, as a
   handler gets it. `fluxzero.test.restoreProtectedData=false` on the fixture compares the stored shape instead,
   with `null`.
@@ -110,4 +113,4 @@ import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 ## More
 
 `/docs/sdk/validation/protected-data` describes what happens when a value is missing, and erasing a Model with
-its personal data is in `/docs/sdk/models/migration`.
+its personal data is in `/docs/sdk/guides/erase-personal-data`.

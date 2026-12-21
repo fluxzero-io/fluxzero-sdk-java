@@ -8849,6 +8849,10 @@
         {
           "path": "/docs/sdk/guides/replay-while-live",
           "description": "Handle the past again while new messages go on"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
         }
       ]
     },
@@ -10060,7 +10064,7 @@
     {
       "path": "/docs/sdk/manuals/protected-data",
       "title": "Keep sensitive values out of the message log",
-      "summary": "Manual for @ProtectData and @DropProtectedData: a field that is stored apart from the message, the handler that deletes it, use in a command with @Apply, edge cases such as deletion before the handler runs, and what not to do.",
+      "summary": "Manual for @ProtectData and @DropProtectedData: a field that is stored apart from the message, the handler that deletes it, use in a command with @Apply, edge cases such as a second attempt that gets null, and what not to do.",
       "source": "articles/sdk/manuals/protected-data.md",
       "symbols": [
         "ProtectData",
@@ -10080,6 +10084,10 @@
         {
           "path": "/docs/sdk/models/migration",
           "description": "Model migration"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
         }
       ]
     },
@@ -10671,6 +10679,35 @@
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
           "description": "Migrate a document collection"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/erase-personal-data",
+      "title": "Erase personal data",
+      "summary": "Guide for removing the personal data of one person for good: @ProtectData on a details value and on the command fields that carry it, deleting the Model on request, what is gone afterwards and what stays.",
+      "source": "articles/sdk/guides/erase-personal-data.md",
+      "symbols": [
+        "@ProtectData",
+        "ModelRepository.deleteModel",
+        "ModelDeletionCascade",
+        "erase personal data",
+        "GDPR",
+        "fluxzero.protectedData.manageLifecycle",
+        "fluxzero.protectedData.dropOnModelDeletion"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Protected data"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
         }
       ]
     },
