@@ -51,6 +51,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FixtureTraceDiagnosticsTest {
 
     @Test
+    void savedExpectationsReportTheOriginalFixtureTrace() {
+        var first = TestFixture.create(new PublishingHandler()).whenCommand("first");
+        TestFixture.create().whenEvent("other");
+        var failure = assertThrows(GivenWhenThenAssertionError.class, () -> first.expectOnlyEvents("wrong"));
+        assertTrue(traceFrom(failure).contains("handler PublishingHandler"));
+    }
+
+    @Test
     void assertionFailureIncludesMessageAndHandlerTrace() {
         GivenWhenThenAssertionError error = assertThrows(GivenWhenThenAssertionError.class,
                 () -> TestFixture.create(new PublishingHandler())

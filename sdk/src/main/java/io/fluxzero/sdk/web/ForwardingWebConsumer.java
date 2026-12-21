@@ -109,6 +109,11 @@ public class ForwardingWebConsumer implements AutoCloseable {
         this.httpClient = HttpClient.newBuilder().executor(HTTP_EXECUTOR).build();
     }
 
+    /** Creates an independent forwarding consumer with the same configuration. */
+    public ForwardingWebConsumer fork() {
+        return new ForwardingWebConsumer(localServerConfig, configuration);
+    }
+
     /**
      * Restarts forwarding for the supplied Fluxzero instance, consuming web requests and asynchronously returning
      * correlated responses from the configured local server.

@@ -35,6 +35,8 @@ Import `io.fluxzero.sdk.test.Given`, `io.fluxzero.sdk.test.Then`, and `io.fluxze
 
 `andThen()` starts the next phase. It clears the captured result, messages, errors, metrics, and newly-created schedules used by assertions, while preserving durable fixture state, current time, active schedules, registered handlers, and configuration.
 
+Changing mode with `sync()`, `async()`, `spy()` or `withProductionUserProvider()` replays setup and given actions in a separate local fixture. If the setting is already active, the same fixture is returned. A handler factory runs again with each fixture's own Fluxzero. Handler instances, beans and custom extensions supplied directly retain their identity. Use a factory for stateful handlers. Finish a handler before switching fixtures. When several fixtures are open, use the fixture methods or bind direct work with `fixture.getFluxzero().apply(...)`. Each client belongs to one fixture. For remote storage create a fresh client and use a separate namespace for each independent scenario.
+
 ```java
 fixture.whenCommand(startAssetJob)
         .expectResult(AssetJob.class)

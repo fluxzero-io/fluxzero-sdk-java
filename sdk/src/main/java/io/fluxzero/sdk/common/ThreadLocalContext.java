@@ -116,7 +116,8 @@ public final class ThreadLocalContext {
             this.values = values;
         }
 
-        private static Snapshot empty() {
+        /** Returns a context with no participating values, for work independent of the calling application. */
+        public static Snapshot empty() {
             return empty;
         }
 

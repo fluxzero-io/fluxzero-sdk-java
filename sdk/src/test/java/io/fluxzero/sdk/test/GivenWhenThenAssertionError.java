@@ -176,6 +176,16 @@ public class GivenWhenThenAssertionError extends AssertionFailedError {
         addSuppressedTraceIfNeeded();
     }
 
+    static GivenWhenThenAssertionError withTrace(Supplier<String> trace, Supplier<GivenWhenThenAssertionError> error) {
+        var previous = traceSupplier.get();
+        useTrace(trace);
+        try {
+            return error.get();
+        } finally {
+            useTrace(previous);
+        }
+    }
+
     static void useTrace(Supplier<String> supplier) {
         if (supplier == null) {
             clearTrace();
