@@ -113,7 +113,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Extracts the {@link User} from a given {@link HasMessage} instance. Implementations may inspect message metadata\n or payload to resolve the user identity.\n\n @param message the message containing potential user-related metadata\n @return the resolved {@link User}, or {@code null} if no user info was found\n"
+    "documentation" : " Extracts the {@link User} from a given {@link HasMessage} instance. Implementations may inspect message metadata\n or payload to resolve the user identity.\n <p>\n If resolution returns {@code null}, message handlers may use the active user only when\n {@link #containsUser(Metadata)} reports no sender. A sender explicitly marked anonymous with\n {@link Metadata#withNull(Object)} stays anonymous. Any other unresolved sender\n causes {@link UnauthenticatedException}. Exceptions from this lookup stop handling.\n\n @param message the message containing potential user-related metadata\n @return the resolved {@link User}, or {@code null} if no user info was found\n"
   }, {
     "name" : "getActiveUser",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserProvider#getActiveUser",
@@ -194,7 +194,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns whether locally handled messages must be passed to {@link #fromMessage(HasMessage)} to determine the\n handling user.\n\n <p>Fluxzero normally reuses the user that was selected when the message was dispatched. This avoids constructing\n a complete message solely to store that user in metadata and read it back again. This is correct for regular\n providers, including implementations of {@link AbstractUserProvider}, where\n {@code fromMessage(message)} returns the same user that {@link #addToMetadata(Metadata, User)} added.</p>\n\n <p>Override this method to return {@code true} only if {@link #fromMessage(HasMessage)} can intentionally produce\n a different user, or if user resolution depends on other parts of the completed message. Local handling will\n then use the regular message-based path so that the provider retains exactly that behavior.</p>\n\n @return {@code true} to resolve the handling user from the completed local message; {@code false} to reuse the\n user selected during dispatch\n"
+    "documentation" : " Returns whether locally handled messages must be passed to {@link #fromMessage(HasMessage)} to determine the\n handling user.\n\n <p>Fluxzero normally reuses the user that was selected when the message was dispatched. This avoids constructing\n a complete message solely to store that user in metadata and read it back again. This is correct for regular\n providers, including implementations of {@link AbstractUserProvider}, where\n {@code fromMessage(message)} returns the same user that {@link #addToMetadata(Metadata, User)} added.</p>\n\n <p>This also applies when choosing between local handler methods by role. Return {@code true} if\n {@link #fromMessage(HasMessage)} can yield a different identity or different permissions, even for\n the same user ID, or if resolution depends on other parts of the completed message.</p>\n\n @return {@code true} to resolve the handling user from the completed local message; {@code false} to reuse the\n user selected during dispatch\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

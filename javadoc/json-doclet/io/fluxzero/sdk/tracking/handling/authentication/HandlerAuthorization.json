@@ -1,0 +1,419 @@
+{
+  "name" : "HandlerAuthorization",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization",
+  "packageName" : "io.fluxzero.sdk.tracking.handling.authentication",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Registration owned by the authenticating interceptor. Matchers supply structural peers and\n finish a routed match through this object. Mutable decisions belong to a single invocation.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ "io.fluxzero.sdk.tracking.handling.MethodAlternatives.Registration" ],
+  "fields" : [ {
+    "name" : "active",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.active",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "broad",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.broad",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "choices",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.choices",
+    "type" : "java.util.Map<java.lang.reflect.Executable,io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.Group>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "current",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.current",
+    "type" : "java.lang.ScopedValue<io.fluxzero.sdk.tracking.handling.authentication.MethodAuthorization>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "deferred",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.deferred",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "expired",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.expired",
+    "type" : "java.util.function.BiPredicate<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "grouped",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.grouped",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "resolve",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.resolve",
+    "type" : "java.util.function.Function<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.sdk.tracking.handling.authentication.User>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "restricted",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.restricted",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "silentMethods",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.silentMethods",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "stateful",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.stateful",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "warned",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.warned",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "HandlerAuthorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#HandlerAuthorization",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "resolve",
+      "type" : "java.util.function.Function<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.sdk.tracking.handling.authentication.User>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "expired",
+      "type" : "java.util.function.BiPredicate<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "broad",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stateful",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Builds a policy with the same expiration check as the registered handler. "
+  } ],
+  "methods" : [ {
+    "name" : "active",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#active",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether this registration needs per-request authorization during matching. "
+  }, {
+    "name" : "afterRouting",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#afterRouting",
+    "returnType" : "java.util.function.BiFunction<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker,io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "hasMembers",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "bind",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#bind",
+    "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Attaches the original decision to the innermost invoker. An interceptor can call its continuation\n on another thread, with a message that shares no context with the original.\n"
+  }, {
+    "name" : "broad",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#broad",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "currentRequest",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#currentRequest",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.MethodAuthorization",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "decorate",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#decorate",
+    "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "decorator",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Keeps repeated lookups by a plain decorator local to one invocation. "
+  }, {
+    "name" : "deferAuthorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#deferAuthorization",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "An outer decorator may defer the call after selection. Check access again at authentication. "
+  }, {
+    "name" : "groups",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#groups",
+    "returnType" : "java.util.Map<java.lang.reflect.Executable,io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization.Group>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routes",
+      "type" : "java.util.Map<java.lang.reflect.Executable,?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hasAlternatives",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#hasAlternatives",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hasSilentMethods",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#hasSilentMethods",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "injectsUser",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#injectsUser",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "register",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#register",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "request",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#request",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.MethodAuthorization",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "requireSenderBinding",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#requireSenderBinding",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Carries the original sender across interceptor continuations, including registrations without a tie. "
+  }, {
+    "name" : "resolve",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#resolve",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "matched",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Checks each associated invocation after routing, including singleton methods. Known refusals\n stop the composite before any effects. Members discovered later are checked before invocation.\n"
+  }, {
+    "name" : "withLookup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization#withLookup",
+    "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "lookup",
+      "type" : "java.util.function.Function<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ {
+    "name" : "Group",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization$Group",
+    "kind" : "class",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.RequiredArgsConstructor",
+      "values" : {
+        "access" : "PRIVATE"
+      }
+    } ]
+  }, {
+    "name" : "Pending",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization$Pending",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  } ]
+}

@@ -178,6 +178,30 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "rebind",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInvoker$DelegatingHandlerInvoker#rebind",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "replacement",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "matcher",
+      "type" : "java.util.function.Supplier<io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "requiresBatchSegmentOrder",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInvoker$DelegatingHandlerInvoker#requiresBatchSegmentOrder",
     "returnType" : "boolean",

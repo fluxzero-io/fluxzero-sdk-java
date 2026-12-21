@@ -1,0 +1,167 @@
+{
+  "name" : "CompositeLocalPlan",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan",
+  "packageName" : "io.fluxzero.sdk.tracking.handling",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.RequiredArgsConstructor",
+    "values" : {
+      "access" : "PRIVATE"
+    }
+  } ],
+  "documentation" : " Prepared local methods sharing a target and dispatch policy. Each retains its own descriptor and\n interceptor chain. The selector is installed by the decorator responsible for the choice.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ "io.fluxzero.common.handling.HandlerMethodPlan<io.fluxzero.sdk.common.serialization.DeserializingMessage>" ],
+  "fields" : [ {
+    "name" : "methods",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan.methods",
+    "type" : "java.util.List<io.fluxzero.common.handling.HandlerMethodPlan<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "selector",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan.selector",
+    "type" : "java.util.function.ToIntFunction<io.fluxzero.sdk.tracking.handling.LocalExecution>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "CompositeLocalPlan",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#CompositeLocalPlan",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerMethodPlan<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Keeps immutable alternatives until the owning decorator binds the selector. "
+  } ],
+  "methods" : [ {
+    "name" : "anyMatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#anyMatch",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "condition",
+      "type" : "java.util.function.Predicate<io.fluxzero.common.handling.HandlerDescriptor>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "descriptor",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#descriptor",
+    "returnType" : "io.fluxzero.common.handling.HandlerDescriptor",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.experimental.Delegate",
+      "values" : {
+        "types" : "io.fluxzero.common.handling.HandlerDescriptor.class"
+      }
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "invoke",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#invoke",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.common.handling.HandlerInput<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isApplicable",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#isApplicable",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.common.handling.HandlerInput<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "map",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#map",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "wrap",
+      "type" : "java.util.function.UnaryOperator<io.fluxzero.common.handling.HandlerMethodPlan<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "methods",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#methods",
+    "returnType" : "java.util.List<io.fluxzero.common.handling.HandlerMethodPlan<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Plans in selection order, for compiling the per-call selector. "
+  }, {
+    "name" : "selectWith",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan#selectWith",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "selector",
+      "type" : "java.util.function.ToIntFunction<io.fluxzero.sdk.tracking.handling.LocalExecution>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Binds a per-call choice without keeping the input. "
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

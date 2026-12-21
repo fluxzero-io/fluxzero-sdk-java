@@ -25,6 +25,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "input",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$DescribedParameters.input",
+    "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "DescribedParameters",
@@ -40,6 +48,11 @@
     }, {
       "name" : "context",
       "type" : "java.util.Set<java.lang.reflect.Parameter>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "input",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -97,6 +110,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "input",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$DescribedParameters#input",
+    "returnType" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$DescribedParameters#toString",
     "returnType" : "java.lang.String",
@@ -117,6 +141,11 @@
   }, {
     "name" : "functions",
     "type" : "java.util.function.Function<? super M,java.lang.Object>[]",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "input",
+    "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
     "annotations" : [ ],
     "documentation" : null
   } ],

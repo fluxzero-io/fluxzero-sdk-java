@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "authenticatedHandler",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver.authenticatedHandler",
+    "type" : "java.lang.Class<? extends java.lang.annotation.Annotation>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "modelReplayActiveUserFallback",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver.modelReplayActiveUserFallback",
     "type" : "boolean",
@@ -80,6 +88,36 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Creates a resolver with explicit replay behaviour, resolved once by the owning application.\n\n @param userProvider                  the provider that extracts users from messages\n @param modelReplayActiveUserFallback     whether a replayed Model event without a user of its own falls\n                                          back to the active user instead of yielding {@code null}\n @param aggregateReplayActiveUserFallback the same choice for replayed events of legacy aggregates\n @see ApplicationProperties#MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY\n @see ApplicationProperties#AGGREGATE_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY\n"
+  }, {
+    "name" : "UserParameterResolver",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#UserParameterResolver",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "userProvider",
+      "type" : "io.fluxzero.sdk.tracking.handling.authentication.UserProvider",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelReplayActiveUserFallback",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "aggregateReplayActiveUserFallback",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "authenticatedHandler",
+      "type" : "java.lang.Class<? extends java.lang.annotation.Annotation>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "methods" : [ {
     "name" : "fallsBackToActiveUser",
@@ -92,6 +130,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns whether a {@link User} parameter of a replayed event may fall back to the active user. Both choices\n were resolved once for the application; the replay itself knows whether it rebuilds a Model or an aggregate.\n"
+  }, {
+    "name" : "forAuthenticatedHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#forAuthenticatedHandlers",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "annotation",
+      "type" : "java.lang.Class<? extends java.lang.annotation.Annotation>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Binds handler parameters to the user installed by authentication, including an anonymous sender.\n @hidden\n"
   }, {
     "name" : "getInputCacheKey",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver#getInputCacheKey",

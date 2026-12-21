@@ -149,7 +149,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Adds a {@link User} to the metadata using the configured key. Compatibility defaults serialize the complete user;\n new defaults store {@link User#id()} so the receiving provider can resolve a regular user by ID, or\n {@link #SYSTEM_USER_ID} when {@link #isSystemUser(User)} identifies the user as the system user.\n\n @param metadata the original metadata\n @param user     the user to add\n @param ifAbsent whether to only add the user if it is not already present\n @return updated metadata including the user\n @throws IllegalArgumentException if a regular user has the reserved ID {@link #SYSTEM_USER_ID}\n"
+    "documentation" : " Adds a {@link User} to the metadata using the configured key. Compatibility defaults serialize the complete user;\n new defaults store {@link User#id()} so the receiving provider can resolve a regular user by ID, or\n {@link #SYSTEM_USER_ID} when {@link #isSystemUser(User)} identifies the user as the system user.\n\n @param metadata the original metadata\n @param user     the user to add, or {@code null} to mark the message as explicitly anonymous\n @param ifAbsent whether to only add the user if it is not already present\n @return updated metadata including the user\n @throws IllegalArgumentException if a regular user ID is null, {@code \"null\"} or {@link #SYSTEM_USER_ID}\n"
   }, {
     "name" : "containsUser",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider#containsUser",
@@ -257,7 +257,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Resolves a sender that was stored as an ID. A sender that cannot be resolved makes the message count as sent\n without a user, so the first failure of this provider is logged with its cause.\n"
+    "documentation" : " Resolves a stored sender ID and logs the first failed lookup for this provider.\n"
   }, {
     "name" : "userMetadataConfiguration",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider#userMetadataConfiguration",

@@ -22,6 +22,19 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>" ],
   "fields" : [ {
+    "name" : "afterRouting",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler.afterRouting",
+    "type" : "java.util.function.BiFunction<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker,io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "entityHelper",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler.entityHelper",
     "type" : "io.fluxzero.sdk.modeling.EntityHelper",
@@ -141,6 +154,56 @@
     }, {
       "name" : "serializer",
       "type" : "io.fluxzero.sdk.common.serialization.Serializer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "StatefulHandler",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#StatefulHandler",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "targetClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handlerMatcher",
+      "type" : "io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "repository",
+      "type" : "io.fluxzero.sdk.modeling.HandlerRepository",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameterResolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methodAnnotationProvider",
+      "type" : "java.util.function.Function<java.lang.reflect.Executable,? extends java.lang.annotation.Annotation>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "memberHandlerMatcherFactory",
+      "type" : "java.util.function.BiFunction<java.lang.Class<?>,java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>,io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "serializer",
+      "type" : "io.fluxzero.sdk.common.serialization.Serializer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "registration",
+      "type" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.Registration",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -340,6 +403,27 @@
     }, {
       "name" : "source",
       "type" : "java.util.Map<java.lang.Object,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "resolve",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#resolve",
+    "returnType" : "java.util.Optional<io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "match",
+      "type" : "java.util.Optional<io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

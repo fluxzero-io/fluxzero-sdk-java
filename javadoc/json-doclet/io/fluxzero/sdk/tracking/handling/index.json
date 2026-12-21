@@ -10,6 +10,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.Association",
     "kind" : "annotation_type"
   }, {
+    "file" : "CompositeLocalPlan.json",
+    "name" : "CompositeLocalPlan",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.CompositeLocalPlan",
+    "kind" : "class"
+  }, {
     "file" : "DefaultHandlerFactory.json",
     "name" : "DefaultHandlerFactory",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory",
@@ -330,6 +335,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$DeferredCompletion",
     "kind" : "record"
   }, {
+    "file" : "LocalHandlerRegistry.DeferredPublication.json",
+    "name" : "LocalHandlerRegistry.DeferredPublication",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$DeferredPublication",
+    "kind" : "class"
+  }, {
     "file" : "LocalHandlerRegistry.LocalHandling.json",
     "name" : "LocalHandlerRegistry.LocalHandling",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$LocalHandling",
@@ -389,6 +399,21 @@
     "name" : "MetadataParameterResolver",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MetadataParameterResolver",
     "kind" : "class"
+  }, {
+    "file" : "MethodAlternatives.json",
+    "name" : "MethodAlternatives",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives",
+    "kind" : "class"
+  }, {
+    "file" : "MethodAlternatives.Key.json",
+    "name" : "MethodAlternatives.Key",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Key",
+    "kind" : "record"
+  }, {
+    "file" : "MethodAlternatives.Registration.json",
+    "name" : "MethodAlternatives.Registration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration",
+    "kind" : "interface"
   }, {
     "file" : "MutableHandler.json",
     "name" : "MutableHandler",

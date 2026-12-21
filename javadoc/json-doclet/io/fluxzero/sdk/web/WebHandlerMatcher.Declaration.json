@@ -1,0 +1,153 @@
+{
+  "name" : "Declaration",
+  "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration",
+  "packageName" : "io.fluxzero.sdk.web",
+  "kind" : "record",
+  "modifiers" : [ "final", "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : null,
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "body",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration.body",
+    "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "passive",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration.passive",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "route",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration.route",
+    "type" : "io.fluxzero.sdk.web.WebHandlerMatcher.Route",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "Declaration",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#Declaration",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "route",
+      "type" : "io.fluxzero.sdk.web.WebHandlerMatcher.Route",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "passive",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "body",
+      "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "body",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#body",
+    "returnType" : "io.fluxzero.sdk.web.WebBodyPolicy",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "passive",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#passive",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "route",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#route",
+    "returnType" : "io.fluxzero.sdk.web.WebHandlerMatcher.Route",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "body",
+    "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "passive",
+    "type" : "boolean",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "route",
+    "type" : "io.fluxzero.sdk.web.WebHandlerMatcher.Route",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

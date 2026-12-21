@@ -52,7 +52,7 @@
   }, {
     "name" : "preparedInterceptors",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler.preparedInterceptors",
-    "type" : "java.util.concurrent.ConcurrentHashMap<io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyKey,io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedInterceptorPlan>",
+    "type" : "java.util.concurrent.ConcurrentHashMap<io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyKey,io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyEntry>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -264,6 +264,11 @@
     "parameters" : [ {
       "name" : "nextInterceptor",
       "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "descriptor",
+      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
       "varArgs" : false,
       "annotations" : [ ]
     }, {

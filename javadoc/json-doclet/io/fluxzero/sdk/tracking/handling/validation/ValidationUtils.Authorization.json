@@ -1,0 +1,91 @@
+{
+  "name" : "Authorization",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization",
+  "packageName" : "io.fluxzero.sdk.tracking.handling.validation",
+  "kind" : "enum",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " Outcome of a policy check, including how the handler reports a refusal.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Enum<io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization>",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "Authorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization#Authorization",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "enforce",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization#enforce",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns true for admission, false for a silent skip, or throws the original refusal. "
+  }, {
+    "name" : "valueOf",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization#valueOf",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "values",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization#values",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization[]",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ {
+    "name" : "ALLOWED",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization.ALLOWED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "FORBIDDEN_FOR_USERS",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization.FORBIDDEN_FOR_USERS",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "SKIPPED",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization.SKIPPED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "UNAUTHENTICATED",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization.UNAUTHENTICATED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "UNAUTHORIZED",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization.UNAUTHORIZED",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

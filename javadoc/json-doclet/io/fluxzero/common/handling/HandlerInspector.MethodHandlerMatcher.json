@@ -74,6 +74,19 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "inputConstraint",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher.inputConstraint",
+    "type" : "java.lang.Class<?>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "invoker",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher.invoker",
     "type" : "io.fluxzero.common.reflection.MemberInvoker",
@@ -178,6 +191,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "resolvedInput",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher.resolvedInput",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "specificityResolverPlans",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher.specificityResolverPlans",
     "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.ParameterResolverPlan<M>>[]",
@@ -243,8 +264,54 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "MethodHandlerMatcher",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#MethodHandlerMatcher",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "executable",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "targetClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameterResolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super M>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "config",
+      "type" : "io.fluxzero.common.handling.HandlerConfiguration<? super M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolvedInput",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "ambiguousBindings",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#ambiguousBindings",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "asHandlerInput",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#asHandlerInput",
     "returnType" : "io.fluxzero.common.handling.HandlerInput<M>",
@@ -254,6 +321,22 @@
     "parameters" : [ {
       "name" : "message",
       "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "bestPossible",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#bestPossible",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "match",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -435,6 +518,37 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "compareBindings",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#compareBindings",
+    "returnType" : "int",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "other",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "mine",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "theirs",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "compareForMessage",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#compareForMessage",
     "returnType" : "int",
@@ -471,6 +585,22 @@
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#computeInputSpecificity",
     "returnType" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
     "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.common.handling.HandlerInput<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "computeInputSpecificity",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#computeInputSpecificity",
+    "returnType" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
+    "modifiers" : [ "private" ],
     "annotations" : [ {
       "annotationType" : "java.lang.SuppressWarnings",
       "values" : {
@@ -481,6 +611,11 @@
     "parameters" : [ {
       "name" : "input",
       "type" : "io.fluxzero.common.handling.HandlerInput<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "compareAlternatives",
+      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -705,7 +840,7 @@
       "annotations" : [ ]
     }, {
       "name" : "context",
-      "type" : "java.util.Set<java.lang.reflect.Parameter>",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>.Bindings",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -817,6 +952,95 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "hasSamePreparedSpecificity",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#hasSamePreparedSpecificity",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "other",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "input",
+      "type" : "io.fluxzero.common.handling.HandlerInput<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Checks the same tie as {@link #hasSameSpecificity} for payload-class-stable input plans. "
+  }, {
+    "name" : "hasSameSpecificity",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#hasSameSpecificity",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "other",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether both applicable methods have the same priority and resolve the same specific input type for\n this message, before parameter count and inspection order break ties. Unrelated types are distinct even\n when neither is more specific than the other.\n"
+  }, {
+    "name" : "hasSameSpecificity",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#hasSameSpecificity",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "other",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "first",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "second",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Compares the actual argument bindings of two matched methods without resolving dynamic context again. "
+  }, {
+    "name" : "indexInputs",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#indexInputs",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "byInput",
+      "type" : "java.util.Map<java.lang.Class<?>,java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "inputPayloadClass",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#inputPayloadClass",
     "returnType" : "java.lang.Class<?>",
@@ -884,6 +1108,22 @@
     "parameters" : [ {
       "name" : "input",
       "type" : "io.fluxzero.common.handling.HandlerInput<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "inputType",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#inputType",
+    "returnType" : "java.lang.Class<?>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -964,6 +1204,32 @@
     }, {
       "name" : "instanceType",
       "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "moreSpecific",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#moreSpecific",
+    "returnType" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "result",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "priority",
+      "type" : "int",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1355,7 +1621,7 @@
       "annotations" : [ ]
     }, {
       "name" : "context",
-      "type" : "java.util.Set<java.lang.reflect.Parameter>",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>.Bindings",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1402,7 +1668,44 @@
       "annotations" : [ ]
     }, {
       "name" : "context",
-      "type" : "java.util.Set<java.lang.reflect.Parameter>",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>.Bindings",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "samePriority",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#samePriority",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "other",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "specificity",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher#specificity",
+    "returnType" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher.Specificity",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "invoker",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1429,6 +1732,12 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "Bindings",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$Bindings",
+    "kind" : "class",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ]
+  }, {
     "name" : "BoundHandlerMethod",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$BoundHandlerMethod",
     "kind" : "class",
@@ -1439,6 +1748,12 @@
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$BoundHandlerMethodPlan",
     "kind" : "class",
     "modifiers" : [ "private" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "DescribedInvoker",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$DescribedInvoker",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
     "name" : "DescribedParameters",

@@ -52,7 +52,7 @@
   }, {
     "name" : "methodHandlers",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$ObjectHandlerMatcher.methodHandlers",
-    "type" : "java.util.List<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>>",
+    "type" : "java.util.List<? extends io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -82,7 +82,7 @@
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "methodHandlers",
-      "type" : "java.util.List<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>>",
+      "type" : "java.util.List<? extends io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>>",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -247,6 +247,32 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getInvokerOrNull",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$ObjectHandlerMatcher#getInvokerOrNull",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visited",
+      "type" : "java.util.Map<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>,io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Retains matches and misses for a subsequent choice among the same dynamic candidates. "
+  }, {
     "name" : "matchingMethods",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$ObjectHandlerMatcher#matchingMethods",
     "returnType" : "java.util.stream.Stream<java.lang.reflect.Executable>",
@@ -311,6 +337,32 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "prepareWinner",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$ObjectHandlerMatcher#prepareWinner",
+    "returnType" : "io.fluxzero.common.handling.HandlerMethodPreparation<M>",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.common.handling.HandlerInput<M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "candidates",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerMethodApplicability<M>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "selected",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Finalizes a payload-class-stable match after all methods have been prepared and ranked.\n The default uses the ordinary winner. Implementations may retain equally ranked candidates\n for a decision that must be repeated for each invocation.\n"
+  }, {
     "name" : "selectInvoker",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$ObjectHandlerMatcher#selectInvoker",
     "returnType" : "io.fluxzero.common.handling.HandlerInspector.ObjectHandlerMatcher.SelectedInvoker",
@@ -325,6 +377,11 @@
     }, {
       "name" : "message",
       "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visited",
+      "type" : "java.util.Map<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>,io.fluxzero.common.handling.HandlerInvoker>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -346,6 +403,11 @@
     }, {
       "name" : "message",
       "type" : "M",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visited",
+      "type" : "java.util.Map<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,M>,io.fluxzero.common.handling.HandlerInvoker>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

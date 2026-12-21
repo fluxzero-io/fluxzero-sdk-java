@@ -271,6 +271,75 @@
     "varArgs" : false,
     "documentation" : " Asserts that an executable return value satisfies constraints declared on the method or constructor return value.\n\n @param target      the target object for method invocation (ignored for constructors and static methods)\n @param executable  the executable that produced the value\n @param returnValue returned value\n"
   }, {
+    "name" : "authorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#authorization",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "user",
+      "type" : "io.fluxzero.sdk.tracking.handling.authentication.User",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "jakarta.annotation.Nullable",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Evaluates the effective method policy once. Ordinary refusals can be compared without throwing.\n Exceptions from the user or role provider propagate to the caller.\n @hidden\n"
+  }, {
+    "name" : "authorize",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#authorize",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "user",
+      "type" : "io.fluxzero.sdk.tracking.handling.authentication.User",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "jakarta.annotation.Nullable",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "requiredRoles",
+      "type" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.RequiredRole[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "canIgnoreSilently",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#canIgnoreSilently",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "roles",
+      "type" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.RequiredRole[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "canIgnoreSilently",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#canIgnoreSilently",
     "returnType" : "boolean",
@@ -286,6 +355,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns whether authorization for a payload can reject a request without throwing an exception.\n Such requests must be filtered during handler selection rather than treated as successful invocations.\n\n @param payloadType the payload type to inspect\n @return whether the effective policy can silently reject a user\n"
+  }, {
+    "name" : "canIgnoreSilently",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#canIgnoreSilently",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether a refusal of this handler method can silently skip the invocation. "
   }, {
     "name" : "checkValidity",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#checkValidity",
@@ -629,6 +719,27 @@
     "varArgs" : true,
     "documentation" : " Returns {@code true} if the given object is valid using the current Fluxzero {@link Validator} and validation\n groups.\n\n @param object the object to validate\n @param groups optional validation groups\n @return {@code true} if valid, {@code false} otherwise\n"
   }, {
+    "name" : "prepareAuthorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#prepareAuthorization",
+    "returnType" : "java.util.function.Function<io.fluxzero.sdk.tracking.handling.authentication.User,io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Binds the effective role requirements once while checking the supplied user on every invocation.\n @hidden\n"
+  }, {
     "name" : "requiresAuthorization",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#requiresAuthorization",
     "returnType" : "boolean",
@@ -685,6 +796,12 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "Authorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization",
+    "kind" : "enum",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "RequiredRole",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$RequiredRole",
     "kind" : "record",

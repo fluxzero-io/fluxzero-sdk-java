@@ -32,6 +32,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "deferredLookup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.deferredLookup",
+    "type" : "java.lang.ScopedValue<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "dispatchInterceptor",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.dispatchInterceptor",
     "type" : "io.fluxzero.sdk.publishing.DispatchInterceptor",
@@ -641,6 +649,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "mayDefer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#mayDefer",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether this match may have to wait for an earlier local responder.\n @hidden\n"
+  }, {
     "name" : "payloadClass",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#payloadClass",
     "returnType" : "java.lang.Class<?>",
@@ -807,6 +831,12 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$DeferredCompletion",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "DeferredPublication",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$DeferredPublication",
+    "kind" : "class",
+    "modifiers" : [ "final", "private" ],
     "annotations" : [ ]
   }, {
     "name" : "LocalHandling",

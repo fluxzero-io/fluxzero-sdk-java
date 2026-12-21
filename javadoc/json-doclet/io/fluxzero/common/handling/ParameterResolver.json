@@ -15,6 +15,27 @@
   "fields" : [ ],
   "constructors" : [ ],
   "methods" : [ {
+    "name" : "alwaysMatches",
+    "qualifiedName" : "io.fluxzero.common.handling.ParameterResolver#alwaysMatches",
+    "returnType" : "boolean",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methodAnnotation",
+      "type" : "java.lang.annotation.Annotation",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether this resolver always claims this parameter, even when its message-dependent test can reject the\n method. Returning true means no later resolver can supply the argument or determine its specificity.\n"
+  }, {
     "name" : "determinesSpecificity",
     "qualifiedName" : "io.fluxzero.common.handling.ParameterResolver#determinesSpecificity",
     "returnType" : "boolean",

@@ -30,6 +30,16 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor$RefreshedUser",
     "kind" : "record"
   }, {
+    "file" : "AuthenticatingInterceptor.Replacement.json",
+    "name" : "AuthenticatingInterceptor.Replacement",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor$Replacement",
+    "kind" : "record"
+  }, {
+    "file" : "AuthenticatingInterceptor.SenderInvoker.json",
+    "name" : "AuthenticatingInterceptor.SenderInvoker",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor$SenderInvoker",
+    "kind" : "class"
+  }, {
     "file" : "AuthenticatingInterceptor.SkippableInvoker.json",
     "name" : "AuthenticatingInterceptor.SkippableInvoker",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AuthenticatingInterceptor$SkippableInvoker",
@@ -59,6 +69,21 @@
     "name" : "ForbidsUser",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.ForbidsUser",
     "kind" : "annotation_type"
+  }, {
+    "file" : "HandlerAuthorization.json",
+    "name" : "HandlerAuthorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization",
+    "kind" : "class"
+  }, {
+    "file" : "HandlerAuthorization.Group.json",
+    "name" : "HandlerAuthorization.Group",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization$Group",
+    "kind" : "class"
+  }, {
+    "file" : "HandlerAuthorization.Pending.json",
+    "name" : "HandlerAuthorization.Pending",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.HandlerAuthorization$Pending",
+    "kind" : "class"
   }, {
     "file" : "NoOpUserProvider.json",
     "name" : "NoOpUserProvider",

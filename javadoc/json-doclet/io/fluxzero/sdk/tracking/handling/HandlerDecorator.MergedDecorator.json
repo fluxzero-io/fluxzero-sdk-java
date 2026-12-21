@@ -41,6 +41,43 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "append",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator$MergedDecorator#append",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "decorator",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "result",
+      "type" : "java.util.List<io.fluxzero.sdk.tracking.handling.HandlerDecorator>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "components",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator$MergedDecorator#components",
+    "returnType" : "java.util.List<io.fluxzero.sdk.tracking.handling.HandlerDecorator>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "chain",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "wrap",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerDecorator$MergedDecorator#wrap",
     "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",

@@ -10,9 +10,9 @@
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
   "fields" : [ {
-    "name" : "method",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry.method",
-    "type" : "java.lang.reflect.Executable",
+    "name" : "key",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry.key",
+    "type" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyKey",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -25,14 +25,6 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
-  }, {
-    "name" : "targetClass",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry.targetClass",
-    "type" : "java.lang.Class<?>",
-    "modifiers" : [ "final", "private" ],
-    "annotations" : [ ],
-    "documentation" : null,
-    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "PreparedPolicyEntry",
@@ -41,13 +33,8 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "targetClass",
-      "type" : "java.lang.Class<?>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "method",
-      "type" : "java.lang.reflect.Executable",
+      "name" : "key",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyKey",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -88,9 +75,9 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "method",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry#method",
-    "returnType" : "java.lang.reflect.Executable",
+    "name" : "key",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry#key",
+    "returnType" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyKey",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -102,17 +89,6 @@
     "name" : "plan",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry#plan",
     "returnType" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedInterceptorPlan",
-    "modifiers" : [ "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "targetClass",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor$PreparedInterceptedHandler$PreparedPolicyEntry#targetClass",
-    "returnType" : "java.lang.Class<?>",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -134,18 +110,13 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
-    "name" : "method",
-    "type" : "java.lang.reflect.Executable",
+    "name" : "key",
+    "type" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedPolicyKey",
     "annotations" : [ ],
     "documentation" : null
   }, {
     "name" : "plan",
     "type" : "io.fluxzero.sdk.tracking.handling.HandlerInterceptor.PreparedInterceptedHandler.PreparedInterceptorPlan",
-    "annotations" : [ ],
-    "documentation" : null
-  }, {
-    "name" : "targetClass",
-    "type" : "java.lang.Class<?>",
     "annotations" : [ ],
     "documentation" : null
   } ],

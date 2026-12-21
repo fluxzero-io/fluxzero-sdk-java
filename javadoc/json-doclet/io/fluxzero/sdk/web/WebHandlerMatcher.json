@@ -59,6 +59,36 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "WebHandlerMatcher",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#WebHandlerMatcher",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methodHandlerMatchers",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routeRegistry",
+      "type" : "io.fluxzero.sdk.web.WebRouteRegistry",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "selection",
+      "type" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.Registration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "methods" : [ {
     "name" : "automaticOptionsMatcher",
@@ -166,6 +196,47 @@
     "name" : "create",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#create",
     "returnType" : "io.fluxzero.sdk.web.WebHandlerMatcher",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameterResolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "config",
+      "type" : "io.fluxzero.common.handling.HandlerConfiguration<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routeRegistry",
+      "type" : "io.fluxzero.sdk.web.WebRouteRegistry",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "selection",
+      "type" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.Registration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "create",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#create",
+    "returnType" : "io.fluxzero.sdk.web.WebHandlerMatcher",
     "modifiers" : [ "public", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -219,6 +290,42 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Creates a matcher using a shared route registry. The registry must come from {@link #createRouteRegistry()};\n other values cause {@link IllegalArgumentException}.\n"
+  }, {
+    "name" : "create",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#create",
+    "returnType" : "io.fluxzero.sdk.web.WebHandlerMatcher",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameterResolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "config",
+      "type" : "io.fluxzero.common.handling.HandlerConfiguration<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routeRegistry",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "selection",
+      "type" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.Registration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Registers the routes once and compiles any alternative matchers against that same route table.\n @hidden\n"
   }, {
     "name" : "createRouteRegistry",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#createRouteRegistry",
@@ -303,6 +410,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "groupRoutes",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#groupRoutes",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "selection",
+      "type" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.Registration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "matchingMethods",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher#matchingMethods",
     "returnType" : "java.util.stream.Stream<java.lang.reflect.Executable>",
@@ -374,11 +497,34 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "Declaration",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Route",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Route",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "WebMethodMatcher",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher",
-    "kind" : "record",
+    "kind" : "class",
     "modifiers" : [ "final", "static" ],
-    "annotations" : [ ]
+    "annotations" : [ {
+      "annotationType" : "lombok.RequiredArgsConstructor",
+      "values" : {}
+    }, {
+      "annotationType" : "lombok.Getter",
+      "values" : {}
+    }, {
+      "annotationType" : "lombok.experimental.Accessors",
+      "values" : {
+        "fluent" : "true"
+      }
+    } ]
   }, {
     "name" : "WebRouteHandler",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebRouteHandler",

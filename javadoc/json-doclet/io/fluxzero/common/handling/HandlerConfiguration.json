@@ -86,6 +86,17 @@
     "documentation" : " Optional hook to validate resolved arguments before invoking a handler method.\n",
     "constantValue" : null
   }, {
+    "name" : "requiresResolvedInput",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerConfiguration.requiresResolvedInput",
+    "type" : "java.util.function.BiPredicate<java.lang.Class<?>,java.lang.reflect.Executable>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Builder.Default",
+      "values" : {}
+    } ],
+    "documentation" : " If any matching method requires resolved input ordering, rank the whole registration by its\n payload bindings. Other registrations retain their declared parameter order for compatibility.\n",
+    "constantValue" : null
+  }, {
     "name" : "samePriorityMethodComparator",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerConfiguration.samePriorityMethodComparator",
     "type" : "java.util.Comparator<java.lang.reflect.Executable>",

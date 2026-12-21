@@ -2,14 +2,41 @@
   "name" : "WebMethodMatcher",
   "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher",
   "packageName" : "io.fluxzero.sdk.web",
-  "kind" : "record",
+  "kind" : "class",
   "modifiers" : [ "final", "static" ],
-  "annotations" : [ ],
+  "annotations" : [ {
+    "annotationType" : "lombok.RequiredArgsConstructor",
+    "values" : {}
+  }, {
+    "annotationType" : "lombok.Getter",
+    "values" : {}
+  }, {
+    "annotationType" : "lombok.experimental.Accessors",
+    "values" : {
+      "fluent" : "true"
+    }
+  } ],
   "documentation" : null,
   "typeParameters" : [ ],
-  "superClass" : "java.lang.Record",
+  "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.web.WebHandlerMatcher.WebRouteHandler" ],
   "fields" : [ {
+    "name" : "group",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher.group",
+    "type" : "io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "headGroup",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher.headGroup",
+    "type" : "io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "matcher",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher.matcher",
     "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
@@ -32,17 +59,7 @@
     "modifiers" : [ ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "matcher",
-      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "pattern",
-      "type" : "io.fluxzero.sdk.web.WebPattern",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -60,22 +77,6 @@
     "parameters" : [ {
       "name" : "message",
       "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "equals",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher#equals",
-    "returnType" : "boolean",
-    "modifiers" : [ "final", "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "o",
-      "type" : "java.lang.Object",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -107,24 +108,18 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "hashCode",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher#hashCode",
-    "returnType" : "int",
-    "modifiers" : [ "final", "public" ],
+    "name" : "matcherFor",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher#matcherFor",
+    "returnType" : "io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "matcher",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher#matcher",
-    "returnType" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
-    "modifiers" : [ "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -147,40 +142,8 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
-  }, {
-    "name" : "pattern",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher#pattern",
-    "returnType" : "io.fluxzero.sdk.web.WebPattern",
-    "modifiers" : [ "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "toString",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher#toString",
-    "returnType" : "java.lang.String",
-    "modifiers" : [ "final", "public" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
   } ],
   "enumConstants" : [ ],
-  "recordComponents" : [ {
-    "name" : "matcher",
-    "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
-    "annotations" : [ ],
-    "documentation" : null
-  }, {
-    "name" : "pattern",
-    "type" : "io.fluxzero.sdk.web.WebPattern",
-    "annotations" : [ ],
-    "documentation" : null
-  } ],
+  "recordComponents" : [ ],
   "nestedTypes" : [ ]
 }

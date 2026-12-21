@@ -1093,6 +1093,22 @@
     "varArgs" : false,
     "documentation" : " Runs the task with this message installed as the current message, restoring the enclosing context afterward.\n"
   }, {
+    "name" : "runInNewBatch",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#runInNewBatch",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "action",
+      "type" : "java.lang.Runnable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Runs a deferred local invocation in its own batch. A captured message context does not own\n the completing thread's batch resources or its pending callbacks.\n @hidden\n"
+  }, {
     "name" : "segmentOf",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#segmentOf",
     "returnType" : "int",

@@ -60,6 +60,11 @@
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher",
     "kind" : "class"
   }, {
+    "file" : "HandlerInspector.MethodHandlerMatcher.Bindings.json",
+    "name" : "HandlerInspector.MethodHandlerMatcher.Bindings",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$Bindings",
+    "kind" : "class"
+  }, {
     "file" : "HandlerInspector.MethodHandlerMatcher.BoundHandlerMethod.json",
     "name" : "HandlerInspector.MethodHandlerMatcher.BoundHandlerMethod",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$BoundHandlerMethod",
@@ -68,6 +73,11 @@
     "file" : "HandlerInspector.MethodHandlerMatcher.BoundHandlerMethodPlan.json",
     "name" : "HandlerInspector.MethodHandlerMatcher.BoundHandlerMethodPlan",
     "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$BoundHandlerMethodPlan",
+    "kind" : "class"
+  }, {
+    "file" : "HandlerInspector.MethodHandlerMatcher.DescribedInvoker.json",
+    "name" : "HandlerInspector.MethodHandlerMatcher.DescribedInvoker",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector$MethodHandlerMatcher$DescribedInvoker",
     "kind" : "class"
   }, {
     "file" : "HandlerInspector.MethodHandlerMatcher.DescribedParameters.json",

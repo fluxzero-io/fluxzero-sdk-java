@@ -1,0 +1,290 @@
+{
+  "name" : "MethodAlternatives",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives",
+  "packageName" : "io.fluxzero.sdk.tracking.handling",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Equally ranked methods within one registration. Probes are lazy and local to a single target\n and message. A request may need an active response even when its ordinary winner is passive.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "answer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.answer",
+    "type" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "available",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.available",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "expired",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.expired",
+    "type" : "java.util.function.BiPredicate<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "firstActive",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.firstActive",
+    "type" : "int",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "http",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.http",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "message",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.message",
+    "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "methods",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.methods",
+    "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "original",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.original",
+    "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "target",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.target",
+    "type" : "java.lang.Object",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "visited",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.visited",
+    "type" : "java.util.Map<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>,io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "winner",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives.winner",
+    "type" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "MethodAlternatives",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#MethodAlternatives",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "original",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "winner",
+      "type" : "io.fluxzero.common.handling.HandlerInvoker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "http",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "expired",
+      "type" : "java.util.function.BiPredicate<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "visited",
+      "type" : "java.util.Map<io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>,io.fluxzero.common.handling.HandlerInvoker>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Retains earlier hits and misses so a dynamic parameter or filter is evaluated only once. "
+  } ],
+  "methods" : [ {
+    "name" : "answer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#answer",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The ordinary available match, preferring a responder for requests. "
+  }, {
+    "name" : "group",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#group",
+    "returnType" : "java.util.Map<java.lang.reflect.Executable,java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routes",
+      "type" : "java.util.Map<java.lang.reflect.Executable,?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "broad",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stateful",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "preference",
+      "type" : "java.util.Comparator<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "needed",
+      "type" : "java.util.function.Predicate<java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Indexes compatible declarations once. HTTP supplies its route declarations. Other messages\n use actual parameter bindings to narrow the index further when a message arrives.\n"
+  }, {
+    "name" : "hasActiveAnswer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#hasActiveAnswer",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the matched request has a non-passive method for a response or failure. "
+  }, {
+    "name" : "match",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#match",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the applicable method at this position or null when it cannot compete. "
+  }, {
+    "name" : "ordinary",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#ordinary",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Preserves the ordinary winner when all candidates expired, including its expiry handling. "
+  }, {
+    "name" : "peer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#peer",
+    "returnType" : "io.fluxzero.common.handling.HandlerInvoker",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "method",
+      "type" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "removeOverridden",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives#removeOverridden",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "candidates",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ {
+    "name" : "Key",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Key",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Registration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "static" ],
+    "annotations" : [ ]
+  } ]
+}

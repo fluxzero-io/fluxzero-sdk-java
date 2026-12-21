@@ -1,0 +1,82 @@
+{
+  "name" : "Registration",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration",
+  "packageName" : "io.fluxzero.sdk.tracking.handling",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " Compiles alternatives from the methods in a single registration.\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ {
+    "name" : "afterRouting",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration#afterRouting",
+    "returnType" : "java.util.function.BiFunction<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.common.handling.HandlerInvoker,io.fluxzero.common.handling.HandlerInvoker>",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "hasMembers",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "After member discovery, supplies a final match step for routed targets, or null if unnecessary. "
+  }, {
+    "name" : "broad",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration#broad",
+    "returnType" : "boolean",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether matching can cross different declarations. "
+  }, {
+    "name" : "groups",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration#groups",
+    "returnType" : "java.util.Map<java.lang.reflect.Executable,? extends io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "declarations",
+      "type" : "java.util.Map<java.lang.reflect.Executable,?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Builds a matcher for each declaration having alternatives within a group. "
+  }, {
+    "name" : "register",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.MethodAlternatives$Registration#register",
+    "returnType" : "boolean",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Registers all declarations and indicates whether grouping is needed. "
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

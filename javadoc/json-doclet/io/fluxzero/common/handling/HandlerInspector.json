@@ -229,6 +229,79 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Inspects the given class for methods matching the specified annotation and builds a {@link HandlerMatcher}.\n <p>\n This matcher can later be used to resolve a {@link HandlerInvoker} for a target object and message.\n </p>\n\n @param targetClass        the class containing handler methods\n @param parameterResolvers resolvers for handler method parameters\n @param methodAnnotation   the annotation to detect handler methods (e.g. {@code @HandleCommand})\n"
+  }, {
+    "name" : "inspectMethods",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector#inspectMethods",
+    "returnType" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "M" ],
+    "parameters" : [ {
+      "name" : "targetClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "executables",
+      "type" : "java.util.Collection<? extends java.lang.reflect.Executable>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameterResolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super M>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "config",
+      "type" : "io.fluxzero.common.handling.HandlerConfiguration<? super M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "inspectMethods",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector#inspectMethods",
+    "returnType" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "M" ],
+    "parameters" : [ {
+      "name" : "targetClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parameterResolvers",
+      "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super M>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "config",
+      "type" : "io.fluxzero.common.handling.HandlerConfiguration<? super M>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Compiles the ordered method matchers used by {@link #inspect}. A specialized matcher can reuse the same\n parameter plans and ordinary selection order without inspecting each method a second time.\n"
+  }, {
+    "name" : "potentialAlternatives",
+    "qualifiedName" : "io.fluxzero.common.handling.HandlerInspector#potentialAlternatives",
+    "returnType" : "java.util.Map<java.lang.reflect.Executable,java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>>>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "M" ],
+    "parameters" : [ {
+      "name" : "methods",
+      "type" : "java.util.List<io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<M>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Indexes methods that could resolve the same input, in the supplied preference order. A prepared context\n parameter such as metadata cannot identify a payload. Dynamic resolvers may admit several input types,\n so callers must still check applicability and {@link MethodHandlerMatcher#hasSameSpecificity} for the message.\n Methods without a possible peer have no entry.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

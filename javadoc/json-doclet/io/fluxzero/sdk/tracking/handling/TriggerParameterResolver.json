@@ -49,6 +49,30 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "alwaysMatches",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver#alwaysMatches",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "methodAnnotation",
+      "type" : "java.lang.annotation.Annotation",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "filterMessage",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.TriggerParameterResolver#filterMessage",
     "returnType" : "boolean",

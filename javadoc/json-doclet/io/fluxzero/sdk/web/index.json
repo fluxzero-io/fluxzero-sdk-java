@@ -570,10 +570,20 @@
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher$LimitedRequest",
     "kind" : "record"
   }, {
+    "file" : "WebHandlerMatcher.Declaration.json",
+    "name" : "WebHandlerMatcher.Declaration",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Declaration",
+    "kind" : "record"
+  }, {
+    "file" : "WebHandlerMatcher.Route.json",
+    "name" : "WebHandlerMatcher.Route",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$Route",
+    "kind" : "record"
+  }, {
     "file" : "WebHandlerMatcher.WebMethodMatcher.json",
     "name" : "WebHandlerMatcher.WebMethodMatcher",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher",
-    "kind" : "record"
+    "kind" : "class"
   }, {
     "file" : "WebHandlerMatcher.WebRouteHandler.json",
     "name" : "WebHandlerMatcher.WebRouteHandler",

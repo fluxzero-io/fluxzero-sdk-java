@@ -40,6 +40,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils",
     "kind" : "class"
   }, {
+    "file" : "ValidationUtils.Authorization.json",
+    "name" : "ValidationUtils.Authorization",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$Authorization",
+    "kind" : "enum"
+  }, {
     "file" : "ValidationUtils.RequiredRole.json",
     "name" : "ValidationUtils.RequiredRole",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils$RequiredRole",
