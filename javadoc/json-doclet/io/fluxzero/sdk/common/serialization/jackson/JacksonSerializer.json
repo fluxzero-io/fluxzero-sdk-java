@@ -172,6 +172,21 @@
   }, {
     "name" : "JacksonSerializer",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#JacksonSerializer",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "JacksonSerializer",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#JacksonSerializer",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -389,6 +404,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "fork",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#fork",
+    "returnType" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Copies the current aliases and caster registrations without sharing future registrations or listeners. "
   }, {
     "name" : "fromDocument",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#fromDocument",

@@ -16,7 +16,7 @@
   "documentation" : null,
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ "io.fluxzero.sdk.configuration.FluxzeroBuilder" ],
+  "interfaces" : [ "io.fluxzero.sdk.configuration.FluxzeroBuilder", "java.lang.Cloneable" ],
   "fields" : [ {
     "name" : "AUTOMATIC_MODEL_HANDLING_PROPERTY",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.AUTOMATIC_MODEL_HANDLING_PROPERTY",
@@ -101,8 +101,21 @@
     "name" : "batchInterceptors",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.batchInterceptors",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.tracking.BatchInterceptor>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "built",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.built",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
     "documentation" : null,
     "constantValue" : null
   }, {
@@ -125,7 +138,7 @@
     "name" : "clock",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.clock",
     "type" : "io.fluxzero.common.DelegatingClock",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -141,7 +154,7 @@
     "name" : "customConsumerConfigurations",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.customConsumerConfigurations",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.tracking.ConsumerConfiguration>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -149,7 +162,7 @@
     "name" : "defaultConsumerConfigurations",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.defaultConsumerConfigurations",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,io.fluxzero.sdk.tracking.ConsumerConfiguration>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -293,7 +306,7 @@
     "name" : "dispatchInterceptors",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.dispatchInterceptors",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.publishing.DispatchInterceptor>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -325,7 +338,7 @@
     "name" : "handlerDecorators",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.handlerDecorators",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.tracking.handling.HandlerDecorator>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -429,7 +442,7 @@
     "name" : "packageAliases",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.packageAliases",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -453,7 +466,7 @@
     "name" : "registeredBatchInterceptors",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.registeredBatchInterceptors",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.tracking.BatchInterceptor>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -461,7 +474,7 @@
     "name" : "registeredDispatchInterceptors",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.registeredDispatchInterceptors",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.publishing.DispatchInterceptor>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -469,7 +482,7 @@
     "name" : "registeredHandlerDecorators",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.registeredHandlerDecorators",
     "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<io.fluxzero.sdk.tracking.handling.HandlerDecorator>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -477,7 +490,7 @@
     "name" : "registeredParameterResolvers",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.registeredParameterResolvers",
     "type" : "java.util.List<io.fluxzero.common.handling.ParameterResolver<? super io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -506,6 +519,19 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "resourcesClaimed",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.resourcesClaimed",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "runtimeDocumentStore",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.runtimeDocumentStore",
     "type" : "io.fluxzero.sdk.persisting.search.DocumentStore",
@@ -517,7 +543,7 @@
     "name" : "schedulingInterceptor",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.schedulingInterceptor",
     "type" : "io.fluxzero.sdk.scheduling.SchedulingInterceptor",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -527,6 +553,19 @@
     "type" : "io.fluxzero.sdk.common.serialization.Serializer",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "serializerConfigured",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.serializerConfigured",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
     "documentation" : null,
     "constantValue" : null
   }, {
@@ -549,7 +588,7 @@
     "name" : "typeAliases",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.typeAliases",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -567,6 +606,19 @@
     "type" : "io.fluxzero.sdk.tracking.handling.validation.Validator",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "validatorConfigured",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder.validatorConfigured",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
     "documentation" : null,
     "constantValue" : null
   }, {
@@ -807,6 +859,17 @@
       "annotationType" : "java.lang.Override",
       "values" : {}
     } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "claimResources",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#claimResources",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
     "thrownTypes" : [ ],
@@ -1091,6 +1154,33 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "copyConfiguration",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#copyConfiguration",
+    "returnType" : "io.fluxzero.sdk.configuration.DefaultFluxzero.Builder",
+    "modifiers" : [ "private", "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "copyLists",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#copyLists",
+    "returnType" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<T>>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "java.util.Map<io.fluxzero.common.MessageType,java.util.List<T>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -1782,6 +1872,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "newBuilder",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#newBuilder",
+    "returnType" : "io.fluxzero.sdk.configuration.DefaultFluxzero.Builder",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "onMissingProtectedData",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#onMissingProtectedData",
     "returnType" : "io.fluxzero.sdk.publishing.dataprotection.MissingProtectedDataPolicy",
@@ -2281,6 +2382,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "snapshot",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#snapshot",
+    "returnType" : "java.util.function.Supplier<io.fluxzero.sdk.configuration.FluxzeroBuilder>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Captures the builder configuration for independent applications. Each supplied builder starts with\n its own clock, scheduler, caches and registrations. Configure any custom task scheduler on the new\n builder. The first application owns explicitly configured caches and forwarding. Later applications\n rebuild these resources. Explicitly supplied extensions such as validators, serializers and providers retain their identity.\n"
   }, {
     "name" : "taskScheduler",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero$Builder#taskScheduler",

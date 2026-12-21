@@ -37,6 +37,21 @@
   "constructors" : [ {
     "name" : "DefaultCasterChain",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain#DefaultCasterChain",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain<T,S>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "DefaultCasterChain",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain#DefaultCasterChain",
     "modifiers" : [ "protected" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -153,6 +168,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "copyOf",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain#copyOf",
+    "returnType" : "io.fluxzero.sdk.common.serialization.casting.CasterChain<I,O>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\""
+      }
+    } ],
+    "typeParameters" : [ "I", "O" ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.common.serialization.casting.CasterChain<I,O>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "inputTypeResolver",
+      "type" : "java.util.function.UnaryOperator<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Forks a chain produced by these factories, binding type resolution to the new serializer. "
   }, {
     "name" : "create",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain#create",

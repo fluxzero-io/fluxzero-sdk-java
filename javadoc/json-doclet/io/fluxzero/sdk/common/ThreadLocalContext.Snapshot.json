@@ -80,13 +80,13 @@
     "name" : "empty",
     "qualifiedName" : "io.fluxzero.sdk.common.ThreadLocalContext$Snapshot#empty",
     "returnType" : "io.fluxzero.sdk.common.ThreadLocalContext.Snapshot",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "public", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "Returns a context with no participating values, for work independent of the calling application. "
   }, {
     "name" : "isEmpty",
     "qualifiedName" : "io.fluxzero.sdk.common.ThreadLocalContext$Snapshot#isEmpty",

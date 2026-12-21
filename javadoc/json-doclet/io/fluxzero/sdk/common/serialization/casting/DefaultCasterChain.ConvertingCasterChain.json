@@ -154,6 +154,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "copy",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain$ConvertingCasterChain#copy",
+    "returnType" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain.ConvertingCasterChain<BEFORE,INTERNAL>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "resolver",
+      "type" : "java.util.function.UnaryOperator<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "inputRevisions",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.casting.DefaultCasterChain$ConvertingCasterChain#inputRevisions",
     "returnType" : "java.util.List<io.fluxzero.common.api.tracking.ConsumerFilter.PayloadType>",

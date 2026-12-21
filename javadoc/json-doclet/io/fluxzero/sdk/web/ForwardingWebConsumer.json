@@ -113,6 +113,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "fork",
+    "qualifiedName" : "io.fluxzero.sdk.web.ForwardingWebConsumer#fork",
+    "returnType" : "io.fluxzero.sdk.web.ForwardingWebConsumer",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates an independent forwarding consumer with the same configuration. "
+  }, {
     "name" : "getCorrelationData",
     "qualifiedName" : "io.fluxzero.sdk.web.ForwardingWebConsumer#getCorrelationData",
     "returnType" : "java.util.Map<java.lang.String,java.lang.String>",

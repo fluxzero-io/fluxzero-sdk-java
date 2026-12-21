@@ -87,6 +87,21 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.common.serialization.AbstractSerializer<I>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Copies registrations into a serializer with independent alias lookups, caster chains and listeners. "
+  }, {
+    "name" : "AbstractSerializer",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#AbstractSerializer",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
       "name" : "casterCandidates",
       "type" : "java.util.Collection<?>",
       "varArgs" : false,
