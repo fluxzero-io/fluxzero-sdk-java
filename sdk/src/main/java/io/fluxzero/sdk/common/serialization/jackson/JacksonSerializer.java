@@ -155,6 +155,19 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
         this.inverter = inverter;
     }
 
+    private JacksonSerializer(JacksonSerializer source) {
+        super(source);
+        objectMapper = source.objectMapper;
+        singlePassLargePayloads = source.singlePassLargePayloads;
+        contentFilter = new JacksonContentFilter(objectMapper);
+        inverter = source.inverter;
+    }
+
+    /** Copies the current aliases and caster registrations without sharing future registrations or listeners. */
+    public JacksonSerializer fork() {
+        return new JacksonSerializer(this);
+    }
+
     /**
      * Returns a canonical string name for the given type.
      */

@@ -369,46 +369,50 @@ public class DefaultFluxzero implements Fluxzero {
 
     @Getter
     @Accessors(fluent = true)
-    public static class Builder implements FluxzeroBuilder {
+    public static class Builder implements FluxzeroBuilder, Cloneable {
         private static final String MAX_PUBLICATION_DEPTH_PROPERTY = "fluxzero.maxPublicationDepth";
         private static final int RELATIONSHIPS_CACHE_MAX_SIZE = 100_000;
         private static final LocalDate WEBREQUEST_ASYNC_HANDLING_DEFAULTS_VERSION = LocalDate.of(2026, 6, 20);
         private static final LocalDate MODEL_ROUTING_DEFAULTS_VERSION = LocalDate.of(2026, 9, 10);
 
         private Serializer serializer = new JacksonSerializer();
+        @Getter(AccessLevel.NONE) private boolean serializerConfigured;
         private Serializer snapshotSerializer = serializer;
         private CorrelationDataProvider correlationDataProvider = DefaultCorrelationDataProvider.INSTANCE;
         private DocumentSerializer documentSerializer = (JacksonSerializer) serializer;
-        private final Map<String, String> typeAliases = new LinkedHashMap<>();
-        private final Map<String, String> packageAliases = new LinkedHashMap<>();
+        private Map<String, String> typeAliases = new LinkedHashMap<>();
+        private Map<String, String> packageAliases = new LinkedHashMap<>();
 
-        private final Map<MessageType, ConsumerConfiguration> defaultConsumerConfigurations =
+        private Map<MessageType, ConsumerConfiguration> defaultConsumerConfigurations =
                 stream(MessageType.values()).collect(toMap(identity(), this::getDefaultConsumerConfiguration));
-        private final Map<MessageType, List<ConsumerConfiguration>> customConsumerConfigurations =
+        private Map<MessageType, List<ConsumerConfiguration>> customConsumerConfigurations =
                 stream(MessageType.values()).collect(toMap(identity(), messageType -> new ArrayList<>()));
         private Map<MessageType, ConsumerConfiguration> resolvedDefaultConsumerConfigurations;
         private Map<MessageType, List<ConsumerConfiguration>> resolvedCustomConsumerConfigurations;
-        private final List<ParameterResolver<? super DeserializingMessage>> registeredParameterResolvers =
+        private List<ParameterResolver<? super DeserializingMessage>> registeredParameterResolvers =
                 new ArrayList<>();
         private List<ParameterResolver<? super DeserializingMessage>> parameterResolvers = List.of();
-        private final Map<MessageType, List<DispatchInterceptor>> registeredDispatchInterceptors = new HashMap<>();
-        private final Map<MessageType, List<HandlerDecorator>> registeredHandlerDecorators = new HashMap<>();
-        private final Map<MessageType, List<BatchInterceptor>> registeredBatchInterceptors = new HashMap<>();
-        private final Map<MessageType, List<DispatchInterceptor>> dispatchInterceptors =
+        private Map<MessageType, List<DispatchInterceptor>> registeredDispatchInterceptors = new HashMap<>();
+        private Map<MessageType, List<HandlerDecorator>> registeredHandlerDecorators = new HashMap<>();
+        private Map<MessageType, List<BatchInterceptor>> registeredBatchInterceptors = new HashMap<>();
+        private Map<MessageType, List<DispatchInterceptor>> dispatchInterceptors =
                 stream(MessageType.values()).collect(toMap(identity(), messageType -> List.of()));
-        private final Map<MessageType, List<HandlerDecorator>> handlerDecorators =
+        private Map<MessageType, List<HandlerDecorator>> handlerDecorators =
                 stream(MessageType.values()).collect(toMap(identity(), messageType -> List.of()));
-        private final Map<MessageType, List<BatchInterceptor>> batchInterceptors =
+        private Map<MessageType, List<BatchInterceptor>> batchInterceptors =
                 stream(MessageType.values()).collect(toMap(identity(), messageType -> List.of()));
-        private final DelegatingClock clock = new DelegatingClock();
+        private DelegatingClock clock = new DelegatingClock();
         private Validator validator = ValidationUtils.defaultValidator.getClass() == DefaultValidator.class
                 ? new DefaultValidator(clock) : ValidationUtils.defaultValidator;
-        private final SchedulingInterceptor schedulingInterceptor = new SchedulingInterceptor();
+        @Getter(AccessLevel.NONE) private boolean validatorConfigured;
+        private SchedulingInterceptor schedulingInterceptor = new SchedulingInterceptor();
         private DispatchInterceptor messageRoutingInterceptor;
         private TaskScheduler taskScheduler;
         private ForwardingWebConsumer forwardingWebConsumer;
         private Cache cache;
         private boolean cacheConfigured;
+        @Getter(AccessLevel.NONE) private boolean built;
+        @Getter(AccessLevel.NONE) private boolean resourcesClaimed;
         private Cache modelCache;
         private boolean modelCacheConfigured;
         private Cache relationshipsCache;
@@ -457,6 +461,77 @@ public class DefaultFluxzero implements Fluxzero {
         private ConsumerHandlingMode defaultConsumerHandlingMode = DEFAULT;
         private HostMetricsConfiguration hostMetricsConfiguration;
 
+        /**
+         * Captures the builder configuration for independent applications. Each supplied builder starts with
+         * its own clock, scheduler, caches and registrations. Configure any custom task scheduler on the new
+         * builder. The first application owns explicitly configured caches and forwarding. Later applications
+         * rebuild these resources. Explicitly supplied extensions such as validators, serializers and providers retain their identity.
+         */
+        public Supplier<FluxzeroBuilder> snapshot() {
+            return copyConfiguration()::newBuilder;
+        }
+
+        private Builder newBuilder() {
+            Builder copy = copyConfiguration();
+            copy.clock = new DelegatingClock();
+            if (!validatorConfigured && validator.getClass() == DefaultValidator.class) {
+                copy.validator = new DefaultValidator(copy.clock);
+            }
+            copy.taskScheduler = null;
+            copy.schedulingInterceptor = new SchedulingInterceptor();
+            copy.runtimeDocumentStore = null;
+            copy.modelCommitHandlerRegistry = null;
+            copy.claimResources();
+            return copy;
+        }
+
+        private void claimResources() {
+            if (resourcesClaimed) {
+                Cache original = cache;
+                cache = cacheConfigured ? cache.rebuild() : null;
+                modelCache = modelCache == original ? cache : modelCacheConfigured ? modelCache.rebuild() : null;
+                relationshipsCache = relationshipsCache == null ? null : relationshipsCache.rebuild();
+                forwardingWebConsumer = forwardingWebConsumer == null ? null : forwardingWebConsumer.fork();
+                resourcesClaimed = false;
+            }
+        }
+
+        private synchronized Builder copyConfiguration() {
+            Builder copy;
+            try {
+                copy = (Builder) super.clone();
+            } catch (CloneNotSupportedException impossible) {
+                throw new AssertionError(impossible);
+            }
+            copy.typeAliases = new LinkedHashMap<>(typeAliases);
+            copy.packageAliases = new LinkedHashMap<>(packageAliases);
+            copy.defaultConsumerConfigurations = new HashMap<>(defaultConsumerConfigurations);
+            copy.customConsumerConfigurations = copyLists(customConsumerConfigurations);
+            copy.resetResolvedConsumerConfigurations();
+            copy.registeredParameterResolvers = new ArrayList<>(registeredParameterResolvers);
+            copy.registeredDispatchInterceptors = copyLists(registeredDispatchInterceptors);
+            copy.registeredHandlerDecorators = copyLists(registeredHandlerDecorators);
+            copy.registeredBatchInterceptors = copyLists(registeredBatchInterceptors);
+            copy.parameterResolvers = List.of();
+            copy.dispatchInterceptors = new HashMap<>(dispatchInterceptors);
+            copy.handlerDecorators = new HashMap<>(handlerDecorators);
+            copy.batchInterceptors = new HashMap<>(batchInterceptors);
+            if (!serializerConfigured) {
+                copy.replaceSerializer(((JacksonSerializer) serializer).fork());
+                copy.serializerConfigured = false;
+            }
+            copy.resourcesClaimed |= built;
+            copy.built = false;
+            resourcesClaimed = true;
+            return copy;
+        }
+
+        private static <T> Map<MessageType, List<T>> copyLists(Map<MessageType, List<T>> source) {
+            Map<MessageType, List<T>> result = new HashMap<>();
+            source.forEach((type, list) -> result.put(type, new ArrayList<>(list)));
+            return result;
+        }
+
         @Override
         public Builder replaceSerializer(@NonNull Serializer serializer) {
             if (snapshotSerializer == this.serializer) {
@@ -465,6 +540,7 @@ public class DefaultFluxzero implements Fluxzero {
             if (documentSerializer == this.serializer && serializer instanceof DocumentSerializer) {
                 documentSerializer = (DocumentSerializer) serializer;
             }
+            serializerConfigured |= this.serializer != serializer;
             this.serializer = serializer;
             return this;
         }
@@ -522,7 +598,9 @@ public class DefaultFluxzero implements Fluxzero {
          */
         @Override
         public FluxzeroBuilder replaceValidator(@NonNull UnaryOperator<Validator> replaceFunction) {
-            this.validator = Objects.requireNonNull(replaceFunction.apply(validator));
+            Validator replacement = Objects.requireNonNull(replaceFunction.apply(validator));
+            validatorConfigured |= replacement != validator;
+            validator = replacement;
             return this;
         }
 
@@ -912,6 +990,8 @@ public class DefaultFluxzero implements Fluxzero {
 
         @Override
         public Fluxzero build(@NonNull Client client) {
+            claimResources();
+            built = true;
             var deliveryGuarantee = ApplicationProperties.getDefaultDeliveryGuarantee(propertySource);
             PropertySource shutdownProperties = propertySource;
             requestShutdownTimeout(shutdownProperties); // Validate before allocating application resources.

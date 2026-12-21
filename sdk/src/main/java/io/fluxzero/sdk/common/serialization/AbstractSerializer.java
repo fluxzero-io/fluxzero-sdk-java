@@ -116,6 +116,18 @@ public abstract class AbstractSerializer<I> implements Serializer {
         this.format = format;
     }
 
+    /** Copies registrations into a serializer with independent alias lookups, caster chains and listeners. */
+    protected AbstractSerializer(AbstractSerializer<I> source) {
+        this.format = source.format;
+        synchronized (source.typeAliasMonitor) {
+            typeAliases.putAll(source.typeAliases);
+            packageAliases.putAll(source.packageAliases);
+            typeAliasResolver = source.typeAliasResolver;
+        }
+        upcasterChain = DefaultCasterChain.copyOf(source.upcasterChain, this::resolveRegisteredTypeBeforeUpcasting);
+        downcasterChain = DefaultCasterChain.copyOf(source.downcasterChain, java.util.function.UnaryOperator.identity());
+    }
+
     /**
      * Serializes the given object into a byte-based {@link Data} object, using the specified format.
      *
