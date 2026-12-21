@@ -2324,9 +2324,9 @@ final class ModelReplayCursor {
                 targets.add(target);
                 heads.put(id, head);
                 if (firstRead && requiresReplay(target, historical, head)) {
-                    // Independent first lookups on different relationship paths stay selective. Continue to share
-                    // the bounded budget across paths and types once the caller traverses the same collection.
-                    int extra = parentId != null && !requestedPaths.add(new ReadPath(parentId, path))
+                    // Reads without placement retain their existing policy; first lookups on known paths stay selective.
+                    // Continue to share the bounded budget across paths and types during collection traversal.
+                    int extra = parentId == null || !requestedPaths.add(new ReadPath(parentId, path))
                             ? readAhead.slotsForNextRead() : 0;
                     // Inspect at most one batch of unread siblings, even when none fit.
                     int limit = Math.min(readAhead.remaining, GraphReadAhead.MAX_BATCH);

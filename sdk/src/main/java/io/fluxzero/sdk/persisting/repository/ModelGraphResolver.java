@@ -224,8 +224,8 @@ public interface ModelGraphResolver {
         /**
          * Reads the same pinned value through its original parent and relationship path. These are navigation hints
          * for bounded read-ahead only: they must not alter the value or its boundary. A null parent means no child
-         * placement is known; a null path with a parent denotes a pathless relationship. Custom suppliers retain
-         * their ordinary read behavior by default.
+         * placement is known and the existing read-ahead policy applies; a null path with a parent denotes a
+         * pathless relationship. Custom suppliers retain their ordinary read behavior by default.
          */
         default Entity<?> get(String parentId, String path) { return get(); }
     }
