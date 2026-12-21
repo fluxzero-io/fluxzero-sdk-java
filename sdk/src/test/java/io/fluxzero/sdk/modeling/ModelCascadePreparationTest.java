@@ -78,6 +78,30 @@ class ModelCascadePreparationTest {
     }
 
     @Test
+    void coldCascadeBatchesChildrenWithRequiredParents() {
+        CountingClient client = new CountingClient();
+        try (Fluxzero writer = application(client); Fluxzero reader = application(client)) {
+            commit(writer, new PutRoot("root", true));
+            for (int i = 0; i < 16; i++) {
+                commit(writer, new PutRequiredChild("child-" + i, "root"));
+            }
+            ((DefaultModelRepository) reader.modelRepository()).configureModelTypes(() -> List.of(RequiredChild.class));
+            client.reset();
+            commit(reader, new DeleteRoot("root"));
+            assertTrue(client.valueReads.get() <= 6,
+                       () -> "Cascade preparation must batch child reads: " + client.valueReads.get());
+            reader.cache().clear();
+            reader.apply(fc -> {
+                assertNull(Fluxzero.loadModel("root", Root.class).get());
+                for (int i = 0; i < 16; i++) {
+                    assertNull(Fluxzero.loadModel("child-" + i, RequiredChild.class).get());
+                }
+                return null;
+            });
+        }
+    }
+
+    @Test
     void anUnchangedReadDependencyStillRejectsAConcurrentRevocation() {
         CountingClient client = new CountingClient();
         AtomicBoolean raced = new AtomicBoolean();
@@ -761,6 +785,13 @@ class ModelCascadePreparationTest {
                         }
                     });
         }
+    }
+
+    @Model(searchable = false)
+    record RequiredChild(@EntityId String childId,
+                         @Parent(value = Root.class, required = true) String rootId) {}
+    record PutRequiredChild(String childId, String rootId) {
+        @Apply RequiredChild apply() { return new RequiredChild(childId, rootId); }
     }
 
     @Model(searchable = false)
