@@ -16,7 +16,6 @@
 
 package io.fluxzero.sdk.modeling;
 
-import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
@@ -35,7 +34,6 @@ import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,23 +57,21 @@ class ModelCreateWithoutReadTest {
     private void start() throws Exception {
         app = application(client);
         otherInstance = application(client.uncounted());
+        // A tracker starting after the other instance's first commit can refresh the seed after reset().
+        // Establish both cursors on the empty store before either instance writes.
+        assertNull(item(app, "seed"));
+        assertNull(item(otherInstance, "other-seed"));
+        client.awaitTrackersAtHead();
         commit(app, new CreateItem("seed", 1));
         commit(otherInstance, new CreateItem("other-seed", 1));
-        client.allowBootstrap.complete(null);
         commit(app, new CreateGroup("group"));
         otherInstance.apply(fc -> Fluxzero.loadModel("group", Group.class).get());
         client.awaitTrackersAtHead();
         client.reset();
-        client.allowRefresh.complete(null);
-        if (client.delayBootstrap) {
-            client.refreshCounted.get(5, TimeUnit.SECONDS);
-        }
     }
 
     @AfterEach
     void tearDown() {
-        client.allowBootstrap.complete(null);
-        client.allowRefresh.complete(null);
         if (otherInstance != null) { otherInstance.close(); }
         if (app != null) { app.close(); }
     }
@@ -214,8 +210,6 @@ class ModelCreateWithoutReadTest {
 
     @Test
     void commandThatAssertsOnItsModelReadsIt() throws Exception {
-        // Start the counted tracker after both seed writes and let its catch-up read reach the counter after reset.
-        client.delayBootstrap = true;
         start();
         commit(app, new CreateGuardedItem("guarded", 1));
         assertEquals(1, client.reads.get(), "An assertion that receives the Model must see its stored value");
@@ -314,10 +308,6 @@ class ModelCreateWithoutReadTest {
         private final Map<CountingClient, Long> trackingPositions;
         private final CountingClient counted;
         private EventStoreClient storage;
-        private boolean delayBootstrap;
-        private final CompletableFuture<Void> allowBootstrap = new CompletableFuture<>();
-        private final CompletableFuture<Void> allowRefresh = new CompletableFuture<>();
-        private final CompletableFuture<Void> refreshCounted = new CompletableFuture<>();
 
         CountingClient() {
             super(null);
@@ -355,22 +345,10 @@ class ModelCreateWithoutReadTest {
                         switch (method.getName()) {
                             case "getModelEvents", "getModelGraph" -> {
                                 if (counted == null) {
-                                    boolean seedRefresh = delayBootstrap && arguments[0] instanceof GetModelEvents events
-                                            && events.getRequests().stream().anyMatch(request ->
-                                                    "seed".equals(request.getModelId()) && request.getLastSequenceNumber() == 0);
-                                    if (seedRefresh) {
-                                        allowRefresh.get(5, TimeUnit.SECONDS);
-                                    }
                                     reads.incrementAndGet();
-                                    if (seedRefresh) {
-                                        refreshCounted.complete(null);
-                                    }
                                 }
                             }
                             case "trackModelUpdates" -> {
-                                if (delayBootstrap && ((TrackModelUpdates) arguments[0]).getMaxWaitMillis() == 0) {
-                                    allowBootstrap.get(5, TimeUnit.SECONDS);
-                                }
                                 if (((TrackModelUpdates) arguments[0]).getMaxWaitMillis() > 0) {
                                     synchronized (trackingPositions) {
                                         trackingPositions.put(this, ((TrackModelUpdates) arguments[0]).getLastStateIndex());
