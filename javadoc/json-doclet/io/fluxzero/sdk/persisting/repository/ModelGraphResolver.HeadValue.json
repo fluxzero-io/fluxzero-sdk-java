@@ -12,6 +12,27 @@
   "fields" : [ ],
   "constructors" : [ ],
   "methods" : [ {
+    "name" : "get",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver$HeadValue#get",
+    "returnType" : "io.fluxzero.sdk.modeling.Entity<?>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parentId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "path",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Reads the same pinned value through its original parent and relationship path. These are navigation hints\n for bounded read-ahead only: they must not alter the value or its boundary. A null parent means no child\n placement is known and the existing read-ahead policy applies; a null path with a parent denotes a\n pathless relationship. Custom suppliers retain their ordinary read behavior by default.\n"
+  }, {
     "name" : "head",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver$HeadValue#head",
     "returnType" : "io.fluxzero.common.api.modeling.ModelHeadState",
