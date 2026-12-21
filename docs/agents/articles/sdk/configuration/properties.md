@@ -178,9 +178,20 @@ from JVM properties and environment variables. A second independent live list fa
 Required files must load at startup. An optional watched file may be absent in an accessible parent.
 Reject invalid watched files at startup. During operation, only confirmed deletion of a
 `watch:optional:` file reveals the lower layers. Retain the last accepted values on other failures,
-including loss of the parent. Publish by atomic replacement, up to 1 MiB per live file.
+including loss of the parent. Publish complete files by atomic replacement.
 Group related changes in one file. Use `${key:fallback}` for a default and `$${key}` for literal text.
-Keep trusted parents and regular files or direct local `..data` projections. Avoid arbitrary symlinks.
+Use regular files in a stable trusted parent. A relative `name -> alias/name` through a second
+relative link `alias -> version` works with secure directory access. Use single local names and a
+regular leaf. Fill the immutable sibling directory before swapping the alias. Only subscriptions
+using that alias are rechecked. A swap does not make multiple files one transaction.
+
+Resolve `fluxzero.config.maxFileBytes` (`FLUXZERO_CONFIG_MAX_FILE_BYTES`, default 1048576) and
+`fluxzero.config.maxConcurrentReads` (`FLUXZERO_CONFIG_MAX_CONCURRENT_READS`, default 8)
+before opening the files. Use positive integers from environment, JVM or classpath settings, or
+the custom source supplying the list. Invalid limits fail watcher initialization. Listed files
+cannot raise their own limits. Static files are exempt from the byte limit. Each watcher's
+concurrency limit covers reading and hashing, excluding callbacks. For a standalone watcher,
+use `FileWatcher.Limits` in `FileWatcher.Settings`.
 
 Accept or reject each live file as a unit. Concurrent changes may be validated together and retried
 individually if necessary. Preserve literal placeholders through

@@ -50,9 +50,12 @@ public class DefaultPropertySource implements PropertySource {
             getClass() == DefaultPropertySource.class ? null : ScopedValue.newInstance();
 
     public DefaultPropertySource() {
-        this(new FluxzeroAdditionalPropertiesSource(), new PropertySource[]{
-                new ApplicationEnvironmentPropertiesSource(), new ApplicationPropertiesSource(),
-                new FluxzeroPropertiesSource()});
+        this(new PropertySource[]{new ApplicationEnvironmentPropertiesSource(), new ApplicationPropertiesSource(),
+                                  new FluxzeroPropertiesSource()});
+    }
+
+    private DefaultPropertySource(PropertySource[] resources) {
+        this(new FluxzeroAdditionalPropertiesSource(resources), resources);
     }
 
     private DefaultPropertySource(FluxzeroAdditionalPropertiesSource additional, PropertySource[] resources) {

@@ -16,6 +16,7 @@ package io.fluxzero.common.application;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import io.fluxzero.common.FileWatcher;
+import io.fluxzero.common.FileWatcher.Limits;
 import io.fluxzero.common.application.DefaultPropertySource.FileLayer;
 import io.fluxzero.common.serialization.JsonUtils;
 import lombok.AccessLevel;
@@ -51,7 +52,7 @@ import java.util.Properties;
  * For custom lookup behavior around a live file source, implement {@link PropertySource.Decorator}
  * so the SDK can replace the file layer without changing precedence.
  * Prefix a local path with {@code watch:} or {@code watch:optional:} to opt into SDK reload.
- * The 1 MiB read limit applies only to watched files, even in a list that also contains static files.
+ * The read limit (default 1 MiB) applies only to watched files, even in a list that also contains static files.
  * One instance can follow multiple files in one list. Composing two independent live lists with
  * {@link PropertySource#andThen(PropertySource)} fails at SDK startup. Fixed sources retain their position.
  * Later locations override earlier locations. Property-style names can also be supplied using conventional environment
@@ -70,27 +71,42 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
      */
     public static final String CONFIG_LOCATIONS_PROPERTY_ALIAS = "fluxzero.config.locations";
 
+    /** Maximum bytes per watched file. Environment variable FLUXZERO_CONFIG_MAX_FILE_BYTES. */
+    public static final String CONFIG_MAX_FILE_BYTES_PROPERTY = "fluxzero.config.maxFileBytes";
+
+    /** Concurrent reads per watcher. Environment variable FLUXZERO_CONFIG_MAX_CONCURRENT_READS. */
+    public static final String CONFIG_MAX_CONCURRENT_READS_PROPERTY = "fluxzero.config.maxConcurrentReads";
+
     final boolean live;
+    private final Limits limits;
     final List<ConfigLocation> locations;
     PropertySource resolver;
     private final Properties[] fixed;
 
     /** Loads the configured sources in declaration order. */
     public FluxzeroAdditionalPropertiesSource() {
+        this(new PropertySource[0]);
+    }
+
+    FluxzeroAdditionalPropertiesSource(PropertySource[] resources) {
         this(locations(Optional.ofNullable(System.getenv(CONFIG_LOCATIONS_PROPERTY))
                                .or(() -> Optional.ofNullable(System.getProperty(CONFIG_LOCATIONS_PROPERTY)))
                                .or(() -> Optional.ofNullable(System.getProperty(CONFIG_LOCATIONS_PROPERTY_ALIAS)))
-                               .orElse("")), new Properties());
+                               .orElse("")), new Properties(), resources);
     }
 
-    private FluxzeroAdditionalPropertiesSource(List<ConfigLocation> locations, Properties properties) {
+    private FluxzeroAdditionalPropertiesSource(List<ConfigLocation> locations, Properties properties,
+                                               PropertySource[] resources) {
         super(properties, true);
         this.locations = locations;
         live = locations.stream().anyMatch(ConfigLocation::watched);
+        // Resolve once, before opening any listed file. A file cannot raise its own read limit.
+        limits = live ? readLimits(EnvironmentVariablesSource.INSTANCE.andThen(new SystemPropertiesSource())
+                                           .andThen(PropertySource.join(resources))) : null;
         fixed = live ? new Properties[locations.size()] : null;
         for (int i = 0; i < locations.size(); i++) {
             var location = locations.get(i);
-            var values = location.watched ? loadWatched(location) : loadLocation(location);
+            var values = location.watched ? loadWatched(location, limits) : loadLocation(location);
             if (live && !location.watched) {
                 fixed[i] = values;
             }
@@ -103,6 +119,18 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         locations = List.of();
         live = true;
         fixed = null;
+        limits = null;
+    }
+
+    /** Resolves positive startup limits from the source that supplies the file list. */
+    public static Limits readLimits(PropertySource source) {
+        try {
+            var defaults = Limits.DEFAULTS;
+            return new Limits(source.getInteger(CONFIG_MAX_FILE_BYTES_PROPERTY, defaults.maxFileBytes()),
+                              source.getInteger(CONFIG_MAX_CONCURRENT_READS_PROPERTY, defaults.maxConcurrentReads()));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Expected integer maxFileBytes and maxConcurrentReads");
+        }
     }
 
     /** Binds one live file layer to the supplied chain and its encryption. Returns null for static configuration. */
@@ -141,6 +169,12 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         private final DecryptingPropertySource base;
         private final FileLayer fileLayer;
         private final List<ConfigLocation> locations;
+
+        /** Retains the limits used by the initial read, even when the file defines these properties. */
+        public Limits limits() {
+            var original = fileLayer.original();
+            return original != null && original.limits != null ? original.limits : readLimits(base);
+        }
 
         /** Startup snapshots in declaration order. Live slots are filled on first delivery. */
         public Properties[] fixedLayers() {
@@ -268,9 +302,9 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         return new SubstitutingPropertySource(this, name -> resolver.get(name), true);
     }
 
-    private static Properties loadWatched(ConfigLocation location) {
+    private static Properties loadWatched(ConfigLocation location, Limits limits) {
         try {
-            return parse(location.path(), FileWatcher.read(location.path()));
+            return parse(location.path(), FileWatcher.read(location.path(), limits));
         } catch (NoSuchFileException e) {
             if (location.optional()) {
                 return new Properties();

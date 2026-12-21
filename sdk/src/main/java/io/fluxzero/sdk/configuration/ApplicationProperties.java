@@ -876,6 +876,8 @@ public class ApplicationProperties {
     }
 
     static FileWatcher.Settings watchSettings(PropertySource source) {
+        var limits = source instanceof WatchedProperties watched ? watched.limits()
+                : FluxzeroAdditionalPropertiesSource.readLimits(source);
         var defaults = FileWatcher.Settings.DEFAULTS;
         try {
             var mode = source.get(CONFIG_WATCH_MODE_PROPERTY, defaults.mode().name()).trim().toUpperCase(Locale.ROOT);
@@ -883,10 +885,10 @@ public class ApplicationProperties {
             String errorAfter = source.get(CONFIG_RELOAD_ERROR_AFTER_PROPERTY, defaults.errorAfter().toString());
             return new FileWatcher.Settings(FileWatcher.Mode.valueOf(mode),
                                             interval == null ? null : Duration.parse(interval.trim()),
-                                            Duration.parse(errorAfter.trim()));
+                                            Duration.parse(errorAfter.trim()), limits);
         } catch (RuntimeException e) {
             ConfigurationDiagnostics.warn("Invalid file watch settings, using FILE mode every 10 seconds");
-            return new FileWatcher.Settings(FileWatcher.Mode.FILE, null, defaults.errorAfter());
+            return new FileWatcher.Settings(FileWatcher.Mode.FILE, null, defaults.errorAfter(), limits);
         }
     }
 

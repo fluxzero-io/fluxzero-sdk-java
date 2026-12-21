@@ -15,6 +15,7 @@
 
 package io.fluxzero.common.application;
 
+import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.encryption.DefaultEncryption;
 import org.junit.jupiter.api.Nested;
@@ -367,6 +368,19 @@ class DefaultPropertySourceTest {
         assertEquals("81", updated.get("port"));
         assertEquals(value, updated.get("data"));
         assertThrows(IllegalStateException.class, () -> files("watch:" + fixed));
+    }
+
+    @Test
+    void capturesLimitsBeforeOpeningTheFirstWatchedLocation() throws Exception {
+        var value = "x".repeat(1024 * 1024);
+        var path = writeSecrets("data=" + value);
+        var source = callWithSystemProperties(DefaultPropertySource::new, CONFIG_LOCATIONS_PROPERTY, "watch:" + path,
+                                              "fluxzero.config.maxFileBytes", "1048581",
+                                              "fluxzero.config.maxConcurrentReads", "2");
+        assertEquals(value, source.get("data"));
+        assertEquals(new FileWatcher.Limits(1048581, 2), liveFiles(source).limits());
+        var override = writeSecrets("fluxzero.config.maxFileBytes=1\nfluxzero.config.maxConcurrentReads=1");
+        assertEquals(FileWatcher.Limits.DEFAULTS, liveFiles(files("watch:" + override)).limits());
     }
 
     @Test

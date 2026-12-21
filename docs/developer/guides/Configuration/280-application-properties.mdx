@@ -163,14 +163,19 @@ lookup precedence as the SDK replaces the file layer.
 ### How changes are detected
 
 The SDK registers the parent directory before the initial live read. It reopens the configured path on
-create, modify, delete and projected volume `..data` changes. A notification overflow rechecks only
-registered files. By default a working directory watch schedules no periodic SDK checks. No watch is
-created without an opt-in. The JDK may poll directory metadata internally, including on macOS.
+creation, modification or deletion. A notification overflow rechecks only registered files.
+By default a working directory watch schedules no periodic SDK checks. No watch is created without
+an opt-in. The JDK may poll directory metadata internally, including on macOS.
 
-Use a trusted writer and a stable, trusted parent directory. Only regular files up to 1 MiB can be watched.
-This size limit does not apply to static property sources.
-Direct Kubernetes projections require secure relative access to the version directory. A missing
-projection target keeps the last accepted values. Other symlinks are rejected.
+Use a trusted writer and a stable, trusted parent directory. Replace regular files atomically.
+For versioned directories, `config.json` can link to `current/config.json` with `current` itself
+linking to a sibling directory such as `v2`. Write the entire version first, then atomically replace
+the `current` link. The watcher detects the link name and rechecks only files that depend on it.
+Editing a file inside the version directory may produce no notification in the parent.
+
+Both links must be relative. The directory names must each be a single local name, the final file
+must be regular and keep its original name, and the filesystem must support secure relative access.
+A broken link keeps the last accepted values. Each file still activates independently.
 
 Choose `fluxzero.config.watchMode` (`FLUXZERO_CONFIG_WATCH_MODE`) according to the available
 permissions. A single `fluxzero.config.refreshInterval` (`FLUXZERO_CONFIG_REFRESH_INTERVAL`) controls
@@ -196,6 +201,27 @@ The SDK closes its subscriptions and cancels pending checks before the scheduler
 Call `ApplicationProperties.refresh()` to recheck only this instance’s watched property files. It returns true if
 the call applies a change. Identical bytes skip reconfiguration. With `io.fluxzero.diagnostics.configuration`
 at DEBUG, an explicit check or repeated notification can show `Configuration unchanged`.
+
+### How much can the watcher read?
+
+The defaults allow eight simultaneous reads of up to 1 MiB each per SDK instance. For a larger document
+you can raise the byte limit and lower concurrency together. For example, these settings allow two
+concurrent reads of up to 4 MiB each.
+
+```properties
+fluxzero.config.maxFileBytes=4194304
+fluxzero.config.maxConcurrentReads=2
+```
+
+Set positive integers in the environment (`FLUXZERO_CONFIG_MAX_FILE_BYTES` and
+`FLUXZERO_CONFIG_MAX_CONCURRENT_READS`), as JVM properties or in classpath application properties.
+A custom property source that supplies the location list directly can also supply both limits.
+The SDK resolves the limits before reading the listed files. A file in that list cannot change its own
+budget. Invalid limits fail initialization when watching is requested. Restart to change the limits.
+
+The byte limit covers the first read and every refresh, including `watchFile` subscriptions.
+Static property files keep their existing read behavior. Concurrency covers reading and hashing.
+Callbacks can hold additional data after the read completes. Property validation has separate limits.
 
 ### What happens if a change is invalid?
 

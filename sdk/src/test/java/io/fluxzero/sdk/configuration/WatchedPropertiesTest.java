@@ -638,6 +638,41 @@ class WatchedPropertiesTest {
     }
 
     @Test
+    void startupLimitsStayLocalAndABiggerRevisionCannotOverrideThem() throws Exception {
+        var file = write("live", "key=ok");
+        var limits = new SimplePropertySource(Map.of("fluxzero.config.maxFileBytes", "6",
+                                                     "fluxzero.config.maxConcurrentReads", "1"));
+        try (var small = start(limits.andThen(source("watch:" + file)));
+             var normal = start(source("watch:" + file))) {
+            Files.writeString(file, "key=changed\nfluxzero.config.maxFileBytes=1000");
+            small.execute(f -> assertFalse(refresh()));
+            normal.execute(f -> assertTrue(refresh()));
+            assertEquals("ok", small.propertySource().get("key"));
+            assertEquals("changed", normal.propertySource().get("key"));
+            var other = small.watchFile(file, change -> fail(), update -> {});
+            assertEquals(FileWatcher.Status.UNAVAILABLE, other.lastUpdate().status());
+            Files.writeString(file, "key=up");
+            small.execute(f -> assertTrue(refresh()));
+            assertEquals("up", small.propertySource().get("key"));
+        }
+    }
+
+    @Test
+    void invalidTimingSettingsKeepReadLimitsAndBadLimitsAreRejectedWithoutValues() {
+        var fallback = ApplicationProperties.watchSettings(new SimplePropertySource(Map.of(
+                CONFIG_WATCH_MODE_PROPERTY, "other", "fluxzero.config.maxFileBytes", "8",
+                "fluxzero.config.maxConcurrentReads", "3")));
+        assertEquals(new FileWatcher.Limits(8, 3), fallback.limits());
+        for (var key : List.of("fluxzero.config.maxFileBytes", "fluxzero.config.maxConcurrentReads")) {
+            for (var value : List.of("0", "-1", "2147483648", "invalid-secret")) {
+                var error = assertThrows(IllegalArgumentException.class, () -> ApplicationProperties.watchSettings(
+                        new SimplePropertySource(Map.of(key, value))));
+                assertFalse(error.getMessage().contains(value));
+            }
+        }
+    }
+
+    @Test
     void defaultsAreLazyAndInvalidSettingsFallBackToFileOnly() {
         var fallback = ApplicationProperties.watchSettings(new SimplePropertySource(Map.of(
                 CONFIG_WATCH_MODE_PROPERTY, "other")));

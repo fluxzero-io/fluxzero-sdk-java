@@ -64,6 +64,10 @@ final class WatchedProperties extends DecryptingPropertySource {
         appliedAt = new Instant[current.layers.length];
     }
 
+    FileWatcher.Limits limits() {
+        return files.limits();
+    }
+
     synchronized Map<Integer, FileWatcher.Update> metrics() {
         return current.source == null ? Map.of() : Map.copyOf(metrics);
     }
