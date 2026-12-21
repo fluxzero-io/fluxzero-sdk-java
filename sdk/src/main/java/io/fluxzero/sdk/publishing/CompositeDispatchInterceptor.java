@@ -19,6 +19,7 @@ package io.fluxzero.sdk.publishing;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
@@ -36,10 +37,10 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
         this.interceptors = interceptors.toArray(
                 DispatchInterceptor[]::new);
         this.monitoringInterceptors = interceptors.stream()
-                .filter(CompositeDispatchInterceptor::overridesMonitorDispatch)
+                .filter(i -> hooks(i).monitoring())
                 .toArray(DispatchInterceptor[]::new);
         this.localStateOwners = interceptors.stream()
-                .filter(CompositeDispatchInterceptor::observesLocalDispatch)
+                .filter(i -> hooks(i).localState())
                 .toArray(DispatchInterceptor[]::new);
     }
 
@@ -65,7 +66,7 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
         if (interceptor instanceof CompositeDispatchInterceptor composite) {
             return composite.requiresMonitoring(messageType);
         }
-        return overridesMonitorDispatch(interceptor)
+        return hooks(interceptor).monitoring()
                && requiresMonitoringInterceptor(interceptor, messageType);
     }
 
@@ -83,33 +84,27 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor, ModelEv
                || AdhocDispatchInterceptor.hasAdhocInterceptor(messageType);
     }
 
-    /*
-        Only interceptors that override a local dispatch hook take part in it, so the default chain does no extra work.
-     */
-    private static boolean observesLocalDispatch(DispatchInterceptor interceptor) {
-        try {
-            Class<?> type = interceptor.getClass();
-            return type.getMethod("completeLocalDispatch", Message.class).getDeclaringClass()
-                           != DispatchInterceptor.class
-                   || type.getMethod("completeLocalDispatch", Message.class, boolean.class).getDeclaringClass()
-                           != DispatchInterceptor.class
-                   || type.getMethod("preserveLocalDispatchState", Message.class, Message.class).getDeclaringClass()
-                           != DispatchInterceptor.class;
-        } catch (NoSuchMethodException e) {
-            throw new IllegalStateException("DispatchInterceptor contract is missing a local dispatch hook", e);
-        }
+    // A fixture builds a chain per message type. Only the implementation class determines which hooks exist.
+    private static Hooks hooks(DispatchInterceptor interceptor) {
+        return ReflectionUtils.getTypeMetadata(interceptor.getClass()).specializedMetadata(Hooks.class, Hooks::inspect);
     }
 
-    private static boolean overridesMonitorDispatch(DispatchInterceptor interceptor) {
-        try {
-            return interceptor.getClass().getMethod(
-                            "monitorDispatch", Message.class, MessageType.class, String.class, String.class,
-                            boolean.class)
-                    .getDeclaringClass() != DispatchInterceptor.class
-                   || interceptor.getClass().getMethod("monitorLocalOnlyDispatch", Message.class, MessageType.class,
-                            String.class, String.class, boolean.class).getDeclaringClass() != DispatchInterceptor.class;
-        } catch (NoSuchMethodException e) {
-            throw new IllegalStateException("DispatchInterceptor contract is missing monitorDispatch", e);
+    private record Hooks(boolean monitoring, boolean localState) {
+        static Hooks inspect(Class<?> type) {
+            Class<?>[] monitor = {Message.class, MessageType.class, String.class, String.class, boolean.class};
+            return new Hooks(overrides(type, "monitorDispatch", monitor)
+                             || overrides(type, "monitorLocalOnlyDispatch", monitor),
+                             overrides(type, "completeLocalDispatch", Message.class)
+                             || overrides(type, "completeLocalDispatch", Message.class, boolean.class)
+                             || overrides(type, "preserveLocalDispatchState", Message.class, Message.class));
+        }
+
+        private static boolean overrides(Class<?> type, String method, Class<?>... parameters) {
+            try {
+                return type.getMethod(method, parameters).getDeclaringClass() != DispatchInterceptor.class;
+            } catch (NoSuchMethodException e) {
+                throw new IllegalStateException("DispatchInterceptor contract is missing " + method, e);
+            }
         }
     }
 
