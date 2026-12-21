@@ -33,6 +33,8 @@ import io.fluxzero.sdk.web.WebRequest;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 /** A {@code null} user in a {@code ...ByUser} method sends the message without a sender. */
 class TestFixtureNullUserTest {
     private static final User SYSTEM = new MockUser("system");
@@ -116,6 +118,23 @@ class TestFixtureNullUserTest {
     @ValueSource(booleans = {true, false})
     void aMessageSentFromAnotherMessageWithoutSenderIsSentBySystem(boolean sync) {
         fixture(sync).whenCommandByUser(null, new Forward()).expectResult("system");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nestedFixtureCannotInheritTheCallingHandlersUser(boolean sync) {
+        var inner = fixture(true);
+        var gateway = inner.getFluxzero().commandGateway();
+        var outer = fixture(sync).registerHandlers(new Object() {
+            @HandlePost("/nest")
+            String nest(String command) {
+                assertThrows(IllegalStateException.class, () -> inner.whenCommand(new Who()));
+                assertThrows(IllegalStateException.class, () -> gateway.sendAndWait(new Who()));
+                return name(User.getCurrent());
+            }
+        });
+        outer.whenPostByUser(ALICE, "/nest", "nest").expectResult("alice");
+        inner.whenCommand(new Who()).expectResult("system");
     }
 
     private static TestFixture fixture(boolean sync) {

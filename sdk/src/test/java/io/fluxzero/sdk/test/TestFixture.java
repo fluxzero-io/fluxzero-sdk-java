@@ -46,6 +46,7 @@ import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.Order;
+import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.casting.CastInspector;
@@ -147,6 +148,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -182,6 +184,12 @@ import static java.util.stream.Stream.empty;
  *   <li>{@link #create(Object...)} — synchronous mode: handlers execute on the calling thread; tracked handlers retain their consumer payload/route selection and the handler and dispatch interceptors of their consumer, but not its batch interceptors, as there are no batches. As in production, they only get a message that a local handler handled when it is published, i.e. logged by the local handler</li>
  *   <li>{@link #createAsync(Object...)} — asynchronous mode: messages are dispatched and consumed across threads, closely simulating production runtime behavior</li>
  * </ul>
+ * Changing the mode, enabling spies or selecting the production provider replays setup and given actions
+ * in a new local fixture. Handler factories run once per fixture. Objects supplied directly, including handler
+ * instances, beans, custom providers and serializers, retain their identity. Use a factory when a handler keeps
+ * mutable state. Fixtures never install themselves as the global application. Finish a handler before switching
+ * fixtures. A client belongs to a single fixture. Create separate fixtures with fresh clients for remote tests.
+ * <p>
  * In async mode, handlers behave as they would in real deployments. This means:
  * <ul>
  *   <li>Tracked messages are processed via trackers</li>
@@ -285,6 +293,11 @@ import static java.util.stream.Stream.empty;
 @Slf4j
 @Getter(AccessLevel.PACKAGE)
 public class TestFixture implements Given<TestFixture>, When {
+    private static Function<Fluxzero, List<?>> fixedHandlers(Object[] handlers) {
+        var targets = List.of(handlers);
+        return fc -> targets;
+    }
+
     /**
      * Creates a synchronous {@code TestFixture} with the given handlers.
      * <p>
@@ -295,7 +308,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture} instance
      */
     public static TestFixture create(Object... handlers) {
-        return create(DefaultFluxzero.builder(), handlers);
+        return create(fixedHandlers(handlers));
     }
 
     /**
@@ -306,7 +319,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture create(FluxzeroBuilder fluxzeroBuilder, Object... handlers) {
-        return create(fluxzeroBuilder, fc -> Arrays.asList(handlers));
+        return create(fluxzeroBuilder, fixedHandlers(handlers));
     }
 
     /**
@@ -317,7 +330,8 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture create(Function<Fluxzero, List<?>> handlersFactory) {
-        return create(DefaultFluxzero.builder(), handlersFactory);
+        return new TestFixture(DefaultFluxzero::builder, handlersFactory, LocalClient.newInstance(null),
+                               true, false, false, null);
     }
 
     /**
@@ -342,7 +356,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture createAsync(Object... handlers) {
-        return createAsync(DefaultFluxzero.builder(), handlers);
+        return createAsync(fixedHandlers(handlers));
     }
 
     /**
@@ -353,7 +367,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture createAsync(FluxzeroBuilder fluxzeroBuilder, Object... handlers) {
-        return createAsync(fluxzeroBuilder, fc -> Arrays.asList(handlers));
+        return createAsync(fluxzeroBuilder, fixedHandlers(handlers));
     }
 
     /**
@@ -364,7 +378,8 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture createAsync(Function<Fluxzero, List<?>> handlersFactory) {
-        return createAsync(DefaultFluxzero.builder(), handlersFactory);
+        return new TestFixture(DefaultFluxzero::builder, handlersFactory, LocalClient.newInstance(null),
+                               false, false, false, null);
     }
 
     /**
@@ -385,7 +400,9 @@ public class TestFixture implements Given<TestFixture>, When {
      * preconfigured {@link Client}.
      * <p>
      * This variant allows more control over the test environment—for example, injecting a customized local or remote
-     * client implementation.
+     * client implementation. The fixture owns and closes this client. Use a fresh client for each fixture.
+     * Only local clients can be copied automatically. For a remote fixture, create a separate fixture with
+     * an independent client and namespace.
      *
      * @param fluxzeroBuilder builder for configuring the Fluxzero instance
      * @param client          the client to use in the test fixture
@@ -394,7 +411,7 @@ public class TestFixture implements Given<TestFixture>, When {
      */
     public static TestFixture createAsync(FluxzeroBuilder fluxzeroBuilder, Client client,
                                           Object... handlers) {
-        return new TestFixture(fluxzeroBuilder, fc -> Arrays.asList(handlers), client, false);
+        return new TestFixture(fluxzeroBuilder, fixedHandlers(handlers), client, false);
     }
 
     /**
@@ -412,7 +429,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Getter
     private final Fluxzero fluxzero;
-    private final FluxzeroBuilder fluxzeroBuilder;
+    private final Supplier<FluxzeroBuilder> builderFactory;
     private final GivenWhenThenInterceptor interceptor;
     private Duration resultTimeout = defaultResultTimeout;
     private Duration consumerTimeout = defaultConsumerTimeout;
@@ -445,7 +462,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     private record WebFailure(Throwable error, DeserializingMessage request) {}
 
-    private final SynchronousConsumers synchronousConsumers = new SynchronousConsumers();
+    private final SynchronousConsumers synchronousConsumers;
     private final ThreadLocal<Boolean> describingSynchronousConsumers = new ThreadLocal<>();
     private final ThreadLocal<Object> synchronousRegistrationTarget = new ThreadLocal<>();
 
@@ -470,18 +487,59 @@ public class TestFixture implements Given<TestFixture>, When {
 
     protected TestFixture(FluxzeroBuilder fluxzeroBuilder,
                           Function<Fluxzero, List<?>> handlerFactory, Client client, boolean synchronous) {
-        TestFixtureLifecycle.register(this);
-        this.observationTestId = TestFixtureObservationRecorder.currentTestId();
+        this(builderFactory(fluxzeroBuilder), handlerFactory, client, synchronous, false, false, null);
+    }
+
+    private static Supplier<FluxzeroBuilder> builderFactory(FluxzeroBuilder builder) {
+        if (builder instanceof DefaultFluxzero.Builder standard) {
+            return standard.snapshot();
+        }
+        // A custom builder without a snapshot contract can only be used once.
+        return () -> {
+            if (builder.propertySource() instanceof FixturePropertySource) {
+                throw new IllegalStateException("Create a fresh fixture with a new custom FluxzeroBuilder");
+            }
+            return builder;
+        };
+    }
+
+    protected TestFixture(TestFixture currentFixture, boolean synchronous, boolean spying,
+                          boolean productionUserProvider) {
+        this(currentFixture.builderFactory, null, copyClient(currentFixture), synchronous, spying,
+             productionUserProvider, currentFixture);
+    }
+
+    private static Client copyClient(TestFixture source) {
+        Client client = source.fluxzero.client().unwrap();
+        if (client.forNamespace(null) instanceof LocalClient local) {
+            return LocalClient.newInstance(local.getMessageExpiration(), local.getInitialPositionLag())
+                    .forNamespace(client.namespace());
+        }
+        throw new IllegalStateException("Cannot isolate a copy of this client. Create a fixture with a fresh client "
+                                        + "and an independent namespace.");
+    }
+
+    private TestFixture(Supplier<FluxzeroBuilder> builderFactory, Function<Fluxzero, List<?>> handlerFactory,
+                        Client client, boolean synchronous, boolean spying, boolean productionUserProvider,
+                        TestFixture source) {
+        FixtureFluxzero.checkNotHandling();
+        TestFixtureLifecycle.claimClient(client);
+        this.builderFactory = builderFactory;
+        this.observationTestId = source == null
+                ? TestFixtureObservationRecorder.currentTestId() : source.observationTestId;
         this.synchronous = synchronous;
-        this.spying = false;
-        this.productionUserProvider = false;
-        PropertySource configuredPropertySource = fluxzeroBuilder.propertySource();
-        this.basePropertySource = configuredPropertySource instanceof FixturePropertySource fixturePropertySource
-                ? fixturePropertySource.base() : configuredPropertySource;
-        fluxzeroBuilder.registerUserProvider(
-                ofNullable(fluxzeroBuilder.userProvider())
-                        .or(() -> Optional.ofNullable(UserProvider.defaultUserProvider))
-                        .map(TestUserProvider::new).orElse(null));
+        this.spying = spying;
+        this.productionUserProvider = productionUserProvider;
+        if (source != null) {
+            this.testProperties.putAll(source.testProperties);
+        }
+        FluxzeroBuilder fluxzeroBuilder = ThreadLocalContext.Snapshot.empty().supply(builderFactory::get);
+        this.basePropertySource = fluxzeroBuilder.propertySource();
+        UserProvider provider = productionUserProvider ? UserProvider.defaultUserProvider
+                : ofNullable(fluxzeroBuilder.userProvider()).or(() -> ofNullable(UserProvider.defaultUserProvider))
+                        .map(TestUserProvider::new).orElse(null);
+        this.synchronousConsumers = new SynchronousConsumers(provider);
+        fluxzeroBuilder.registerUserProvider(provider);
         if (synchronous) {
             fluxzeroBuilder.disableScheduledCommandHandler();
         }
@@ -491,13 +549,14 @@ public class TestFixture implements Given<TestFixture>, When {
         client = trackRemoteDocumentUpdates(client);
         monitorClientDispatch(client, dispatchInterceptor);
         Clock fixtureClock = Clock.fixed(Instant.now().truncatedTo(ChronoUnit.MILLIS), ZoneId.systemDefault());
-        fluxzeroBuilder = fluxzeroBuilder.disableShutdownHook()
+        var configured = fluxzeroBuilder.makeApplicationInstance(false)
+                .disableShutdownHook()
                 .disableApplicationLifecycleMetrics()
                 .addParameterResolver(beanParameterResolver)
                 .addDispatchInterceptor(dispatchInterceptor)
-                .addDispatchInterceptor(new UnprotectedPayloadInterceptor(this))
-                .addDispatchInterceptor(new ExternalHttpSenderInterceptor(interceptor), MessageType.WEBREQUEST)
-                .addDispatchInterceptor(new SenderlessRequestInterceptor())
+                .addDispatchInterceptor(new FixtureDispatchInterceptor(this))
+                .addDispatchInterceptor(new ExternalHttpSenderInterceptor(provider), MessageType.WEBREQUEST)
+                .addDispatchInterceptor(new SenderlessRequestInterceptor(provider))
                 .replaceIdentityProvider(p -> p == IdentityProvider.defaultIdentityProvider
                         ? PredictableIdentityProvider.defaultPredictableIdentityProvider() : p)
                 .replaceTaskScheduler(clock -> {
@@ -509,13 +568,23 @@ public class TestFixture implements Given<TestFixture>, When {
                 })
                 .addBatchInterceptor(new HighPriorityBatchInterceptor(interceptor))
                 .addHandlerInterceptor(new HighPriorityHandlerInterceptor(interceptor));
-        this.fluxzeroBuilder = fluxzeroBuilder;
-        this.fluxzero = new FixtureFluxzero(fluxzeroBuilder.build(client));
-        Fluxzero.instance.set(this.fluxzero);
+        Client fixtureClient = spying ? new SpyingClient(client) : client;
+        Fluxzero built = ThreadLocalContext.Snapshot.empty().supply(() -> configured.build(fixtureClient));
+        this.fluxzero = new FixtureFluxzero(spying ? new SpyingFluxzero(built) : built);
+        TestFixtureLifecycle.register(this);
         if (synchronous) {
             localHandlerRegistries(fluxzero).forEach(r -> r.setSelfHandlerFilter(synchronousSelfHandlerFilter()));
         }
-        withClock(fixtureClock);
+        if (source == null) {
+            withClock(fixtureClock);
+            modifyFixture(fixture -> fixture.registerInitialHandlers(handlerFactory));
+        } else {
+            source.modifiers.forEach(this::modifyFixture);
+        }
+        Fluxzero.instance.set(this.fluxzero);
+    }
+
+    private void registerInitialHandlers(Function<Fluxzero, List<?>> handlerFactory) {
         List<Object> handlers = new ArrayList<>();
         if (synchronous) {
             handlers.add(new Object() {
@@ -530,42 +599,7 @@ public class TestFixture implements Given<TestFixture>, When {
             });
         }
         handlers.addAll(handlerFactory.apply(fluxzero));
-        registerHandlers(handlers);
-    }
-
-    protected TestFixture(TestFixture currentFixture, boolean synchronous, boolean spying,
-                          boolean productionUserProvider) {
-        TestFixtureLifecycle.register(this);
-        this.observationTestId = currentFixture.observationTestId;
-        this.synchronous = synchronous;
-        this.spying = spying;
-        this.productionUserProvider = productionUserProvider;
-        this.basePropertySource = currentFixture.basePropertySource;
-        this.testProperties.putAll(currentFixture.testProperties);
-
-        this.fluxzeroBuilder = currentFixture.fluxzeroBuilder;
-        this.fluxzeroBuilder.replacePropertySource(ignored -> fixturePropertySource());
-        if (productionUserProvider != currentFixture.productionUserProvider) {
-            this.fluxzeroBuilder.registerUserProvider(
-                    ofNullable(UserProvider.defaultUserProvider)
-                            .map(provider -> productionUserProvider
-                                    ? provider : new TestUserProvider(provider))
-                            .orElse(null));
-        }
-        (this.interceptor = currentFixture.interceptor).testFixture = this;
-        var dispatchInterceptor = new LowPriorityDispatchInterceptor(interceptor);
-        var currentClient = currentFixture.fluxzero.client().unwrap();
-        var newClient = currentClient instanceof LocalClient
-                ? LocalClient.newInstance(null) : currentClient;
-        newClient = trackRemoteDocumentUpdates(newClient);
-        monitorClientDispatch(newClient, dispatchInterceptor);
-        Fluxzero handlerFluxzero = new FixtureFluxzero(fluxzeroBuilder.build(
-                spying ? new SpyingClient(newClient) : newClient));
-        this.fluxzero = spying ? new SpyingFluxzero(handlerFluxzero) : handlerFluxzero;
-        Fluxzero.instance.set(this.fluxzero);
-        localHandlerRegistries(this.fluxzero).forEach(r -> r.setSelfHandlerFilter(
-                synchronous ? synchronousSelfHandlerFilter() : (t, m) -> !ClientUtils.isSelfTracking(t, m)));
-        currentFixture.modifiers.forEach(this::modifyFixture);
+        doRegisterHandlers(handlers);
     }
 
     /*
@@ -655,14 +689,14 @@ public class TestFixture implements Given<TestFixture>, When {
      * Returns an asynchronous version of this fixture with the same state.
      */
     public TestFixture async() {
-        return synchronous ? new TestFixture(this, false, spying, false) : this;
+        return synchronous ? new TestFixture(this, false, spying, productionUserProvider) : this;
     }
 
     /**
      * Returns a synchronous version of this fixture with the same state.
      */
     public TestFixture sync() {
-        return !synchronous ? new TestFixture(this, true, spying, false) : this;
+        return !synchronous ? new TestFixture(this, true, spying, productionUserProvider) : this;
     }
 
     /**
@@ -672,7 +706,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * Useful for verifying internal interactions, e.g. gateway or repository usage.
      */
     public TestFixture spy() {
-        return spying ? this : new TestFixture(this, synchronous, true, false);
+        return spying ? this : new TestFixture(this, synchronous, true, productionUserProvider);
     }
 
     /**
@@ -736,52 +770,51 @@ public class TestFixture implements Given<TestFixture>, When {
      * Absolute HTTP stubs use normal consumer selection, just like application endpoints. Give a blocking external
      * stub its own test consumer when it represents a separate service; the URL alone does not separate consumers.
      */
-    @SuppressWarnings("ResultOfMethodCallIgnored")
     public TestFixture registerHandlers(List<?> handlers) {
-        return modifyFixture(fixture -> {
-            Fluxzero fc = fixture.getFluxzero();
-            if (handlers.isEmpty()) {
-                return;
-            }
-            warnIfDuplicateHandlers(handlers);
-            fixture.registerCastersOf(handlers);
-            if (fixture.synchronous) {
-                fixture.rememberConsumerAssignments(handlers);
-            }
-            if (!fixture.synchronous) {
-                fixture.unassignedAsyncHandlers.addAll(handlers);
-                fixture.registerAsyncHandlers(handlers);
-                return;
-            }
-            HandlerFilter handlerFilter = new LocalDispatchFilter(HandlerFilter.ALWAYS_HANDLE,
-                    (message, method, annotation, type) -> ClientUtils.getLocalHandlerAnnotation(type, method).isPresent()
-                            || type.isAssignableFrom(message.getPayloadClass())
-                               && !ClientUtils.isSelfTracking(message.getPayloadClass(), method));
-            var registration = fc.apply(f -> {
-                Registration local = handlers.stream().map(h -> fixture.withSynchronousRegistrationTarget(h, () -> {
-                    Object target = fixture.synchronousHandler(h);
-                    return Stream.concat(nonScheduleLocalHandlerRegistries(f)
-                                                 .map(r -> r.registerHandler(target, handlerFilter)),
-                                         ClientUtils.getTopics(CUSTOM, h).stream()
-                                                 .map(topic -> f.customGateway(topic)
-                                                         .registerHandler(target, handlerFilter)))
-                            .reduce(Registration::merge).orElse(Registration.noOp());
-                })).reduce(Registration::merge).orElse(Registration.noOp());
-                Registration schedules = scheduleLocalHandlerRegistry(f)
-                        .map(s -> handlers.stream().map(h -> fixture.withSynchronousRegistrationTarget(h,
-                                                               () -> s.registerHandler(fixture.synchronousHandler(h), handlerFilter)))
-                                .reduce(Registration::merge).orElse(Registration.noOp()))
-                        .orElse(Registration.noOp());
-                fixture.registration = fixture.registration.merge(fixture.observeSynchronousConsumers(handlers));
-                SchedulingInterceptor schedulingInterceptor = new SchedulingInterceptor();
-                fixture.assignHandlersToConsumers(MessageType.SCHEDULE, handlers)
-                        .forEach((configuration, targets) -> targets.forEach(target ->
-                                schedulingInterceptor.initializePeriodicSchedules(
-                                        target, configuration.getNamespace())));
-                return local.merge(schedules);
-            });
-            fixture.registration = fixture.registration.merge(registration);
+        var targets = List.copyOf(handlers);
+        return modifyFixture(fixture -> fixture.doRegisterHandlers(targets));
+    }
+
+    @SuppressWarnings("ResultOfMethodCallIgnored")
+    private void doRegisterHandlers(List<?> handlers) {
+        Fluxzero fc = getFluxzero();
+        if (handlers.isEmpty()) {
+            return;
+        }
+        warnIfDuplicateHandlers(handlers);
+        registerCastersOf(handlers);
+        if (!synchronous) {
+            unassignedAsyncHandlers.addAll(handlers);
+            registerAsyncHandlers(handlers);
+            return;
+        }
+        var scheduleAssignments = rememberConsumerAssignments(handlers);
+        HandlerFilter handlerFilter = new LocalDispatchFilter(HandlerFilter.ALWAYS_HANDLE,
+                (message, method, annotation, type) -> ClientUtils.getLocalHandlerAnnotation(type, method).isPresent()
+                        || type.isAssignableFrom(message.getPayloadClass())
+                           && !ClientUtils.isSelfTracking(message.getPayloadClass(), method));
+        var localRegistration = fc.apply(f -> {
+            Registration local = handlers.stream().map(h -> withSynchronousRegistrationTarget(h, () -> {
+                Object target = synchronousHandler(h);
+                return Stream.concat(nonScheduleLocalHandlerRegistries(f)
+                                             .map(r -> r.registerHandler(target, handlerFilter)),
+                                     ClientUtils.getTopics(CUSTOM, h).stream()
+                                             .map(topic -> f.customGateway(topic)
+                                                     .registerHandler(target, handlerFilter)))
+                        .reduce(Registration::merge).orElse(Registration.noOp());
+            })).reduce(Registration::merge).orElse(Registration.noOp());
+            Registration schedules = scheduleLocalHandlerRegistry(f)
+                    .map(s -> handlers.stream().map(h -> withSynchronousRegistrationTarget(h,
+                                                           () -> s.registerHandler(synchronousHandler(h), handlerFilter)))
+                            .reduce(Registration::merge).orElse(Registration.noOp()))
+                    .orElse(Registration.noOp());
+            registration = registration.merge(observeSynchronousConsumers(handlers));
+            SchedulingInterceptor schedulingInterceptor = new SchedulingInterceptor();
+            scheduleAssignments.forEach((configuration, targets) -> targets.forEach(target ->
+                    schedulingInterceptor.initializePeriodicSchedules(target, configuration.getNamespace())));
+            return local.merge(schedules);
         });
+        registration = registration.merge(localRegistration);
     }
 
     @SuppressWarnings("unchecked")
@@ -862,19 +895,27 @@ public class TestFixture implements Given<TestFixture>, When {
                 ? h.getTargetClass() : handler.getClass();
     }
 
-    private void rememberConsumerAssignments(List<?> handlers) {
-        Arrays.stream(MessageType.values()).forEach(messageType -> assignHandlersToConsumers(messageType, handlers)
-                .forEach((configuration, assignedHandlers) -> assignedHandlers.forEach(handler -> {
-                    Class<?> handlerType = handlerType(handler);
-                    handlerConsumerConfigurations.computeIfAbsent(new HandlerConsumerKey(handlerType, messageType),
-                                                                  ignored -> ConcurrentHashMap.newKeySet())
-                            .add(configuration);
-                    trackingTopics(messageType, handlerType).forEach(topic -> handlerConsumers
-                            .computeIfAbsent(new HandlerConsumerKey(handlerType, messageType),
-                                             ignored -> ConcurrentHashMap.newKeySet())
-                            .add(new ConsumerIdentity(configuration.getName(), configuration.getNamespace(),
-                                                      messageType, topic, configuration.getThreads())));
-                })));
+    private Map<ConsumerConfiguration, List<Object>> rememberConsumerAssignments(List<?> handlers) {
+        var mode = unconfiguredHandlerConsumerMode(fluxzero.propertySource());
+        Map<ConsumerConfiguration, List<Object>> schedules = Map.of();
+        for (MessageType messageType : MessageType.values()) {
+            var assignments = assignHandlersToConsumers(messageType, handlers, mode);
+            if (messageType == MessageType.SCHEDULE) {
+                schedules = assignments;
+            }
+            assignments.forEach((configuration, assignedHandlers) -> assignedHandlers.forEach(handler -> {
+                Class<?> handlerType = handlerType(handler);
+                handlerConsumerConfigurations.computeIfAbsent(new HandlerConsumerKey(handlerType, messageType),
+                                                              ignored -> ConcurrentHashMap.newKeySet())
+                        .add(configuration);
+                trackingTopics(messageType, handlerType).forEach(topic -> handlerConsumers
+                        .computeIfAbsent(new HandlerConsumerKey(handlerType, messageType),
+                                         ignored -> ConcurrentHashMap.newKeySet())
+                        .add(new ConsumerIdentity(configuration.getName(), configuration.getNamespace(),
+                                                  messageType, topic, configuration.getThreads())));
+            }));
+        }
+        return schedules;
     }
 
     private Set<String> trackingTopics(MessageType messageType, Class<?> handlerType) {
@@ -889,9 +930,8 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private Map<ConsumerConfiguration, List<Object>> assignHandlersToConsumers(
-            MessageType messageType, List<?> handlers) {
+            MessageType messageType, List<?> handlers, UnconfiguredHandlerConsumerMode mode) {
         List<ConsumerConfiguration> explicitConfigurations = explicitConfigurations(messageType, handlers).toList();
-        UnconfiguredHandlerConsumerMode mode = unconfiguredHandlerConsumerMode(fluxzero.propertySource());
         if (mode == UnconfiguredHandlerConsumerMode.DEFAULT_APP_CONSUMER) {
             return assignHandlersToConsumers(
                     handlers, Stream.concat(explicitConfigurations.stream(),
@@ -1219,7 +1259,7 @@ public class TestFixture implements Given<TestFixture>, When {
         Class<?> callerClass = getCallerClass();
         for (Object command : commands) {
             givenModification(
-                    fixture -> fixture.asMessages(callerClass, command).map(c -> fixture.addUser(getUser(user), c))
+                    fixture -> fixture.asMessages(callerClass, command).map(c -> fixture.addUser(fixture.getUser(user), c))
                             .forEach(c -> fixture.getDispatchResult(
                                     fixture.getFluxzero().commandGateway().send(c))));
         }
@@ -1241,7 +1281,7 @@ public class TestFixture implements Given<TestFixture>, When {
         Class<?> callerClass = getCallerClass();
         for (Object request : requests) {
             givenModification(
-                    fixture -> fixture.asMessages(callerClass, request).map(c -> fixture.addUser(getUser(user), c))
+                    fixture -> fixture.asMessages(callerClass, request).map(c -> fixture.addUser(fixture.getUser(user), c))
                             .forEach(c -> fixture.getDispatchResult(
                                     fixture.getFluxzero().customGateway(topic).send(c))));
         }
@@ -1348,7 +1388,7 @@ public class TestFixture implements Given<TestFixture>, When {
         Class<?> callerClass = getCallerClass();
         givenModification(fixture -> fixture.asMessages(callerClass, (Object[]) schedules).forEach(
                 s -> run(
-                        () -> fluxzero.messageScheduler().schedule((Schedule) s, false, Guarantee.STORED).get())));
+                        () -> fixture.fluxzero.messageScheduler().schedule((Schedule) s, false, Guarantee.STORED).get())));
         return this;
     }
 
@@ -1357,7 +1397,7 @@ public class TestFixture implements Given<TestFixture>, When {
         Class<?> callerClass = getCallerClass();
         givenModification(fixture -> fixture.asMessages(callerClass, (Object[]) commands).forEach(
                 s -> run(
-                        () -> fluxzero.messageScheduler().scheduleCommand((Schedule) s, false, Guarantee.STORED)
+                        () -> fixture.fluxzero.messageScheduler().scheduleCommand((Schedule) s, false, Guarantee.STORED)
                                 .get())));
         return this;
     }
@@ -1409,7 +1449,7 @@ public class TestFixture implements Given<TestFixture>, When {
             headers.remove(headerName);
             return this;
         }
-        headers.put(headerName, Arrays.asList(headerValues));
+        headers.put(headerName, Arrays.asList(headerValues.clone()));
         return this;
     }
 
@@ -1433,57 +1473,57 @@ public class TestFixture implements Given<TestFixture>, When {
     public TestFixture givenWebRequestByUser(Object user, WebRequest webRequest) {
         Class<?> callerClass = getCallerClass();
         return givenModification(fixture -> fixture.executeWebRequest(
-                fixture.addUser(getUser(user), fixture.parseObject(webRequest, callerClass))));
+                fixture.addUser(fixture.getUser(user), fixture.parseObject(webRequest, callerClass))));
     }
 
     @Override
     public TestFixture givenPost(String path, Object payload) {
-        return givenWebRequest(WebRequest.post(path).payload(payload).build());
+        return givenWebRequest(fluxzero.apply(fc -> WebRequest.post(path).payload(payload).build()));
     }
 
     @Override
     public TestFixture givenPostByUser(Object user, String path, Object payload) {
-        return givenWebRequestByUser(user, WebRequest.post(path).payload(payload).build());
+        return givenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.post(path).payload(payload).build()));
     }
 
     @Override
     public TestFixture givenPut(String path, Object payload) {
-        return givenWebRequest(WebRequest.put(path).payload(payload).build());
+        return givenWebRequest(fluxzero.apply(fc -> WebRequest.put(path).payload(payload).build()));
     }
 
     @Override
     public TestFixture givenPutByUser(Object user, String path, Object payload) {
-        return givenWebRequestByUser(user, WebRequest.put(path).payload(payload).build());
+        return givenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.put(path).payload(payload).build()));
     }
 
     @Override
     public TestFixture givenPatch(String path, Object payload) {
-        return givenWebRequest(WebRequest.patch(path).payload(payload).build());
+        return givenWebRequest(fluxzero.apply(fc -> WebRequest.patch(path).payload(payload).build()));
     }
 
     @Override
     public TestFixture givenPatchByUser(Object user, String path, Object payload) {
-        return givenWebRequestByUser(user, WebRequest.patch(path).payload(payload).build());
+        return givenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.patch(path).payload(payload).build()));
     }
 
     @Override
     public TestFixture givenDelete(String path) {
-        return givenWebRequest(WebRequest.delete(path).build());
+        return givenWebRequest(fluxzero.apply(fc -> WebRequest.delete(path).build()));
     }
 
     @Override
     public TestFixture givenDeleteByUser(Object user, String path) {
-        return givenWebRequestByUser(user, WebRequest.delete(path).build());
+        return givenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.delete(path).build()));
     }
 
     @Override
     public TestFixture givenGet(String path) {
-        return givenWebRequest(WebRequest.get(path).build());
+        return givenWebRequest(fluxzero.apply(fc -> WebRequest.get(path).build()));
     }
 
     @Override
     public TestFixture givenGetByUser(Object user, String path) {
-        return givenWebRequestByUser(user, WebRequest.get(path).build());
+        return givenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.get(path).build()));
     }
 
     @Override
@@ -1494,7 +1534,6 @@ public class TestFixture implements Given<TestFixture>, When {
     protected TestFixture givenModification(ThrowingConsumer<TestFixture> modifier) {
         try {
             fixtureResult.getTrace().startPhase("given");
-            GivenWhenThenAssertionError.useTrace(this::renderTrace);
             return modifyFixture(fixture -> {
                 modifier.accept(fixture);
                 fixture.waitForConsumers();
@@ -1632,52 +1671,52 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public Then<Object> whenPost(String path, Object payload) {
-        return whenWebRequest(WebRequest.post(path).payload(payload).build());
+        return whenWebRequest(fluxzero.apply(fc -> WebRequest.post(path).payload(payload).build()));
     }
 
     @Override
     public Then<Object> whenPostByUser(Object user, String path, Object payload) {
-        return whenWebRequestByUser(user, WebRequest.post(path).payload(payload).build());
+        return whenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.post(path).payload(payload).build()));
     }
 
     @Override
     public Then<Object> whenPut(String path, Object payload) {
-        return whenWebRequest(WebRequest.put(path).payload(payload).build());
+        return whenWebRequest(fluxzero.apply(fc -> WebRequest.put(path).payload(payload).build()));
     }
 
     @Override
     public Then<Object> whenPutByUser(Object user, String path, Object payload) {
-        return whenWebRequestByUser(user, WebRequest.put(path).payload(payload).build());
+        return whenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.put(path).payload(payload).build()));
     }
 
     @Override
     public Then<Object> whenPatch(String path, Object payload) {
-        return whenWebRequest(WebRequest.patch(path).payload(payload).build());
+        return whenWebRequest(fluxzero.apply(fc -> WebRequest.patch(path).payload(payload).build()));
     }
 
     @Override
     public Then<Object> whenPatchByUser(Object user, String path, Object payload) {
-        return whenWebRequestByUser(user, WebRequest.patch(path).payload(payload).build());
+        return whenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.patch(path).payload(payload).build()));
     }
 
     @Override
     public Then<Object> whenDelete(String path) {
-        return whenWebRequest(WebRequest.delete(path).build());
+        return whenWebRequest(fluxzero.apply(fc -> WebRequest.delete(path).build()));
     }
 
     @Override
     public Then<Object> whenDeleteByUser(Object user, String path) {
-        return whenWebRequestByUser(user, WebRequest.delete(path).build());
+        return whenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.delete(path).build()));
     }
 
     @Override
     public Then<Object> whenGet(String path) {
-        return whenWebRequest(WebRequest.get(path).build());
+        return whenWebRequest(fluxzero.apply(fc -> WebRequest.get(path).build()));
     }
 
     @Override
     public Then<Object> whenGetByUser(Object user, String path) {
-        return whenWebRequestByUser(user, WebRequest.get(path).build());
+        return whenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.get(path).build()));
     }
 
     Then<Object> doWhenWebRequest(WebRequest message) {
@@ -1783,7 +1822,6 @@ public class TestFixture implements Given<TestFixture>, When {
     private <R> Then<R> executeWhen(String description, ThrowingFunction<Fluxzero, R> action) {
         return fluxzero.apply(fc -> {
             fixtureResult.getTrace().startPhase("when");
-            GivenWhenThenAssertionError.useTrace(this::renderTrace);
             fixtureResult.setWhenPhaseStarted(true);
             waitForConsumers();
             resetMocks();
@@ -1841,7 +1879,7 @@ public class TestFixture implements Given<TestFixture>, When {
     protected TestFixture addCookie(HttpCookie cookie) {
         cookies.remove(cookie);
         if (!cookie.hasExpired()) {
-            cookies.add(cookie);
+            cookies.add((HttpCookie) cookie.clone());
         }
         return this;
     }
@@ -1924,7 +1962,6 @@ public class TestFixture implements Given<TestFixture>, When {
         tracedMessageType = null;
         tracedMessageTopic = null;
         fixtureResult.setPreviousResult(previousResult);
-        GivenWhenThenAssertionError.useTrace(this::renderTrace);
         return this;
     }
 
@@ -1939,7 +1976,7 @@ public class TestFixture implements Given<TestFixture>, When {
     protected void resetMocks() {
         if (spying) {
             ((SpyingClient) fluxzero.client()).resetMocks();
-            ((SpyingFluxzero) fluxzero).resetMocks();
+            ((SpyingFluxzero) ((FixtureFluxzero) fluxzero).delegate()).resetMocks();
         }
     }
 
@@ -2398,7 +2435,7 @@ public class TestFixture implements Given<TestFixture>, When {
         return fixtureResult.getTrace().appendTo(enriched);
     }
 
-    private String renderTrace() {
+    String renderTrace() {
         String body = renderTraceBody(fixtureResult);
         return body.isBlank() ? "" : "Test trace:" + System.lineSeparator()
                                     + System.lineSeparator() + body + System.lineSeparator();
@@ -2686,7 +2723,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @AllArgsConstructor
     protected static class GivenWhenThenInterceptor {
-        private TestFixture testFixture;
+        private final TestFixture testFixture;
 
         private final List<Schedule> publishedSchedules = new CopyOnWriteArrayList<>();
         private final Map<ScheduleInputKey, SerializedMessage> scheduleInputs = new ConcurrentHashMap<>();
@@ -3072,7 +3109,8 @@ public class TestFixture implements Given<TestFixture>, When {
                     Object result = null;
                     Throwable error = null;
                     try {
-                        result = TestUserProvider.whileHandling(m, () -> function.apply(m));
+                        result = TestUserProvider.whileHandling(testFixture.fluxzero.userProvider(), m,
+                                                               () -> function.apply(m));
                         return result;
                     } catch (Throwable e) {
                         error = e;
@@ -3156,7 +3194,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     /** Mark external HTTP requests anonymous before authentication can attach an implicit sender. */
     @Order(Order.HIGHEST_PRECEDENCE)
-    private record ExternalHttpSenderInterceptor(GivenWhenThenInterceptor delegate) implements DispatchInterceptor {
+    private record ExternalHttpSenderInterceptor(UserProvider provider) implements DispatchInterceptor {
         @Override
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
             var metadata = message.getMetadata();
@@ -3164,8 +3202,6 @@ public class TestFixture implements Given<TestFixture>, When {
                 || isWebsocket(metadata.get(WebRequest.methodKey))) {
                 return message;
             }
-            // Fixture copies share the interceptor but may use different providers.
-            UserProvider provider = Fluxzero.getOptionally().orElse(delegate.testFixture.fluxzero).userProvider();
             if (provider == null || provider.containsUser(metadata)) {
                 return message;
             }
@@ -3179,11 +3215,12 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
-    /** Runs as the last interceptor before the built-in chain, which removes protected values from the payload. */
+    /** Checks ownership and captures the original payload before the built-in chain removes protected values. */
     @Order(Order.HIGHEST_PRECEDENCE)
-    private record UnprotectedPayloadInterceptor(TestFixture testFixture) implements DispatchInterceptor {
+    private record FixtureDispatchInterceptor(TestFixture testFixture) implements DispatchInterceptor {
         @Override
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+            FixtureFluxzero.checkDispatch(testFixture.fluxzero);
             testFixture.rememberUnprotectedPayload(message);
             return message;
         }
@@ -3222,7 +3259,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * <p>
      * It runs after the built-in interceptor that adds the sender, and leaves a message that has a sender alone.
      */
-    private record SenderlessRequestInterceptor() implements DispatchInterceptor {
+    private record SenderlessRequestInterceptor(UserProvider userProvider) implements DispatchInterceptor {
         @Override
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
             DeserializingMessage current = DeserializingMessage.getCurrent();
@@ -3236,10 +3273,9 @@ public class TestFixture implements Given<TestFixture>, When {
                     return message;
                 }
             }
-            UserProvider userProvider = Fluxzero.getOptionally().map(Fluxzero::userProvider).orElse(null);
             if (userProvider instanceof TestUserProvider && userProvider.getActiveUser() == null
                 && !userProvider.containsUser(message.getMetadata())) {
-                return message.addUser(null);
+                return message.withMetadata(userProvider.addToMetadata(message.getMetadata(), null));
             }
             return message;
         }

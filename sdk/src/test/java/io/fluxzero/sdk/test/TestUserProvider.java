@@ -60,14 +60,18 @@ public class TestUserProvider extends DelegatingUserProvider {
         super(delegate);
     }
 
-    private static final ThreadLocal<DeserializingMessage> handledMessage = new ThreadLocal<>();
+    private final ThreadLocal<DeserializingMessage> handledMessage = new ThreadLocal<>();
 
     /**
      * Runs an action while the fixture selects or invokes a handler for the given message, so that
      * {@link #getActiveUser()} recognizes a message that was sent without a sender even before that message has
      * become the {@linkplain DeserializingMessage#getCurrent() current message}.
      */
-    static <T> T whileHandling(DeserializingMessage message, Supplier<T> action) {
+    static <T> T whileHandling(UserProvider provider, DeserializingMessage message, Supplier<T> action) {
+        if (!(provider instanceof TestUserProvider test)) {
+            return action.get();
+        }
+        var handledMessage = test.handledMessage;
         DeserializingMessage previous = handledMessage.get();
         handledMessage.set(message);
         try {

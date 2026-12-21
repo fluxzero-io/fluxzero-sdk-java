@@ -76,6 +76,18 @@ class ExternalHttpStubSenderTest {
                 .andThen().whenPostByUser(EMPLOYEE, PAYMENT, "body").expectWebResponse(r -> r.getStatus() == 401);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void savedGatewayUsesItsOwnProviderEvenWhenAnotherFixtureIsCurrent(boolean async) {
+        var original = fixture(async, SYSTEM);
+        var gateway = original.getFluxzero().webRequestGateway();
+        var request = WebRequest.post(HTTP).payload("body").build();
+        TestFixture.create();
+        assertEquals("anonymous", gateway.sendAndWait(request).getPayloadAs(String.class));
+        original.withProductionUserProvider();
+        assertEquals("anonymous", gateway.sendAndWait(request).getPayloadAs(String.class));
+    }
+
     @Test
     void originalFixtureStillUsesItsProviderAfterCreatingACopy() {
         var original = fixture(false, SYSTEM);

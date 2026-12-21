@@ -35,6 +35,7 @@ import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.DefaultTracking.PreparedHandler;
 import io.fluxzero.sdk.tracking.handling.HandleMessage;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
+import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +64,11 @@ final class SynchronousConsumers {
     private final Map<Object, Map<MessageType, List<Group>>> targets = new IdentityHashMap<>();
     private final AtomicLong revisions = new AtomicLong();
     private Serializer headerSerializer;
+    private final UserProvider userProvider;
+
+    SynchronousConsumers(UserProvider userProvider) {
+        this.userProvider = userProvider;
+    }
 
     Message remember(SerializedMessage wire, Message message) {
         return new WireInput(message, wire);
@@ -128,7 +134,7 @@ final class SynchronousConsumers {
 
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
-                return TestUserProvider.whileHandling(message, () -> delegate.getInvoker(message))
+                return TestUserProvider.whileHandling(userProvider, message, () -> delegate.getInvoker(message))
                         .filter(invoker -> mayHandle(target, message, invoker));
             }
             // A cached invocation plan keyed only by Java payload class must never bypass this wire-level check.

@@ -226,7 +226,7 @@ class SynchronousConsumerFilterTest {
         assertTrue(trackedSecond.getInvoker(message).isPresent());
         assertTrue(trackedFirst.getInvoker(message).isEmpty(), "automatic endpoints retain one tracked owner");
         try (var app = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive().build(LocalClient.newInstance())) {
-            var consumers = new SynchronousConsumers();
+            var consumers = new SynchronousConsumers(null);
             var firstRegistration = consumers.observe(app, MessageType.WEBREQUEST,
                     ConsumerConfiguration.builder().name("first").consumerFiltering(true).build(),
                     List.of(new PreparedHandler(first, trackedFirst)));

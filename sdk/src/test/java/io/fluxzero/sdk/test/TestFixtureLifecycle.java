@@ -17,6 +17,7 @@
 package io.fluxzero.sdk.test;
 
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.client.Client;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -49,9 +50,17 @@ final class TestFixtureLifecycle {
     private static final Map<Thread, Set<TestFixture>> unscopedFixtures = new ConcurrentHashMap<>();
     private static final Set<Fluxzero> closedFixtureInstances =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<Client> ownedClients =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final Executor shutdownExecutor = newWorkerPool("TestFixture-shutdown", 64);
 
     private TestFixtureLifecycle() {
+    }
+
+    static void claimClient(Client client) {
+        if (!ownedClients.add(client.unwrap())) {
+            throw new IllegalStateException("This client already belongs to a fixture. Supply a fresh client.");
+        }
     }
 
     static void startScope(String executionId, boolean test) {
