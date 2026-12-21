@@ -141,7 +141,8 @@ public final class ApiDocExtractor {
     private static List<ApiDocRequestBody> requestBodies(Executable executable) {
         List<ApiDocRequestBody> requestBodies = new ArrayList<>();
         for (Parameter parameter : executable.getParameters()) {
-            if (webParam(parameter).isEmpty() && !isFrameworkParameter(parameter.getType())) {
+            if (webParam(parameter).isEmpty() && !isFrameworkParameter(parameter.getType())
+                && !WebUtils.isAutowired(parameter)) {
                 requestBodies.add(new ApiDocRequestBody(parameter.getParameterizedType(), parameter));
             }
         }

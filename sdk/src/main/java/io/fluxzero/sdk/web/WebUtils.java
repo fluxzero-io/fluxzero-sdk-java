@@ -28,6 +28,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
 import java.net.HttpCookie;
 import java.net.URLEncoder;
@@ -63,6 +64,7 @@ import static io.fluxzero.common.ObjectUtils.isBlank;
  * of {@link WebPattern} annotations on handler methods annotated with {@link HandleWeb}.
  */
 public class WebUtils {
+    static final String AUTOWIRED = "org.springframework.beans.factory.annotation.Autowired";
     private static final Pattern ABSOLUTE_URL_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z\\d+\\-.]*://.*");
     private static final Pattern PATH_PARAM_PATTERN = Pattern.compile("\\{([^/}]+)}");
 
@@ -155,6 +157,11 @@ public class WebUtils {
         String root = getHandlerPath(targetClass, handler, method);
         return annotations.stream().flatMap(a -> ReflectionUtils.getAnnotationAs(a, HandleWeb.class, WebParameters.class)
                         .stream().flatMap(webParameters -> webParameters.getWebPatterns(root))).toList();
+    }
+
+    static boolean isAutowired(Parameter parameter) {
+        var annotation = ReflectionUtils.classForName(AUTOWIRED, null);
+        return annotation != null && ReflectionUtils.has(annotation.asSubclass(Annotation.class), parameter);
     }
 
     static List<Annotation> bodyAnnotations(Executable method) {

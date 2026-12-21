@@ -196,9 +196,6 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     }
 
     private static final class BodyMethodMatcher extends MethodHandlerMatcher<DeserializingMessage> {
-        @SuppressWarnings("unchecked")
-        private static final Class<? extends Annotation> autowired = (Class<? extends Annotation>)
-                ReflectionUtils.classForName("org.springframework.beans.factory.annotation.Autowired", null);
         private final Set<Parameter> bodyCandidates = new HashSet<>();
         private final Parameter request;
 
@@ -277,7 +274,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
 
         private static boolean isInjected(Parameter p) {
             return SocketSession.class.isAssignableFrom(p.getType()) || WebRequestContext.class.isAssignableFrom(p.getType())
-                   || User.class.isAssignableFrom(p.getType()) || autowired != null && ReflectionUtils.has(autowired, p)
+                   || User.class.isAssignableFrom(p.getType()) || WebUtils.isAutowired(p)
                    || ReflectionUtils.isAnnotationPresent(p, SenderId.class)
                    || ReflectionUtils.isAnnotationPresent(p, Trigger.class);
         }
