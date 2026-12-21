@@ -229,8 +229,8 @@ after validation across property layers. Compare received and applied revisions 
 and compare scheduler times. File modification time is advisory. Reading these snapshots is local.
 Never log file data, digests or parser exceptions.
 
-`io.fluxzero.diagnostics.configuration` logs successful initial loads, changes and recovery at INFO.
-The default observer for direct files
+`io.fluxzero.diagnostics.configuration` logs successful initial loads at DEBUG in `TestFixture` and
+INFO in ordinary applications. Changes and recovery use INFO. The default observer for direct files
 uses `io.fluxzero.diagnostics.files`. The first failure logs a WARN marked `ignoreError`. After
 `fluxzero.config.reloadErrorAfter` (`FLUXZERO_CONFIG_RELOAD_ERROR_AFTER`, default `PT10S`), a recheck
 that still fails logs one unmarked ERROR per continuous failure per registration. Recovery resets

@@ -225,6 +225,10 @@ the filesystem. The scheduler clock supplies `observedAt` at the check and `appl
 activation. A rejection keeps the previous activation time. Identical bytes skip activation even
 if the file's timestamp changed. Reading the snapshot sends no messages and exposes no paths or values.
 
+To see which watched files a `TestFixture` loaded at startup, enable DEBUG for
+`io.fluxzero.diagnostics.configuration`. Regular applications log successful initial loads at INFO.
+Both log later changes and recovery at INFO and rejected changes at WARN.
+
 ### Watching a file directly
 
 Use `app.watchFile` for a document with its own validation rules. For example, a default page size

@@ -35,6 +35,7 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 /** Application-local snapshots. Each file is validated against the other files in declared order. */
 final class WatchedProperties extends DecryptingPropertySource {
     private final LiveFiles files;
+    private final boolean fixture;
     private final Map<String, String> startup = new HashMap<>();
     private final Map<Integer, WatchedFile> subscriptions = new HashMap<>();
     private final Set<Integer> rejected = new HashSet<>();
@@ -49,10 +50,11 @@ final class WatchedProperties extends DecryptingPropertySource {
 
     private record Snapshot(Properties[] layers, DecryptingPropertySource source) {}
 
-    WatchedProperties(LiveFiles files, DecryptingPropertySource base) {
+    WatchedProperties(LiveFiles files, DecryptingPropertySource base, boolean fixture) {
         super(base, base.getEncryption());
         this.files = files;
         this.base = base;
+        this.fixture = fixture;
         // An exact-only source may expose the uppercase name without opting into versioned defaults.
         // Copying that alias into a file layer would make the canonical name resolve as well.
         String version = base.get(ApplicationProperties.DEFAULTS_VERSION_PROPERTY);
@@ -102,7 +104,7 @@ final class WatchedProperties extends DecryptingPropertySource {
             }
         }
         activateInitial().forEach((source, update) ->
-                ConfigurationDiagnostics.report(source - 1, appliedAt.length, update));
+                ConfigurationDiagnostics.report(source - 1, appliedAt.length, update, fixture));
     }
 
     // A later file can satisfy a reference in the first. Only the complete snapshot is visible.
@@ -141,7 +143,7 @@ final class WatchedProperties extends DecryptingPropertySource {
                 }
             }
         }
-        ConfigurationDiagnostics.report(index, appliedAt.length, update);
+        ConfigurationDiagnostics.report(index, appliedAt.length, update, false);
     }
 
     private static boolean repeatedFailure(FileWatcher.Update previous, FileWatcher.Update update) {

@@ -859,11 +859,17 @@ public class ApplicationProperties {
                 .filter(WatchedProperties.class::isInstance).map(WatchedProperties.class::cast);
     }
 
+    /**
+     * Internal marker shared with the test JAR. Only the initial successful file loads of a
+     * {@code TestFixture} use DEBUG. Later changes and failures retain their usual levels.
+     */
+    public interface FixtureSource extends PropertySource.Decorator {}
+
     static DecryptingPropertySource liveSource(PropertySource source) {
         var base = source instanceof DecryptingPropertySource dps ? dps : new DecryptingPropertySource(source);
         try {
             var sources = FluxzeroAdditionalPropertiesSource.liveFiles(base);
-            return sources == null ? base : new WatchedProperties(sources, base);
+            return sources == null ? base : new WatchedProperties(sources, base, source instanceof FixtureSource);
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("Invalid watched configuration. Expected one list of distinct files per instance");
         }

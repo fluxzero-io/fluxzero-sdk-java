@@ -29,14 +29,56 @@ final class ConfigurationDiagnostics {
     private static final Logger log = LoggerFactory.getLogger("io.fluxzero.diagnostics.configuration");
 
     static void warn(String message) {
-        report(Level.WARN, message, List.of());
+        report(Level.WARN, message, 0, null);
     }
 
-    static void report(int index, int sources, FileWatcher.Update update) {
+    static void report(int index, int sources, FileWatcher.Update update, boolean fixtureStartup) {
+        boolean accepted = update.status() == FileWatcher.Status.APPLIED || update.status() == FileWatcher.Status.REMOVED;
+        report(fixtureStartup && accepted ? Level.DEBUG : update.level(), switch (update.status()) {
+            case APPLIED -> "Configuration applied";
+            case REMOVED -> "Optional configuration removed";
+            case UNCHANGED -> "Configuration unchanged";
+            case UNAVAILABLE -> "Configuration unavailable";
+            case REJECTED -> "Configuration rejected";
+            case STALE -> "Configuration still invalid or unavailable";
+            case RECOVERED -> "Configuration restored";
+            case POLLING -> "Directory watch unavailable, checking the configuration file periodically";
+            case WATCHING -> "Configuration directory watch restored";
+            case CHECK_FAILED -> "Periodic configuration checks unavailable, manual refresh remains available";
+        }, sources > 1 ? index + 1 : 0, update);
+    }
+
+    private static void report(Level level, String message, int source, FileWatcher.Update update) {
+        try {
+            if (log.isEnabledForLevel(level)) {
+                var event = log.atLevel(level);
+                if (level == Level.WARN) {
+                    event.addMarker(ClientUtils.ignoreMarker);
+                }
+                fields(source, update).forEach(field -> event.addKeyValue(field.key, field.value));
+                event.log(message);
+                return;
+            }
+        } catch (RuntimeException | AssertionError | StackOverflowError ignored) {
+            // A broken logging backend must not change the result of a refresh.
+        }
+        if (level == Level.WARN || level == Level.ERROR) {
+            try {
+                System.err.println("Fluxzero " + level + " " + message + " " + fields(source, update));
+            } catch (RuntimeException | AssertionError | StackOverflowError ignored) {
+                // Both diagnostic outputs are unavailable.
+            }
+        }
+    }
+
+    private static List<KeyValuePair> fields(int source, FileWatcher.Update update) {
+        if (update == null) {
+            return List.of();
+        }
         var fields = new ArrayList<KeyValuePair>(6);
         fields.add(new KeyValuePair("revision", update.revision()));
-        if (sources > 1) {
-            fields.add(new KeyValuePair("source", index + 1));
+        if (source > 0) {
+            fields.add(new KeyValuePair("source", source));
         }
         if (update.revision() != update.appliedRevision() || update.status() == FileWatcher.Status.UNAVAILABLE
             || update.status() == FileWatcher.Status.STALE) {
@@ -49,41 +91,6 @@ final class ConfigurationDiagnostics {
             fields.add(new KeyValuePair("observedAt", update.observedAt().toEpochMilli()));
             fields.add(new KeyValuePair("appliedAt", update.appliedAt().toEpochMilli()));
         }
-        report(update.level(), switch (update.status()) {
-            case APPLIED -> "Configuration applied";
-            case REMOVED -> "Optional configuration removed";
-            case UNCHANGED -> "Configuration unchanged";
-            case UNAVAILABLE -> "Configuration unavailable";
-            case REJECTED -> "Configuration rejected";
-            case STALE -> "Configuration still invalid or unavailable";
-            case RECOVERED -> "Configuration restored";
-            case POLLING -> "Directory watch unavailable, checking the configuration file periodically";
-            case WATCHING -> "Configuration directory watch restored";
-            case CHECK_FAILED -> "Periodic configuration checks unavailable, manual refresh remains available";
-        }, fields);
-    }
-
-    private static void report(Level level, String message, List<KeyValuePair> fields) {
-        boolean problem = level == Level.WARN || level == Level.ERROR;
-        try {
-            if (log.isEnabledForLevel(level)) {
-                var event = log.atLevel(level);
-                if (level == Level.WARN) {
-                    event.addMarker(ClientUtils.ignoreMarker);
-                }
-                fields.forEach(field -> event.addKeyValue(field.key, field.value));
-                event.log(message);
-                return;
-            }
-        } catch (RuntimeException | AssertionError | StackOverflowError ignored) {
-            // A broken logging backend must not change the result of a refresh.
-        }
-        if (problem) {
-            try {
-                System.err.println("Fluxzero " + level + " " + message + " " + fields);
-            } catch (RuntimeException | AssertionError | StackOverflowError ignored) {
-                // Both diagnostic outputs are unavailable.
-            }
-        }
+        return fields;
     }
 }

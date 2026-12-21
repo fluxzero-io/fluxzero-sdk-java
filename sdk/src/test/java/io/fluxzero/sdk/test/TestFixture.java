@@ -603,7 +603,7 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private record FixturePropertySource(Map<String, String> properties, PropertySource base, AtomicBoolean cleaningUp)
-            implements PropertySource.Decorator {
+            implements ApplicationProperties.FixtureSource {
         @Override
         public PropertySource withBase(PropertySource base) {
             return new FixturePropertySource(properties, base, cleaningUp);
