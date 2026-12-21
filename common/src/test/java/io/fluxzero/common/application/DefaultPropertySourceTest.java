@@ -15,17 +15,30 @@
 
 package io.fluxzero.common.application;
 
+import io.fluxzero.common.ThrowingConsumer;
+import io.fluxzero.common.encryption.DefaultEncryption;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.StringJoiner;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static io.fluxzero.common.ObjectUtils.asProperties;
+import static io.fluxzero.common.TestUtils.callWithSystemProperties;
 import static io.fluxzero.common.TestUtils.runWithSystemProperties;
+import static io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY;
+import static io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.liveFiles;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Isolated
@@ -33,17 +46,22 @@ class DefaultPropertySourceTest {
     @TempDir
     Path tempDir;
 
+    private void withSource(ThrowingConsumer<DefaultPropertySource> test, String... properties) {
+        runWithSystemProperties(() -> test.accept(new DefaultPropertySource()), properties);
+    }
+
+    private String writeSecrets(String contents) throws IOException {
+        return Files.writeString(tempDir.resolve("application-secrets.properties"), contents).toUri().toString();
+    }
 
     @Test
     void fromSystemProperty() {
-        runWithSystemProperties(() -> assertEquals("bar", new DefaultPropertySource().get("foo")),
-                                "foo", "bar");
+        withSource(source -> assertEquals("bar", source.get("foo")), "foo", "bar");
     }
 
     @Test
     void fromApplicationPropertiesFile() {
-        runWithSystemProperties(() -> {
-            DefaultPropertySource source = new DefaultPropertySource();
+        withSource(source -> {
             assertEquals("bar", source.get("propertiesFile.foo"));
             assertEquals("someOtherValue", source.get("foo"));
         }, "foo", "someOtherValue");
@@ -51,8 +69,7 @@ class DefaultPropertySourceTest {
 
     @Test
     void substitutesApplicationPropertiesFileValues() {
-        runWithSystemProperties(() -> {
-            DefaultPropertySource source = new DefaultPropertySource();
+        withSource(source -> {
             assertEquals("fromSystem", source.get("propertiesFile.fromSystem"));
             assertEquals("${missing.literal.alias}", source.get("propertiesFile.unresolved"));
             assertEquals("default-value", source.get("propertiesFile.withDefault"));
@@ -61,8 +78,7 @@ class DefaultPropertySourceTest {
 
     @Test
     void fromApplicationEnvironmentPropertiesFile() {
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
+        withSource(source -> {
             assertEquals("envbar", source.get("propertiesFile.foo"));
             assertEquals("bar", source.get("envFile.foo"));
         }, "environment", "test");
@@ -70,158 +86,389 @@ class DefaultPropertySourceTest {
 
     @Test
     void fromFluxzeroAdditionalLocation() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, """
+        var location = writeSecrets("""
                 foo=fromAdditionalLocation
                 additional.secret=bar
                 propertiesFile.foo=fromAdditionalLocation
                 """);
 
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
+        withSource(source -> {
             assertEquals("fromAdditionalLocation", source.get("foo"));
             assertEquals("fromAdditionalLocation", source.get("propertiesFile.foo"));
             assertEquals("bar", source.get("additional.secret"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString());
+        }, CONFIG_LOCATIONS_PROPERTY, location);
     }
 
     @Test
     void systemPropertiesOverrideFluxzeroAdditionalLocation() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, "additional.secret=fromAdditionalLocation");
+        var location = writeSecrets("additional.secret=fromAdditionalLocation");
 
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
-            assertEquals("fromSystemProperty", source.get("additional.secret"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString(),
-                                "additional.secret", "fromSystemProperty");
+        withSource(source -> assertEquals("fromSystemProperty", source.get("additional.secret")),
+                   CONFIG_LOCATIONS_PROPERTY, location, "additional.secret", "fromSystemProperty");
     }
 
     @Test
     void systemPropertiesOverrideAdditionalEnvironmentVariableAliases() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, "ADDITIONAL_SECRET=fromAdditionalLocation");
+        var location = writeSecrets("ADDITIONAL_SECRET=fromAdditionalLocation");
 
-        runWithSystemProperties(
-                () -> assertEquals("fromSystemProperty", new DefaultPropertySource().get("additional.secret")),
-                FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString(),
-                "additional.secret", "fromSystemProperty");
+        withSource(source -> assertEquals("fromSystemProperty", source.get("additional.secret")),
+                   CONFIG_LOCATIONS_PROPERTY, location, "additional.secret", "fromSystemProperty");
     }
 
     @Test
     void additionalPropertyLocationsSupportEnvironmentVariableNames() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, """
+        var location = writeSecrets("""
                 FLUXZERO_AUTH_OIDC_LOGIN_STATE_SECRET=secret
                 FLUXZERO_DATAPROTECTION_ONMISSINGPROTECTEDDATA=compact
                 """);
 
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
+        withSource(source -> {
             assertEquals("secret", source.get("fluxzero.auth.oidc.login-state-secret"));
             assertEquals("compact", source.get("fluxzero.dataProtection.onMissingProtectedData"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString());
+        }, CONFIG_LOCATIONS_PROPERTY, location);
     }
 
     @Test
     void exactAdditionalPropertyNameOverridesEnvironmentVariableAlias() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, """
+        var location = writeSecrets("""
                 fluxzero.auth.oidc.login-state-secret=exact
                 FLUXZERO_AUTH_OIDC_LOGIN_STATE_SECRET=alias
                 """);
 
-        runWithSystemProperties(
-                () -> assertEquals("exact",
-                                   new DefaultPropertySource().get("fluxzero.auth.oidc.login-state-secret")),
-                FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString());
+        withSource(source -> assertEquals("exact", source.get("fluxzero.auth.oidc.login-state-secret")),
+                   CONFIG_LOCATIONS_PROPERTY, location);
     }
 
     @Test
     void fromMultipleFluxzeroAdditionalLocations() throws Exception {
-        Path first = tempDir.resolve("first.properties");
-        Path second = tempDir.resolve("second.properties");
-        Files.writeString(first, """
+        var first = Files.writeString(tempDir.resolve("first.properties"), """
                 additional.first=first
                 additional.shared=first
                 """);
-        Files.writeString(second, """
+        var second = Files.writeString(tempDir.resolve("second.properties"), """
                 additional.second=second
                 additional.shared=second
                 """);
 
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
+        withSource(source -> {
             assertEquals("first", source.get("additional.first"));
             assertEquals("second", source.get("additional.second"));
             assertEquals("second", source.get("additional.shared"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY,
-                                first.toUri() + "," + second.toUri());
+        }, CONFIG_LOCATIONS_PROPERTY, first.toUri() + "," + second.toUri());
+    }
+
+    @Test
+    void replacingTheLocationsLayerKeepsSourceOrderAndRemovesStartupValues() throws Exception {
+        Path file = Files.writeString(tempDir.resolve("app.properties"), "foo=from-file\nextra=old");
+        withSource(source -> {
+            var base = new DecryptingPropertySource(source.andThen(name -> "extra".equals(name) ? "fallback" : null));
+            assertEquals("from-file", base.get("foo"));
+            var next = overlay(base, "composed=${foo}/${preferred}\npreferred=new", Map.of());
+            assertEquals("bar", next.get("foo"));
+            assertEquals("bar/process", next.get("composed"));
+            assertEquals("fallback", next.get("extra"));
+            assertEquals("old", base.get("extra"));
+        }, CONFIG_LOCATIONS_PROPERTY, file.toUri().toString(), "preferred", "process");
+    }
+
+    @Test
+    void replacesTheExplicitSourceInPlaceAndPreservesCustomDecryptionWrappers() throws Exception {
+        var file = Files.writeString(tempDir.resolve("service.properties"), "service=A");
+        var files = files("watch:optional:" + file);
+        assertEquals(file, liveFiles(files).watchedPath(0));
+        PropertySource pin = name -> "pinned".equals(name) ? "override" : null;
+        var base = new DecryptingPropertySource(pin.andThen(files)) {
+            @Override
+            public String get(String name) {
+                return "custom".equals(name) ? "kept" : super.get(name);
+            }
+        };
+        var result = overlay(base, "pinned=ignored\ncopy=${custom}-${pinned}", Map.of());
+        assertEquals("override", result.get("pinned"));
+        assertEquals("kept-override", result.get("copy"));
+        assertNull(result.get("service"));
+        assertEquals("A", base.get("service"));
+    }
+
+    @Test
+    void addingFilesToAnExplicitSourceDoesNotIntroduceProcessProperties() {
+        runWithSystemProperties(() -> {
+            var base = new DecryptingPropertySource(new SimplePropertySource(Map.of("version", "local")));
+            var next = overlay(base, "copy=${version}\nport=42", Map.of());
+            assertEquals("local", next.get("copy"));
+            assertEquals("42", next.get("port"));
+            assertNull(next.get("processOnly"));
+        }, "version", "global", "port", "80", "processOnly", "secret");
+    }
+
+    @Test
+    void replacesOnlyTheWatchedSourceInEitherOrder() throws Exception {
+        var file = Files.writeString(tempDir.resolve("service.properties"), "port=1");
+        var live = files("watch:" + file);
+        var fixed = files(Files.writeString(tempDir.resolve("fixed.properties"), "port=2\nregion=eu").toString());
+        for (var source : List.of(live.andThen(fixed), fixed.andThen(live))) {
+            var locations = liveFiles(source);
+            assertEquals(file, locations.watchedPath(0));
+            var snapshot = locations.resolve(new Properties[]{asProperties("port=3")}, Map.of());
+            assertEquals("eu", snapshot.get("region"));
+            assertEquals(source.get("port").equals("1") ? "3" : "2", snapshot.get("port"));
+        }
+    }
+
+    @Test
+    void rejectsIndependentLiveListsButAllowsReusingTheSameSource() throws Exception {
+        var a = files("watch:" + Files.writeString(tempDir.resolve("a"), "x=1"));
+        var b = files("watch:" + Files.writeString(tempDir.resolve("b"), "y=2"));
+        var reused = liveFiles(a.andThen(a));
+        assertEquals(1, reused.fixedLayers().length);
+        assertNull(reused.resolve(new Properties[]{new Properties()}, Map.of()).get("x"));
+        assertThrows(IllegalArgumentException.class, () -> liveFiles(a.andThen(b)));
+    }
+
+    @Test
+    void requiresADecoratorOnlyForTheSourceBeingReplaced() throws Exception {
+        var path = Files.writeString(tempDir.resolve("service"), "port=1").toString();
+        var fixed = callWithSystemProperties(() -> new FluxzeroAdditionalPropertiesSource() {},
+                                             CONFIG_LOCATIONS_PROPERTY, path);
+        var live = callWithSystemProperties(() -> new FluxzeroAdditionalPropertiesSource() {},
+                                            CONFIG_LOCATIONS_PROPERTY, "watch:" + path);
+        assertNull(liveFiles(fixed));
+        assertThrows(IllegalArgumentException.class, () -> liveFiles(live));
+        var plan = liveFiles(fixed.andThen(files("watch:optional:" + tempDir.resolve("override"))));
+        assertEquals("1", plan.resolve(new Properties[]{asProperties("port=2")}, Map.of()).get("port"));
+    }
+
+    @Test
+    void validatesUsingTheDecryptorAroundTheFileLayer() throws Exception {
+        var encryption = new DefaultEncryption();
+        var original = files("watch:" + Files.writeString(tempDir.resolve("service"), "port=1"));
+        var live = new DecryptingPropertySource(original, encryption);
+        var pin = new SimplePropertySource(Map.of("owner", "fixed"));
+        var layer = asProperties("port=" + encryption.encrypt("8080") + "\ncopy=${port}");
+        for (var source : List.of(pin.andThen(live), live.andThen(pin))) {
+            var plan = liveFiles(source);
+            var active = plan.resolve(new Properties[]{layer}, Map.of());
+            assertEquals("8080", active.get("port"));
+            assertEquals("8080", active.get("copy"));
+            assertEquals("fixed", active.get("owner"));
+        }
+    }
+
+    @Test
+    void validatesPlainTextWithCustomDecryptorsEvenWhenShadowed() throws Exception {
+        var encryption = new DefaultEncryption() {
+            @Override
+            public String decrypt(String value) {
+                return switch (value) {
+                    case "invalid" -> null;
+                    case "plain" -> "custom";
+                    default -> value;
+                };
+            }
+        };
+        var original = files("watch:" + Files.writeString(tempDir.resolve("service"), "port=1"));
+        var pin = new SimplePropertySource(Map.of("owner", "fixed"));
+        var settings = new SimplePropertySource(Map.of("fluxzero.config.locations", "watch:" + tempDir.resolve("service")));
+        for (var source : List.of(new DecryptingPropertySource(new DecryptingPropertySource(settings, encryption)),
+                                  new DecryptingPropertySource(pin.andThen(original), encryption),
+                                  pin.andThen(new DecryptingPropertySource(original, encryption)))) {
+            var plan = liveFiles(source);
+            var active = plan.resolve(new Properties[]{asProperties("port=plain")}, Map.of());
+            assertEquals("custom", active.get("port"));
+            assertThrows(IllegalStateException.class, () ->
+                    plan.resolve(new Properties[]{asProperties("owner=invalid")}, Map.of()));
+        }
+    }
+
+    @Test
+    void rejectsMissingValuesBeforeAnOuterDecryptorCanSupplyAFallback() throws Exception {
+        var original = files("watch:" + Files.writeString(tempDir.resolve("service"), "port=1"));
+        var outer = new DefaultEncryption() {
+            @Override
+            public String decrypt(String value) {
+                return value == null ? "fallback" : value;
+            }
+        };
+        var pinned = new SimplePropertySource(Map.of("owner", "fixed"));
+        var plan = liveFiles(new DecryptingPropertySource(
+                pinned.andThen(new DecryptingPropertySource(original, new DefaultEncryption())), outer));
+        var hidden = asProperties("owner=encrypted|unknown|hidden");
+        assertThrows(IllegalStateException.class, () -> plan.resolve(new Properties[]{hidden}, Map.of()));
+        var malformed = new Properties();
+        malformed.put("port", 8080);
+        assertThrows(IllegalStateException.class, () ->
+                liveFiles(original).resolve(new Properties[]{malformed}, Map.of()));
+    }
+
+    @Test
+    void bindsTheFilePositionOnceAndKeepsEarlierSnapshotsIndependent() throws Exception {
+        record OverrideSource(PropertySource source, AtomicInteger visits) implements PropertySource.Decorator {
+            public PropertySource base() {
+                visits.incrementAndGet();
+                return source;
+            }
+
+            public PropertySource withBase(PropertySource base) {
+                return new OverrideSource(base, visits);
+            }
+
+            public String get(String name) {
+                return "owner".equals(name) ? "app" : source.get(name);
+            }
+        }
+        var visits = new AtomicInteger();
+        var original = files("watch:" + Files.writeString(tempDir.resolve("service"), "port=1"));
+        var fallback = new SimplePropertySource(Map.of("port", "fallback"));
+        var plan = liveFiles(new OverrideSource(original, visits).andThen(fallback));
+        var first = plan.resolve(new Properties[]{asProperties("port=2\ncopy=${owner}-${port}")}, Map.of());
+        var next = plan.resolve(new Properties[]{asProperties("copy=${owner}-${port}")}, Map.of());
+        assertEquals("app-fallback", next.get("copy"));
+        assertEquals("app-2", first.get("copy"));
+        assertEquals("1", original.get("port"));
+        assertEquals(1, visits.get());
+    }
+
+    private FluxzeroAdditionalPropertiesSource files(String locations) {
+        return callWithSystemProperties(FluxzeroAdditionalPropertiesSource::new, "fluxzero.config.locations", locations);
+    }
+
+    @Test
+    void classpathSubstitutionPreservesLiteralReferencesFromLiveFiles() {
+        var base = new DecryptingPropertySource(new DefaultPropertySource());
+        var snapshot = overlay(base, "missing.alias=$${region}/${region}\nregion=eu", Map.of());
+        assertEquals("${region}/eu", snapshot.get("propertiesFile.withDefault"));
+    }
+
+    @Test
+    void classpathAndLiveReferencesSeeTheSameStartupValueThroughCustomSources() {
+        var base = new DecryptingPropertySource(new DefaultPropertySource() {}) {};
+        var result = overlay(base, "copy=${missing.alias}", Map.of("missing.alias", "startup"));
+        assertEquals("startup", result.get("propertiesFile.withDefault"));
+        assertEquals("startup", result.get("copy"));
+        assertEquals("default-value", base.get("propertiesFile.withDefault"));
+    }
+
+    private PropertySource overlay(DecryptingPropertySource base, String contents, Map<String, String> startup) {
+        return FluxzeroAdditionalPropertiesSource.overlay(asProperties(contents), base,
+                                                          DefaultPropertySource.fileLayer(base.delegate()), startup);
+    }
+
+    @Test
+    void acceptsLargeStaticFilesAlongsideWatchedFiles() throws Exception {
+        var value = "x".repeat(1024 * 1024);
+        var fixed = writeSecrets("data=" + value);
+        var live = Files.writeString(tempDir.resolve("service.properties"), "port=80");
+
+        assertEquals(value, files(fixed).get("data"));
+        var plan = liveFiles(files(fixed + ",watch:" + live));
+        var layers = plan.fixedLayers();
+        layers[1] = asProperties("port=81");
+        var updated = plan.resolve(layers, Map.of());
+        assertEquals("81", updated.get("port"));
+        assertEquals(value, updated.get("data"));
+        assertThrows(IllegalStateException.class, () -> files("watch:" + fixed));
+    }
+
+    @Test
+    void optInWatchedLocationsRejectLinksBeforeLoadingAStartupSnapshot() throws Exception {
+        Path file = Files.writeString(tempDir.resolve("target.properties"), "extra=secret");
+        Path link = Files.createSymbolicLink(tempDir.resolve("link.properties"), file);
+        for (String watch : new String[]{"watch:", " WATCH:optional:"}) {
+            runWithSystemProperties(() -> {
+                var failure = assertThrows(IllegalStateException.class, DefaultPropertySource::new);
+                assertEquals("Could not load initial configuration", failure.getMessage());
+            }, CONFIG_LOCATIONS_PROPERTY, watch + link.toUri());
+        }
+    }
+
+    @Test
+    void bootstrapPlanCannotBeRedirectedByAnAliasInsideTheFile() throws Exception {
+        var fixed = Files.writeString(tempDir.resolve("fixed"), "version=initial");
+        var live = Files.writeString(tempDir.resolve("live"), "FLUXZERO_CONFIG_LOCATIONS=watch:/wrong");
+        withSource(source -> {
+            var locations = liveFiles(source);
+            assertEquals(live, locations.watchedPath(1));
+            assertNull(locations.watchedPath(0));
+            Files.delete(fixed);
+            var layers = locations.fixedLayers();
+            assertEquals("initial", layers[0].getProperty("version"));
+            assertNull(layers[1]);
+        }, "fluxzero.config.locations", fixed + ",watch:" + live);
+    }
+
+    @Test
+    void boundsPropertyCountAndExpansionOfNestedJsonKeys() throws Exception {
+        var path = tempDir.resolve("config.properties");
+        var lines = new StringBuilder();
+        for (int i = 0; i < 16_384; i++) {
+            lines.append(i).append("=v\n");
+        }
+        assertEquals(16_384, FluxzeroAdditionalPropertiesSource.parse(path, lines.toString().getBytes(UTF_8)).size());
+        var extra = lines.append("extra=v").toString().getBytes(UTF_8);
+        assertThrows(IllegalArgumentException.class, () -> FluxzeroAdditionalPropertiesSource.parse(path, extra));
+
+        var json = tempDir.resolve("config.json");
+        var values = new StringJoiner(",", "{\"" + "x".repeat(4000) + "\":{", "}}");
+        for (int i = 0; i < 525; i++) {
+            values.add("\"" + i + "\":1");
+        }
+        assertThrows(IllegalArgumentException.class, () -> FluxzeroAdditionalPropertiesSource.parse(
+                json, values.toString().getBytes(UTF_8)));
+    }
+
+    @Test
+    void watchedBootstrapDistinguishesMissingFromMalformed() throws Exception {
+        var file = tempDir.resolve("config.json");
+        runWithSystemProperties(() -> assertThrows(IllegalStateException.class, DefaultPropertySource::new),
+                                "fluxzero.config.locations", "watch:" + file);
+        runWithSystemProperties(DefaultPropertySource::new, "fluxzero.config.locations", "watch:optional:" + file);
+        Files.writeString(file, "[]");
+        runWithSystemProperties(() -> assertThrows(IllegalStateException.class, DefaultPropertySource::new),
+                                "fluxzero.config.locations", "watch:optional:" + file);
     }
 
     @Test
     void optionalFluxzeroAdditionalLocationMayBeMissing() {
         Path secrets = tempDir.resolve("missing.properties");
 
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
-            assertEquals("bar", source.get("foo"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY,
-                                "optional:" + secrets.toUri());
+        withSource(source -> assertEquals("bar", source.get("foo")),
+                   CONFIG_LOCATIONS_PROPERTY, "optional:" + secrets.toUri());
     }
 
     @Test
     void fromFluxzeroAdditionalClasspathLocation() {
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
-            assertEquals("fromClasspathAdditional", source.get("additional.classpath"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY,
-                                "classpath:additional-fluxzero.properties");
+        withSource(source -> assertEquals("fromClasspathAdditional", source.get("additional.classpath")),
+                   CONFIG_LOCATIONS_PROPERTY, "classpath:additional-fluxzero.properties");
     }
 
     @Test
     void substitutesAdditionalPropertiesFileValues() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, """
+        var location = writeSecrets("""
                 additional.alias=${external.additional.alias:}
                 additional.default=${missing.additional.alias:fallback}
                 """);
 
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
+        withSource(source -> {
             assertEquals("fromSystem", source.get("additional.alias"));
             assertEquals("fallback", source.get("additional.default"));
-        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString(),
-                                "external.additional.alias", "fromSystem");
+        }, CONFIG_LOCATIONS_PROPERTY, location, "external.additional.alias", "fromSystem");
     }
 
     @Test
     void systemPropertiesAreNotSubstitutedByDefault() {
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
-            assertEquals("${missing.system.alias}", source.get("literal.system.alias"));
-        }, "literal.system.alias", "${missing.system.alias}");
+        withSource(source -> assertEquals("${missing.system.alias}", source.get("literal.system.alias")),
+                   "literal.system.alias", "${missing.system.alias}");
     }
 
     @Test
     void substitutionCyclesFailFast() throws Exception {
-        Path secrets = tempDir.resolve("application-secrets.properties");
-        Files.writeString(secrets, """
+        var location = writeSecrets("""
                 cycle.a=${cycle.b}
                 cycle.b=${cycle.a}
                 """);
 
-        assertThrows(IllegalStateException.class, () -> runWithSystemProperties(
-                () -> new DefaultPropertySource().get("cycle.a"),
-                FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, secrets.toUri().toString()));
+        assertThrows(IllegalStateException.class, () -> withSource(
+                source -> source.get("cycle.a"), CONFIG_LOCATIONS_PROPERTY, location));
     }
 
     @Test
@@ -250,9 +497,7 @@ class DefaultPropertySourceTest {
 
     @Test
     void getInteger() {
-        runWithSystemProperties(() -> {
-            var source = new DefaultPropertySource();
-
+        withSource(source -> {
             assertEquals(42, source.getInteger("integer.value"));
             assertEquals(7, source.getInteger("missing.value", 7));
         }, "integer.value", "42");

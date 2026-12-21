@@ -14,8 +14,12 @@
 
 package io.fluxzero.common.application;
 
+import io.fluxzero.common.encryption.Encryption;
 import lombok.Getter;
-import lombok.extern.slf4j.Slf4j;
+
+import java.util.HashMap;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * A layered {@link PropertySource} implementation used as the default source for resolving application properties in a
@@ -36,28 +40,129 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>This is used as the default property source in the {@code Fluxzero} client if no custom source is provided.
  */
-@Slf4j
 public class DefaultPropertySource implements PropertySource {
     @Getter(lazy = true)
     private static final DefaultPropertySource instance = new DefaultPropertySource();
 
+    private final PropertySource[] resources;
+    private final FluxzeroAdditionalPropertiesSource additional;
+    private final ScopedValue<PropertySource> replacement =
+            getClass() == DefaultPropertySource.class ? null : ScopedValue.newInstance();
+
     public DefaultPropertySource() {
-        this.delegate = PropertySource.join(
-                EnvironmentVariablesSource.INSTANCE, new SystemPropertiesSource(),
-                substituting(new FluxzeroAdditionalPropertiesSource()),
-                substituting(new ApplicationEnvironmentPropertiesSource()),
-                substituting(new ApplicationPropertiesSource()),
-                substituting(new FluxzeroPropertiesSource()));
+        this(new FluxzeroAdditionalPropertiesSource(), new PropertySource[]{
+                new ApplicationEnvironmentPropertiesSource(), new ApplicationPropertiesSource(),
+                new FluxzeroPropertiesSource()});
+    }
+
+    private DefaultPropertySource(FluxzeroAdditionalPropertiesSource additional, PropertySource[] resources) {
+        this.resources = resources;
+        this.additional = additional;
+        PropertySource files = substituting(additional);
+        for (var resource : resources) {
+            files = files.andThen(substituting(resource));
+        }
+        delegate = EnvironmentVariablesSource.INSTANCE.andThen(new SystemPropertiesSource()).andThen(files);
+    }
+
+    /** Locate the file layer once. Snapshots rebuild only its enclosing wrappers and joins. */
+    record FileLayer(FluxzeroAdditionalPropertiesSource original,
+                     Function<FluxzeroAdditionalPropertiesSource, PropertySource> snapshot,
+                     Function<String, String> decrypt) {
+        private static final Function<String, String> direct = Function.identity();
+
+        private FileLayer(FluxzeroAdditionalPropertiesSource original,
+                          Function<FluxzeroAdditionalPropertiesSource, PropertySource> snapshot) {
+            this(original, snapshot, direct);
+        }
+
+        // Each validation attempt owns its cache so the active snapshot never retains hidden values through it.
+        Function<String, String> validator(Encryption encryption) {
+            var cache = new HashMap<String, String>();
+            var chain = thenDecrypt(encryption);
+            Function<String, String> cached = value -> cache.computeIfAbsent(value, chain);
+            return decrypt == direct ? DecryptingPropertySource.skipPlainText(encryption, cached) : cached;
+        }
+
+        private Function<String, String> thenDecrypt(Encryption encryption) {
+            return decrypt.andThen(value -> value == null ? null : encryption.decrypt(value));
+        }
+
+        private FileLayer wrap(DecryptingPropertySource source) {
+            return new FileLayer(original, snapshot.andThen(source::withDelegate), thenDecrypt(source.getEncryption()));
+        }
+
+        private FileLayer wrap(UnaryOperator<PropertySource> wrapper) {
+            return new FileLayer(original, snapshot.andThen(wrapper), decrypt);
+        }
+    }
+
+    static FileLayer fileLayer(PropertySource source) {
+        if (source instanceof Decorator wrapper) {
+            return fileLayer(wrapper.base()).wrap(wrapper::withBase);
+        }
+        if (source instanceof DecryptingPropertySource decrypting) {
+            return fileLayer(decrypting.delegate()).wrap(decrypting);
+        }
+        var layer = find(source);
+        // Explicit sources without a file layer need no extra JVM or environment lookups.
+        return layer != null ? layer : new FileLayer(null, files -> files.liveLayer().andThen(source));
+    }
+
+    private static FileLayer find(PropertySource source) {
+        if (source instanceof DefaultPropertySource defaults) {
+            return new FileLayer(defaults.additional, defaults::withFiles);
+        }
+        if (source instanceof FluxzeroAdditionalPropertiesSource files) {
+            return new FileLayer(files, FluxzeroAdditionalPropertiesSource::liveLayer);
+        }
+        if (source instanceof JoinedPropertySource joined) {
+            var first = find(joined.first);
+            var next = find(joined.next);
+            if (first == null) {
+                return next == null ? null : next.wrap(joined.first::andThen);
+            }
+            if (next != null && first.original == next.original) {
+                return new FileLayer(first.original,
+                                     files -> first.snapshot.apply(files).andThen(next.snapshot.apply(files)),
+                                     first.decrypt);
+            }
+            if (next != null && !next.original.locations.isEmpty()) {
+                if (first.original.live && next.original.live) {
+                    throw new IllegalArgumentException("Use one fluxzero.config.locations list for all watched files");
+                }
+                if (next.original.live || first.original.locations.isEmpty()) {
+                    return next.wrap(joined.first::andThen);
+                }
+            }
+            return first.wrap(values -> values.andThen(joined.next));
+        }
+        if (source instanceof Decorator wrapper) {
+            var layer = find(wrapper.base());
+            return layer == null ? null : layer.wrap(wrapper::withBase);
+        }
+        if (source instanceof DecryptingPropertySource decrypting) {
+            var layer = find(decrypting.delegate());
+            return layer == null ? null : layer.wrap(decrypting);
+        }
+        return null;
+    }
+
+    private PropertySource withFiles(FluxzeroAdditionalPropertiesSource files) {
+        var snapshot = new DefaultPropertySource(files, resources);
+        // Preserve a subclass's get override, including its delegation to super.get.
+        return replacement == null ? snapshot : name -> ScopedValue.where(replacement, snapshot).call(() -> get(name));
     }
 
     private final PropertySource delegate;
 
     @Override
     public String get(String name) {
-        return delegate.get(name);
+        return (replacement == null ? delegate : replacement.orElse(delegate)).get(name);
     }
 
     private PropertySource substituting(PropertySource propertySource) {
-        return new SubstitutingPropertySource(propertySource, this);
+        return new SubstitutingPropertySource(propertySource,
+                name -> (additional.resolver == null ? this : additional.resolver).get(name), additional.live);
     }
 }

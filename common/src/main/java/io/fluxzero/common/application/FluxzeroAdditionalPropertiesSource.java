@@ -14,17 +14,30 @@
 
 package io.fluxzero.common.application;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import io.fluxzero.common.FileWatcher;
+import io.fluxzero.common.application.DefaultPropertySource.FileLayer;
+import io.fluxzero.common.serialization.JsonUtils;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 
@@ -35,6 +48,12 @@ import java.util.Properties;
  * The property can be set as an environment variable or JVM system property. Multiple locations can be separated with
  * commas. Supported locations are {@code file:/path/to/config.properties}, plain file paths, and
  * {@code classpath:config.properties}. Prefix a location with {@code optional:} to ignore it when it does not exist.
+ * For custom lookup behavior around a live file source, implement {@link PropertySource.Decorator}
+ * so the SDK can replace the file layer without changing precedence.
+ * Prefix a local path with {@code watch:} or {@code watch:optional:} to opt into SDK reload.
+ * The 1 MiB read limit applies only to watched files, even in a list that also contains static files.
+ * One instance can follow multiple files in one list. Composing two independent live lists with
+ * {@link PropertySource#andThen(PropertySource)} fails at SDK startup. Fixed sources retain their position.
  * Later locations override earlier locations. Property-style names can also be supplied using conventional environment
  * variable names; for example, {@code FLUXZERO_API_TOKEN} can be read as {@code fluxzero.api.token}. An exact property
  * name takes priority when both forms exist.
@@ -51,31 +70,215 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
      */
     public static final String CONFIG_LOCATIONS_PROPERTY_ALIAS = "fluxzero.config.locations";
 
-    /**
-     * Creates a source backed by the configured additional locations.
-     */
+    final boolean live;
+    final List<ConfigLocation> locations;
+    PropertySource resolver;
+    private final Properties[] fixed;
+
+    /** Loads the configured sources in declaration order. */
     public FluxzeroAdditionalPropertiesSource() {
-        super(loadAdditionalProperties(), true);
+        this(locations(Optional.ofNullable(System.getenv(CONFIG_LOCATIONS_PROPERTY))
+                               .or(() -> Optional.ofNullable(System.getProperty(CONFIG_LOCATIONS_PROPERTY)))
+                               .or(() -> Optional.ofNullable(System.getProperty(CONFIG_LOCATIONS_PROPERTY_ALIAS)))
+                               .orElse("")), new Properties());
     }
 
-    private static Properties loadAdditionalProperties() {
-        return Optional.ofNullable(System.getenv(CONFIG_LOCATIONS_PROPERTY))
-                .or(() -> Optional.ofNullable(System.getProperty(CONFIG_LOCATIONS_PROPERTY)))
-                .or(() -> Optional.ofNullable(System.getProperty(CONFIG_LOCATIONS_PROPERTY_ALIAS)))
-                .map(FluxzeroAdditionalPropertiesSource::loadLocations)
-                .orElseGet(Properties::new);
-    }
-
-    private static Properties loadLocations(String locations) {
-        Properties result = new Properties();
-        for (String value : locations.split(",")) {
-            if (value.isBlank()) {
-                continue;
+    private FluxzeroAdditionalPropertiesSource(List<ConfigLocation> locations, Properties properties) {
+        super(properties, true);
+        this.locations = locations;
+        live = locations.stream().anyMatch(ConfigLocation::watched);
+        fixed = live ? new Properties[locations.size()] : null;
+        for (int i = 0; i < locations.size(); i++) {
+            var location = locations.get(i);
+            var values = location.watched ? loadWatched(location) : loadLocation(location);
+            if (live && !location.watched) {
+                fixed[i] = values;
             }
-            ConfigLocation location = ConfigLocation.parse(value);
-            putAll(result, loadLocation(location));
+            properties.putAll(values);
         }
-        return result;
+    }
+
+    private FluxzeroAdditionalPropertiesSource(Properties properties) {
+        super(properties, true);
+        locations = List.of();
+        live = true;
+        fixed = null;
+    }
+
+    /** Binds one live file layer to the supplied chain and its encryption. Returns null for static configuration. */
+    public static LiveFiles liveFiles(PropertySource source) {
+        var layer = DefaultPropertySource.fileLayer(source instanceof DecryptingPropertySource d ? d.delegate() : source);
+        var original = layer.original();
+        var entries = liveLocations(source, original);
+        if (entries == null) {
+            return null;
+        }
+        if (original != null && original.getClass() != FluxzeroAdditionalPropertiesSource.class) {
+            throw new IllegalArgumentException("Use a PropertySource.Decorator around live file sources");
+        }
+        var base = source instanceof DecryptingPropertySource d ? d : new DecryptingPropertySource(source);
+        return new LiveFiles(base, layer, entries);
+    }
+
+    private static List<ConfigLocation> liveLocations(PropertySource source, FluxzeroAdditionalPropertiesSource original) {
+        if (original != null && !original.locations.isEmpty()) {
+            return original.live ? original.locations : null;
+        }
+        String configured = source.get(CONFIG_LOCATIONS_PROPERTY);
+        if (configured == null) {
+            configured = source.get(CONFIG_LOCATIONS_PROPERTY_ALIAS);
+        }
+        if (configured == null || !configured.toLowerCase(Locale.ROOT).contains("watch:")) {
+            return null;
+        }
+        var entries = locations(configured);
+        return entries.stream().anyMatch(ConfigLocation::watched) ? entries : null;
+    }
+
+    /** The selected local files and their position in this application's property chain. */
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    public static final class LiveFiles {
+        private final DecryptingPropertySource base;
+        private final FileLayer fileLayer;
+        private final List<ConfigLocation> locations;
+
+        /** Startup snapshots in declaration order. Live slots are filled on first delivery. */
+        public Properties[] fixedLayers() {
+            var original = fileLayer.original();
+            var result = new Properties[locations.size()];
+            for (int i = 0; i < result.length; i++) {
+                var location = locations.get(i);
+                if (!location.watched) {
+                    result[i] = original == null || original.fixed == null
+                            ? loadLocation(location) : (Properties) original.fixed[i].clone();
+                }
+            }
+            return result;
+        }
+
+        /** Path at a zero-based position, or null for a fixed layer. */
+        public Path watchedPath(int index) {
+            var entry = locations.get(index);
+            return entry.watched ? entry.path() : null;
+        }
+
+        /** Parses the delivered bytes or removes an optional file's overrides. */
+        public Properties read(int index, FileWatcher.Change change) throws IOException {
+            if (change instanceof FileWatcher.FileRefreshed file) {
+                return parse(locations.get(index).path(), file.contents());
+            }
+            if (!locations.get(index).optional) {
+                throw new FileNotFoundException();
+            }
+            return new Properties();
+        }
+
+        /**
+         * Resolve every declaration of a live file, including values hidden by higher-priority sources.
+         * Validate each layer against the same effective snapshot, including references across files.
+         * Placeholders and direct lookups retain the supplied startup values, including absent settings
+         * represented by null. Reject the file if a value cannot be decrypted.
+         * Live validation allows up to 32 nested references per source, 32 passes per template,
+         * 65,536 substitutions and 2,097,152 substituted UTF-16 code units in total.
+         */
+        public DecryptingPropertySource resolve(Properties[] layers, Map<String, String> startup) {
+            int capacity = 0;
+            for (var layer : layers) {
+                capacity = Math.min(16_384, capacity + layer.size());
+            }
+            var combined = new Properties(capacity);
+            for (var layer : layers) {
+                combined.putAll(layer);
+            }
+            var snapshot = overlay(combined, base, fileLayer, startup);
+            var resolver = base.bind(snapshot.delegate());
+            var decrypt = fileLayer.validator(base.getEncryption());
+            for (int i = 0; i < layers.length; i++) {
+                if (locations.get(i).watched) {
+                    var values = new FluxzeroAdditionalPropertiesSource(layers[i]);
+                    var resolved = new SubstitutingPropertySource(values, resolver, true);
+                    SubstitutingPropertySource.validate(key -> decrypt.apply(resolved.get(key)), layers[i], true);
+                }
+            }
+            // Fixed layers keep their usual substitution semantics but may now form a cycle with a live value.
+            SubstitutingPropertySource.validate(snapshot, combined, false);
+            return snapshot;
+        }
+    }
+
+    /**
+     * Parse one bounded file snapshot without reopening its path. A file can declare up to 16,384
+     * properties with at most 2,097,152 UTF-16 code units in flattened keys and values.
+     * Blank keys, duplicate declarations and JSON null properties are rejected.
+     */
+    static Properties parse(Path path, byte[] contents) throws IOException {
+        Properties properties = new Properties() {
+            private int characters;
+
+            @Override
+            public synchronized Object put(Object key, Object value) {
+                characters += key.toString().length() + value.toString().length();
+                if (size() >= 16_384 || characters > 2 * 1024 * 1024 || key.toString().isBlank()) {
+                    throw new IllegalArgumentException("Invalid or oversized live property set");
+                }
+                if (containsKey(key)) {
+                    throw new IllegalArgumentException("Duplicate property in live configuration");
+                }
+                return super.put(key, value);
+            }
+        };
+        if (path.toString().toLowerCase(Locale.ROOT).endsWith(".json")) {
+            var node = JsonUtils.writer.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                                                      DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .readTree(contents);
+            if (node == null || !node.isObject()) {
+                throw new IllegalArgumentException("Expected a JSON configuration object");
+            }
+            FluxzeroPropertiesSource.flattenJsonProperties(properties, "", node, true);
+        } else {
+            properties.load(new ByteArrayInputStream(contents));
+        }
+        return properties;
+    }
+
+    static DecryptingPropertySource overlay(Properties properties, DecryptingPropertySource base,
+                                             FileLayer fileLayer, Map<String, String> startup) {
+        // Preserve the startup settings once per snapshot. The original layers still undergo full validation.
+        startup.forEach((name, value) -> properties.compute(name, (key, previous) -> value));
+        var values = new FluxzeroAdditionalPropertiesSource(properties);
+        var source = fileLayer.snapshot().apply(values);
+        // Resolve references before decryption. Preserve custom lookup behavior at both boundaries.
+        values.resolver = base.bind(source);
+        return new DecryptingPropertySource(source, base.getEncryption(), true) {
+            private final PropertySource lookup = base.bind(super::get);
+
+            @Override
+            public String get(String name) {
+                return lookup.get(name);
+            }
+
+            @Override
+            public String substituteProperties(String template) {
+                return SubstitutingPropertySource.substitute(template, this);
+            }
+        };
+    }
+
+    PropertySource liveLayer() {
+        return new SubstitutingPropertySource(this, name -> resolver.get(name), true);
+    }
+
+    private static Properties loadWatched(ConfigLocation location) {
+        try {
+            return parse(location.path(), FileWatcher.read(location.path()));
+        } catch (NoSuchFileException e) {
+            if (location.optional()) {
+                return new Properties();
+            }
+            throw new IllegalStateException("Required configuration unavailable");
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalStateException("Could not load initial configuration");
+        }
     }
 
     private static Properties loadLocation(ConfigLocation location) {
@@ -118,7 +321,7 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         }
         for (URL resource : resources) {
             try (InputStream inputStream = resource.openStream()) {
-                putAll(result, load(inputStream, normalized));
+                result.putAll(load(inputStream, normalized));
             }
         }
         return result;
@@ -138,21 +341,44 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         return uri.isOpaque() ? Path.of(location.substring("file:".length())) : Path.of(uri);
     }
 
-    private static void putAll(Properties result, Properties properties) {
-        result.putAll(properties);
+    /** Parses the same ordered, optionally prefixed locations as the startup source. */
+    private static List<ConfigLocation> locations(String locations) {
+        var result = Arrays.stream(locations.split(",")).filter(s -> !s.isBlank()).map(ConfigLocation::parse).toList();
+        if (result.stream().anyMatch(ConfigLocation::watched)) {
+            var files = new HashSet<Path>();
+            for (var location : result) {
+                var path = location.path();
+                if (path == null ? location.watched : path.toAbsolutePath().getParent() == null
+                        || !files.add(path.toAbsolutePath().normalize())) {
+                    throw new IllegalArgumentException("Expected distinct files and only static classpath locations");
+                }
+            }
+        }
+        return result;
     }
 
-    private record ConfigLocation(boolean optional, String value) {
+    /** One explicit file or classpath entry. Classpath entries are snapshots. */
+    record ConfigLocation(boolean optional, boolean watched, String value) {
+        /** Returns the local file, or null for a classpath entry. */
+        public Path path() {
+            return value.startsWith("classpath:") ? null : value.startsWith("file:") ? filePath(value) : Path.of(value);
+        }
+
         private static ConfigLocation parse(String rawValue) {
             String value = rawValue.trim();
-            boolean optional = value.regionMatches(true, 0, "optional:", 0, "optional:".length());
+            boolean watched = value.regionMatches(true, 0, "watch:", 0, 6);
+            if (watched) {
+                value = value.substring(6).trim();
+            }
+            boolean optional = value.regionMatches(true, 0, "optional:", 0, 9);
             if (optional) {
-                value = value.substring("optional:".length()).trim();
+                value = value.substring(9).trim();
             }
-            if (value.isBlank()) {
-                throw new IllegalArgumentException("Empty Fluxzero configuration location");
+            if (value.isBlank() || value.regionMatches(true, 0, "watch:", 0, 6)
+                    || value.regionMatches(true, 0, "optional:", 0, 9)) {
+                throw new IllegalArgumentException("Invalid Fluxzero configuration location");
             }
-            return new ConfigLocation(optional, value);
+            return new ConfigLocation(optional, watched, value);
         }
     }
 }

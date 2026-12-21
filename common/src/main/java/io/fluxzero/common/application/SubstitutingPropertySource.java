@@ -15,35 +15,81 @@
 package io.fluxzero.common.application;
 
 import java.util.HashSet;
+import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Property source decorator that resolves placeholders in values returned by its delegate.
  */
 class SubstitutingPropertySource implements PropertySource {
+    private static final Pattern livePlaceholder = Pattern.compile("(?<!\\$)" + substitutionPattern);
+
+    // Bound the complete resolution, including nested lookups through other sources, before appending.
+    private static final ScopedValue<Expansion> expansion = ScopedValue.newInstance();
+
+    private static final class Expansion {
+        final boolean strict;
+
+        Expansion(boolean strict) {
+            this.strict = strict;
+        }
+
+        int remaining = 2 * 1024 * 1024;
+        int replacements = 65_536;
+
+        void accept(String value) {
+            remaining -= value.length();
+            if (remaining < 0 || --replacements < 0) {
+                throw new IllegalArgumentException("Live configuration expansion limit exceeded");
+            }
+        }
+    }
+
+    static void validate(PropertySource source, Properties properties, boolean strict) {
+        ScopedValue.where(expansion, new Expansion(strict)).run(() -> {
+            for (Object name : properties.keySet()) {
+                source.require((String) name);
+            }
+        });
+    }
+
     private final PropertySource delegate;
     private final PropertySource resolver;
+    private final boolean live;
     private final ThreadLocal<Set<String>> resolving = ThreadLocal.withInitial(HashSet::new);
 
-    SubstitutingPropertySource(PropertySource delegate, PropertySource resolver) {
+    SubstitutingPropertySource(PropertySource delegate, PropertySource resolver, boolean live) {
         this.delegate = delegate;
         this.resolver = resolver;
+        this.live = live;
     }
 
     @Override
     public String get(String name) {
         String value = delegate.get(name);
-        if (value == null || !substitutionPattern.matcher(value).find()) {
+        if (value == null || !value.contains("${") || !substitutionPattern.matcher(value).find()) {
             return value;
         }
 
+        if (live && !expansion.isBound()) {
+            return ScopedValue.where(expansion, new Expansion(false)).call(() -> resolve(name, value))
+                    .replace("$${", "${");
+        }
+        return resolve(name, value);
+    }
+
+    private String resolve(String name, String value) {
         Set<String> names = resolving.get();
+        if (expansion.isBound() && names.size() >= 32) {
+            throw new IllegalArgumentException("Live property references nested too deeply");
+        }
         if (!names.add(name)) {
             throw new IllegalStateException("Recursive substitution detected for property \"%s\"".formatted(name));
         }
         try {
-            return substituteOrOriginal(value);
+            return substituteOrOriginal(value, resolver);
         } finally {
             names.remove(name);
             if (names.isEmpty()) {
@@ -52,17 +98,37 @@ class SubstitutingPropertySource implements PropertySource {
         }
     }
 
-    private String substituteOrOriginal(String template) {
+    static String substitute(String template, PropertySource resolver) {
+        if (template == null || !template.contains("${")) {
+            return template;
+        }
+        // Keep escaped placeholders intact until all nested lookups and substitution passes have finished.
+        return ScopedValue.where(expansion, new Expansion(true)).call(() -> substituteOrOriginal(template, resolver))
+                .replace("$${", "${");
+    }
+
+    private static String substituteOrOriginal(String template, PropertySource resolver) {
         String current = template;
+        Expansion limit = expansion.isBound() ? expansion.get() : null;
+        int passes = 0;
         while (true) {
-            Matcher matcher = substitutionPattern.matcher(current);
+            if (limit != null && ++passes > 32) {
+                throw new IllegalArgumentException("Live property substitution did not converge");
+            }
+            Matcher matcher = (limit == null ? substitutionPattern : livePlaceholder).matcher(current);
             StringBuilder result = new StringBuilder();
             boolean found = false;
             while (matcher.find()) {
                 found = true;
-                String value = resolvePlaceholder(matcher.group(1));
+                String value = resolvePlaceholder(matcher.group(1), resolver);
                 if (value == null) {
+                    if (limit != null && limit.strict) {
+                        throw new IllegalStateException("Unresolved live property");
+                    }
                     return template;
+                }
+                if (limit != null) {
+                    limit.accept(value);
                 }
                 matcher.appendReplacement(result, Matcher.quoteReplacement(value));
             }
@@ -72,13 +138,16 @@ class SubstitutingPropertySource implements PropertySource {
             matcher.appendTail(result);
             String next = result.toString();
             if (next.equals(current)) {
+                if (limit != null) {
+                    throw new IllegalArgumentException("Recursive live property");
+                }
                 return next;
             }
             current = next;
         }
     }
 
-    private String resolvePlaceholder(String key) {
+    private static String resolvePlaceholder(String key, PropertySource resolver) {
         var keyWithDefault = key.split(":", 2);
         if (keyWithDefault.length == 1) {
             return resolver.get(key);

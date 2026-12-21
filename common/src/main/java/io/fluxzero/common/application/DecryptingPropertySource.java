@@ -57,13 +57,32 @@ public class DecryptingPropertySource implements PropertySource {
 
     private final PropertySource delegate;
 
+    private final ScopedValue<PropertySource> replacement =
+            getClass() == DecryptingPropertySource.class ? null : ScopedValue.newInstance();
+
+    PropertySource withDelegate(PropertySource source) {
+        if (delegate == source) {
+            return this;
+        }
+        return bind(new DecryptingPropertySource(source, getEncryption()));
+    }
+
+    // Keep an overridden get method around the selected lookup, including its call to super.get.
+    PropertySource bind(PropertySource lookup) {
+        return replacement == null ? lookup : name -> ScopedValue.where(replacement, lookup).call(() -> get(name));
+    }
+
+    PropertySource delegate() {
+        return delegate;
+    }
+
     /**
      * Returns the {@link Encryption} instance used by this property source.
      */
     @Getter
     private final Encryption encryption;
 
-    private final Function<String, String> decryptionCache = memoize(s -> getEncryption().decrypt(s));
+    private final Function<String, String> decryptionCache;
 
     /**
      * Constructs a {@code DecryptingPropertySource} with the specified delegate property source.
@@ -107,8 +126,21 @@ public class DecryptingPropertySource implements PropertySource {
      * @param encryption the encryption strategy to apply to values
      */
     public DecryptingPropertySource(PropertySource delegate, Encryption encryption) {
+        this(delegate, encryption, false);
+    }
+
+    DecryptingPropertySource(PropertySource delegate, Encryption encryption, boolean live) {
         this.delegate = delegate;
         this.encryption = encryption;
+        Function<String, String> cached = memoize(value -> getEncryption().decrypt(value));
+        decryptionCache = live ? skipPlainText(encryption, cached) : cached;
+    }
+
+    // Only the built-in strategy guarantees that plain values pass through unchanged.
+    static Function<String, String> skipPlainText(Encryption encryption, Function<String, String> decrypt) {
+        return encryption.getClass() == DefaultEncryption.class
+                ? value -> value != null && encryption.isEncrypted(value) ? decrypt.apply(value) : value
+                : decrypt;
     }
 
     /**
@@ -125,6 +157,9 @@ public class DecryptingPropertySource implements PropertySource {
      */
     @Override
     public String get(String name) {
+        if (replacement != null && replacement.isBound()) {
+            return replacement.get().get(name);
+        }
         String value = delegate.get(name);
         return value == null ? null : decryptionCache.apply(value);
     }
