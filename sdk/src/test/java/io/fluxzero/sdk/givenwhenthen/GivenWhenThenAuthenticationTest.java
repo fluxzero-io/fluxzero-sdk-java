@@ -210,10 +210,23 @@ public class GivenWhenThenAuthenticationTest {
 
     @Test
     void testWebRequestWithoutUserUsesActiveUserDuringInvocation() {
+        var provider = new ActiveOnlyUserProvider() {
+            @Override
+            public Metadata addToMetadata(Metadata metadata, User user, boolean ifAbsent) {
+                return metadata; // Leave the request without a sender.
+            }
+        };
+        TestFixture.create(DefaultFluxzero.builder().registerUserProvider(provider), new CurrentUserEndpoint())
+                .whenPost("/current-user", "payload")
+                .expectWebResponse(r -> r.getStatus() == 200 && "true/true".equals(r.getPayload()));
+    }
+
+    @Test
+    void testWebRequestWithAnUnresolvedSenderCannotUseTheActiveUser() {
         TestFixture.create(DefaultFluxzero.builder().registerUserProvider(new ActiveOnlyUserProvider()),
                            new CurrentUserEndpoint())
                 .whenPost("/current-user", "payload")
-                .expectWebResponse(r -> r.getStatus() == 200 && "true/true".equals(r.getPayload()));
+                .expectWebResponse(r -> r.getStatus() == 401);
     }
 
     @Test

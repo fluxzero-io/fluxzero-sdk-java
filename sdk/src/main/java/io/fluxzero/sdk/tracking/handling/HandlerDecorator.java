@@ -18,6 +18,9 @@ import io.fluxzero.common.handling.Handler;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.AllArgsConstructor;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Functional interface for decorating {@link Handler} instances that process {@link DeserializingMessage} objects.
  * <p>
@@ -41,23 +44,20 @@ import lombok.AllArgsConstructor;
  * public class MetricsDecorator implements HandlerDecorator {
  *     @Override
  *     public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
- *         return new Handler<>() {
+ *         return new Handler.DelegatingHandler<>(handler) {
  *             @Override
  *             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
- *                 return handler.getInvoker(message);
- *             }
- *
- *             @Override
- *             public Class<?> getTargetClass() {
- *                 return handler.getTargetClass();
- *             }
- *
- *             @Override
- *             public Object invoke(BiFunction<Object, Object, Object> combiner) {
- *                 long start = System.nanoTime();
- *                 Object result = handler.getInvoker(message).orElseThrow().invoke(combiner);
- *                 metrics.recordLatency(System.nanoTime() - start);
- *                 return result;
+ *                 return handler.getInvoker(message).map(match -> new HandlerInvoker.DelegatingHandlerInvoker(match) {
+ *                     @Override
+ *                     public Object invoke(BiFunction<Object, Object, Object> combiner) {
+ *                         long start = System.nanoTime();
+ *                         try {
+ *                             return delegate.invoke(combiner);
+ *                         } finally {
+ *                             metrics.recordLatency(System.nanoTime() - start);
+ *                         }
+ *                     }
+ *                 });
  *             }
  *         };
  *     }
@@ -101,6 +101,26 @@ public interface HandlerDecorator {
     @AllArgsConstructor
     class MergedDecorator implements HandlerDecorator {
         private final HandlerDecorator first, second;
+
+        // Preserve the outer-to-inner order of andThen. A custom wrapper owns its entire chain.
+        static List<HandlerDecorator> components(HandlerDecorator chain) {
+            if (chain.getClass() != MergedDecorator.class) {
+                return List.of(chain);
+            }
+            List<HandlerDecorator> result = new ArrayList<>();
+            append(chain, result);
+            return result;
+        }
+
+        private static void append(HandlerDecorator decorator, List<HandlerDecorator> result) {
+            if (decorator.getClass() == MergedDecorator.class) {
+                var pair = (MergedDecorator) decorator;
+                append(pair.first, result);
+                append(pair.second, result);
+            } else {
+                result.add(decorator);
+            }
+        }
 
         @Override
         public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {

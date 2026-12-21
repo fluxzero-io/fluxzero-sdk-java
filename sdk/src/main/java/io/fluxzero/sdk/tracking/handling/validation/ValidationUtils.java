@@ -390,7 +390,15 @@ public class ValidationUtils {
      * @return whether the effective policy can silently reject a user
      */
     public static boolean canIgnoreSilently(Class<?> payloadType) {
-        RequiredRole[] roles = requiredRolesCache.apply(payloadType);
+        return canIgnoreSilently(requiredRolesCache.apply(payloadType));
+    }
+
+    /** Whether a refusal of this handler method can silently skip the invocation. */
+    public static boolean canIgnoreSilently(Class<?> target, Executable method) {
+        return canIgnoreSilently(requiredRolesForMethodCache.apply(target, method));
+    }
+
+    private static boolean canIgnoreSilently(RequiredRole[] roles) {
         if (roles == null || containsNoUserRequired(roles)) {
             return false;
         }
@@ -497,33 +505,52 @@ public class ValidationUtils {
     }
 
     protected static boolean assertAuthorized(String action, @Nullable User user, RequiredRole[] requiredRoles) {
+        return authorize(user, requiredRoles).enforce();
+    }
+
+    /**
+     * Evaluates the effective method policy once. Ordinary refusals can be compared without throwing.
+     * Exceptions from the user or role provider propagate to the caller.
+     * @hidden
+     */
+    public static Authorization authorization(Class<?> target, Executable method, @Nullable User user) {
+        return authorize(user, requiredRolesForMethodCache.apply(target, method));
+    }
+
+    /**
+     * Binds the effective role requirements once while checking the supplied user on every invocation.
+     * @hidden
+     */
+    public static Function<User, Authorization> prepareAuthorization(Class<?> target, Executable method) {
+        var roles = requiredRolesForMethodCache.apply(target, method);
+        return user -> authorize(user, roles);
+    }
+
+    private static Authorization authorize(@Nullable User user, RequiredRole[] requiredRoles) {
         if (requiredRoles == null || containsNoUserRequired(requiredRoles)) {
-            return true;
+            return Authorization.ALLOWED;
         }
         for (RequiredRole role : requiredRoles) {
             if (role.forbidsUser()) {
                 if (user != null && role.throwIfUnauthorized()) {
-                    throw new UnauthorizedException("Not allowed for authenticated users");
+                    return Authorization.FORBIDDEN_FOR_USERS;
                 }
-                return user == null;
+                return user == null ? Authorization.ALLOWED : Authorization.SKIPPED;
             }
         }
         if (user == null) {
             for (RequiredRole role : requiredRoles) {
                 if (role.throwIfUnauthorized()) {
-                    throw new UnauthenticatedException("Authentication required.");
+                    return Authorization.UNAUTHENTICATED;
                 }
             }
-            return false;
+            return Authorization.SKIPPED;
         }
         // Forbidden roles always take precedence, irrespective of annotation order.
         for (RequiredRole role : requiredRoles) {
             String value = role.value();
             if (value != null && value.startsWith("!") && user.hasRole(value.substring(1))) {
-                if (role.throwIfUnauthorized()) {
-                    throw new UnauthorizedException("You are not allowed to perform this action.");
-                }
-                return false;
+                return role.throwIfUnauthorized() ? Authorization.UNAUTHORIZED : Authorization.SKIPPED;
             }
         }
         boolean requiresRole = false;
@@ -533,15 +560,34 @@ public class ValidationUtils {
             if (value != null && !value.startsWith("!")) {
                 requiresRole = true;
                 if (user.hasRole(value)) {
-                    return true;
+                    return Authorization.ALLOWED;
                 }
                 throwIfUnauthorized |= role.throwIfUnauthorized();
             }
         }
         if (requiresRole && throwIfUnauthorized) {
-            throw new UnauthorizedException("You are not allowed to perform this action.");
+            return Authorization.UNAUTHORIZED;
         }
-        return !requiresRole;
+        return requiresRole ? Authorization.SKIPPED : Authorization.ALLOWED;
+    }
+
+    /**
+     * Outcome of a policy check, including how the handler reports a refusal.
+     * @hidden
+     */
+    public enum Authorization {
+        ALLOWED, SKIPPED, FORBIDDEN_FOR_USERS, UNAUTHENTICATED, UNAUTHORIZED;
+
+        /** Returns true for admission, false for a silent skip, or throws the original refusal. */
+        public boolean enforce() {
+            return switch (this) {
+                case ALLOWED -> true;
+                case SKIPPED -> false;
+                case FORBIDDEN_FOR_USERS -> throw new UnauthorizedException("Not allowed for authenticated users");
+                case UNAUTHENTICATED -> throw new UnauthenticatedException("Authentication required.");
+                case UNAUTHORIZED -> throw new UnauthorizedException("You are not allowed to perform this action.");
+            };
+        }
     }
 
     private static boolean containsNoUserRequired(RequiredRole[] roles) {

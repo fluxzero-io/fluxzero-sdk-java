@@ -161,6 +161,11 @@ public class TriggerParameterResolver
     }
 
     @Override
+    public boolean alwaysMatches(Parameter parameter, Annotation methodAnnotation) {
+        return getClass() == TriggerParameterResolver.class && ReflectionUtils.has(Trigger.class, parameter);
+    }
+
+    @Override
     public boolean isCacheKeyRelevant(Parameter parameter, Annotation methodAnnotation) {
         return ReflectionUtils.has(Trigger.class, parameter);
     }

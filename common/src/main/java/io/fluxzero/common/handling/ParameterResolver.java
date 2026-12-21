@@ -155,6 +155,14 @@ public interface ParameterResolver<M> {
     }
 
     /**
+     * Whether this resolver always claims this parameter, even when its message-dependent test can reject the
+     * method. Returning true means no later resolver can supply the argument or determine its specificity.
+     */
+    default boolean alwaysMatches(Parameter parameter, Annotation methodAnnotation) {
+        return false;
+    }
+
+    /**
      * Conservative per-parameter applicability used to derive delivery metadata. Returning false promises that this
      * resolver never supplies this parameter. The default preserves unknown/custom resolver behavior.
      */

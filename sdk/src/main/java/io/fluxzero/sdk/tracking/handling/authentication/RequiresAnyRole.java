@@ -55,6 +55,13 @@ import java.lang.annotation.Target;
  *     Role[] value();
  * }
  * }</pre>
+ * <p>
+ * Among matching methods with identical handler declarations in one class, an allowed method with its own
+ * restriction takes precedence over an allowed fallback. Ties are resolved by method name and signature.
+ * A fallback retains its class or package policy. A role lookup failure is reported, and a less specific
+ * method never takes over. A refusal retains the original method's throwing or silent behavior.
+ * Set {@code fluxzero.auth.broadMethodSelection} to include equally specific methods across declarations
+ * and in stateful handlers. This is enabled by default from {@code fluxzero.defaults.version=2026.12.21}.
  */
 @Documented
 @Target({ElementType.TYPE, ElementType.CONSTRUCTOR, ElementType.METHOD, ElementType.ANNOTATION_TYPE, ElementType.PACKAGE})

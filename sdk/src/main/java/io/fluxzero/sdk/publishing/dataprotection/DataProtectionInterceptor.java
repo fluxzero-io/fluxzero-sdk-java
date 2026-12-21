@@ -716,7 +716,8 @@ public class DataProtectionInterceptor
                         if (handledMessage == message) {
                             return invokeRestored(restored, invoker, () -> invoker.invoke(combiner));
                         }
-                        HandlerInvoker restoredInvoker = handler.getInvokerOrNull(handledMessage);
+                        HandlerInvoker restoredInvoker = invoker.rebind(
+                                handledMessage, () -> handler.getInvokerOrNull(handledMessage));
                         if (restoredInvoker == null) {
                             throw new UnsupportedOperationException(
                                     "Restoring protected data changed the payload type in an unsupported way.");

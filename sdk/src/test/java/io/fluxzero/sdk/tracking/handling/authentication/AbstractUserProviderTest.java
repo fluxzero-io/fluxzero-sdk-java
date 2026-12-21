@@ -19,6 +19,9 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.DEFAULT_USER_KEY;
 import static io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider.SYSTEM_USER_ID;
@@ -177,13 +180,15 @@ class AbstractUserProviderTest {
         });
     }
 
-    @Test
-    void newDefaultsReserveSystemUserIdForSystemUser() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {SYSTEM_USER_ID, "null"})
+    void regularUserIdsCannotImpersonateSystemOrAnonymousUsers(String id) {
         withConfiguration(USER_ID_DEFAULTS_VERSION, null, () -> {
             User regularUser = new User() {
                 @Override
                 public String id() {
-                    return SYSTEM_USER_ID;
+                    return id;
                 }
 
                 @Override

@@ -47,6 +47,28 @@ class HandlerInspectorSpecificityTest {
     }
 
     @Test
+    void customMatcherCanOverrideTheComparison() throws Exception {
+        class Target {
+            @Handle String first() { return "first"; }
+            @Handle String second() { return "second"; }
+        }
+        var config = HandlerConfiguration.<InputMessage>builder().methodAnnotation(Handle.class).build();
+        var resolvers = List.<ParameterResolver<? super InputMessage>>of(new InputPayloadResolver());
+        var first = new HandlerInspector.MethodHandlerMatcher<InputMessage>(
+                Target.class.getDeclaredMethod("first"), Target.class, resolvers, config);
+        var second = new HandlerInspector.MethodHandlerMatcher<InputMessage>(
+                Target.class.getDeclaredMethod("second"), Target.class, resolvers, config) {
+            @Override
+            protected int compareForMessage(HandlerInspector.MethodHandlerMatcher<InputMessage> other,
+                                            InputMessage message) {
+                return -1;
+            }
+        };
+        var matcher = new HandlerInspector.ObjectHandlerMatcher<InputMessage>(List.of(first, second), false);
+        assertEquals("second", matcher.getInvoker(new Target(), new InputMessage("payload")).orElseThrow().invoke());
+    }
+
+    @Test
     void preparedApplicabilityPreservesSpecificityWithoutMaterializingMessage() {
         Handler<InputMessage> handler = HandlerInspector.createHandler(
                 new PreparedFoo(), Handle.class, List.of(new InputPayloadResolver()));
@@ -61,6 +83,35 @@ class HandlerInspectorSpecificityTest {
         assertTrue(specific.payloadClassKey());
         assertEquals("specific", specific.preparation().plan().invoke(specificInput));
         assertEquals("broad", broad.preparation().plan().invoke(broadInput));
+    }
+
+    @Test
+    void preparedContextCannotContributeAPayloadTypeEvenWhenItMatchesTheInput() {
+        class Target {
+            @Handle void broad(Message context, MessageSuper payload) {}
+            @Handle void specific(Message payload, MessageSuper alsoPayload) {}
+        }
+        ParameterResolver<InputMessage> context = new ParameterResolver<>() {
+            @Override
+            public Function<InputMessage, Object> prepare(Parameter p, Annotation annotation) {
+                return resolve(p, annotation);
+            }
+
+            @Override
+            public Function<InputMessage, Object> resolve(Parameter p, Annotation annotation) {
+                return p.getDeclaringExecutable().getName().equals("broad") && p.getType() == Message.class
+                        ? ignored -> new Message() : null;
+            }
+        };
+        var methods = HandlerInspector.inspectMethods(Target.class, List.of(context, new InputPayloadResolver()),
+                HandlerConfiguration.<InputMessage>builder().methodAnnotation(Handle.class)
+                        .requiresResolvedInput((target, method) -> true).build());
+        var specific = methods.getFirst();
+        var broad = methods.getLast();
+        assertEquals("specific", specific.getExecutable().getName());
+        assertEquals(MessageSuper.class, broad.getClassForSpecificity());
+        assertFalse(specific.hasSameSpecificity(broad, new InputMessage(new Message())));
+        assertFalse(specific.hasSamePreparedSpecificity(broad, new TestInput(new Message())));
     }
 
     @Test

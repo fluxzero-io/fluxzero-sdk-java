@@ -131,6 +131,9 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
     EntityHelper entityHelper;
     List<StatefulMember> statefulMembers;
 
+    @Getter(AccessLevel.NONE)
+    BiFunction<DeserializingMessage, HandlerInvoker, HandlerInvoker> afterRouting;
+
     public StatefulHandler(Class<?> targetClass,
                            HandlerMatcher<Object, DeserializingMessage> handlerMatcher,
                            HandlerRepository repository,
@@ -139,6 +142,18 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
                            BiFunction<Class<?>, List<ParameterResolver<? super DeserializingMessage>>, HandlerMatcher<Object, DeserializingMessage>>
                                    memberHandlerMatcherFactory,
                            Serializer serializer) {
+        this(targetClass, handlerMatcher, repository, parameterResolvers, methodAnnotationProvider,
+             memberHandlerMatcherFactory, serializer, null);
+    }
+
+    StatefulHandler(Class<?> targetClass,
+                    HandlerMatcher<Object, DeserializingMessage> handlerMatcher,
+                    HandlerRepository repository,
+                    List<ParameterResolver<? super DeserializingMessage>> parameterResolvers,
+                    Function<Executable, ? extends java.lang.annotation.Annotation> methodAnnotationProvider,
+                    BiFunction<Class<?>, List<ParameterResolver<? super DeserializingMessage>>, HandlerMatcher<Object, DeserializingMessage>>
+                            memberHandlerMatcherFactory,
+                    Serializer serializer, MethodAlternatives.Registration registration) {
         this.targetClass = targetClass;
         this.handlerMatcher = handlerMatcher;
         this.repository = repository;
@@ -151,6 +166,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
         this.entityHelper = new DefaultEntityHelper(this.parameterResolvers, false);
         this.statefulMembers = memberHandlerMatcherFactory == null
                                ? List.of() : discoverStatefulMembers(targetClass, "", new HashSet<>());
+        this.afterRouting = registration == null ? null : registration.afterRouting(!statefulMembers.isEmpty());
     }
 
     // Use the same discovered members and context resolvers as invocation. Associations cannot narrow wire types.
@@ -186,7 +202,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
                 : alwaysMatch || memberAlwaysMatch ? repository.getAll()
                 : repository.findByAssociation(repositoryAssociations);
         if (matches.isEmpty()) {
-            return handlerMatcher.getInvoker(null, message)
+            var match = handlerMatcher.getInvoker(null, message)
                     .filter(i -> {
                         if (alreadyFiltered(i)) {
                             return true;
@@ -196,8 +212,8 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
                                 .flatMap(propertyName -> message.getRoutingKey(propertyName, false))
                                 .orElseGet(message::getMessageId);
                         return canTrackerHandle(message, routingKey);
-                    })
-                    .map(i -> new StatefulHandlerInvoker(i, null, message));
+                    });
+            return resolve(match, message).map(i -> new StatefulHandlerInvoker(i, null, message));
         }
         List<HandlerInvoker> invokers = new ArrayList<>();
         for (Entry<?> entry : matches) {
@@ -207,9 +223,9 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
             StatefulEntryState state = new StatefulEntryState(entry);
             HandlerInvoker parentInvoker = null;
             if (alwaysMatch || matchesParent(entry.getValue(), associations)) {
-                parentInvoker = handlerMatcher.getInvoker(entry.getValue(), message)
-                        .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, entry.getId()))
-                        .orElse(null);
+                var match = handlerMatcher.getInvoker(entry.getValue(), message)
+                        .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, entry.getId()));
+                parentInvoker = resolve(match, message).orElse(null);
             }
             List<HandlerInvoker> initialInvokers = new ArrayList<>();
             ofNullable(parentInvoker).ifPresent(initialInvokers::add);
@@ -222,6 +238,10 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
             }
         }
         return HandlerInvoker.join(invokers);
+    }
+
+    private Optional<HandlerInvoker> resolve(Optional<HandlerInvoker> match, DeserializingMessage message) {
+        return afterRouting == null ? match : match.map(i -> afterRouting.apply(message, i));
     }
 
     protected static class StatefulHandlerSearchMessage extends DeserializingMessage
@@ -713,16 +733,18 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
             List<Entity<?>> targets = matchingTargets(state.root(), candidate);
             for (Entity<?> target : targets) {
                 StatefulMemberMessage memberMessage = new StatefulMemberMessage(message, target);
-                matcher.getInvoker(target.get(), memberMessage)
-                        .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, state.entry().getId()))
+                var match = matcher.getInvoker(target.get(), memberMessage)
+                        .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, state.entry().getId()));
+                resolve(match, memberMessage)
                         .map(i -> new StatefulMemberInvoker(i, state, memberMessage, target, this))
                         .ifPresent(result::add);
             }
             if (targets.isEmpty()) {
                 for (Entity<?> target : emptyTargets(state.root())) {
                     StatefulMemberMessage memberMessage = new StatefulMemberMessage(message, target);
-                    matcher.getInvoker(null, memberMessage)
-                            .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, state.entry().getId()))
+                    var match = matcher.getInvoker(null, memberMessage)
+                            .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, state.entry().getId()));
+                    resolve(match, memberMessage)
                             .map(i -> new StatefulMemberInvoker(i, state, memberMessage, target, this))
                             .ifPresent(result::add);
                 }

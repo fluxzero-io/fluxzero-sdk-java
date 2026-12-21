@@ -164,7 +164,111 @@ Keep the default throwing behavior for ordinary access restrictions:
 
 With `throwIfUnauthorized = false`, a denied handler is skipped instead of throwing. Other eligible handlers can still process the request. On a command or query payload, denial skips every handler for that payload. A skipped request does not produce a successful `null` response; if no handler responds, the caller may eventually time out.
 
-Authorization is evaluated for the current request's user, including when handlers are prepared for reuse. For a query whose result varies by role, one authenticated handler with an explicit role branch is often the clearest option.
+Authorization is evaluated for the current request's user, including when handlers are prepared for reuse.
+
+---
+
+## Choose a handler method by role
+
+An editor can get a different answer to the same query as a reader. Put both methods in one handler
+class. The class requires a signed-in user, and the editor method adds its own role check.
+
+<Tabs>
+<TabItem value="Java" label="Java">
+
+```java
+record GetAccess() {}
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    String editor(GetAccess query) { return "editable"; }
+
+    @HandleQuery
+    String reader(GetAccess query) { return "read-only"; }
+}
+```
+
+</TabItem>
+<TabItem value="Kotlin" label="Kotlin">
+
+```kotlin
+data object GetAccess
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    fun editor(query: GetAccess): String = "editable"
+
+    @HandleQuery
+    fun reader(query: GetAccess): String = "read-only"
+}
+```
+
+</TabItem>
+</Tabs>
+
+An editor gets `editable` regardless of method order. Other signed-in users get `read-only`.
+An anonymous request fails because `reader` inherits `@RequiresUser`. A payload restriction still applies
+to both methods.
+
+Fluxzero first selects the best match. Among equivalent methods, it prefers an allowed method with
+its own restriction, then an allowed method without one. Within each set, the first method by name
+wins. If no applicable method has its own restriction and all fallbacks share the same access policy,
+Fluxzero keeps the ordinary match. If no method qualifies, the original match determines whether the
+request fails or is silently skipped. An exception while resolving the sender or checking a role stops
+selection, even if the payload would otherwise be skipped. If the sender ID no longer resolves, the
+request fails before any fallback can run. A less specific handler cannot take over.
+
+When a handler has restricted methods, Fluxzero ranks overloads by their actual payload bindings.
+For example, `read(CharSequence)` takes precedence over `read(Metadata, Object)` for a string.
+A parameter supplied by a context resolver or `@Trigger` cannot make the general method equally
+specific. Handlers without restrictions keep their ordinary parameter order.
+
+A `User` parameter receives the same user as `User.getCurrent()`, even when an interceptor passes
+a copy of the message to the selected method. If the copy passes through authentication
+again, its sender must also have access. Removing a role can therefore stop a call. Adding a role cannot
+promote a fallback to a restricted method. A silent refusal on the copy skips the original invocation.
+Each candidate keeps its own expiration policy.
+
+An interceptor may switch between unrestricted payload types and reach another public operation on the
+same stateless handler. The destination must allow anonymous access. If either payload type has an access
+restriction, the type must stay the same.
+
+By default, alternatives have the same declaring class, public visibility (both public or both non-public),
+parameter types and handler annotation including its attributes. HTTP handlers can have different parameters
+if they declare the same set of routes, passive setting and body policy. Static and instance methods stay separate, as do local and tracked
+methods. Stateful handlers, classes with WebSocket routes and `@SocketEndpoint` keep their existing order.
+
+In either mode, Fluxzero checks each associated `@Stateful` member before the root runs, even if the
+member has only one method. A member created by the root is checked as soon as it becomes available.
+An authorization failure at that point cannot undo earlier side effects of the root.
+
+### Local queries
+
+For a synchronous local query, Fluxzero can prepare the matching methods once. By default, it checks
+the roles of the user selected at dispatch on every call.
+
+If your `UserProvider` needs the complete message or looks up fresh permissions by ID, return `true`
+from `requiresMessageBasedLocalResolution()`. Fluxzero then resolves the sender from the message
+before choosing a method.
+
+### Select across declarations
+
+Set `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`) to include equally
+specific methods with different visibility, inherited methods, extra context parameters such as `User`,
+and different handler attributes such as `passive`. An explicitly selected passive method does not
+respond. A passive fallback cannot replace an active answer or hide its refusal. A failed role lookup
+for a passive candidate still reaches the caller of an active request.
+
+The broader rule also applies to `@Stateful` handlers and their members after association lookup.
+HTTP selection uses the matched route, so two methods can share a GET route even if one also handles POST
+or the class has WebSocket routes. WebSocket handshakes and frames keep their ordinary selection,
+including when they match an `ANY` route. The same applies to `@SocketEndpoint`.
+
+The broader rule is the default from `fluxzero.defaults.version=2026.12.21`. An explicit `false` keeps
+the narrower rule on newer defaults. Check each role before opting in, especially where a different
+method may change side effects or whether the caller receives a response.
 
 ---
 
@@ -389,8 +493,15 @@ earlier identity values while old messages remain in flight; the SDK does not in
 A sender stored as an ID is only useful when `getUserById(...)` can rebuild the complete user, with its roles, every
 time the message is handled. From `fluxzero.defaults.version >= 2026.12.11` a provider states that by implementing
 `ResolvesUsersById`; a provider without it stores the complete user again. IDs that were stored earlier stay readable,
-and `fluxzero.auth.useUserIdMetadata` overrides the choice in both directions. A stored ID that `getUserById(...)`
-cannot resolve makes the message count as sent without a user; the provider logs the first such sender.
+and `fluxzero.auth.useUserIdMetadata` overrides the choice in both directions. The provider logs its first failed lookup.
+
+When a message identifies a sender that the provider cannot resolve, Fluxzero raises
+`UnauthenticatedException` before invoking a handler, even a public one. If the lookup throws, handling
+fails with that error. Only a message without a sender entry can inherit the active user.
+`Message.addUser(null)` explicitly selects anonymous handling with `AbstractUserProvider`.
+
+When storing user IDs, avoid `$system` and the literal string `null`. They represent the system user and
+an anonymous sender, respectively.
 
 ### Injecting only the sender's ID
 

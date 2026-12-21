@@ -21,6 +21,8 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.modeling.DefaultEntityHelper;
+import io.fluxzero.sdk.modeling.ImmutableAggregateRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -35,6 +37,8 @@ import io.fluxzero.sdk.tracking.handling.HandleCustom;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
+import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -218,5 +222,20 @@ class ReplayUserResolutionTest {
 
     public static class DraftId extends Id<Draft> {
         public DraftId(String value) { super(value); }
+    }
+
+    record History(String value) {
+        @Apply History general(Metadata metadata, Object event) { return new History("general"); }
+        @Apply History specific(CharSequence event) { return new History("specific"); }
+    }
+
+    @Test
+    void replayKeepsTheOriginalApplyMethodForStoredEvents() {
+        var helper = new DefaultEntityHelper(List.of(new MetadataParameterResolver(), new PayloadParameterResolver()),
+                                             true, false);
+        var root = ImmutableAggregateRoot.<History>builder().id("test").type(History.class)
+                .value(new History("start")).build();
+        var event = new DeserializingMessage(new Message("value"), MessageType.EVENT, null);
+        assertEquals(new History("general"), helper.applyInvoker(event, root, false, true).orElseThrow().invoke());
     }
 }

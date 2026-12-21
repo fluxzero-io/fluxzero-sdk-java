@@ -2186,6 +2186,7 @@ public class HandleWebTest {
                 };
                 TestFixture.create(DefaultFluxzero.builder().registerUserProvider(new FixedUserProvider(user)),
                                    new CustomAuthorizationHandshakeHandler())
+                        .withProperty(AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY, true)
                         .whenWebRequest(WebRequest.builder().method(WS_HANDSHAKE).url("/custom-auth").build())
                         .expectExceptionalResult((io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException e) ->
                                 "Please renew your membership".equals(e.getMessage()));

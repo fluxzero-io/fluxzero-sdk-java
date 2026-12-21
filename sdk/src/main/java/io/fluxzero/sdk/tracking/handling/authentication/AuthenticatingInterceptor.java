@@ -15,31 +15,48 @@
 package io.fluxzero.sdk.tracking.handling.authentication;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.handling.HandlerInput;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.HandlerMethodApplicability;
 import io.fluxzero.common.handling.HandlerMethodPlan;
-import io.fluxzero.common.handling.HandlerMethodPreparation;
 import io.fluxzero.common.handling.HandlerMethodPlanner;
+import io.fluxzero.common.handling.HandlerMethodPreparation;
+import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.LocalDispatchDescriptor;
 import io.fluxzero.sdk.publishing.PreparedLocalDispatch;
+import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
+import io.fluxzero.sdk.scheduling.SchedulingInterceptor;
+import io.fluxzero.sdk.tracking.handling.CompositeLocalPlan;
+import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
-import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
+import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
+import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
+import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
+import io.fluxzero.sdk.tracking.handling.validation.ValidatingInterceptor;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.Authorization;
+import io.fluxzero.sdk.tracking.metrics.HandlerMonitor;
 import lombok.AllArgsConstructor;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static io.fluxzero.common.MessageType.WEBREQUEST;
 import static io.fluxzero.common.ObjectUtils.rethrow;
@@ -49,15 +66,30 @@ import static io.fluxzero.sdk.web.HttpRequestMethod.WS_PONG;
 import static io.fluxzero.sdk.web.WebRequest.methodKey;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertAuthorized;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.canIgnoreSilently;
-import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignoreSilently;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.declaresAuthorization;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.requiresAuthorization;
 import static java.util.Optional.ofNullable;
 
-@AllArgsConstructor
 public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerInterceptor {
 
     private final UserProvider userProvider;
+    private final boolean broadMethodSelection;
+
+    /** Uses the compatibility rule for choosing between equally declared handler methods. */
+    public AuthenticatingInterceptor(UserProvider userProvider) {
+        this(userProvider, false);
+    }
+
+    /** Enables selection across declarations when the application opts in to the broader rule. */
+    public AuthenticatingInterceptor(UserProvider userProvider, boolean broadMethodSelection) {
+        this.userProvider = userProvider;
+        this.broadMethodSelection = broadMethodSelection;
+    }
+
+    /** Whether equally specific methods may differ in their declarations. */
+    public boolean broadMethodSelection() {
+        return broadMethodSelection;
+    }
 
     @Override
     public Message interceptDispatch(Message m, MessageType messageType, String topic) {
@@ -75,7 +107,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         if (getClass() != AuthenticatingInterceptor.class
             || descriptor.messageType() == WEBREQUEST
             || userProvider.requiresMessageBasedLocalResolution()
-            || userProvider.containsUser(io.fluxzero.common.api.Metadata.empty())) {
+            || userProvider.containsUser(Metadata.empty())) {
             return null;
         }
         return new PreparedLocalDispatch() {
@@ -88,8 +120,8 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             }
 
             @Override
-            public io.fluxzero.common.api.Metadata interceptMetadata(
-                    io.fluxzero.common.api.Metadata metadata,
+            public Metadata interceptMetadata(
+                    Metadata metadata,
                     io.fluxzero.sdk.tracking.handling.LocalExecution execution) {
                 User user = execution.getUser(userProvider);
                 return user == null ? metadata : userProvider.addToMetadata(metadata, user);
@@ -113,9 +145,10 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             }
             User previous = User.getCurrent();
             try {
-                User user = getCurrentUser(message);
+                var request = descriptor instanceof SenderInvoker sender ? sender.request : null;
+                User user = request == null ? getCurrentUser(message) : request.user();
                 User.current.set(user);
-                if (message.getType() != null && !assertAuthorized(message.getPayloadClass(), user)) {
+                if (!authorizeInvocation(message, descriptor, user, request)) {
                     if (skippable != null) {
                         skippable.skipped = true;
                     }
@@ -129,6 +162,28 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 User.current.set(previous);
             }
         };
+    }
+
+    private boolean authorizeInvocation(DeserializingMessage message, HandlerDescriptor descriptor,
+                                        User sender, MethodAuthorization request) {
+        Class<?> type = message.getType() == null ? null : message.getPayloadClass();
+        if (request == null) {
+            return type == null || assertAuthorized(type, sender);
+        }
+        boolean checkPayload = type != null && requiresAuthorization(type);
+        boolean checkMethod = request.recheckMethods(descriptor);
+        if (!checkMethod && !checkPayload) {
+            return true;
+        }
+        // An outer interceptor may defer execution. Both the original and the current sender
+        // must still qualify, including when a replacement supplied a different principal.
+        if (checkPayload && !request.authorizePayload(type)
+            || checkMethod && !request.authorizeMethods(descriptor)) {
+            return false;
+        }
+        User current = getCurrentUser(message);
+        return current == sender || (!checkPayload || assertAuthorized(type, current))
+                && (!checkMethod || request.authorizeMethods(descriptor, current));
     }
 
     @Override
@@ -207,21 +262,35 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         };
     }
 
+    /** Resolves the sender before authorization. Only an absent sender may inherit the active user. */
     protected User getAuthorizingUser(DeserializingMessage m) {
         Optional<RefreshableUser> refreshableUser = m.getContext(RefreshableUser.class);
         if (refreshableUser.isPresent()) {
             return refreshUser(refreshableUser.get(), m);
         }
-        User user;
-        try {
-            user = userProvider.fromMessage(m);
-        } catch (Throwable ignored) {
-            user = null;
+        User user = userProvider.fromMessage(m);
+        if (user != null) {
+            return user;
         }
-        if (user == null) {
-            user = userProvider.getActiveUser();
+        var metadata = m.getMetadata();
+        if (!userProvider.containsUser(metadata)) {
+            return userProvider.getActiveUser();
         }
-        return user;
+        if (isExplicitlyAnonymous(metadata)) {
+            return null;
+        }
+        throw new UnauthenticatedException("The message sender could not be resolved.");
+    }
+
+    // Message.addUser(null) writes JSON null. Every sender entry must be an anonymous marker,
+    // including when several providers use different keys.
+    private boolean isExplicitlyAnonymous(Metadata metadata) {
+        if (!metadata.getEntries().containsValue("null")) {
+            return false;
+        }
+        var withoutUser = userProvider.removeFromMetadata(metadata);
+        return !metadata.equals(withoutUser) && metadata.entrySet().stream()
+                .allMatch(e -> withoutUser.containsKey(e.getKey()) || "null".equals(e.getValue()));
     }
 
     protected User refreshUser(RefreshableUser refreshableUser, DeserializingMessage m) {
@@ -248,10 +317,92 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
 
     @Override
     public Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler) {
+        return wrap(handler, null);
+    }
+
+    /**
+     * Restricted declarations must be compared using the actual bound inputs.
+     * @hidden
+     */
+    public static boolean requiresResolvedInput(Class<?> type, Executable method) {
+        return requiresAuthorization(type, method);
+    }
+
+    /**
+     * Resolves injected users from the same sender that this interceptor authenticated.
+     * @hidden
+     */
+    public List<ParameterResolver<? super DeserializingMessage>> bindSender(
+            List<ParameterResolver<? super DeserializingMessage>> resolvers, Class<? extends Annotation> handlerAnnotation) {
+        var result = new ArrayList<>(resolvers);
+        result.replaceAll(r -> r.getClass() == UserParameterResolver.class
+                ? ((UserParameterResolver) r).forAuthenticatedHandlers(handlerAnnotation) : r);
+        return result;
+    }
+
+    /**
+     * Builds the per-registration rules for the factory, before matching any messages.
+     * @hidden
+     */
+    public HandlerAuthorization registration(boolean stateful, boolean registeredClass,
+                                             BiPredicate<DeserializingMessage, HandlerInvoker> expired) {
+        return new HandlerAuthorization(this::getAuthorizingUser, expired, broadMethodSelection,
+                                        stateful && (!broadMethodSelection || registeredClass));
+    }
+
+    /**
+     * Binds one registration to this interceptor at its original position in the chain.
+     * @hidden
+     */
+    public Handler<DeserializingMessage> wrap(List<HandlerDecorator> chain, Handler<DeserializingMessage> handler,
+                                             HandlerAuthorization selection) {
+        int boundary = chain.indexOf(this);
+        if (boundary < 0) {
+            throw new IllegalStateException("The configured authentication interceptor is missing from the handler chain");
+        }
+        for (int i = 0; i < chain.size(); i++) {
+            if (needsSenderBinding(chain.get(i))) {
+                selection.requireSenderBinding();
+                if (i < boundary) {
+                    selection.deferAuthorization();
+                }
+                break;
+            }
+        }
+        if (selection.active()) {
+            handler = selection.bind(handler);
+        }
+        // Build inside out. Only decorators inside authentication can reuse the current decision.
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            var decorator = chain.get(i);
+            if (i == boundary) {
+                handler = wrap(handler, selection);
+            } else if (i > boundary && decorator != HandlerDecorator.noOp && !(decorator instanceof HandlerInterceptor)) {
+                handler = selection.decorate(decorator, handler);
+            } else {
+                handler = decorator.wrap(handler);
+            }
+        }
+        return handler;
+    }
+
+    // Unknown decorators can replace a message or resume on a different worker on either side
+    // of authentication. Only the exact built-in implementations keep the original sender in place.
+    private static boolean needsSenderBinding(HandlerDecorator decorator) {
+        var type = decorator.getClass();
+        return decorator != HandlerDecorator.noOp && type != AuthenticatingInterceptor.class && type != HandlerMonitor.class
+               && type != RequestGraphResponseInterceptor.class && type != DataProtectionInterceptor.class
+               && type != ContentFilterInterceptor.class && type != ValidatingInterceptor.class
+               && type != SchedulingInterceptor.class && type != ErrorReportingInterceptor.class;
+    }
+
+    private Handler<DeserializingMessage> wrap(Handler<DeserializingMessage> handler,
+                                              HandlerAuthorization selection) {
         if (!usesDefaultInterception()) {
             // Custom interception owns its completion semantics; retain its existing wrapping contract.
-            return new AuthorizingHandler(HandlerInterceptor.super.wrap(handler));
+            return new AuthorizingHandler(HandlerInterceptor.super.wrap(handler), null);
         }
+        boolean silentMethods = selection == null || selection.hasSilentMethods();
         Handler<DeserializingMessage> skippable = new Handler.DelegatingHandler<>(handler) {
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
@@ -262,8 +413,18 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
             public HandlerInvoker getInvokerOrNull(DeserializingMessage message) {
                 HandlerInvoker invoker = delegate.getInvokerOrNull(message);
                 Class<?> payloadClass = message.getPayloadClass();
-                return invoker != null && payloadClass != null && canIgnoreSilently(payloadClass)
-                        ? new SkippableInvoker(invoker) : invoker;
+                if (invoker == null) {
+                    return null;
+                }
+                var request = selection == null ? null : selection.currentRequest();
+                // The first descriptor of a stateful call need not expose the member that may silently refuse.
+                if (payloadClass != null && canIgnoreSilently(payloadClass)
+                    || silentMethods && request != null && request.hasMembers()
+                    || silentMethods && invoker.getMethod() != null
+                       && canIgnoreSilently(invoker.getTargetClass(), invoker.getMethod())) {
+                    return new SkippableInvoker(invoker, request);
+                }
+                return request == null ? invoker : new SenderInvoker(invoker, request);
             }
 
             @Override
@@ -276,7 +437,23 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 return delegate.getConsumerFilter();
             }
         };
-        return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable));
+        return new AuthorizingHandler(HandlerInterceptor.super.wrap(skippable), selection);
+    }
+
+    // The prepared prefix always ends with an unconditional fallback. Cache checks, never their outcomes.
+    private CompositeLocalPlan authorizeLocal(CompositeLocalPlan plan) {
+        var methods = plan.methods();
+        var checks = methods.subList(0, methods.size() - 1).stream()
+                .map(m -> ValidationUtils.prepareAuthorization(m.getTargetClass(), m.getMethod())).toList();
+        return plan.selectWith(input -> {
+            User user = input.getUser(userProvider);
+            for (int i = 0; i < checks.size(); i++) {
+                if (checks.get(i).apply(user) == Authorization.ALLOWED) {
+                    return i;
+                }
+            }
+            return checks.size();
+        });
     }
 
     private boolean usesDefaultInterception() {
@@ -290,18 +467,48 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 .filter(m -> m.getDeclaringClass() == AuthenticatingInterceptor.class).isPresent();
     }
 
-    private static class SkippableInvoker extends HandlerInvoker.DelegatingHandlerInvoker {
-        private volatile boolean skipped;
-        private volatile boolean skipPending = true;
-        private CompletableFuture<Void> skipDecision;
+    // Keep the sender on the invocation, outside the cached interceptor plan.
+    private static class SenderInvoker extends HandlerInvoker.DelegatingHandlerInvoker {
+        private final MethodAuthorization request;
 
-        private SkippableInvoker(HandlerInvoker delegate) {
+        private SenderInvoker(HandlerInvoker delegate, MethodAuthorization request) {
             super(delegate);
+            this.request = request;
         }
 
         @Override
         public Object invoke(BiFunction<Object, Object, Object> combiner) {
             return delegate.invoke(combiner);
+        }
+    }
+
+    private final ScopedValue<Replacement> replacement = ScopedValue.newInstance();
+
+    private record Replacement(Object message, SkippableInvoker original) {}
+
+    private class SkippableInvoker extends SenderInvoker {
+        private volatile boolean skipped;
+        private volatile boolean skipPending = true;
+        private CompletableFuture<Void> skipDecision;
+
+        private SkippableInvoker(HandlerInvoker delegate, MethodAuthorization request) {
+            super(delegate, request);
+        }
+
+        @Override
+        public HandlerInvoker rebind(Object message, Supplier<HandlerInvoker> matcher) {
+            var rebound = ScopedValue.where(replacement, new Replacement(message, this))
+                    .call(() -> delegate.rebind(message, matcher));
+            if (skipped || rebound == null || !rebound.maySkip()) {
+                completeSkipDecision();
+                return skipped ? HandlerInvoker.noOp() : rebound;
+            }
+            // A second outer interceptor may copy the message again on another thread.
+            rebound.onSkipDecision(() -> {
+                skipped = rebound.wasSkipped();
+                completeSkipDecision();
+            });
+            return rebound;
         }
 
         @Override
@@ -350,6 +557,7 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     @AllArgsConstructor
     private class AuthorizingHandler implements Handler<DeserializingMessage> {
         private final Handler<DeserializingMessage> delegate;
+        private final HandlerAuthorization selection;
 
         @Override
         public io.fluxzero.common.api.tracking.ConsumerFilter getConsumerFilter() {
@@ -358,36 +566,81 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
 
         @Override
         public Optional<HandlerInvoker> getInvoker(DeserializingMessage m) {
-            return delegate.getInvoker(m).flatMap(
-                    i -> {
-                        Class<?> payloadClass = m.getPayloadClass();
-                        boolean silentPayload = payloadClass != null && canIgnoreSilently(payloadClass);
-                        User user = silentPayload ? getCurrentUser(m) : null;
-                        if (silentPayload && ignoreSilently(payloadClass, user)) {
-                            return Optional.empty();
-                        }
-                        if (payloadClass != null && i.getTargetClass().isAssignableFrom(payloadClass)
-                            && !declaresAuthorization(i.getMethod())) {
-                            // The payload handles itself: its class and package were authorized as the payload.
-                            // Only a requirement on the handler method itself is left to check.
-                            return Optional.of(i);
-                        }
-                        if (!silentPayload || AuthenticatingInterceptor.this.getClass() != AuthenticatingInterceptor.class) {
-                            user = getAuthorizingUser(m);
-                        }
-                        try {
-                            return assertAuthorized(i.getTargetClass(), i.getMethod(), user)
-                                    ? Optional.of(i) : Optional.empty();
-                        } catch (Throwable e) {
-                            Throwable error = mapAuthorizationFailure(e, m);
-                            return Optional.of(new HandlerInvoker.DelegatingHandlerInvoker(i) {
-                                @Override
-                                public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
-                                    throw rethrow(error);
-                                }
-                            });
-                        }
-                    });
+            return Optional.ofNullable(getInvokerOrNull(m));
+        }
+
+        @Override
+        public HandlerInvoker getInvokerOrNull(DeserializingMessage m) {
+            var request = selection == null ? null : selection.request(m);
+            var invoker = request == null ? delegate.getInvokerOrNull(m) : request.select(() -> delegate.getInvokerOrNull(m));
+            if (invoker == null) {
+                return null;
+            }
+            var result = authorize(m, invoker, request);
+            if (result == null && replacement.isBound() && replacement.get().message == m) {
+                // A matched method was silently refused on reentry. A missing match still fails normally.
+                replacement.get().original.skipped = true;
+            }
+            return result;
+        }
+
+        private HandlerInvoker authorize(DeserializingMessage m, HandlerInvoker i, MethodAuthorization request) {
+            Class<?> payloadClass = m.getPayloadClass();
+            boolean silentPayload = payloadClass != null && canIgnoreSilently(payloadClass);
+            try {
+                User user = null;
+                if (request != null) {
+                    // A silent payload refusal cannot mask a lookup that already failed.
+                    if (request.failure() != null) {
+                        throw request.failure();
+                    }
+                    if (silentPayload && !request.authorizePayload(payloadClass)) {
+                        return null;
+                    }
+                    if (request.decided(i)) {
+                        return request.enforce() && (!request.resumedMembers() || request.authorizeMethods(i)) ? i : null;
+                    }
+                } else if (silentPayload) {
+                    user = getCurrentUser(m);
+                    if (!assertAuthorized(payloadClass, user)) {
+                        return null;
+                    }
+                }
+                if (payloadClass != null && i.getTargetClass().isAssignableFrom(payloadClass)
+                    && !declaresAuthorization(i.getMethod())) {
+                    // Payload policy runs at invocation. Capture the sender before a continuation can
+                    // switch to another worker or another active user.
+                    if (request != null) {
+                        request.user();
+                    }
+                    return i;
+                }
+                if (request != null) {
+                    user = request.user();
+                } else if (!silentPayload || AuthenticatingInterceptor.this.getClass() != AuthenticatingInterceptor.class) {
+                    user = getAuthorizingUser(m);
+                }
+                return assertAuthorized(i.getTargetClass(), i.getMethod(), user)
+                        ? i : null;
+            } catch (Throwable e) {
+                return failed(i, m, e);
+            }
+        }
+
+        private HandlerInvoker failed(HandlerInvoker i, DeserializingMessage m, Throwable failure) {
+            Throwable error = mapAuthorizationFailure(failure, m);
+            return new HandlerInvoker.DelegatingHandlerInvoker(i) {
+                @Override
+                public HandlerInvoker rebind(Object replacement, Supplier<HandlerInvoker> matcher) {
+                    // A copying outer interceptor must not retry a refusal or a failed role lookup.
+                    return this;
+                }
+
+                @Override
+                public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
+                    throw rethrow(error);
+                }
+            };
         }
 
         @Override
@@ -440,6 +693,14 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                         return preparation;
                     }
                     HandlerMethodPlan<DeserializingMessage> plan = preparation.plan();
+                    if (plan instanceof CompositeLocalPlan local) {
+                        return localExecution && selection != null
+                                ? HandlerMethodPreparation.prepared(authorizeLocal(local))
+                                : HandlerMethodPreparation.unsupported();
+                    }
+                    if (selection != null && selection.hasAlternatives(plan.getMethod())) {
+                        return HandlerMethodPreparation.unsupported();
+                    }
                     if ((!(payloadClass != null && plan.getTargetClass().isAssignableFrom(payloadClass))
                          || declaresAuthorization(plan.getMethod()))
                         && requiresAuthorization(plan.getTargetClass(), plan.getMethod())) {
@@ -448,8 +709,9 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                     if (payloadClass == null || !canIgnoreSilently(payloadClass)) {
                         return preparation;
                     }
-                    return localExecution ? HandlerMethodPreparation.prepared(guardPayload(plan, payloadClass))
-                            : HandlerMethodPreparation.unsupported();
+                    // Silent payloads need per-invocation skip and failure reporting. A failed
+                    // role lookup during applicability must never be retried as a fresh decision.
+                    return HandlerMethodPreparation.unsupported();
                 }
 
                 @Override
@@ -460,56 +722,6 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
                 @Override
                 public boolean isNoMatchPayloadClassKey(HandlerInput<DeserializingMessage> input) {
                     return planner.isNoMatchPayloadClassKey(input);
-                }
-            };
-        }
-
-        private HandlerMethodPlan<DeserializingMessage> guardPayload(
-                HandlerMethodPlan<DeserializingMessage> plan, Class<?> payloadClass) {
-            return new HandlerMethodPlan<>() {
-                @Override
-                public boolean isApplicable(HandlerInput<DeserializingMessage> input) {
-                    if (!(input instanceof LocalExecution execution) || !plan.isApplicable(input)) {
-                        return false;
-                    }
-                    try {
-                        if (!assertAuthorized(payloadClass, execution.getUser(userProvider))) {
-                            return false;
-                        }
-                    } catch (Throwable ignored) {
-                        // Preserve ordinary invocation-time reporting for throwing authorization failures.
-                    }
-                    return true;
-                }
-
-                @Override
-                public Object invoke(HandlerInput<DeserializingMessage> input) {
-                    return plan.invoke(input);
-                }
-
-                @Override
-                public Class<?> getTargetClass() {
-                    return plan.getTargetClass();
-                }
-
-                @Override
-                public Executable getMethod() {
-                    return plan.getMethod();
-                }
-
-                @Override
-                public <A extends Annotation> A getMethodAnnotation() {
-                    return plan.getMethodAnnotation();
-                }
-
-                @Override
-                public boolean expectResult() {
-                    return plan.expectResult();
-                }
-
-                @Override
-                public boolean isPassive() {
-                    return plan.isPassive();
                 }
             };
         }

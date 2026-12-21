@@ -378,7 +378,8 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 public Object invoke(BiFunction<Object, Object, Object> combiner) {
                     return interceptor.interceptHandling(m -> {
                         if (m != message) {
-                            HandlerInvoker changedInvoker = InterceptedHandler.this.delegate.getInvokerOrNull(m);
+                            HandlerInvoker changedInvoker = invoker.rebind(m,
+                                    () -> InterceptedHandler.this.delegate.getInvokerOrNull(m));
                             if (changedInvoker == null) {
                                 throw new UnsupportedOperationException(
                                         "Changing the payload type in a HandlerInterceptor is not supported.");
@@ -418,7 +419,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
          * plan, however, contains interceptor instances and therefore belongs to this wrapper. Keeping that plan in
          * an instance-owned ClassValue would let a target Class retain the plan, which in turn retains this wrapper.
          */
-        private final ConcurrentHashMap<PreparedPolicyKey, PreparedInterceptorPlan> preparedInterceptors =
+        private final ConcurrentHashMap<PreparedPolicyKey, PreparedPolicyEntry> preparedInterceptors =
                 new ConcurrentHashMap<>();
         private final ConcurrentHashMap<HandlerMethod<DeserializingMessage>,
                 Optional<HandlerMethod<DeserializingMessage>>> interceptedMethods = new ConcurrentHashMap<>();
@@ -612,7 +613,9 @@ public interface HandlerInterceptor extends HandlerDecorator {
             if (!source.isPrepared()) {
                 return source;
             }
-            HandlerMethodPlan<DeserializingMessage> result = prepareHandlerMethodPlan(source.plan(), preparedInput);
+            HandlerMethodPlan<DeserializingMessage> result = source.plan() instanceof CompositeLocalPlan local
+                    ? local.map(m -> prepareHandlerMethodPlan(m, preparedInput))
+                    : prepareHandlerMethodPlan(source.plan(), preparedInput);
             return result == null ? HandlerMethodPreparation.unsupported()
                     : HandlerMethodPreparation.prepared(result);
         }
@@ -635,12 +638,14 @@ public interface HandlerInterceptor extends HandlerDecorator {
             });
         }
 
-        private Object invokeChangedMessage(int nextInterceptor, DeserializingMessage message,
+        private Object invokeChangedMessage(int nextInterceptor, HandlerDescriptor descriptor,
+                                            DeserializingMessage message,
                                             BiFunction<Object, Object, Object> combiner) {
             Handler<DeserializingMessage> remaining = nextInterceptor == interceptors.size()
                     ? delegate : new PreparedInterceptedHandler(delegate, interceptors.subList(
                             nextInterceptor, interceptors.size()));
-            HandlerInvoker invoker = remaining.getInvokerOrNull(message);
+            HandlerInvoker invoker = descriptor instanceof HandlerInvoker original
+                    ? original.rebind(message, () -> remaining.getInvokerOrNull(message)) : remaining.getInvokerOrNull(message);
             if (invoker == null) {
                 throw new UnsupportedOperationException(
                         "Changing the payload type in a HandlerInterceptor is not supported.");
@@ -655,7 +660,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 return prepareInterceptors(handler);
             }
             PreparedPolicyEntry cached = lastPreparedPolicy;
-            if (cached != null && cached.targetClass() == targetClass && cached.method() == method) {
+            if (cached != null && cached.key().targetClass() == targetClass && cached.key().method() == method) {
                 return cached.plan();
             }
             return cachePreparedInterceptors(handler, targetClass, method);
@@ -663,10 +668,14 @@ public interface HandlerInterceptor extends HandlerDecorator {
 
         private PreparedInterceptorPlan cachePreparedInterceptors(
                 HandlerDescriptor handler, Class<?> targetClass, Executable method) {
-            PreparedInterceptorPlan result = preparedInterceptors.computeIfAbsent(
-                    new PreparedPolicyKey(targetClass, method), ignored -> prepareInterceptors(handler));
-            lastPreparedPolicy = new PreparedPolicyEntry(targetClass, method, result);
-            return result;
+            var key = new PreparedPolicyKey(targetClass, method);
+            var entry = preparedInterceptors.get(key);
+            if (entry == null) {
+                entry = preparedInterceptors.computeIfAbsent(
+                        key, k -> new PreparedPolicyEntry(k, prepareInterceptors(handler)));
+            }
+            lastPreparedPolicy = entry;
+            return entry.plan();
         }
 
         @SuppressWarnings("unchecked")
@@ -693,7 +702,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
                 PreparedHandlerFunction next = (currentMessage, nextMessage, descriptor, combiner) ->
                         currentMessage == nextMessage
                                 ? remaining.apply(nextMessage, descriptor, combiner)
-                                : invokeChangedMessage(current.originalIndex() + 1, nextMessage, combiner);
+                                : invokeChangedMessage(current.originalIndex() + 1, descriptor, nextMessage, combiner);
                 chain = (currentMessage, nextMessage, descriptor, combiner) ->
                         current.interceptor().interceptHandling(nextMessage, descriptor, combiner, next);
             }
@@ -723,8 +732,7 @@ public interface HandlerInterceptor extends HandlerDecorator {
             private static final PreparedInterceptorPlan noOp = new PreparedInterceptorPlan(null, true, true);
         }
 
-        private record PreparedPolicyEntry(Class<?> targetClass, Executable method,
-                                           PreparedInterceptorPlan plan) {
+        private record PreparedPolicyEntry(PreparedPolicyKey key, PreparedInterceptorPlan plan) {
         }
 
         private record PreparedPolicyKey(Class<?> targetClass, Executable method) {

@@ -50,6 +50,7 @@ import static java.util.Optional.ofNullable;
 public class UserParameterResolver extends TypedParameterResolver<Object>
         implements HandlerInputResolver<Object> {
     private final UserProvider userProvider;
+    private final Class<? extends Annotation> authenticatedHandler;
     private final boolean modelReplayActiveUserFallback;
     private final boolean aggregateReplayActiveUserFallback;
 
@@ -75,10 +76,26 @@ public class UserParameterResolver extends TypedParameterResolver<Object>
      */
     public UserParameterResolver(@NonNull UserProvider userProvider, boolean modelReplayActiveUserFallback,
                                  boolean aggregateReplayActiveUserFallback) {
+        this(userProvider, modelReplayActiveUserFallback, aggregateReplayActiveUserFallback, null);
+    }
+
+    private UserParameterResolver(UserProvider userProvider, boolean modelReplayActiveUserFallback,
+                                  boolean aggregateReplayActiveUserFallback,
+                                  Class<? extends Annotation> authenticatedHandler) {
         super(User.class);
+        this.authenticatedHandler = authenticatedHandler;
         this.userProvider = userProvider;
         this.modelReplayActiveUserFallback = modelReplayActiveUserFallback;
         this.aggregateReplayActiveUserFallback = aggregateReplayActiveUserFallback;
+    }
+
+    /**
+     * Binds handler parameters to the user installed by authentication, including an anonymous sender.
+     * @hidden
+     */
+    public UserParameterResolver forAuthenticatedHandlers(Class<? extends Annotation> annotation) {
+        return new UserParameterResolver(userProvider, modelReplayActiveUserFallback,
+                                         aggregateReplayActiveUserFallback, annotation);
     }
 
     @Override
@@ -142,7 +159,12 @@ public class UserParameterResolver extends TypedParameterResolver<Object>
 
     @Override
     public Function<Object, Object> prepare(Parameter parameter, Annotation methodAnnotation) {
-        return User.class.isAssignableFrom(parameter.getType()) ? resolve(parameter, methodAnnotation) : null;
+        if (!User.class.isAssignableFrom(parameter.getType())) {
+            return null;
+        }
+        // Association discovery calls resolve directly, before authentication runs.
+        return authenticatedHandler != null && ReflectionUtils.isOrHas(methodAnnotation, authenticatedHandler)
+                ? ignored -> User.getCurrent() : resolve(parameter, methodAnnotation);
     }
 
     @Override
@@ -172,11 +194,12 @@ public class UserParameterResolver extends TypedParameterResolver<Object>
         if (!User.class.isAssignableFrom(parameter.getType())) {
             return Resolution.unmatched();
         }
+        var resolver = prepare(parameter, methodAnnotation);
         return Resolution.resolved(input -> {
             Object rawInput = input;
             return rawInput instanceof LocalHandlerInput localInput && localInput.hasResolvedUser()
                     ? localInput.getUser(userProvider)
-                    : resolve(parameter, methodAnnotation).apply(input.getMessage());
+                    : resolver.apply(input.getMessage());
         });
     }
 }

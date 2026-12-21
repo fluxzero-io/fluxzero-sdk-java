@@ -17,12 +17,14 @@ package io.fluxzero.common.handling;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.annotation.Annotation;
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Parameter;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -44,6 +46,56 @@ class HandlerInspectorTest {
     void setUp() {
         foo = new Foo();
         subject = HandlerInspector.createHandler(foo, Handle.class);
+    }
+
+    @Test
+    void lowerPriorityIsNeverAnEqualMatch() {
+        var methods = HandlerInspector.inspectMethods(Prioritized.class,
+                List.<ParameterResolver<? super Object>>of((p, a) -> value -> value),
+                HandlerConfiguration.<Object>builder().methodAnnotation(Priority.class).build());
+        assertEquals(2, methods.size());
+        assertEquals("specific", methods.getFirst().getExecutable().getName());
+        assertFalse(methods.getFirst().hasSameSpecificity(methods.getLast(), "input"));
+    }
+
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Priority {
+        int priority();
+    }
+
+    static class Prioritized {
+        @Priority(priority = 10) void specific(String message) {}
+        @Priority(priority = 1) void fallback(String message) {}
+    }
+
+    @Test
+    void indexesEachMethodOncePerInputAndPreservesPreferenceAcrossInputs() {
+        class Overlap {
+            @Handle void both(String first, String second, Integer third) {}
+            @Handle void text(String message) {}
+            @Handle void number(Integer message) {}
+        }
+        ParameterResolver<Object> resolver = new ParameterResolver<>() {
+            @Override
+            public Function<Object, Object> resolve(Parameter parameter, Annotation annotation) {
+                return value -> value;
+            }
+
+            @Override
+            public boolean determinesSpecificity() {
+                return true;
+            }
+        };
+        var methods = HandlerInspector.inspectMethods(Overlap.class, List.of(resolver),
+                HandlerConfiguration.<Object>builder().methodAnnotation(Handle.class).build());
+        var peers = HandlerInspector.potentialAlternatives(methods);
+        assertEquals(3, peers.size());
+        for (var method : methods) {
+            var name = method.getExecutable().getName();
+            var expected = methods.stream().filter(m -> name.equals("both")
+                    || m.getExecutable().getName().equals("both") || m == method).toList();
+            assertEquals(expected, peers.get(method.getExecutable()));
+        }
     }
 
     @Test

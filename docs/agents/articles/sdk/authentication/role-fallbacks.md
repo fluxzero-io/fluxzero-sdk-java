@@ -34,31 +34,70 @@ class RestrictedRenderingEndpoint {
 }
 ```
 
-If the same query must return different results by role, one authenticated handler with an explicit branch is a
-clear alternative to competing silent-filter handlers:
+## Choose one method for the sender
+
+When multiple methods in the same class handle the same input with identical parameters, visibility
+(public or non-public) and handler annotation, prefer an allowed method with its own restriction, then
+an allowed fallback. The fallback inherits class and package policy unless it overrides it with
+`@NoUserRequired`. Break ties by method name and then signature. If no applicable method has its own
+restriction and the fallbacks share the same access policy, keep the ordinary match. The original denial
+or silent skip stands when none qualify. A sender or role lookup exception takes precedence over a silent payload refusal.
+An unresolved sender ID rules out all alternatives, including `@NoUserRequired` and `@ForbidsUser`.
+Keep the payload policy separate. Never use a less specific handler, an overridden declaration, or a
+separate consumer as a role fallback. Context such as `Metadata`, an explicit `@SenderId` or a
+matching `@Trigger` cannot make a broader payload equally specific. Rank restricted registrations by
+actual input bindings, including dynamic resolvers. Preserve ordinary ordering for unrestricted handlers.
+HTTP alternatives may have different parameters for identical route sets with the same passive setting
+and body policy, including eligible automatic HEAD responses. Keep static and instance methods separate and preserve local versus tracked delivery.
+
+Prepared local queries check the dispatched user's roles on each invocation. Return `true` from
+`UserProvider.requiresMessageBasedLocalResolution()` if the message can yield a different identity
+or different permissions, even for the same user ID.
+
+An authenticated handler receives the same `User` in its parameter and in `User.getCurrent()`, including
+when an interceptor resumes with a message copy on another thread. In either selection mode, check the
+effective policy on each associated member before the root runs. Check newly added members when they appear.
+
+A decorator that needs the same invocation again should retain its matched invoker. An interceptor
+that re-enters authentication must satisfy the payload and method checks for the replacement sender.
+A silent refusal on reentry skips the original invocation. Changing sender cannot upgrade the selected method. Switching to another method requires a different
+unrestricted payload, an unrestricted destination and the same stateless handler.
+
+With `fluxzero.auth.broadMethodSelection=true` (`FLUXZERO_AUTH_BROAD_METHOD_SELECTION`, default from
+`fluxzero.defaults.version=2026.12.21`), compare the specific input and priority across visibility,
+inheritance, passive attributes and context parameters. Preserve active answers and refusals when
+a passive fallback exists. Report a failed role lookup to the active caller, even for passive candidates. Include stateful roots and members after association
+lookup and compare HTTP methods per route, including in classes with WebSocket routes. An explicit false
+retains the narrow rule. Expiration applies to each method separately. Socket endpoints, WebSocket handshakes
+and frames keep their ordinary selection even on `ANY` routes.
 
 ```java
-@Component
-final class RenderingEndpoint {
+record GetAccess() {}
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    String editor(GetAccess query) { return "editable"; }
+
     @HandleQuery
-    @RequiresUser
-    String choose(RenderingChoice query, User user) {
-        return user.hasRole("editor") ? "editable" : "read-only";
-    }
+    String reader(GetAccess query) { return "read-only"; }
 }
 ```
 
 ```kotlin
-@Component
-class RenderingEndpoint {
+data object GetAccess
+
+@RequiresUser
+class AccessHandler {
+    @HandleQuery @RequiresAnyRole("editor")
+    fun editor(query: GetAccess): String = "editable"
+
     @HandleQuery
-    @RequiresUser
-    fun choose(query: RenderingChoice, user: User): String =
-        if (user.hasRole("editor")) "editable" else "read-only"
+    fun reader(query: GetAccess): String = "read-only"
 }
 ```
 
-These are alternative endpoint designs, not two components to register together. Add a positive base-role gate if
+Register one endpoint design for the query. Add a positive base-role gate if
 roleless access is not permitted. Do not use independent consumers as an exclusive fallback chain: each group can
 process the request separately. Use a distinct, explicitly public route if anonymous behavior is part of the product.
 
@@ -94,7 +133,7 @@ annotation class ForbidsRole(
 ```
 
 For the default throwing check, assert forbidden-role denial, allowed role, roleless caller and genuinely absent
-user separately. For the single-handler role branch, assert the exact result for each authenticated role and verify no
+user separately. For role-specific methods, assert the exact result for each authenticated role and verify no
 forbidden state changes/effects. The fixture's default system-user fallback can disguise absence: use the explicit
 anonymous fixture setup from the authorization behavior matrix for that scenario. Changing a role in application
 state must affect later requests through the configured provider rather than a stale constructed test user.

@@ -985,7 +985,8 @@ public class DefaultFluxzero implements Fluxzero {
 
             //enable authentication
             if (userProvider != null) {
-                AuthenticatingInterceptor interceptor = new AuthenticatingInterceptor(userProvider);
+                AuthenticatingInterceptor interceptor = new AuthenticatingInterceptor(
+                        userProvider, ApplicationProperties.broadMethodSelection(propertySource));
                 Stream.of(CUSTOM, COMMAND, QUERY, SCHEDULE, WEBREQUEST).forEach(type -> {
                     dispatchChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor));
                     handlerChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor));

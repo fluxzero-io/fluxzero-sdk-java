@@ -48,9 +48,9 @@ public interface UserProvider {
      * providers, including implementations of {@link AbstractUserProvider}, where
      * {@code fromMessage(message)} returns the same user that {@link #addToMetadata(Metadata, User)} added.</p>
      *
-     * <p>Override this method to return {@code true} only if {@link #fromMessage(HasMessage)} can intentionally produce
-     * a different user, or if user resolution depends on other parts of the completed message. Local handling will
-     * then use the regular message-based path so that the provider retains exactly that behavior.</p>
+     * <p>This also applies when choosing between local handler methods by role. Return {@code true} if
+     * {@link #fromMessage(HasMessage)} can yield a different identity or different permissions, even for
+     * the same user ID, or if resolution depends on other parts of the completed message.</p>
      *
      * @return {@code true} to resolve the handling user from the completed local message; {@code false} to reuse the
      * user selected during dispatch
@@ -104,6 +104,11 @@ public interface UserProvider {
     /**
      * Extracts the {@link User} from a given {@link HasMessage} instance. Implementations may inspect message metadata
      * or payload to resolve the user identity.
+     * <p>
+     * If resolution returns {@code null}, message handlers may use the active user only when
+     * {@link #containsUser(Metadata)} reports no sender. A sender explicitly marked anonymous with
+     * {@link Metadata#withNull(Object)} stays anonymous. Any other unresolved sender
+     * causes {@link UnauthenticatedException}. Exceptions from this lookup stop handling.
      *
      * @param message the message containing potential user-related metadata
      * @return the resolved {@link User}, or {@code null} if no user info was found

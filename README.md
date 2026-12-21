@@ -54,6 +54,7 @@ See [all versioned defaults](docs/developer/guides/Configuration/280-application
 | `2026.12.12` | `fluxzero.encryption.requireKey=true` (`ApplicationProperties.encryptValue` fails without an encryption key) |
 | `2026.12.17` | `fluxzero.web.native.honorRetryAfter=true` (native HTTP retries) |
 | `2026.12.20` | `fluxzero.protectedData.manageLifecycle=true`, `fluxzero.protectedData.dropOnModelDeletion=true` (independent switches on supporting Runtime nodes) |
+| `2026.12.21` | `fluxzero.auth.broadMethodSelection=true` (role selection across equally specific handler declarations) |
 
 ## Work on the SDK
 
