@@ -146,11 +146,15 @@ When a custom map supplies `fluxzero.config.locations` without a file layer, the
 map. The SDK respects the sources you selected, including any decision to exclude JVM properties
 or environment variables. Combining two independently constructed live lists fails at startup.
 
-Read changed values through `ApplicationProperties`. A fixed file can reference a live property.
-Its expression stays fixed, and the next lookup resolves the current value. Values captured by an
-existing object, Spring bindings, connection settings, encryption key selection, the defaults
-version and watch settings retain their startup behavior. Placeholders referring to the defaults
-version also use its startup value.
+The builder validates the watched files together before configuring SDK components. For example,
+`fluxzero.tracking.defaultHandlingMode=ASYNC` in a watched file starts consumers in asynchronous
+mode. If you change it to `SYNC`, the next `ApplicationProperties` lookup sees `SYNC`. Existing
+consumers keep their startup mode. The SDK pins `fluxzero.defaults.version` from the initial
+configuration for both lookups and placeholders. Restart to change it.
+
+A fixed file can reference a live property. Its expression stays fixed, and the next lookup
+resolves the current value. Spring bindings, connection settings, encryption key selection and
+watch settings retain their startup behavior.
 
 Before enabling `watch:` on an existing file, check its size and validate it with the target SDK.
 An older SDK can interpret the prefix as part of the path and fail at startup. If processes share
@@ -175,6 +179,7 @@ Editing a file inside the version directory may produce no notification in the p
 
 Both links must be relative. The directory names must each be a single local name, the final file
 must be regular and keep its original name, and the filesystem must support secure relative access.
+Other symbolic link layouts are rejected.
 A broken link keeps the last accepted values. Each file still activates independently.
 
 Choose `fluxzero.config.watchMode` (`FLUXZERO_CONFIG_WATCH_MODE`) according to the available
@@ -228,7 +233,9 @@ Callbacks can hold additional data after the read completes. Property validation
 Each file is accepted or rejected as a whole. A duplicate property, a JSON property with a
 `null` value or a decryption failure leaves the previous version active. Remove a key to clear
 an override. Even a value masked by another file must be valid. A reference such as
-`${region}` needs a value or a default like `${region:local}`. Write `$${region}` for literal text.
+`${region}` needs a value or a default like `${region:local}`. In a watched file, write `$${region}`
+for literal text. Static declarations keep their usual substitution rules. For example, with
+`region=eu`, a static `label=$${region}` still yields `$eu`.
 With `literal=$${region}`, both `copy=${literal}` and `ApplicationProperties.substituteProperties("${literal}")`
 return the text `${region}`, even when `region` has a value.
 When another layer changes, the SDK rechecks rejected references. Apply your own domain checks
@@ -345,8 +352,34 @@ fails before `active.set`, so both values stay in effect. Removing the file rest
 
 The watcher records a callback exception as a failed delivery. Its default logger
 `io.fluxzero.diagnostics.files` follows the same WARN and ERROR policy as watched properties.
-For a required file, throw on `FileWatcher.FileRemoved` too. In that case, cancel and fail startup
-if `subscription.lastUpdate()` is absent after registration or its `appliedRevision()` is zero.
+For a required file, throw on `FileWatcher.FileRemoved` instead of installing the fallback.
+Throwing inside the callback rejects the delivery. Registration still returns, so check for an
+accepted revision immediately after `watchFile` returns and before using the settings.
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+var initial = subscription.lastUpdate();
+if (initial == null || initial.appliedRevision() == 0) {
+    subscription.cancel();
+    throw new IllegalStateException("No valid page settings at startup");
+}
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+val initial = subscription.lastUpdate()
+if (initial == null || initial.appliedRevision() == 0L) {
+    subscription.cancel()
+    error("No valid page settings at startup")
+}
+```
+
+  </TabItem>
+</Tabs>
 
 The first callback runs on the registering thread. Later callbacks run on virtual threads.
 Both run with the owning Fluxzero instance and without the caller's SDK request context.

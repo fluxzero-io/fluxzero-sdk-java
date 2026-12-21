@@ -2062,7 +2062,9 @@ public interface Fluxzero extends AutoCloseable {
      * state synchronously, including absence. Registration does not propagate the calling request's
      * {@link ThreadLocalContext} to the callback. This instance is current during callbacks, including
      * those on a background thread. Validate before changing application state. Throwing rejects the delivery.
-     * Use the returned handle for diagnostics, a manual refresh or cancellation.
+     * A rejected initial delivery still returns a handle. For a required file, reject removal in the
+     * callback and cancel the handle if {@link WatchedFile#lastUpdate()} is null or its
+     * {@link FileWatcher.Update#appliedRevision()} is zero before proceeding.
      *
      * @see FileWatcher#watch(Path, ThrowingConsumer)
      */

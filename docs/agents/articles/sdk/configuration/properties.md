@@ -175,15 +175,19 @@ Use a single live location list per SDK instance. When composing a `DefaultPrope
 `FluxzeroAdditionalPropertiesSource` with `andThen`, fixed sources keep their positions.
 For a custom map without a file layer, place the files before that map and preserve its isolation
 from JVM properties and environment variables. A second independent live list fails at startup.
+The SDK configures components from one validated startup snapshot, including watched files
+from custom or reused sources. Subsequent refreshes change lookups and leave built components
+intact. The initial `fluxzero.defaults.version` stays fixed for lookups and placeholders.
 Required files must load at startup. An optional watched file may be absent in an accessible parent.
 Reject invalid watched files at startup. During operation, only confirmed deletion of a
 `watch:optional:` file reveals the lower layers. Retain the last accepted values on other failures,
 including loss of the parent. Publish complete files by atomic replacement.
-Group related changes in one file. Use `${key:fallback}` for a default and `$${key}` for literal text.
+Group related changes in one file. In watched files use `${key:fallback}` for a default and `$${key}`
+for literal text. Fixed declarations keep their existing substitution and dollar handling.
 Use regular files in a stable trusted parent. A relative `name -> alias/name` through a second
 relative link `alias -> version` works with secure directory access. Use single local names and a
 regular leaf. Fill the immutable sibling directory before swapping the alias. Only subscriptions
-using that alias are rechecked. A swap does not make multiple files one transaction.
+using that alias are rechecked. Other link layouts are rejected. A swap does not make multiple files one transaction.
 
 Resolve `fluxzero.config.maxFileBytes` (`FLUXZERO_CONFIG_MAX_FILE_BYTES`, default 1048576) and
 `fluxzero.config.maxConcurrentReads` (`FLUXZERO_CONFIG_MAX_CONCURRENT_READS`, default 8)
