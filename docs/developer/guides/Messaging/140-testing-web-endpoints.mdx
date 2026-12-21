@@ -404,7 +404,13 @@ Stubs also use the normal namespace, authorization and interceptor rules. Test a
 A stub receives the request body as the external service would: the serialized payload, not the application's Java
 object. Its body parameter is read from that JSON, so declare it with a type of the stub's own or `JsonNode`.
 Requirements declared on the application's request type, such as `@RequiresAnyRole`, do not reach the stub; a body
-parameter of that type applies them again. The headers, the sender and `expectWebRequests(...)` are unaffected.
+parameter of that type applies them again. The headers and `expectWebRequests(...)` are unaffected.
+
+An absolute HTTP(S) request does not inherit the application's active or system user. For example, an employee can
+authorize an invoice while the payment service authenticates the application from its `Authorization` header.
+The stub sees an anonymous caller if the provider finds no credentials. To test a specific sender, use
+`request.addUser(user)` or a `...ByUser` helper on the request itself. The provider must resolve that sender.
+Relative routes, WebSockets and other protocols keep their usual sender handling.
 
 ### What this test does not simulate
 

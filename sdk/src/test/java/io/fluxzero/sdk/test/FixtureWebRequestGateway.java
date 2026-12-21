@@ -73,9 +73,7 @@ final class FixtureWebRequestGateway implements WebRequestGateway {
     }
 
     private static boolean usesForwardProxy(WebRequest request, WebRequestSettings settings) {
-        String path = request.getPath();
-        return !settings.isUseNativeHttpClient()
-                && (path.regionMatches(true, 0, "http://", 0, 7) || path.regionMatches(true, 0, "https://", 0, 8));
+        return !settings.isUseNativeHttpClient() && ExternalWebRequests.isHttpUrl(request.getPath());
     }
 
     @Override

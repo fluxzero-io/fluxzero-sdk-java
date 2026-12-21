@@ -201,6 +201,10 @@ import static java.util.stream.Stream.empty;
  * application's request type do not apply to it. Like an endpoint behind the proxy, it gets a JSON tree for an
  * {@code application/json} content type and bytes otherwise; typed body parameters are read from the JSON. Web request
  * expectations still compare the payload the application published.
+ * <p>
+ * Absolute HTTP(S) requests do not inherit an internal sender. The provider can still authenticate HTTP
+ * credentials. Use {@link WebRequest#addUser(User)} to supply a sender explicitly. Relative routes and
+ * WebSocket requests retain their usual sender handling.
  *
  * <p>
  * Handlers may be registered by class or by instance. In general:
@@ -492,6 +496,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 .addParameterResolver(beanParameterResolver)
                 .addDispatchInterceptor(dispatchInterceptor)
                 .addDispatchInterceptor(new UnprotectedPayloadInterceptor(this))
+                .addDispatchInterceptor(new ExternalHttpSenderInterceptor(interceptor), MessageType.WEBREQUEST)
                 .addDispatchInterceptor(new SenderlessRequestInterceptor())
                 .replaceIdentityProvider(p -> p == IdentityProvider.defaultIdentityProvider
                         ? PredictableIdentityProvider.defaultPredictableIdentityProvider() : p)
@@ -3146,6 +3151,31 @@ public class TestFixture implements Given<TestFixture>, When {
             super(message.getPayload(), message.getMetadata(), message.getMessageId(), message.getTimestamp());
             this.document = null;
             this.stored = stored;
+        }
+    }
+
+    /** Mark external HTTP requests anonymous before authentication can attach an implicit sender. */
+    @Order(Order.HIGHEST_PRECEDENCE)
+    private record ExternalHttpSenderInterceptor(GivenWhenThenInterceptor delegate) implements DispatchInterceptor {
+        @Override
+        public Message interceptDispatch(Message message, MessageType messageType, String topic) {
+            var metadata = message.getMetadata();
+            if (!ExternalWebRequests.isHttpUrl(metadata.get(WebRequest.urlKey))
+                || isWebsocket(metadata.get(WebRequest.methodKey))) {
+                return message;
+            }
+            // Fixture copies share the interceptor but may use different providers.
+            UserProvider provider = Fluxzero.getOptionally().orElse(delegate.testFixture.fluxzero).userProvider();
+            if (provider == null || provider.containsUser(metadata)) {
+                return message;
+            }
+            // An absent sender would still allow fallback to the calling thread's active user.
+            var anonymous = provider.addToMetadata(metadata, null);
+            if (!provider.containsUser(anonymous)
+                && (provider.getActiveUser() != null || provider.getSystemUser() != null)) {
+                throw new IllegalStateException("The UserProvider must support anonymous external HTTP requests");
+            }
+            return anonymous == metadata ? message : message.withMetadata(anonymous);
         }
     }
 
