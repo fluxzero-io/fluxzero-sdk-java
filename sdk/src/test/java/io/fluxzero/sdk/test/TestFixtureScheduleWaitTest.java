@@ -39,6 +39,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,6 +56,31 @@ import static org.mockito.Mockito.mock;
 class TestFixtureScheduleWaitTest {
     static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
     static final Instant DEADLINE = NOW.plusSeconds(60);
+
+    @Test
+    void spyWaitsForScheduledCommandHandlerRegisteredDuringBuild() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CompletableFuture<Void>();
+        var builder = DefaultFluxzero.builder().addBatchInterceptor((consumer, tracker) -> batch -> {
+            if (!batch.getMessages().isEmpty()) {
+                entered.countDown();
+                release.join();
+            }
+            consumer.accept(batch);
+        }, MessageType.SCHEDULE);
+        var fixture = TestFixture.createAsync(builder).spy().atFixedTime(NOW)
+                .givenScheduledCommands(new Schedule("accepted", "owned", DEADLINE));
+
+        try {
+            fixture.atFixedTime(DEADLINE);
+            assertTrue(entered.await(5, SECONDS));
+            assertFalse(fixture.checkConsumers(), "The scheduled command has not yet been dispatched");
+        } finally {
+            release.complete(null);
+        }
+        fixture.whenExecuting(fc -> {}).expectNoErrors();
+        assertTrue(fixture.checkConsumers());
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

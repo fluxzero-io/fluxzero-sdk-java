@@ -325,7 +325,7 @@ public class TestFixture implements Given<TestFixture>, When {
      */
     public static TestFixture create(FluxzeroBuilder fluxzeroBuilder,
                                      Function<Fluxzero, List<?>> handlersFactory) {
-        return new TestFixture(fluxzeroBuilder, handlersFactory, LocalClient.newInstance(null), true);
+        return new TestFixture(fluxzeroBuilder, handlersFactory, LocalClient.newInstance(null), true, true);
     }
 
     /**
@@ -373,7 +373,7 @@ public class TestFixture implements Given<TestFixture>, When {
      */
     public static TestFixture createAsync(FluxzeroBuilder fluxzeroBuilder,
                                           Function<Fluxzero, List<?>> handlersFactory) {
-        return new TestFixture(fluxzeroBuilder, handlersFactory, LocalClient.newInstance(null), false);
+        return new TestFixture(fluxzeroBuilder, handlersFactory, LocalClient.newInstance(null), false, true);
     }
 
     /**
@@ -381,7 +381,9 @@ public class TestFixture implements Given<TestFixture>, When {
      * preconfigured {@link Client}.
      * <p>
      * This variant allows more control over the test environment—for example, injecting a customized local or remote
-     * client implementation.
+     * client implementation. If the builder rejects the configuration before constructing the instance,
+     * the fixture removes its monitors and leaves the supplied client open. Once constructed, the default
+     * Fluxzero instance owns the client and shuts it down even if a later startup step fails.
      *
      * @param fluxzeroBuilder builder for configuring the Fluxzero instance
      * @param client          the client to use in the test fixture
@@ -466,7 +468,11 @@ public class TestFixture implements Given<TestFixture>, When {
 
     protected TestFixture(FluxzeroBuilder fluxzeroBuilder,
                           Function<Fluxzero, List<?>> handlerFactory, Client client, boolean synchronous) {
-        TestFixtureLifecycle.register(this);
+        this(fluxzeroBuilder, handlerFactory, client, synchronous, false);
+    }
+
+    private TestFixture(FluxzeroBuilder fluxzeroBuilder, Function<Fluxzero, List<?>> handlerFactory,
+                        Client client, boolean synchronous, boolean ownsClient) {
         this.observationTestId = TestFixtureObservationRecorder.currentTestId();
         this.synchronous = synchronous;
         this.spying = false;
@@ -485,7 +491,7 @@ public class TestFixture implements Given<TestFixture>, When {
         this.interceptor = new GivenWhenThenInterceptor(this);
         var dispatchInterceptor = new LowPriorityDispatchInterceptor(interceptor);
         client = trackRemoteDocumentUpdates(client);
-        monitorClientDispatch(client, dispatchInterceptor);
+        var monitors = monitorClientDispatch(client, dispatchInterceptor);
         Clock fixtureClock = Clock.fixed(Instant.now().truncatedTo(ChronoUnit.MILLIS), ZoneId.systemDefault());
         fluxzeroBuilder = fluxzeroBuilder.disableShutdownHook()
                 .disableApplicationLifecycleMetrics()
@@ -505,7 +511,8 @@ public class TestFixture implements Given<TestFixture>, When {
                 .addBatchInterceptor(new HighPriorityBatchInterceptor(interceptor))
                 .addHandlerInterceptor(new HighPriorityHandlerInterceptor(interceptor));
         this.fluxzeroBuilder = fluxzeroBuilder;
-        this.fluxzero = new FixtureFluxzero(fluxzeroBuilder.build(client));
+        this.fluxzero = buildFluxzero(client, ownsClient ? client::shutDown : monitors);
+        TestFixtureLifecycle.register(this);
         Fluxzero.instance.set(this.fluxzero);
         if (synchronous) {
             localHandlerRegistries(fluxzero).forEach(r -> r.setSelfHandlerFilter(synchronousSelfHandlerFilter()));
@@ -530,7 +537,6 @@ public class TestFixture implements Given<TestFixture>, When {
 
     protected TestFixture(TestFixture currentFixture, boolean synchronous, boolean spying,
                           boolean productionUserProvider) {
-        TestFixtureLifecycle.register(this);
         this.observationTestId = currentFixture.observationTestId;
         this.synchronous = synchronous;
         this.spying = spying;
@@ -547,45 +553,66 @@ public class TestFixture implements Given<TestFixture>, When {
                                     ? provider : new TestUserProvider(provider))
                             .orElse(null));
         }
-        (this.interceptor = currentFixture.interceptor).testFixture = this;
+        this.interceptor = currentFixture.interceptor;
         var dispatchInterceptor = new LowPriorityDispatchInterceptor(interceptor);
         var currentClient = currentFixture.fluxzero.client().unwrap();
-        var newClient = currentClient instanceof LocalClient
-                ? LocalClient.newInstance(null) : currentClient;
+        boolean ownsClient = currentClient instanceof LocalClient;
+        var newClient = ownsClient ? LocalClient.newInstance(null) : currentClient;
         newClient = trackRemoteDocumentUpdates(newClient);
-        monitorClientDispatch(newClient, dispatchInterceptor);
-        Fluxzero handlerFluxzero = new FixtureFluxzero(fluxzeroBuilder.build(
-                spying ? new SpyingClient(newClient) : newClient));
-        this.fluxzero = spying ? new SpyingFluxzero(handlerFluxzero) : handlerFluxzero;
+        var monitors = monitorClientDispatch(newClient, dispatchInterceptor);
+        this.fluxzero = buildFluxzero(newClient, ownsClient ? newClient::shutDown : monitors);
+        TestFixtureLifecycle.register(this);
         Fluxzero.instance.set(this.fluxzero);
         localHandlerRegistries(this.fluxzero).forEach(r -> r.setSelfHandlerFilter(
                 synchronous ? synchronousSelfHandlerFilter() : (t, m) -> !ClientUtils.isSelfTracking(t, m)));
         currentFixture.modifiers.forEach(this::modifyFixture);
     }
 
+    private Fluxzero buildFluxzero(Client client, Registration onFailure) {
+        // The builder can start consumers, including the scheduled command handler.
+        var previous = interceptor.testFixture;
+        interceptor.testFixture = this;
+        try {
+            var instance = new FixtureFluxzero(fluxzeroBuilder.build(spying ? new SpyingClient(client) : client));
+            return spying ? new SpyingFluxzero(instance) : instance;
+        } catch (RuntimeException | Error failure) {
+            interceptor.testFixture = previous;
+            try {
+                onFailure.cancel();
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
     /*
         Modifications
      */
 
-    private void monitorClientDispatch(Client client, LowPriorityDispatchInterceptor dispatchInterceptor) {
-        if (client.getSchedulingClient() instanceof LocalSchedulingClient local) {
-            // Register directly: a caller-supplied client may already have created its scheduling gateway.
-            // Client-wide monitors only attach while a gateway is first initialized.
-            client.monitorDispatch(dispatchInterceptor::interceptClientDispatch,
-                                   Arrays.stream(MessageType.values()).filter(t -> t != SCHEDULE)
-                                           .toArray(MessageType[]::new));
-            interceptor.schedulingMonitors.computeIfAbsent(local, schedulingClient -> {
-                Registration schedules = schedulingClient.registerMonitor(
-                        messages -> dispatchInterceptor.interceptClientDispatch(
-                                SCHEDULE, null, client.namespace(), messages));
-                client.beforeShutdown(() -> {
+    private Registration monitorClientDispatch(Client client, LowPriorityDispatchInterceptor dispatchInterceptor) {
+        if (!(client.getSchedulingClient() instanceof LocalSchedulingClient local)) {
+            return client.monitorDispatch(dispatchInterceptor::interceptClientDispatch);
+        }
+        // Client-wide monitors attach only when a gateway is first initialized. A supplied client may
+        // already have created its scheduling gateway. Keep its existing monitors on a failed build.
+        var dispatch = client.monitorDispatch(dispatchInterceptor::interceptClientDispatch,
+                                              Arrays.stream(MessageType.values()).filter(t -> t != SCHEDULE)
+                                                      .toArray(MessageType[]::new));
+        var monitors = interceptor.schedulingMonitors;
+        synchronized (monitors) {
+            if (monitors.containsKey(local)) {
+                return dispatch;
+            }
+            var schedules = local.registerMonitor(messages -> dispatchInterceptor.interceptClientDispatch(
+                    SCHEDULE, null, client.namespace(), messages));
+            monitors.put(local, schedules);
+            Registration remove = () -> {
+                if (monitors.remove(local, schedules)) {
                     schedules.cancel();
-                    interceptor.schedulingMonitors.remove(schedulingClient, schedules);
-                });
-                return schedules;
-            });
-        } else {
-            client.monitorDispatch(dispatchInterceptor::interceptClientDispatch);
+                }
+            };
+            return dispatch.merge(client.beforeShutdown(remove::cancel)).merge(remove);
         }
     }
 

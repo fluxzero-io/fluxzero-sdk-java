@@ -16,9 +16,14 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.Registration;
 import io.fluxzero.common.TestTask;
+import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.configuration.client.ClientDispatchMonitor;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.publishing.DefaultRequestHandler;
 import io.fluxzero.sdk.web.WebRequest;
@@ -27,6 +32,7 @@ import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExecutionCondition;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.engine.TestExecutionResult;
@@ -37,11 +43,14 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.fluxzero.common.ObjectUtils.newWorkerPool;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -223,6 +232,73 @@ class TestFixtureLifecycleTest {
             finisher.awaitCompletion(Duration.ofSeconds(5));
         }
         assertTrue(firstClosed.get());
+    }
+
+    @Test
+    void failedStartupLeavesTheActiveFixtureUsable() {
+        var failure = new IllegalArgumentException("Invalid configuration");
+        var closed = new AtomicInteger();
+        var builder = new DefaultFluxzero.Builder() {
+            boolean reject;
+
+            @Override
+            public Fluxzero build(Client client) {
+                if (reject) {
+                    client.beforeShutdown(closed::incrementAndGet);
+                    throw failure;
+                }
+                return super.build(client);
+            }
+        };
+        var fixture = TestFixture.create(builder);
+        builder.reject = true;
+        assertSame(failure, assertThrows(IllegalArgumentException.class, fixture::async));
+        assertSame(failure, assertThrows(IllegalArgumentException.class, () -> TestFixture.create(builder)));
+
+        assertEquals(2, closed.get());
+        var supplied = new LocalClient(null) {
+            int monitors;
+
+            @Override
+            public Registration monitorDispatch(ClientDispatchMonitor monitor, MessageType... types) {
+                monitors++;
+                return super.monitorDispatch(monitor, types).merge(() -> monitors--);
+            }
+        };
+        try {
+            assertSame(failure, assertThrows(IllegalArgumentException.class,
+                                             () -> TestFixture.createAsync(builder, supplied)));
+            assertEquals(2, closed.get());
+            assertEquals(0, supplied.monitors);
+        } finally {
+            supplied.shutDown();
+        }
+        assertEquals(3, closed.get());
+
+        var nested = execution("after-failed-startup", false);
+        listener.executionStarted(nested);
+        try {
+            TestFixture.create();
+        } finally {
+            listener.executionFinished(nested, TestExecutionResult.successful());
+        }
+        assertSame(fixture.getFluxzero(), Fluxzero.instance.get());
+        fixture.whenExecuting(fc -> Fluxzero.publishEvent("ready")).expectEvents("ready");
+    }
+
+    @Test
+    void failedWatchStartupClosesTheClientOwnedByTheConstructedInstance(@TempDir Path root) {
+        var client = LocalClient.newInstance();
+        var closed = new AtomicBoolean();
+        client.beforeShutdown(() -> closed.set(true));
+        var builder = DefaultFluxzero.builder().replacePropertySource(ignored -> new SimplePropertySource(Map.of(
+                "fluxzero.config.locations", "watch:" + root.resolve("missing"), "fluxzero.config.watchMode", "FILE")));
+        try {
+            assertThrows(IllegalArgumentException.class, () -> TestFixture.createAsync(builder, client));
+            assertTrue(closed.get());
+        } finally {
+            client.shutDown();
+        }
     }
 
     @Test
