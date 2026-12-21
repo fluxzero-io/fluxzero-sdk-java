@@ -19,9 +19,11 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -46,6 +48,15 @@ import static io.fluxzero.common.TimingUtils.isMissedDeadline;
  */
 @Slf4j
 public class InMemoryTaskScheduler implements TaskScheduler {
+    // Dispatch every expired task before waiting for work triggered by explicit clock advancement.
+    private final ScopedValue<List<CompletableFuture<?>>> completions = ScopedValue.newInstance();
+
+    void awaitDuringClockAdvance(CompletableFuture<?> task) {
+        if (completions.isBound()) {
+            completions.get().add(task);
+        }
+    }
+
     public static int defaultDelay = 100;
     public static Clock defaultclock = Clock.systemUTC();
     public static String defaultThreadName = "InMemoryTaskScheduler";
@@ -116,10 +127,21 @@ public class InMemoryTaskScheduler implements TaskScheduler {
         this.workerPool = workerPool;
         this.clock = clock;
         this.clockChangeRegistration = clock instanceof DelegatingClock delegatingClock
-                ? delegatingClock.onChange(this::executeExpiredTasks) : Registration.noOp();
+                ? delegatingClock.onChange(this::clockChanged) : Registration.noOp();
         if (pollingEnabled) {
             executorService.scheduleWithFixedDelay(this::submitExpiredTasks, delay, delay, TimeUnit.MILLISECONDS);
         }
+    }
+
+    private void clockChanged() {
+        // Only an explicit clock change waits for asynchronous work triggered by this tick.
+        // A subclass can supply its own expired tasks via executeExpiredTasksOnce.
+        if (getClass() == InMemoryTaskScheduler.class && tasks.isEmpty()) {
+            return;
+        }
+        var pending = new ArrayList<CompletableFuture<?>>();
+        ScopedValue.where(completions, pending).run(this::executeExpiredTasks);
+        pending.forEach(CompletableFuture::join);
     }
 
     @Override
