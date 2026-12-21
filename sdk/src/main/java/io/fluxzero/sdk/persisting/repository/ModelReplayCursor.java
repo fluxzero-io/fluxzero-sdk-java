@@ -68,6 +68,7 @@ import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -2127,7 +2128,8 @@ final class ModelReplayCursor {
                                     return previousHead;
                                 }
                             }
-                            @Override public Entity<?> get() {
+                            @Override public Entity<?> get() { return get(null, null); }
+                            @Override public Entity<?> get(String parentId, String path) {
                                 Class<?> valueType = type == null ? modelTypeResolver.knownModelType(name, id).orElse(null) : type;
                                 if (valueType == null) {
                                     throw ModelReadException.failure(ModelReadException.Kind.MISSING_MODEL_CONTRACT,
@@ -2147,7 +2149,7 @@ final class ModelReplayCursor {
                                 boolean tracked = cacheTracker != null && !historical && !boundary.before()
                                         && EntityMetadata.validate(valueType).rootConfiguration().orElseThrow()
                                                 .eventSourced();
-                                Entity<?> entity = values.get(target, head, tracked, position);
+                                Entity<?> entity = values.get(target, head, tracked, position, parentId, path);
                                 return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
                             }
                         }));
@@ -2288,12 +2290,14 @@ final class ModelReplayCursor {
         }
     }
 
-    /** Reconstructs lazy child values at the pinned boundary, with one growing batch across paths and types. */
+    /** Reconstructs lazy child values at the pinned boundary, sharing a bounded budget across traversed paths. */
     private final class GraphValues {
         private final long stateIndex;
         private final boolean historical;
         private final ModelCacheTracker cacheTracker;
         private final GraphReadAhead readAhead = new GraphReadAhead(settings.maxMembershipsPerRequest());
+        private record ReadPath(String parentId, String path) {}
+        private final Set<ReadPath> requestedPaths = new HashSet<>();
 
         private GraphValues(long stateIndex, boolean historical, ModelCacheTracker cacheTracker) {
             this.stateIndex = stateIndex;
@@ -2301,7 +2305,8 @@ final class ModelReplayCursor {
             this.cacheTracker = cacheTracker;
         }
 
-        private Entity<?> get(MutationPlan.ResolvedModel target, ModelHeadState head, boolean tracked, int position) {
+        private Entity<?> get(MutationPlan.ResolvedModel target, ModelHeadState head, boolean tracked, int position,
+                              String parentId, String path) {
             String id = target.modelId();
             var cached = tracked ? cacheTracker.peekCurrentVersion(id, target.modelType()) : null;
             boolean hit = cached != null && matchesRevision(cached.entity(), target.modelType(), head);
@@ -2319,7 +2324,10 @@ final class ModelReplayCursor {
                 targets.add(target);
                 heads.put(id, head);
                 if (firstRead && requiresReplay(target, historical, head)) {
-                    int extra = readAhead.slotsForNextRead();
+                    // Independent first lookups on different relationship paths stay selective. Continue to share
+                    // the bounded budget across paths and types once the caller traverses the same collection.
+                    int extra = parentId != null && !requestedPaths.add(new ReadPath(parentId, path))
+                            ? readAhead.slotsForNextRead() : 0;
                     // Inspect at most one batch of unread siblings, even when none fit.
                     int limit = Math.min(readAhead.remaining, GraphReadAhead.MAX_BATCH);
                     int index = position;

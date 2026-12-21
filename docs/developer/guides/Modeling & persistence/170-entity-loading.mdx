@@ -90,6 +90,10 @@ later navigation stays at that boundary. To open a new current view, use `curren
 The [temporal Graph guide](../temporal-graphs) explains history and navigation;
 <Jdoclink className="Graph" /> lists identity, revision, traversal and update methods.
 
+With the default repository, the first child value read on each relationship path stays selective. Continuing
+through a collection enables bounded read-ahead, so loading the whole collection still uses batched requests.
+This also applies when the same Model is reachable through more than one relationship path.
+
 ## Identity options
 
 A typed, functional ID is the default identity form. Fluxzero also supports integrations that supply another form.

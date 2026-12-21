@@ -324,7 +324,10 @@ transport to preserve both requested and canonical IDs; non-alias compact replie
 
 With metadata-capable repositories, `selectPaths(...)` selects before reconstruction: creating a view performs
 no storage reads. Its paths are relative to the selected Graph, including a child Graph, and its ancestor placements
-remain navigable. Custom repositories retain their existing value-based fallback. Exact-ID `find(...)` scans relationship metadata
+remain navigable. With the default repository, the first lazy child value read on each parent/relationship path does not start
+sibling read-ahead. Continued traversal uses bounded batches shared across paths and Model types; selecting one
+child does not promise that later reads will never prefetch siblings. Multiple relationships to the same Model
+retain the path actually used for navigation. Custom repositories retain their existing value-based fallback. Exact-ID `find(...)` scans relationship metadata
 before inspecting aliases; typed lookup registers the requested local contract and excludes unrelated unknown
 types. Alias and parent-scoped functional-ID matching may still require values of matching types.
 `sequenceNumber()` and `revisionStateIndex()` use pinned head evidence for still-lazy persisted nodes; pending
