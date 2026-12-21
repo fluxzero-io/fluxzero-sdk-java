@@ -56,6 +56,9 @@ import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
  * Publish complete files by atomic replacement. Notifications are hints and may be coalesced.
  * The configured parent and writer are trusted. Use FILE to avoid directory listing on platforms whose JDK
  * implements notifications by polling directory entries. FILE still requires traversal permission.
+ * A relative link {@code name -> alias/name} can point through a second relative link
+ * {@code alias -> version} in that parent. Publish a complete, immutable version directory
+ * before atomically switching the alias. This requires secure relative directory access.
  * A SHA-256 digest of the bytes detects changes even when modification times stay equal.
  * <pre>{@code
  * var watcher = new FileWatcher(scheduler);
@@ -69,8 +72,9 @@ import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
  * No raw content is retained by the watcher between checks. Different registrations can deliver
  * concurrently. Cancellation prevents further checks without waiting for user code already in progress.
  * A callback already entered remains responsible for its own side effects. The first delivery runs on
- * the registering thread. Later checks use virtual threads without inherited thread locals. Up to eight
- * reads can materialize bytes at once. A slow callback can retain one additional file per subscription.
+ * the registering thread. Later checks use virtual threads without inherited thread locals.
+ * By default up to eight reads can materialize bytes at once. A slow callback can retain one
+ * additional file per subscription.
  */
 @Slf4j(topic = "io.fluxzero.diagnostics.files")
 public final class FileWatcher implements AutoCloseable {
@@ -81,13 +85,35 @@ public final class FileWatcher implements AutoCloseable {
     public enum Mode { DIRECTORY, FILE }
 
     /**
+     * @param maxFileBytes maximum bytes per regular or projected file, including the first read
+     * @param maxConcurrentReads maximum concurrent reads and hashes per watcher, excluding callbacks
+     */
+    public record Limits(int maxFileBytes, int maxConcurrentReads) {
+        /** One MiB per file and eight reads per watcher. */
+        public static final Limits DEFAULTS = new Limits(1024 * 1024, 8);
+
+        public Limits {
+            if (maxFileBytes < 1 || maxConcurrentReads < 1) {
+                throw new IllegalArgumentException("Expected positive maxFileBytes and maxConcurrentReads");
+            }
+        }
+    }
+
+    /**
      * @param mode whether parent directory notifications are allowed
      * @param refreshInterval optional extra check, or the file-only polling interval. The latter defaults to 10 seconds.
      * @param errorAfter delay before one error per outage. Timer rejection escalates immediately. Zero disables escalation.
+     * @param limits read limits shared by all subscriptions on this watcher
      */
-    public record Settings(@NonNull Mode mode, Duration refreshInterval, @NonNull Duration errorAfter) {
+    public record Settings(@NonNull Mode mode, Duration refreshInterval, @NonNull Duration errorAfter,
+                           @NonNull Limits limits) {
         /** Parent notifications only, with one error after ten seconds of continuous failure. */
         public static final Settings DEFAULTS = new Settings(Mode.DIRECTORY, null, Duration.ofSeconds(10));
+
+        /** Uses the default read limits. */
+        public Settings(Mode mode, Duration refreshInterval, Duration errorAfter) {
+            this(mode, refreshInterval, errorAfter, Limits.DEFAULTS);
+        }
 
         public Settings {
             if (mode == Mode.FILE && refreshInterval == null) {
@@ -169,15 +195,20 @@ public final class FileWatcher implements AutoCloseable {
     private boolean closed;
 
     // Limit simultaneous reads during overflow. Never keep a permit while calling user code.
-    final Semaphore readers = new Semaphore(8);
+    final Semaphore readers;
     final Consumer<Update> defaultObserver;
 
     /**
-     * Reads one bounded regular file or local projected volume entry without following arbitrary links.
-     * The parent directory must be trusted. The returned bytes are the input to both hashing and parsing.
+     * Reads a regular file or versioned entry using {@link Limits#DEFAULTS}. The parent directory must
+     * be trusted. The returned bytes are the input to both hashing and parsing.
      */
     public static byte[] read(Path path) throws IOException {
-        return WatchedFile.read(path.toAbsolutePath()).contents();
+        return read(path, Limits.DEFAULTS);
+    }
+
+    /** Reads one file with the same byte limit as a subscription. Standalone reads do not share a watcher. */
+    public static byte[] read(Path path, Limits limits) throws IOException {
+        return WatchedFile.read(path.toAbsolutePath(), limits.maxFileBytes, null).contents();
     }
 
     /** Uses parent notifications without periodic verification while the registration works. */
@@ -196,6 +227,7 @@ public final class FileWatcher implements AutoCloseable {
         this.defaultObserver = defaultObserver;
         this.scheduler = scheduler;
         this.settings = settings;
+        readers = new Semaphore(settings.limits.maxConcurrentReads);
     }
 
     /**
@@ -212,7 +244,6 @@ public final class FileWatcher implements AutoCloseable {
 
     /**
      * Adds a diagnostic observer. No path, contents, digest or exception is included in updates.
-     * Regular files up to 1 MiB and direct Kubernetes volume projections are supported.
      * A broken projection is unavailable. Removal requires the named entry itself to be absent.
      * If scheduling fails, CHECK_FAILED signals that callers can still use explicit refresh.
      */
@@ -262,6 +293,25 @@ public final class FileWatcher implements AutoCloseable {
             registration.cancel();
         } catch (RuntimeException ignored) {
             // A custom scheduler may already be stopped. Late tasks also check their reservation.
+        }
+    }
+
+    // Called with this watcher locked, before reading the version link. No filesystem I/O here.
+    void relink(WatchedFile file, Path parent, Path previous, Path next) {
+        var links = directories.get(parent).links;
+        if (previous != null) {
+            removeFrom(links, previous, file);
+        }
+        if (next != null) {
+            links.computeIfAbsent(next, k -> new LinkedHashSet<>()).add(file);
+        }
+    }
+
+    private static void removeFrom(Map<Path, Set<WatchedFile>> index, Path name, WatchedFile file) {
+        var group = index.get(name);
+        group.remove(file);
+        if (group.isEmpty()) {
+            index.remove(name);
         }
     }
 
@@ -347,6 +397,7 @@ public final class FileWatcher implements AutoCloseable {
     private final class Directory {
         private final Path parent;
         private final Map<Path, Set<WatchedFile>> files = new HashMap<>();
+        private final Map<Path, Set<WatchedFile>> links = new HashMap<>();
         private WatchKey key;
         private boolean fallback;
 
@@ -359,11 +410,7 @@ public final class FileWatcher implements AutoCloseable {
         }
 
         private void remove(Path name, WatchedFile file) {
-            var group = files.get(name);
-            group.remove(file);
-            if (group.isEmpty()) {
-                files.remove(name);
-            }
+            removeFrom(files, name, file);
             if (files.isEmpty()) {
                 directories.remove(parent);
                 polling.remove(this);
@@ -417,16 +464,15 @@ public final class FileWatcher implements AutoCloseable {
         }
     }
 
-    static <T> void dispatch(Map<Path, Set<T>> files, List<WatchEvent<?>> events, Consumer<T> check) {
+    static <T> void dispatch(Map<Path, Set<T>> files, Map<Path, Set<T>> links,
+                             List<WatchEvent<?>> events, Consumer<T> check) {
         for (var event : events) {
-            if (event.kind() == OVERFLOW || "..data".equals(event.context().toString())) {
+            if (event.kind() == OVERFLOW) {
                 files.values().forEach(group -> group.forEach(check));
                 return;
             }
-            var matches = files.get(event.context());
-            if (matches != null) {
-                matches.forEach(check);
-            }
+            files.getOrDefault(event.context(), Set.of()).forEach(check);
+            links.getOrDefault(event.context(), Set.of()).forEach(check);
         }
     }
 
@@ -463,7 +509,8 @@ public final class FileWatcher implements AutoCloseable {
                             continue;
                         }
                         if (valid) {
-                            keys.get(key).forEach(d -> dispatch(d.files, events, file -> file.request(true)));
+                            keys.get(key).forEach(d -> dispatch(d.files, d.links, events,
+                                                                file -> file.request(true)));
                         } else {
                             keys.remove(key).forEach(d -> {
                                 d.key = null;

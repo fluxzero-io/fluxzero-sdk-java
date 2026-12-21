@@ -17,6 +17,7 @@ package io.fluxzero.common;
 import io.fluxzero.common.FileWatcher.Change;
 import io.fluxzero.common.FileWatcher.FileRefreshed;
 import io.fluxzero.common.FileWatcher.FileRemoved;
+import io.fluxzero.common.FileWatcher.Limits;
 import io.fluxzero.common.FileWatcher.Settings;
 import io.fluxzero.common.FileWatcher.Status;
 import io.fluxzero.common.FileWatcher.Update;
@@ -106,16 +107,22 @@ class FileWatcherTest {
         for (var kind : List.of(ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)) {
             assertEquals(List.of(file), matchedFiles(new Event<>(kind, file.getFileName())));
             assertEquals(List.of(file), matchedFiles(new Event<>(kind, Path.of("..data"))));
+            assertEquals(List.of(file), matchedFiles(new Event<>(kind, Path.of("current"))));
             assertTrue(matchedFiles(new Event<>(kind, Path.of("..data_tmp")),
                                     new Event<>(kind, Path.of("other"))).isEmpty());
         }
-        assertEquals(List.of(file), matchedFiles(new Event<>(OVERFLOW, null)));
+        var overflow = matchedFiles(new Event<>(OVERFLOW, null));
+        assertEquals(2, overflow.size());
+        assertEquals(Set.of(file, file.resolveSibling("plain")), Set.copyOf(overflow));
         assertTrue(scheduler.getScheduledDeadlines().isEmpty());
     }
 
     private List<Path> matchedFiles(WatchEvent<?>... events) {
         List<Path> matches = new ArrayList<>();
-        FileWatcher.dispatch(Map.of(file.getFileName(), Set.of(file)), List.of(events), matches::add);
+        var plain = file.resolveSibling("plain");
+        FileWatcher.dispatch(Map.of(file.getFileName(), Set.of(file), plain.getFileName(), Set.of(plain)),
+                             Map.of(Path.of("..data"), Set.of(file), Path.of("current"), Set.of(file)),
+                             List.of(events), matches::add);
         return matches;
     }
 
@@ -298,6 +305,54 @@ class FileWatcherTest {
     }
 
     @Test
+    @Execution(ExecutionMode.CONCURRENT)
+    void followsTheVersionLinkBeforeInitialDeliveryAndSharesItUntilTheLastCancellation() throws Exception {
+        Files.delete(file);
+        Files.createSymbolicLink(file, Path.of("current", "settings"));
+        var alias = Files.createSymbolicLink(file.resolveSibling("current"), Path.of("one"));
+        for (String version : List.of("one", "two")) {
+            var directory = Files.createDirectory(file.resolveSibling(version));
+            Files.writeString(directory.resolve("settings"), version);
+        }
+        var updated = new CompletableFuture<String>();
+        try (var watcher = new FileWatcher(scheduler)) {
+            var first = watcher.watch(file, c -> accepted.add(text(c)));
+            watcher.watch(file, change -> {
+                if ("one".equals(text(change))) {
+                    first.cancel();
+                    var next = Files.createSymbolicLink(file.resolveSibling("next"), Path.of("two"));
+                    Files.setLastModifiedTime(next, FileTime.from(Instant.EPOCH.plusSeconds(5)));
+                    Files.move(next, alias, ATOMIC_MOVE, REPLACE_EXISTING);
+                } else {
+                    updated.complete(text(change));
+                }
+            });
+            assertEquals("two", updated.get(20, TimeUnit.SECONDS));
+            assertEquals(List.of("one"), accepted);
+            assertTrue(scheduler.getScheduledDeadlines().isEmpty());
+        }
+    }
+
+    @Test
+    void requiresTheSameNameThroughExactlyOneLocalVersionLink() throws Exception {
+        var dir = Files.createDirectory(file.resolveSibling("v1"));
+        Files.writeString(dir.resolve("other"), "value");
+        Files.writeString(dir.resolve("settings"), "value");
+        Files.createSymbolicLink(file.resolveSibling("release"), Path.of("v1"));
+        Files.delete(file);
+        for (String target : List.of("release/other", "v1/settings", "../settings", "./settings",
+                                     "release/sub/settings", "settings/settings")) {
+            Files.createSymbolicLink(file, Path.of(target));
+            assertThrows(IOException.class, () -> FileWatcher.read(file));
+            Files.delete(file);
+        }
+        Files.createSymbolicLink(file, Path.of("release/settings"));
+        Files.delete(dir.resolve("settings"));
+        Files.createSymbolicLink(dir.resolve("settings"), Path.of("other"));
+        assertThrows(IOException.class, () -> FileWatcher.read(file));
+    }
+
+    @Test
     void aBrokenProjectionIsNotRemovalOfAnOptionalFile() throws Exception {
         Files.delete(file);
         Files.createSymbolicLink(file, Path.of("..data", "settings"));
@@ -399,7 +454,8 @@ class FileWatcherTest {
         var applied = new CompletableFuture<Void>();
         var calls = new AtomicInteger();
         var other = Files.writeString(file.resolveSibling("other"), "one");
-        try (var watcher = new FileWatcher(scheduler, FILE_ONLY);
+        var singleReader = new Settings(FILE, null, Duration.ZERO, new Limits(1024, 1));
+        try (var watcher = new FileWatcher(scheduler, singleReader);
              var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var slow = watcher.watch(file, c -> {
                 if (calls.incrementAndGet() == 2) {
@@ -619,10 +675,36 @@ class FileWatcherTest {
     }
 
     @Test
+    void appliesReadLimitsToRegularAndVersionedFiles() throws Exception {
+        assertEquals(new Limits(1024 * 1024, 8), Settings.DEFAULTS.limits());
+        assertThrows(IllegalArgumentException.class, () -> new Limits(0, 1));
+        assertThrows(IllegalArgumentException.class, () -> new Limits(1, -1));
+        var limits = new Limits(3, 1);
+        try (var watcher = new FileWatcher(scheduler, new Settings(FILE, null, Duration.ZERO, limits))) {
+            var sub = watcher.watch(file, change -> accepted.add(text(change)), updates::add);
+            assertEquals(1, watcher.readers.availablePermits());
+            Files.writeString(file, "four");
+            assertFalse(sub.refresh());
+            assertUpdate(sub.lastUpdate(), UNAVAILABLE, 1, 1);
+            var dir = Files.createDirectory(file.resolveSibling("version"));
+            Files.move(file, dir.resolve("settings"));
+            Files.createSymbolicLink(file, Path.of("latest/settings"));
+            Files.createSymbolicLink(file.resolveSibling("latest"), Path.of("version"));
+            assertThrows(IOException.class, () -> FileWatcher.read(file, limits));
+            assertFalse(sub.refresh());
+            Files.writeString(dir.resolve("settings"), "two");
+            assertTrue(sub.refresh());
+            assertEquals(List.of("one", "two"), accepted);
+        }
+        assertArrayEquals("two".getBytes(UTF_8), FileWatcher.read(file, new Limits(Integer.MAX_VALUE, 1)));
+    }
+
+    @Test
     void enforcesReadLimitsAndRejectsTraversalInProjectionLinks() throws Exception {
         byte[] full = new byte[1024 * 1024];
         assertArrayEquals(full, FileWatcher.read(Files.write(file, full)));
-        assertThrows(IOException.class, () -> WatchedFile.readBounded(new ByteArrayInputStream(new byte[full.length + 1])));
+        var oversized = new ByteArrayInputStream(new byte[full.length + 1]);
+        assertThrows(IOException.class, () -> WatchedFile.readBounded(oversized, full.length));
         Files.delete(file);
         Files.createSymbolicLink(file, Path.of("..data", "settings"));
         for (String target : List.of("..", ".", "../other", "x/y")) {

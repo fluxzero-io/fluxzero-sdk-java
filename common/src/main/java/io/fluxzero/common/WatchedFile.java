@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -52,7 +53,6 @@ import static java.nio.file.StandardOpenOption.READ;
  */
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class WatchedFile implements Registration {
-    private static final int MAX_BYTES = 1024 * 1024;
     private static final ScopedValue<FileWatcher> delivering = ScopedValue.newInstance();
     private static final Executor CHECKS = ObjectUtils.newWorkerExecutor("fluxzero-file-refresh-");
 
@@ -67,6 +67,7 @@ public final class WatchedFile implements Registration {
     private CompletableFuture<Boolean> running, pending = new CompletableFuture<>();
     private volatile boolean closed;
     private volatile Update lastUpdate;
+    private Path alias;
     private boolean notifyUnchanged, missing, removed;
     private long escalationDue;
     private byte[] received, applied;
@@ -198,12 +199,13 @@ public final class WatchedFile implements Registration {
                 if (closed) {
                     return false;
                 }
-                content = read(path);
+                content = read(path, owner.settings.limits().maxFileBytes(), this);
                 digest = digest(content.contents());
             } finally {
                 owner.readers.release();
             }
         } catch (NoSuchFileException e) {
+            follow(null);
             if (removed) {
                 return unchanged(false);
             }
@@ -267,7 +269,18 @@ public final class WatchedFile implements Registration {
         return true;
     }
 
-    static FileRefreshed read(Path path) throws IOException {
+    private void follow(Path next) {
+        if (!Objects.equals(alias, next) && owner.settings.mode() == FileWatcher.Mode.DIRECTORY) {
+            synchronized (owner) {
+                if (!closed) {
+                    owner.relink(this, path.getParent(), alias, next);
+                    alias = next;
+                }
+            }
+        }
+    }
+
+    static FileRefreshed read(Path path, int maxBytes, WatchedFile subscription) throws IOException {
         BasicFileAttributes attributes;
         try {
             attributes = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
@@ -278,12 +291,16 @@ public final class WatchedFile implements Registration {
             throw e;
         }
         try {
-            if (attributes.isSymbolicLink()) {
-                return readProjection(path);
+            Path alias = attributes.isSymbolicLink() ? aliasOf(path) : null;
+            if (subscription != null) {
+                subscription.follow(alias);
             }
-            validate(attributes);
+            if (alias != null) {
+                return readProjection(path, alias, maxBytes);
+            }
+            validate(attributes, maxBytes);
             try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
-                return new FileRefreshed(readBounded(input), attributes.lastModifiedTime().toInstant());
+                return new FileRefreshed(readBounded(input, maxBytes), attributes.lastModifiedTime().toInstant());
             }
         } catch (NoSuchFileException e) {
             // A disappearing target or version directory is not removal of the logical path.
@@ -291,16 +308,24 @@ public final class WatchedFile implements Registration {
         }
     }
 
-    // Only accept name -> ..data/name -> <version>/name. Pin the version directory and open
-    // the leaf relative to its handle. Never enumerate the directory or follow another link.
-    private static FileRefreshed readProjection(Path path) throws IOException {
+    private static Path aliasOf(Path path) throws IOException {
+        var target = Files.readSymbolicLink(path);
+        // A rejected link also drops any previous alias. The regular-file check rejects the link itself.
+        return target.getNameCount() == 2 && localName(target.getParent())
+               && target.getFileName().equals(path.getFileName()) && !target.getParent().equals(path.getFileName())
+                ? target.getParent() : null;
+    }
+
+    private static boolean localName(Path name) {
+        return name.getRoot() == null && name.getNameCount() == 1
+               && !name.toString().equals("..") && !name.toString().equals(".");
+    }
+
+    // Pin the sibling version directory. Neither that directory nor its file may be another link.
+    private static FileRefreshed readProjection(Path path, Path alias, int maxBytes) throws IOException {
         Path parent = path.getParent(), name = path.getFileName();
-        if (!Files.readSymbolicLink(path).equals(path.getFileSystem().getPath("..data").resolve(name))) {
-            throw new IOException("Unexpected file link");
-        }
-        Path version = Files.readSymbolicLink(parent.resolve("..data"));
-        if (version.isAbsolute() || version.getNameCount() != 1 || version.toString().equals("..")
-            || version.toString().equals(".")) {
+        Path version = Files.readSymbolicLink(parent.resolve(alias));
+        if (!localName(version)) {
             throw new IOException("Unexpected projection directory");
         }
         try (var root = Files.newDirectoryStream(parent)) {
@@ -310,24 +335,24 @@ public final class WatchedFile implements Registration {
             try (var dir = secure.newDirectoryStream(version, NOFOLLOW_LINKS)) {
                 var view = dir.getFileAttributeView(name, BasicFileAttributeView.class, NOFOLLOW_LINKS);
                 var attributes = view.readAttributes();
-                validate(attributes);
+                validate(attributes, maxBytes);
                 try (var input = Channels.newInputStream(dir.newByteChannel(name, Set.of(READ, NOFOLLOW_LINKS)))) {
-                    return new FileRefreshed(readBounded(input), attributes.lastModifiedTime().toInstant());
+                    return new FileRefreshed(readBounded(input, maxBytes), attributes.lastModifiedTime().toInstant());
                 }
             }
         }
     }
 
-    private static void validate(BasicFileAttributes attributes) throws IOException {
-        if (!attributes.isRegularFile() || attributes.size() > MAX_BYTES) {
-            throw new IOException("Expected a regular file of at most 1 MiB");
+    private static void validate(BasicFileAttributes attributes, int maxBytes) throws IOException {
+        if (!attributes.isRegularFile() || attributes.size() > maxBytes) {
+            throw new IOException("Expected a regular file within the configured size limit");
         }
     }
 
-    static byte[] readBounded(InputStream input) throws IOException {
-        byte[] bytes = input.readNBytes(MAX_BYTES + 1);
-        if (bytes.length > MAX_BYTES) {
-            throw new IOException("File exceeds 1 MiB");
+    static byte[] readBounded(InputStream input, int maxBytes) throws IOException {
+        byte[] bytes = input.readNBytes(maxBytes);
+        if (bytes.length == maxBytes && input.read() != -1) {
+            throw new IOException("File exceeds configured size limit");
         }
         return bytes;
     }
@@ -410,6 +435,9 @@ public final class WatchedFile implements Registration {
     }
 
     Registration close() {
+        if (alias != null) {
+            owner.relink(this, path.getParent(), alias, null);
+        }
         closed = true;
         if (running != null) {
             running.complete(false);
