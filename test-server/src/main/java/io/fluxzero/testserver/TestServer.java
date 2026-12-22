@@ -196,9 +196,9 @@ public class TestServer {
                            readRequestObserver, initialPositionLag);
     }
 
-    private static Server startServer(InetSocketAddress address, boolean registerShutdownHook,
-                                      Consumer<WebSocketTracker> readRequestObserver,
-                                      Duration initialPositionLag) {
+    static Server startServer(InetSocketAddress address, boolean registerShutdownHook,
+                              Consumer<WebSocketTracker> readRequestObserver,
+                              Duration initialPositionLag) {
         ServerState state = new ServerState(initialPositionLag);
         latestState = state;
         JettyWebsocketRouter router = new JettyWebsocketRouter();
