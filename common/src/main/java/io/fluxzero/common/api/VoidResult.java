@@ -35,5 +35,17 @@ public class VoidResult extends AbstractRequestResult {
     /**
      * Time at which the result was generated.
      */
-    long timestamp = System.currentTimeMillis();
+    long timestamp;
+
+    /** Creates a response with the current time. */
+    @java.beans.ConstructorProperties({"requestId"})
+    public VoidResult(long requestId) {
+        this(requestId, System.currentTimeMillis());
+    }
+
+    /** Reconstructs a response with its original creation time. */
+    public VoidResult(long requestId, long timestamp) {
+        this.requestId = requestId;
+        this.timestamp = timestamp;
+    }
 }

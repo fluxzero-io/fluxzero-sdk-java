@@ -159,6 +159,11 @@ type/target/segment constraints remain. Stored data is untouched and older clien
 No offline migration is needed for this rollback; ordinary handover/reconnect latency remains. The offline route
 downcaster is only needed to return to an unpatched binary without v2 read support. Disabling filtering does not rewind
 positions already advanced by a faulty filter; recover those with an explicit affected-consumer replay/reset.
+Standard SDK tracking connections advertise `Fluxzero-Mixed-Tracking-Results: 1`. On BINARY sessions a supporting
+Runtime can encode reads mixed with acknowledgements or segment claims in one ordered response. Other mixed
+batches and peers without this capability keep the previous encoding. This capability is independent of route
+and filter support and leaves requests and position guarantees unchanged.
+
 Runtime and Test Server advertise `Fluxzero-Consumer-Filter-Versions: 2` by default in the existing websocket handshake.
 The SDK adapts every send/replay to the actual selected session. Missing/unknown capabilities strip the filter,
 keep metadata-only refreshes local and fall back to the historic scan wait for SDK-selected long waits; explicit

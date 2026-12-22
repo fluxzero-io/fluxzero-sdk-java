@@ -52,9 +52,9 @@ public final class TrackingWireCodec {
     private static final int READ_RESULT_BATCH = 6;
     private static final int DIRECT_CLAIM_SEGMENT = 7;
     private static final int CLAIM_SEGMENT_BATCH = 8;
-    private static final int MAX_BATCH_SIZE = 1_000_000;
-    private static final int MAX_COLLECTION_SIZE = 2_000_000;
-    private static final int MAX_VALUE_BYTES = 512 * 1024 * 1024;
+    static final int MAX_BATCH_SIZE = 1_000_000;
+    static final int MAX_COLLECTION_SIZE = 2_000_000;
+    static final int MAX_VALUE_BYTES = 512 * 1024 * 1024;
     private static final MessageType[] MESSAGE_TYPES = MessageType.values();
     private static final Guarantee[] GUARANTEES = Guarantee.values();
 
@@ -151,7 +151,7 @@ public final class TrackingWireCodec {
         }
     }
 
-    private static boolean hasRoutes(List<SerializedMessage> messages) {
+    static boolean hasRoutes(List<SerializedMessage> messages) {
         return messages.stream().anyMatch(message -> message.getRoute() != null);
     }
 
@@ -287,25 +287,8 @@ public final class TrackingWireCodec {
         Writer output = writer(kind, readResultsWireSize(results));
         output.writeInt(results.size());
         for (ReadResult result : results) {
-            output.writeLong(result.getRequestId());
-            output.writeLong(result.getTimestamp());
-            output.writeLong(result.getRequestReceivedTimestamp());
-            output.writeLong(result.getResponseQueuedTimestamp());
-            output.writeLong(result.getResponseSendStartTimestamp());
-            MessageBatch batch = result.getMessageBatch();
-            int[] segment = batch.getSegment();
-            if (segment == null || segment.length != 2) {
-                throw new IOException("Tracking segment should contain exactly two bounds");
-            }
-            output.writeInt(segment[0]);
-            output.writeInt(segment[1]);
-            output.writeInt(batch.getMessages().size());
-            for (SerializedMessage message : batch.getMessages()) {
-                output.writeEnvelope(message);
-            }
-            output.writeNullableLong(batch.getLastIndex());
-            writePosition(output, batch.getPosition());
-            output.writeBoolean(batch.isCaughtUp());
+            writeResultHeader(output, result);
+            writePage(output, result.getMessageBatch());
         }
         return output.toByteArray();
     }
@@ -322,14 +305,7 @@ public final class TrackingWireCodec {
             long received = input.readLong();
             long queued = input.readLong();
             long sendStarted = input.readLong();
-            int[] segment = {input.readInt(), input.readInt()};
-            int messageCount = input.readSize(MAX_COLLECTION_SIZE, "messages");
-            List<SerializedMessage> messages = new ArrayList<>(messageCount);
-            for (int message = 0; message < messageCount; message++) {
-                messages.add(input.readEnvelope());
-            }
-            MessageBatch batch = new MessageBatch(segment, messages, input.readNullableLong(),
-                                                  readPosition(input), input.readBoolean());
+            MessageBatch batch = readPage(input);
             ReadResult result = new ReadResult(requestId, batch, timestamp);
             result.setRequestReceivedTimestamp(received);
             result.setResponseQueuedTimestamp(queued);
@@ -339,7 +315,44 @@ public final class TrackingWireCodec {
         return direct ? (JsonType) results.getFirst() : new ResultBatch(results);
     }
 
-    private static void writePosition(Writer output, Position position) {
+    static void writeResultHeader(Writer output, RequestResult result) {
+        output.writeLong(result.getRequestId());
+        output.writeLong(result.getTimestamp());
+        output.writeLong(result.getRequestReceivedTimestamp());
+        output.writeLong(result.getResponseQueuedTimestamp());
+        output.writeLong(result.getResponseSendStartTimestamp());
+    }
+
+    static void writePage(Writer output, MessageBatch batch) throws IOException {
+        int[] segment = batch.getSegment();
+        if (segment == null || segment.length != 2) {
+            throw new IOException("Tracking segment should contain exactly two bounds");
+        }
+        output.writeInt(segment[0]);
+        output.writeInt(segment[1]);
+        output.writeInt(batch.getMessages().size());
+        for (SerializedMessage message : batch.getMessages()) {
+            output.writeEnvelope(message);
+        }
+        output.writeNullableLong(batch.getLastIndex());
+        writePosition(output, batch.getPosition());
+        output.writeBoolean(batch.isCaughtUp());
+    }
+
+    static MessageBatch readPage(Reader input) throws IOException {
+        int[] segment = {input.readInt(), input.readInt()};
+        int messageCount = input.readSize(MAX_COLLECTION_SIZE, "messages");
+        if (messageCount > input.available() / Integer.BYTES) {
+            throw new IOException("Truncated message collection");
+        }
+        List<SerializedMessage> messages = new ArrayList<>(messageCount);
+        for (int message = 0; message < messageCount; message++) {
+            messages.add(input.readEnvelope());
+        }
+        return new MessageBatch(segment, messages, input.readNullableLong(), readPosition(input), input.readBoolean());
+    }
+
+    static void writePosition(Writer output, Position position) {
         if (position == null) {
             output.writeInt(-1);
             return;
@@ -353,12 +366,12 @@ public final class TrackingWireCodec {
         }
     }
 
-    private static Position readPosition(Reader input) throws IOException {
+    static Position readPosition(Reader input) throws IOException {
         int size = input.readInt();
-        if (size < 0) {
+        if (size == -1) {
             return null;
         }
-        if (size > MAX_COLLECTION_SIZE) {
+        if (size < 0 || size > MAX_COLLECTION_SIZE || size > input.available() / (2 * Integer.BYTES + Long.BYTES)) {
             throw new IOException("Position exceeds maximum size");
         }
         List<SegmentRange> ranges = new ArrayList<>(size);
@@ -409,7 +422,7 @@ public final class TrackingWireCodec {
         return result;
     }
 
-    private static long readResultWireSize(ReadResult result) {
+    static long readResultWireSize(ReadResult result) {
         MessageBatch batch = result.getMessageBatch();
         long messageBytes = envelopesWireSize(batch.getMessages());
         if (messageBytes < 0) {
