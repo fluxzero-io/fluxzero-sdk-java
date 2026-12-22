@@ -53,7 +53,7 @@ the wrappers of the project, not a Maven or Gradle of the machine.
 | `fluxzero.properties` | `fluxzero.defaults.version`, set to the day the project was made |
 | `authentication` package | Sign-in, the `Sender` and the roles; see `/docs/sdk/guides/sign-in-users` |
 | `user` package | The users of the application: a profile and a role, with commands, a query and tests |
-| `src/main/resources/static` | A placeholder web page; the only part meant to be replaced |
+| `src/main/resources/static` | A placeholder web page; replace it, but keep its sign-in script |
 | `App.java` | The Spring Boot main class |
 | `.fluxzero/dev.yaml` | Settings of the local environment |
 | `pom.xml` or `build.gradle.kts` | The build; see `/docs/sdk/manuals/maven` or `/docs/sdk/manuals/gradle` |
@@ -70,7 +70,8 @@ Read `/docs/sdk/essentials`, then:
 2. Write the Models, commands and queries of the application in packages of their own, next to `user`; the layout
    is in `/docs/sdk/essentials/example-app`.
 3. Replace the page in `src/main/resources/static` with the user interface of the application, and change the
-   title in `package-info.java`.
+   title in `package-info.java`. Keep what the page does for sign-in: the new page still loads `client.js`, sends
+   the person to the login and uses `auth.fetch`. See `/docs/sdk/guides/sign-in-users`.
 
 ## Test it
 

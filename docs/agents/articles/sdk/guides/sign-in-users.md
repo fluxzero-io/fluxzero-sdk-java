@@ -94,6 +94,9 @@ const response = await auth.fetch('/api/orders', {method: 'POST', body: JSON.str
 
 `authBaseUrl` is `/auth/{applicationId}/`. A page that only reads, after the person signed in, needs neither.
 
+The page of the starter does this already. A user interface that replaces that page must keep loading `client.js`
+and keep these calls: without them nobody is sent to the login, and every change is refused.
+
 ## Test it
 
 Start the local environment and sign in on the page; no setting is needed. In a test, `FluxzeroIdpStub` from
