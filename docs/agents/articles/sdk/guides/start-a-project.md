@@ -3,8 +3,9 @@
 This guide shows how to start a new Fluxzero application. Use it when there is no project yet. In an existing
 project, go to `/docs/sdk/guides/run-and-test-locally`.
 
-The Fluxzero CLI, `fz`, makes a complete starter project: the build, the wrappers, sign-in, a small example and its
-tests. Start from it instead of writing those files by hand, then replace the example with the application.
+The Fluxzero CLI, `fz`, makes a starter project: the build, the wrappers, sign-in, users with a profile and a role,
+and their tests. Most applications need all of that, so the starter is the base of the application and stays. Only
+its web page is a placeholder.
 
 ## 1. Generate the starter
 
@@ -28,7 +29,9 @@ fz init --in-place --template flux-basic-java --name shop --package com.example.
 | `--in-place` | Write into this folder; without it `fz` makes a child folder with the name of the project |
 | `--git` | Also make a Git repository; leave it out inside an existing repository |
 
-`fz init --help` lists the other options. Never run it over an existing application.
+Give all four of `--template`, `--name`, `--package` and `--build`. `fz` asks for each one that is missing, and
+that question fails when nobody can answer it. `fz init --help` lists the other options. Never run it over an
+existing application.
 
 ## 2. Check the Java version
 
@@ -49,7 +52,8 @@ the wrappers of the project, not a Maven or Gradle of the machine.
 | `package-info.java` in the root package | `@RegisterType`, `@ApiDoc`, `@RequiresUser` and `@Path("/api")` for the whole application |
 | `fluxzero.properties` | `fluxzero.defaults.version`, set to the day the project was made |
 | `authentication` package | Sign-in, the `Sender` and the roles; see `/docs/sdk/guides/sign-in-users` |
-| `user` package | An example: a user profile with commands, a query, an endpoint and tests |
+| `user` package | The users of the application: a profile and a role, with commands, a query and tests |
+| `src/main/resources/static` | A placeholder web page; the only part meant to be replaced |
 | `App.java` | The Spring Boot main class |
 | `.fluxzero/dev.yaml` | Settings of the local environment |
 | `pom.xml` or `build.gradle.kts` | The build; see `/docs/sdk/manuals/maven` or `/docs/sdk/manuals/gradle` |
@@ -57,24 +61,24 @@ the wrappers of the project, not a Maven or Gradle of the machine.
 Keep `fluxzero.defaults.version` as it is. It fixes the standard behavior of the SDK for this application, also
 after an upgrade of the SDK.
 
-## 4. Replace the example
+## 4. Build on the starter
 
-The starter is not the application. Read `/docs/sdk/essentials`, then:
+Read `/docs/sdk/essentials`, then:
 
-1. Write the first Models, commands and queries of the application in packages of their own; the layout is in
-   `/docs/sdk/essentials/example-app`.
-2. Keep the `authentication` package when users sign in, and adapt it to the users of the application.
-3. Remove the `user` example and its tests when the application does not use them, and change the title in
-   `package-info.java`.
+1. Keep the `authentication` and `user` packages and their tests. Change them where the application needs something
+   else, for example another role or an extra field in the profile. Do not remove them and write users again.
+2. Write the Models, commands and queries of the application in packages of their own, next to `user`; the layout
+   is in `/docs/sdk/essentials/example-app`.
+3. Replace the page in `src/main/resources/static` with the user interface of the application, and change the
+   title in `package-info.java`.
 
 ## Test it
 
-```bash
-./mvnw test
-```
+Start the local environment, as in `/docs/sdk/guides/run-and-test-locally`. It compiles the project, runs the
+tests of the starter and starts the application; all tests pass before any change. From then on it builds and
+tests every change, so do not run the build yourself next to it.
 
-The tests of the starter pass before any change. After that, run and test with the local environment; see
-`/docs/sdk/guides/run-and-test-locally`.
+Without the local environment, for example in CI, the same check is `./mvnw test` or `./gradlew test`.
 
 ## Keep in mind
 
