@@ -2184,7 +2184,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Use Models, automatic commands and lazy Graphs",
@@ -2288,7 +2288,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2339,7 +2339,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2384,7 +2384,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2445,7 +2445,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2485,7 +2485,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2519,7 +2519,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2573,7 +2573,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -5948,7 +5948,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Models entities identities and legal transitions",
@@ -6514,7 +6514,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Models entities identities and legal transitions",
@@ -7407,7 +7407,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Event Publication And Entity History",
@@ -7455,7 +7455,7 @@
         },
         {
           "description": "Model and Graph read conflicts",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Logical deletion, cascades and permanent erasure",
@@ -7572,7 +7572,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model commands and atomic commits",
@@ -7639,7 +7639,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
@@ -7708,7 +7708,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
@@ -7737,10 +7737,10 @@
       ]
     },
     {
-      "path": "/docs/sdk/models/conflicts",
+      "path": "/docs/sdk/deep-dives/concurrent-commands",
       "title": "Two commands on the same Model at the same time",
       "summary": "What happens when two commands read the same Model, the three conflict policies, and which reads make a command run again.",
-      "source": "articles/sdk/models/conflicts.md",
+      "source": "articles/sdk/deep-dives/concurrent-commands.md",
       "symbols": [
         "ModelConflictPolicy",
         "RETRY",
@@ -7827,7 +7827,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model commands and atomic commits",
@@ -7894,7 +7894,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
@@ -7963,7 +7963,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
@@ -8757,7 +8757,7 @@
           "description": "@AssertLegal"
         },
         {
-          "path": "/docs/sdk/models/conflicts",
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
           "description": "Model and Graph read conflicts"
         },
         {

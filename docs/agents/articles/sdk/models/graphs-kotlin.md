@@ -230,7 +230,7 @@ eager preparation: one batched head read, with head/document preparation races r
 user code runs. An unavailable pinned document version fails explicitly; use EVENT_SOURCED for historical reads.
 Deletion/cascade planning that loses such a version raises a terminal `ModelCommitConflictException`: no commit
 submission or reevaluation, including under RETRY. `readConflict` identifies the unavailable Model and pinned
-boundary; `result` is null because no storage rejection occurred. See `/docs/sdk/models/conflicts`.
+boundary; `result` is null because no storage rejection occurred. See `/docs/sdk/deep-dives/concurrent-commands`.
 
 Open `graph.current()` for the same Model without replacing the original Graph. Outside mutations it pins a new
 current boundary during the call and captures pending batch changes; inside a mutation it shares that attempt's

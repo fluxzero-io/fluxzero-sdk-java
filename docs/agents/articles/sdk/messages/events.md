@@ -17,7 +17,7 @@ pin and reads current state.
 Other handler kinds can resolve these parameters when the payload or metadata addresses a Model, using their
 coherent handler load context. Document-authoritative values remain current-only document reads; they are not an
 implicit historical document snapshot. Prefer direct `T` for a value and `Graph<T>` for navigation/history; injected
-Graph reads retain the scoped conflict dependencies documented under `/docs/sdk/models/conflicts`.
+Graph reads retain the scoped conflict dependencies documented under `/docs/sdk/deep-dives/concurrent-commands`.
 
 ## Reactions and other streams
 
