@@ -737,6 +737,12 @@ class WatchedPropertiesTest {
             assertFalse(refresh());
             assertEquals("ready/yes", getProperty("one"));
             assertEquals(2, reloadMetrics().get(1).appliedRevision());
+
+            assertFalse(writeAndRefresh(second, "dependency=${one}\npartial=hidden"));
+            assertNull(getProperty("partial"));
+            assertEquals("ready/yes", getProperty("one"));
+            assertTrue(writeAndRefresh(second, "dependency=restored"));
+            assertEquals("restored/yes", getProperty("one"));
         });
     }
 
