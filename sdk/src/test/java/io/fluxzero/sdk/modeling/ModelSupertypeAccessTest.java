@@ -15,9 +15,14 @@ package io.fluxzero.sdk.modeling;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
+import lombok.AllArgsConstructor;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.ToString;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.beans.ConstructorProperties;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -164,6 +169,66 @@ class ModelSupertypeAccessTest {
         }
     }
 
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aModelIsLoadedByAConcreteSupertypeThatHasModelSubtypes(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenTruck(new VehicleId("v1")), new OpenVehicle(new VehicleId("v2")),
+                              new OpenTaxi(new CarId("c1")), new OpenCar(new CarId("c2")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new VehicleId("v1")).get())
+                .expectResult(new Truck(new VehicleId("v1"), 0, 5));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new VehicleId("v2")).get())
+                .expectResult(new Vehicle(new VehicleId("v2"), 0));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new VehicleId("v3")).get()).expectNoResult();
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new CarId("c1")).get())
+                .expectResult(new Taxi(new CarId("c1"), 0, 5));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new CarId("c2")).get())
+                .expectResult(new Car(new CarId("c2"), 0));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new CarId("c3")).get()).expectNoResult();
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aSnapshotOfTheStoredTypeIsABaseForAWriteThroughItsSupertype(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenLog(new LogId("s1")), new Append(new LogId("s1")), new Append(new LogId("s1")),
+                              new Append(new LogId("s1")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new Append(new LogId("s1"))).expectSuccessfulResult().expectNoErrors();
+        fixture.getFluxzero().cache().clear();
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new LogId("s1")).get())
+                .expectResult(new DayLog(new LogId("s1"), 4));
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aChildModelIsUpdatedThroughItsSupertype(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenBox(new BoxId("b1")), new AddItem(new ItemId("i1"), new BoxId("b1")),
+                              new AddSlip(new SlipId("d1"), new BoxId("b1")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new CountItem(new ItemId("i1"))).expectSuccessfulResult().expectNoErrors();
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new CountSlip(new SlipId("d1"))).expectSuccessfulResult().expectNoErrors();
+        fixture.getFluxzero().cache().clear();
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new ItemId("i1")).get())
+                .expectResult(new BoxItem(new ItemId("i1"), new BoxId("b1"), 1));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new SlipId("d1")).get())
+                .expectResult(new BoxSlip(new SlipId("d1"), new BoxId("b1"), 1));
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void anAliasedDocumentModelIsReachedThroughItsSupertype(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new IssueCard(new CardId("c1"), "nr-1"));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new UseCard(new CardId("c1"))).expectSuccessfulResult().expectNoErrors();
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        DebitCard used = new DebitCard(new CardId("c1"), "nr-1", 1);
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new CardId("c1")).get()).expectResult(used);
+        fixture.whenApplying(fz -> Fluxzero.loadModel("nr-1", Card.class).get()).expectResult(used);
+        fixture.whenApplying(fz -> Fluxzero.loadModel("nr-1", DebitCard.class).get()).expectResult(used);
+    }
+
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
 
     static class AccountId extends Id<Account> { AccountId(String id) { super(id); } }
@@ -215,4 +280,69 @@ class ModelSupertypeAccessTest {
         }
     }
     record Cancel(PlanId planId) { @Apply Plan apply(Plan plan) { return null; } }
+
+    static class VehicleId extends Id<Vehicle> { VehicleId(String id) { super(id); } }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    @Getter @AllArgsConstructor @EqualsAndHashCode @ToString
+    static class Vehicle { @EntityId VehicleId vehicleId; int km; }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    @Getter @EqualsAndHashCode(callSuper = true) @ToString(callSuper = true)
+    static class Truck extends Vehicle {
+        int load;
+        @ConstructorProperties({"vehicleId", "km", "load"})
+        Truck(VehicleId vehicleId, int km, int load) { super(vehicleId, km); this.load = load; }
+    }
+    record OpenTruck(VehicleId vehicleId) { @Apply Truck apply() { return new Truck(vehicleId, 0, 5); } }
+    record OpenVehicle(VehicleId vehicleId) { @Apply Vehicle apply() { return new Vehicle(vehicleId, 0); } }
+
+    static class CarId extends Id<Car> { CarId(String id) { super(id); } }
+    @Model(searchable = false) @Getter @AllArgsConstructor @EqualsAndHashCode @ToString
+    static class Car { @EntityId CarId carId; int km; }
+    @Model(searchable = false) @Getter @EqualsAndHashCode(callSuper = true) @ToString(callSuper = true)
+    static class Taxi extends Car {
+        int fares;
+        @ConstructorProperties({"carId", "km", "fares"})
+        Taxi(CarId carId, int km, int fares) { super(carId, km); this.fares = fares; }
+    }
+    record OpenTaxi(CarId carId) { @Apply Taxi apply() { return new Taxi(carId, 0, 5); } }
+    record OpenCar(CarId carId) { @Apply Car apply() { return new Car(carId, 0); } }
+
+    static class LogId extends Id<Log> { LogId(String id) { super(id); } }
+    @Model(searchable = false, snapshotPeriod = 2) interface Log { @EntityId LogId logId(); int entries(); }
+    @Model(searchable = false, snapshotPeriod = 2) record DayLog(@EntityId LogId logId, int entries) implements Log {}
+    record OpenLog(LogId logId) { @Apply DayLog apply() { return new DayLog(logId, 0); } }
+    record Append(LogId logId) { @Apply Log apply(Log log) { return new DayLog(logId, log.entries() + 1); } }
+
+    static class BoxId extends Id<Box> { BoxId(String id) { super(id); } }
+    static class ItemId extends Id<Item> { ItemId(String id) { super(id); } }
+    static class SlipId extends Id<Slip> { SlipId(String id) { super(id); } }
+    @Model(searchable = false) record Box(@EntityId BoxId boxId) {}
+    record OpenBox(BoxId boxId) { @Apply Box apply() { return new Box(boxId); } }
+    @Model(searchable = false) interface Item { @EntityId ItemId itemId(); BoxId boxId(); int count(); }
+    @Model(searchable = false)
+    record BoxItem(@EntityId ItemId itemId, @Parent BoxId boxId, int count) implements Item {}
+    record AddItem(ItemId itemId, BoxId boxId) { @Apply BoxItem apply() { return new BoxItem(itemId, boxId, 0); } }
+    record CountItem(ItemId itemId) {
+        @Apply Item apply(Item item) { return new BoxItem(itemId, item.boxId(), item.count() + 1); }
+    }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    interface Slip { @EntityId SlipId slipId(); BoxId boxId(); int count(); }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    record BoxSlip(@EntityId SlipId slipId, @Parent BoxId boxId, int count) implements Slip {}
+    record AddSlip(SlipId slipId, BoxId boxId) { @Apply BoxSlip apply() { return new BoxSlip(slipId, boxId, 0); } }
+    record CountSlip(SlipId slipId) {
+        @Apply Slip apply(Slip slip) { return new BoxSlip(slipId, slip.boxId(), slip.count() + 1); }
+    }
+
+    static class CardId extends Id<Card> { CardId(String id) { super(id); } }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    interface Card { @EntityId CardId cardId(); @Alias String number(); int uses(); }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    record DebitCard(@EntityId CardId cardId, @Alias String number, int uses) implements Card {}
+    record IssueCard(CardId cardId, String number) {
+        @Apply DebitCard apply() { return new DebitCard(cardId, number, 0); }
+    }
+    record UseCard(CardId cardId) {
+        @Apply Card apply(Card card) { return new DebitCard(cardId, card.number(), card.uses() + 1); }
+    }
 }

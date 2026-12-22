@@ -91,6 +91,31 @@ public final class CommitAttempt {
         return this;
     }
 
+    /**
+     * Internal: the single Model was read as absent from the store of its own type only, so a rejection that follows
+     * from its absence is verified against the namespace before it is reported.
+     */
+    public CommitAttempt verifyAbsenceOnRejection() {
+        if (deferredBoundary != null) { deferredBoundary.unverifiedAbsence = true; }
+        return this;
+    }
+
+    /** Verifies an absence that was read from one type's store only; {@code null} when it holds or none was assumed. */
+    ReadBoundaryConflict verifyRejectedAbsence() {
+        if (deferredBoundary == null || !deferredBoundary.unverifiedAbsence || deferredBoundary.verification == null) {
+            return null;
+        }
+        try {
+            deferredBoundary.verify();
+            return null;
+        } catch (ReadBoundaryConflict conflict) {
+            return conflict;
+        } catch (RuntimeException unavailable) {
+            // The rejection itself stands when the namespace cannot be read.
+            return null;
+        }
+    }
+
     CommitAttempt shareBoundary(CommitAttempt source) {
         deferredBoundary = source == null ? null : source.deferredBoundary;
         return this;
@@ -134,6 +159,7 @@ public final class CommitAttempt {
         private long stateIndex;
         private LongSupplier verification;
         private RuntimeException failure;
+        private boolean unverifiedAbsence;
 
         private DeferredBoundary(long stateIndex, LongSupplier verification) {
             this.stateIndex = stateIndex;

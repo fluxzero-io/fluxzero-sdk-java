@@ -147,13 +147,13 @@ class ModelIdentityRejectionTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void updatingADocumentModelUnderAnIdOfAnotherModelTypeIsAFunctionalRefusal(boolean async) {
-        // A handler that receives the command from a tracker reads the ID's owner and names it. A local handler
-        // reads only the document of its own type and reports the Model as missing.
+    void updatingADocumentModelUnderAnIdOfAnotherModelTypeIsRefused(boolean async) {
         fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
                 .whenCommand(new TouchLedger(new LedgerId("x1")))
-                .expectExceptionalResult(async ? ModelErrors.idUsedByOtherModel("x1", "Order") : ModelErrors.notFound())
-                .expectNoEvents();
+                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
+        fixture(async).givenCommands(new CreateLedger(new LedgerId("x1")))
+                .whenCommand(new TouchBook(new BookId("x1")))
+                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Ledger")).expectNoEvents();
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -309,6 +309,7 @@ class ModelIdentityRejectionTest {
         @Apply Ledger apply(Ledger ledger) { return new Ledger(ledgerId, ledger.touches() + 1); }
     }
     record CreateBook(BookId bookId) { @Apply Book apply() { return new Book(bookId); } }
+    record TouchBook(BookId bookId) { @Apply Book apply(Book book) { return book; } }
     record RemoveOrder(OrderId orderId) { @Apply Order apply(Order order) { return null; } }
     record RemoveLedger(LedgerId ledgerId) { @Apply Ledger apply(Ledger ledger) { return null; } }
     static class TaggedId extends Id<Tagged> { TaggedId(String id) { super(id); } }
