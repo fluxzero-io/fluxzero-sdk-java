@@ -271,7 +271,7 @@ public interface ModelRepository extends Namespaced<ModelRepository> {
      * Descendants include retained deleted-parent lineage after nested logical cascades, but not earlier ordinary
      * detachments or moves. The selection is independent of
      * {@link io.fluxzero.sdk.modeling.Parent#deleteOnParentDeletion()}: a child that survives logical deletion of its
-     * parent is still part of a descendant plan, and {@link ModelDeletionPlan#getExternallySharedModelCount()}
+     * parent is still part of a descendant plan, and the plan's {@code externallySharedModelCount}
      * counts selected descendants that also have a parent outside the selection. Inspect the plan before confirming it: upgrading cannot reconstruct missing lineage
      * markers written by older store implementations.
      */

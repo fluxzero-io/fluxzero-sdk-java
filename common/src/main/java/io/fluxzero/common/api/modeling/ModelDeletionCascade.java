@@ -32,8 +32,8 @@ public enum ModelDeletionCascade {
      * This scope follows every parent relationship, whatever its logical deletion policy: a child whose relationship
      * does not delete it with its parent, and everything below that child, is selected as well. The plan reports
      * selected descendants that still have a parent outside the selection in
-     * {@link ModelDeletionPlan#getExternallySharedModelCount()}. To keep such a child, detach it before planning or
-     * delete the other models one by one with {@link #NONE}.
+     * the {@code externallySharedModelCount} of the {@link ModelDeletionPlan}. To keep such a child, detach it before
+     * planning or delete the other models one by one with {@link #NONE}.
      */
     DESCENDANTS
 }
