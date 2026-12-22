@@ -195,8 +195,8 @@ class LiteralModelLookupTest {
         Fluxzero previous = Fluxzero.instance.get();
         try {
             Fluxzero.instance.set(facade);
-            assertSame(typed, Fluxzero.loadModel(id, true));
-            assertSame(untyped, Fluxzero.loadModel((Object) id, true));
+            assertSame(typed, Fluxzero.loadModel(id, true).immutable());
+            assertSame(untyped, Fluxzero.loadModel((Object) id, true).immutable());
         } finally { Fluxzero.instance.set(previous); }
         verify(repository, never()).load(any(Object.class), eq(Item.class), eq(true));
     }

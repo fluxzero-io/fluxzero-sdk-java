@@ -38,7 +38,8 @@ Inject `Sender` for actor-dependent state and `Instant` for the stored message t
 Use `@AssertLegal` for business refusals and `@InterceptApply` to transform, suppress or expand the accepted update.
 Injected dependencies participate in the Model operation's conflict contract; arbitrary search does not.
 
-A staged `Graph.update(...)` value is not evidence of durability. Explicit independent `Graph.assertAndApply(...)`
-and `Fluxzero.assertAndApply(...)` do await their Model commit. Keep external effects
+Explicit writes await their Model commit: `Fluxzero.assertAndApply(...)` and `apply`, `update`, `delete` and
+`assertAndApply` on a loaded `Graph` or `Fluxzero.loadModel(...)` entity. Only a value staged on `graph.immutable()` or
+inside a running Model operation is not evidence of durability. Keep external effects
 behind durable intent and use the commit/effect article for delivery and recovery. The language-specific Model action
 articles cover automatic handling, explicit orchestration and atomic multi-Model updates in detail.

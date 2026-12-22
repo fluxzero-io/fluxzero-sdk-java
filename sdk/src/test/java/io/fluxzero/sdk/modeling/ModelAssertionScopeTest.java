@@ -80,7 +80,7 @@ class ModelAssertionScopeTest {
             }
             AtomicInteger transformations = new AtomicInteger();
             Graph<Reservation> staged = app.apply(fc -> {
-                Graph<Reservation> graph = Fluxzero.loadGraph("reservation", Reservation.class);
+                Graph<Reservation> graph = Fluxzero.loadGraph("reservation", Reservation.class).immutable();
                 for (int i = 0; i < updates; i++) {
                     graph = graph.update(value -> {
                         transformations.incrementAndGet();
@@ -115,7 +115,7 @@ class ModelAssertionScopeTest {
         try (Fluxzero app = application(client, policy)) {
             execute(app, new SetProduct("product", true), false, null);
             execute(app, new SeedReservation("reservation", "product", 10), false, null);
-            Graph<Product> staged = app.apply(fc -> Fluxzero.loadGraph("reservation", Reservation.class)
+            Graph<Product> staged = app.apply(fc -> Fluxzero.loadGraph("reservation", Reservation.class).immutable()
                     .update(value -> new Reservation(value.reservationId(), value.productId(), value.value() + 1))
                     .parent(Product.class).orElseThrow()
                     .update(value -> new Product(value.productId(), value.active(), value.revision() + 1)));

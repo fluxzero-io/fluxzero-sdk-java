@@ -149,6 +149,68 @@ Fluxzero.assertAndApply(command, Metadata.of("source", "admin"))
 </TabItem>
 </Tabs>
 
+### Writing through a loaded Model or Graph
+
+A handler that has already loaded a Model can write through that handle. Every write is its own Model commit and is
+stored when the call returns, exactly like `Fluxzero.assertAndApply(...)`; no `commit()` is needed:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+Graph<Product> product = Fluxzero.loadGraph(productId);
+product.assertAndApply(new RenameProduct(productId, "Chair"));  // assertions, apply, stored
+product.apply(new RenameProduct(productId, "Chair"));           // the same without assertions
+product.update(value -> value.withDetails(value.details().withName("Chair")));  // replaces the value, stored
+product.delete();                                               // deletes the Model, stored
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+val product: Graph<Product> = Fluxzero.loadGraph(productId)
+product.assertAndApply(RenameProduct(productId, "Chair"))  // assertions, apply, stored
+product.apply(RenameProduct(productId, "Chair"))           // the same without assertions
+product.update { it.copy(details = it.details.copy(name = "Chair")) }  // replaces the value, stored
+product.delete()                                           // deletes the Model, stored
+```
+
+</TabItem>
+</Tabs>
+
+The entity returned by `Fluxzero.loadModel(...)` behaves the same for `apply`, `update` and `assertAndApply`, also on
+its members. Each call returns the Model as stored. A handler that fails afterwards does not undo a write.
+
+To compute a result without storing it, ask for the immutable view first. On `graph.immutable()` an `apply` only
+previews, `update` and `delete` stage a change, and `commit()` stores everything staged, also across several Models,
+as one atomic commit. `entity.immutable()` computes in memory only.
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+Graph<Product> preview = Fluxzero.loadGraph(productId).immutable()
+        .update(value -> value.withDetails(value.details().withName("Chair")));  // nothing stored
+preview.commit();  // stored now
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+val preview = Fluxzero.loadGraph(productId).immutable()
+    .update { it.copy(details = it.details.copy(name = "Chair")) }  // nothing stored
+preview.commit()  // stored now
+```
+
+</TabItem>
+</Tabs>
+
+Inside an `@Apply`, an assertion or an `@InterceptApply`, a Graph or Model never starts a commit of its own: there
+`apply` previews and `update` or `delete` stage a change in the running operation, as described under
+[Apply interceptors](#apply-interceptors).
+
 ## Creating and deleting
 
 An apply without a current value can create a model:
@@ -741,6 +803,6 @@ future. Repeated calls observe the same completion. The normal automatic boundar
 changes twice.
 
 When the current handling context has not produced Model changes, the returned future is already complete and no
-Runtime request is sent. Use `Fluxzero.assertAndApply(...)`, `Graph.assertAndApply(...)` or `Graph.commit()` to produce
-an explicit change; `Fluxzero.commit()` is only an early durability boundary for changes that already exist. Never
+Runtime request is sent. Use `Fluxzero.assertAndApply(...)` or a write on a loaded Model or Graph to produce an
+explicit change; `Fluxzero.commit()` is only an early durability boundary for changes that already exist. Never
 block on it from inside `@Apply`: applies must remain pure and have not returned their change yet.

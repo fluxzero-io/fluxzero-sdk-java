@@ -26,8 +26,6 @@ import lombok.experimental.NonFinal;
 import lombok.experimental.SuperBuilder;
 import lombok.extern.jackson.Jacksonized;
 
-import io.fluxzero.sdk.Fluxzero;
-
 import java.time.Instant;
 
 import static io.fluxzero.sdk.Fluxzero.currentTime;
@@ -154,22 +152,5 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
         return new ImmutableModelRoot<>(
                 this, lastEventId(), lastEventIndex(),
                 sequenceNumber(), previous);
-    }
-
-    /**
-     * Asserts and applies the update through the Model commit pipeline, so the change is stored, exactly as
-     * {@link Graph#assertAndApply(Object)} does for the same Model. The returned entity is the Model as stored after
-     * the commit. {@link #apply(Object)} and {@link #update(java.util.function.UnaryOperator)} keep computing a new
-     * revision in memory without storing it.
-     */
-    @Override
-    public Entity<T> assertAndApply(Object update) {
-        if (id() == null || type() == null || !EntityMetadata.of(type()).isModel()
-            || Fluxzero.getOptionally().isEmpty()) {
-            return super.assertAndApply(update);
-        }
-        String repositoryId = id().toString();
-        Fluxzero.assertAndApply(Fluxzero.loadGraph(repositoryId, type(), false), update);
-        return Fluxzero.loadModel(repositoryId, type(), false);
     }
 }

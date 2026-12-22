@@ -742,7 +742,14 @@ public interface Graph<T> {
     }
 
     /**
-     * Applies the update to this graph's current model and returns the resulting graph.
+     * Applies the update to this graph's Model without running its assertions and returns the resulting graph.
+     * <p>
+     * On a graph of an independent {@link Model} that application code loaded, this stores the change: it is
+     * {@link #assertAndApply(Object)} without the assertions, with the same apply interceptors, event publication and
+     * durable commit, and it returns after that commit. No {@link #commit()} is needed.
+     * <p>
+     * Inside a running Model commit attempt (an {@code @Apply}, an assertion, an {@code @InterceptApply} or an atomic
+     * callback) and on an {@link #immutable()} view, the update is only computed and nothing is stored.
      * To compose domain updates in {@code @InterceptApply}, return the update payload itself.
      */
     Graph<T> apply(Object update);
@@ -763,12 +770,31 @@ public interface Graph<T> {
     Graph<T> apply(Collection<?> updates);
 
     /**
-     * Updates the current value directly. When returned by an apply interceptor, the staged update joins that
-     * interceptor's atomic model commit and is replayed against fresh state after an accepted conflict. The operator
-     * must therefore be deterministic and free of external side effects. Return a domain update payload from the
-     * interceptor when its apply handler should govern event publication.
+     * Updates the current value directly.
+     * <p>
+     * On a graph of an independent {@link Model} that application code loaded, the new value is stored as its own
+     * durable commit before this method returns, like {@link #assertAndApply(Object)}; no {@link #commit()} is needed.
+     * Use {@link #updateAndGet(UnaryOperator)} to change one Model atomically in several steps.
+     * <p>
+     * Inside a running Model commit attempt and on an {@link #immutable()} view the update is staged. When returned by
+     * an apply interceptor, the staged update joins that interceptor's atomic model commit and is replayed against
+     * fresh state after an accepted conflict. The operator must therefore be deterministic and free of external side
+     * effects. Return a domain update payload from the interceptor when its apply handler should govern event
+     * publication.
      */
     Graph<T> update(UnaryOperator<T> update);
+
+    /**
+     * Returns a view of this graph whose writes only compute. On the result {@link #apply(Object)} previews an update
+     * in memory, {@link #update(UnaryOperator)} and {@link #delete()} stage a change, and nothing is stored until
+     * {@link #commit()} sends the staged changes of all Models as one atomic commit. Graphs reached from the view
+     * are immutable too. {@link #assertAndApply(Object)} still stores.
+     * <p>
+     * This is the Graph counterpart of loading a legacy aggregate read-only.
+     */
+    default Graph<T> immutable() {
+        return Graphs.immutable(this);
+    }
 
     /**
      * Replaces this existing Model only if this graph's {@link #revisionStateIndex()} is still current.
@@ -826,14 +852,19 @@ public interface Graph<T> {
     }
 
     /**
-     * Marks this model as deleted and returns the staged resulting graph. Return it from model handling so it joins the
-     * surrounding commit, or call {@link #commit()} for an explicit graph operation.
+     * Deletes this model: {@link #update(UnaryOperator)} with a {@code null} result. A graph that application code
+     * loaded stores the deletion before this method returns. Inside a running Model commit attempt and on an
+     * {@link #immutable()} view the deletion is staged: return it from model handling so it joins the surrounding
+     * commit, or call {@link #commit()}.
      */
     default Graph<T> delete() {
         return update(ignored -> null);
     }
 
-    /** Explicitly commits staged changes. Normal handler processing commits automatically. */
+    /**
+     * Commits changes staged on an {@link #immutable()} view as one atomic commit and returns the stored graph. A
+     * graph without staged changes has nothing to commit: its writes were stored when they were made.
+     */
     Graph<T> commit();
 
     /**

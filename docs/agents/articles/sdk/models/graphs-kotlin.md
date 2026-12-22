@@ -238,8 +238,12 @@ affixes and parent scope. A moved node gets the parents at that selected boundar
 mapped values, uncommitted edits on the source Graph and response context are not copied. Reapply presentation filters.
 Unknown nodes and custom repositories without the required current-read capability fail explicitly.
 
-Use `graph.delete()` to stage logical deletion of a selected node; return or explicitly commit that resulting graph
-according to the surrounding handler contract.
+Writes on a Graph that application code loaded are stored when the call returns: `graph.apply(update)` (no
+assertions), `graph.update(...)`, `graph.delete()` and `graph.assertAndApply(update)` are each one durable Model commit
+and need no `commit()`. The entity of `Fluxzero.loadModel(...)` behaves the same. Inside a running Model operation
+(`@Apply`, assertion, `@InterceptApply`, atomic callback) `apply` only previews and `update`/`delete` stage a change
+that the interceptor returns. `graph.immutable()` gives that preview-and-stage behaviour anywhere; its `commit()` stores
+all staged changes, also across Models, as one atomic commit.
 
 Use `optional()`, `map(...)`, `mapIfPresent(...)` or `filterPresent()` for wrapper/value handling without relationship
 loads. `stream()` walks every placement lazily in deterministic order; `find(idOrAlias)` and

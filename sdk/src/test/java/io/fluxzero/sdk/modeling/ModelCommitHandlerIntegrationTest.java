@@ -288,7 +288,7 @@ class ModelCommitHandlerIntegrationTest {
         TestFixture.create()
                 .givenCommands(new CreateAccount(new AccountId("unrelated"), 1))
                 .whenExecuting(ignored -> {
-                    Graph<Account> staged = Fluxzero.loadGraph(id)
+                    Graph<Account> staged = Fluxzero.loadGraph(id).immutable()
                             .update(value -> new Account(id, value == null ? 1 : value.balance() + 1));
                     Fluxzero.sendCommandAndWait(new CreateAccount(id, 41));
                     staged.commit();
@@ -364,7 +364,7 @@ class ModelCommitHandlerIntegrationTest {
         AccountId id = new AccountId("outside-interceptor");
         TestFixture.create(Account.class)
                 .givenCommands(new CreateAccount(id, 10))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(id).apply(new ClearAccount())
+                .whenExecuting(ignored -> Fluxzero.loadGraph(id).immutable().apply(new ClearAccount())
                         .update(value -> new Account(id, 20)).commit())
                 .expectNoErrors()
                 .expectThat(fc -> {

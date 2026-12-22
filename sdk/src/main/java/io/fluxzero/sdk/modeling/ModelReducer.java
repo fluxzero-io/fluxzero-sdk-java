@@ -1357,7 +1357,16 @@ public final class ModelReducer {
             CommitAttempt attempt,
             List<DeserializingMessage> messages,
             SubstepResolver resolver) {
-        return execute(attempt, messages, resolver, Mode.APPLY);
+        return execute(attempt, messages, resolver, liveMode(messages));
+    }
+
+    /** Marks an update whose applies and interceptors run without its assertions, as {@code Entity.apply} asks. */
+    enum WithoutAssertions { INSTANCE }
+
+    private static Mode liveMode(List<DeserializingMessage> messages) {
+        return !messages.isEmpty() && messages.getFirst() != null
+               && messages.getFirst().getContext(WithoutAssertions.class).isPresent()
+                ? Mode.APPLY_UNASSERTED : Mode.APPLY;
     }
 
     static CommitAttempt retry(DeserializingMessage message, SubstepResolver resolver,
@@ -1488,7 +1497,7 @@ public final class ModelReducer {
 
         try {
             if (pending.size() == 1 && initialMessage != null
-                && mode == Mode.APPLY) {
+                && mode.live) {
                 PendingSubstep current = pending.getFirst();
                 if (current.interceptionPhase() != InterceptionPhase.NONE
                     && current.stagedChange() == null) {
@@ -1670,7 +1679,7 @@ public final class ModelReducer {
                 }
 
                 // Event dispatch interception decides what is applied: nothing, the update, or its replacement.
-                DeserializingMessage applied = mode == Mode.APPLY
+                DeserializingMessage applied = mode.live
                         ? resolver.interceptEvent(current.message()) : current.message();
                 if (applied == null) {
                     steps.add(new CommitAttempt.Step(current.message(), List.of(), -1, context.aliasReplayBindings()));
@@ -2268,20 +2277,24 @@ public final class ModelReducer {
     }
 
     private enum Mode {
-        APPLY(InterceptionPhase.PAYLOAD, true, true, true),
-        ASSERT(InterceptionPhase.PAYLOAD, false, false, true),
-        REAPPLY(InterceptionPhase.NONE, true, false, false);
+        APPLY(InterceptionPhase.PAYLOAD, true, true, true, true),
+        APPLY_UNASSERTED(InterceptionPhase.PAYLOAD, true, true, false, true),
+        ASSERT(InterceptionPhase.PAYLOAD, false, false, true, false),
+        REAPPLY(InterceptionPhase.NONE, true, false, false, false);
 
         private final InterceptionPhase interceptionPhase;
         private final boolean applyHandlers;
         private final boolean stageGraphPayloads;
         private final boolean assertions;
+        private final boolean live;
 
         Mode(
                 InterceptionPhase interceptionPhase,
                 boolean applyHandlers,
                 boolean stageGraphPayloads,
-                boolean assertions) {
+                boolean assertions,
+                boolean live) {
+            this.live = live;
             this.interceptionPhase = interceptionPhase;
             this.applyHandlers = applyHandlers;
             this.stageGraphPayloads = stageGraphPayloads;

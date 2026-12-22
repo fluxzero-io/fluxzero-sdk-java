@@ -192,7 +192,7 @@ class ModelRepositoryTest {
 
         Entity<TestModel> result = Fluxzero.loadModel("external-id", TestModel.class);
 
-        assertSame(expected, result);
+        assertSame(expected, result.immutable());
     }
 
     @SuppressWarnings("unchecked")

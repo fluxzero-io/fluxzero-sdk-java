@@ -707,6 +707,18 @@ public interface Entity<T> {
     Entity<T> update(UnaryOperator<T> function);
 
     /**
+     * Returns the immutable revision behind this entity. Its {@link #apply(Object)}, {@link #update(UnaryOperator)}
+     * and {@link #assertAndApply(Object)} only compute a new revision in memory: nothing is stored or published.
+     * An entity that is already immutable returns itself.
+     * <p>
+     * Use this to preview an update on an entity from {@link Fluxzero#loadModel(Object, Class)} or
+     * {@link Fluxzero#loadAggregate(Object, Class)}, whose own writes are stored.
+     */
+    default Entity<T> immutable() {
+        return this;
+    }
+
+    /**
      * Applies the given events to reconstruct or update the entity's state.
      *
      * @param events an array of events to be applied, represented as objects

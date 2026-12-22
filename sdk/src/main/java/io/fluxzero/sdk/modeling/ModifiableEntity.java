@@ -109,4 +109,9 @@ public class ModifiableEntity<T> extends DelegatingEntity<T> {
     public Entity<T> previous() {
         return ofNullable(super.previous()).map(e -> new ModifiableEntity<>(e, root)).orElse(null);
     }
+
+    @Override
+    public Entity<T> immutable() {
+        return getDelegate().immutable();
+    }
 }

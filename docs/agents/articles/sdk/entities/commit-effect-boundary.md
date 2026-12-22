@@ -36,8 +36,9 @@ atomicity does not make a series of remote calls atomic or exactly-once.
 ## Explicit commit completion
 
 Automatic Model handling completes its result after its commit. An explicit `Fluxzero.assertAndApply(...)` or independent `Graph.assertAndApply(...)` returns after its durable
-commit; its async counterpart completes then. By contrast, `Graph.update(...)` / `delete()` can produce staged
-views whose `get()` value alone does not prove durability. `Fluxzero.commit()` can explicitly flush pending automatic Model work and returns its
+commit; its async counterpart completes then. So do `apply(...)`, `update(...)` and `delete()` on a loaded Graph or
+`Fluxzero.loadModel(...)` entity. Only on `graph.immutable()` or inside a running Model operation do `update(...)` /
+`delete()` produce staged views whose `get()` value alone does not prove durability. `Fluxzero.commit()` can explicitly flush pending automatic Model work and returns its
 completion future. Compose later work after that future; never wait on it inside `@Apply`, which has not returned its
 change yet. A forced commit creates a real boundary: failure afterward cannot undo it or a completed external effect.
 

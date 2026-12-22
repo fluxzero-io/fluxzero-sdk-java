@@ -696,6 +696,42 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
+     * Applies an update to the explicitly selected model graph without running its assertions, and waits until the
+     * resulting model commit has been committed. Apply interceptors, applies, event publication and commit guarantees
+     * match {@link #assertAndApply(Graph, Object)}.
+     * <p>
+     * Prefer {@link Graph#apply(Object)} or {@link Entity#apply(Object)} in application code. This overload owns the
+     * direct model-pipeline bridge used by those conveniences.
+     *
+     * @param target explicitly selected model graph
+     * @param update update payload or message to apply
+     * @return the freshly loaded graph after the durable commit
+     */
+    static <T> Graph<T> apply(Graph<T> target, Object update) {
+        Objects.requireNonNull(target, "target");
+        String repositoryId = target.id().toString();
+        awaitModelCommit(get().executeModelApply(modelMessage(update), repositoryId, target.type()));
+        return io.fluxzero.sdk.modeling.Graphs.lazyRepositoryId(
+                repositoryId, target.type(), currentModelRepository());
+    }
+
+    /**
+     * Applies an update with additional metadata to the explicitly selected model graph without running its
+     * assertions.
+     *
+     * @see #apply(Graph, Object)
+     */
+    static <T> Graph<T> apply(Graph<T> target, Object update, Metadata metadata) {
+        Objects.requireNonNull(target, "target");
+        String repositoryId = target.id().toString();
+        Message message = modelMessage(update);
+        awaitModelCommit(get().executeModelApply(
+                message.withMetadata(message.getMetadata().with(metadata)), repositoryId, target.type()));
+        return io.fluxzero.sdk.modeling.Graphs.lazyRepositoryId(
+                repositoryId, target.type(), currentModelRepository());
+    }
+
+    /**
      * Runs the model assertions, apply interceptors, and applies declared for the given update without blocking the
      * caller, and completes after the resulting model commit has been durably stored.
      * <p>
@@ -1080,7 +1116,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Entity<T> loadAggregate(Id<T> aggregateId) {
         if (aggregateId.getType().isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(loadModel(aggregateId), aggregateId, aggregateId.getType());
+            return legacyModelEntity(loadModel(aggregateId).immutable(), aggregateId, aggregateId.getType());
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId));
     }
@@ -1112,7 +1148,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Entity<T> loadAggregate(Object aggregateId, Class<T> aggregateType) {
         if (aggregateType.isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(loadModel(aggregateId, aggregateType), aggregateId, aggregateType);
+            return legacyModelEntity(loadModel(aggregateId, aggregateType).immutable(), aggregateId, aggregateType);
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId, aggregateType));
     }
@@ -1124,13 +1160,18 @@ public interface Fluxzero extends AutoCloseable {
      * {@link EntityId @EntityId}. When no primary model has that identity, a current {@link Alias @Alias} value may
      * resolve the model instead.
      * <p>
-     * {@link Entity#assertAndApply(Object)} on the result asserts, applies and stores the update through the Model
-     * commit pipeline, like {@link Graph#assertAndApply(Object)}, and returns the Model as stored afterwards.
-     * {@link Entity#apply(Object)} and {@link Entity#update(java.util.function.UnaryOperator)} only compute a new
-     * revision in memory.
+     * Writes on the result are stored, exactly like the same call on the Model's {@link Graph}:
+     * {@link Entity#apply(Object)}, {@link Entity#update(java.util.function.UnaryOperator)} and
+     * {@link Entity#assertAndApply(Object)} are each a durable Model commit that has completed when the call
+     * returns, after which the entity shows the stored Model. No {@link Entity#commit()} is needed. This holds for
+     * every {@code loadModel} and {@code loadModels} overload and for the Model's members.
+     * <p>
+     * {@link Entity#immutable()} returns the loaded revision, whose writes only compute a new revision in memory.
+     * Inside a running Model commit attempt (an {@code @Apply}, an assertion or an {@code @InterceptApply}) the
+     * immutable revision is returned directly.
      */
     static <T> Entity<T> loadModel(Id<T> modelId) {
-        return currentModelRepository().load(modelId);
+        return writableModel(currentModelRepository().load(modelId));
     }
 
     /**
@@ -1140,7 +1181,7 @@ public interface Fluxzero extends AutoCloseable {
      * A primary model ID is tried first, followed by a current {@link Alias @Alias} value.
      */
     static <T> Entity<T> loadModel(Object modelId) {
-        return currentModelRepository().load(modelId);
+        return writableModel(currentModelRepository().load(modelId));
     }
 
     /**
@@ -1148,7 +1189,7 @@ public interface Fluxzero extends AutoCloseable {
      * an untyped ID is already literal and discovers its type from storage in either mode.
      */
     static <T> Entity<T> loadModel(Object modelId, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, applyAffixes);
+        return writableModel(currentModelRepository().load(modelId, applyAffixes));
     }
 
     /**
@@ -1157,7 +1198,7 @@ public interface Fluxzero extends AutoCloseable {
      * A primary model ID is tried first, followed by a current {@link Alias @Alias} value.
      */
     static <T> Entity<T> loadModel(Object modelId, Class<T> modelType) {
-        return currentModelRepository().load(modelId, modelType);
+        return writableModel(currentModelRepository().load(modelId, modelType));
     }
 
     /**
@@ -1170,12 +1211,12 @@ public interface Fluxzero extends AutoCloseable {
      * @param applyAffixes whether to convert a functional ID using the model's ID type and EntityId metadata
      */
     static <T> Entity<T> loadModel(Object modelId, Class<T> modelType, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, modelType, applyAffixes);
+        return writableModel(currentModelRepository().load(modelId, modelType, applyAffixes));
     }
 
     /** Typed-ID counterpart of {@link #loadModel(Object, Class, boolean)}. */
     static <T> Entity<T> loadModel(Id<T> modelId, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, applyAffixes);
+        return writableModel(currentModelRepository().load(modelId, applyAffixes));
     }
 
 
@@ -1185,7 +1226,7 @@ public interface Fluxzero extends AutoCloseable {
     static <T> Entity<T> loadModel(
             Object parentId, Class<?> parentType,
             Object modelId, Class<T> modelType) {
-        return currentModelRepository().load(parentId, parentType, modelId, modelType);
+        return writableModel(currentModelRepository().load(parentId, parentType, modelId, modelType));
     }
 
     /**
@@ -1348,7 +1389,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> List<Entity<T>> loadModels(
             List<?> modelIds, Class<T> modelType) {
-        return currentModelRepository().loadAll(modelIds, modelType);
+        return currentModelRepository().loadAll(modelIds, modelType).stream().map(Fluxzero::writableModel).toList();
     }
 
     /**
@@ -1356,7 +1397,16 @@ public interface Fluxzero extends AutoCloseable {
      * False uses each supplied string representation unchanged; the existing overload defaults to true.
      */
     static <T> List<Entity<T>> loadModels(List<?> modelIds, Class<T> modelType, boolean applyAffixes) {
-        return currentModelRepository().loadAll(modelIds, modelType, applyAffixes);
+        return currentModelRepository().loadAll(modelIds, modelType, applyAffixes).stream().map(Fluxzero::writableModel).toList();
+    }
+
+    /**
+     * Hands application code the writing handle on a loaded Model. Inside a running Model commit attempt or replay
+     * the immutable revision is returned unchanged: writes there never start a commit of their own.
+     */
+    private static <T> Entity<T> writableModel(Entity<T> revision) {
+        return io.fluxzero.sdk.modeling.CommitAttempt.insideEvaluation() ? revision
+                : io.fluxzero.sdk.modeling.ModifiableModelRoot.of(revision);
     }
 
     private static ModelRepository currentModelRepository() {
@@ -1488,7 +1538,7 @@ public interface Fluxzero extends AutoCloseable {
             @Override
             public Entity<T> apply(Message eventMessage) {
                 Fluxzero.get().executeStoredModelEvent(eventMessage).join();
-                delegate = Fluxzero.loadModel(modelId, modelType);
+                delegate = Fluxzero.loadModel(modelId, modelType).immutable();
                 return this;
             }
 
@@ -2127,6 +2177,18 @@ public interface Fluxzero extends AutoCloseable {
             Message update, String modelId, Class<?> modelType) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException(
                 "This Fluxzero implementation does not support targeted model commits"));
+    }
+
+    /**
+     * Applies one update to an explicitly selected persisted model identity without running its assertions. This is
+     * the infrastructure extension used by {@link Graph#apply(Object)} and {@link Entity#apply(Object)} on a loaded
+     * Model; custom implementations supporting independent models may override it alongside
+     * {@link #executeModelCommit(Message, String, Class)}.
+     */
+    default CompletableFuture<Void> executeModelApply(
+            Message update, String modelId, Class<?> modelType) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                "This Fluxzero implementation does not support targeted model applies"));
     }
 
     /**
