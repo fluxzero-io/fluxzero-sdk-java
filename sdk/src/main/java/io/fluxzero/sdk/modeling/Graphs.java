@@ -398,11 +398,33 @@ public final class Graphs {
 
     /** Keeps complete-change views lazy at their exact boundary, including unknown descendants. */
     static <T> Graph<T> changedGraph(String id, Class<T> type, long stateIndex, ModelRepository repository) {
+        return changedGraph(id, type, stateIndex, repository, null);
+    }
+
+    static <T> Graph<T> changedGraph(String id, Class<T> type, long stateIndex, ModelRepository repository,
+                                     ModelGraphResolver.ModelNode node) {
         if (!(repository instanceof ModelGraphResolver resolver)) {
             return repository.loadGraphAt(id, type, stateIndex, Graph.Options.DEFAULT);
         }
         ModelReadBoundary boundary = ModelReadBoundary.state(stateIndex, false);
-        ModelGraphResolver.Identity identity = resolver.resolveGraphIdentity(id, true, type, boundary);
+        var head = changedGraphHead(id, type, stateIndex, node);
+        ModelGraphResolver.Identity identity = head == null ? resolver.resolveGraphIdentity(id, true, type, boundary)
+                : new ModelGraphResolver.Identity(id, !head.isDeleted(), boundary, true,
+                        new ModelGraphResolver.HeadValue() {
+                            @Override public Class<?> type() { return type; }
+                            @Override public ModelHeadState head() { return head; }
+                            @Override public Entity<?> get() {
+                                Entity<?> entity = node.entity().get();
+                                if (!(entity instanceof ModelRoot<?> root) || !id.equals(root.id().toString())
+                                    || root.sequenceNumber() != head.getSequenceNumber()
+                                    || root.stateIndex() != head.getStateIndex()) {
+                                    throw new EventSourcingException(
+                                            "Resolved Graph revision is no longer available for '%s' at state %d"
+                                                    .formatted(id, head.getStateIndex()));
+                                }
+                                return entity;
+                            }
+                        });
         if (identity != null) {
             return GraphState.identity(id, id, true, type, repository).retainIdentity(identity)
                     .valueHistory(identity.historical()).root();
@@ -411,6 +433,16 @@ public final class Graphs {
         return GraphState.entity(value.entity(), value.boundary().stateIndex(), repository,
                 Map.of(id, value.entity()), true, true, value.boundary(), Map.of())
                 .valueHistory(value.historical()).root();
+    }
+
+    static ModelHeadState changedGraphHead(String id, Class<?> type, long stateIndex,
+                                           ModelGraphResolver.ModelNode node) {
+        if (node == null || !type.equals(node.knownType())
+            || !(node.entity() instanceof ModelGraphResolver.HeadValue value) || !type.equals(value.type())) {
+            return null;
+        }
+        ModelHeadState head = value.head();
+        return head != null && id.equals(head.getModelId()) && head.getStateIndex() <= stateIndex ? head : null;
     }
 
     private static ModelReadBoundary handlerBoundary(long stateIndex) {

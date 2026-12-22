@@ -32,6 +32,7 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
@@ -333,12 +334,15 @@ public final class GraphChangeHandlerDecorator {
             }
             cascades.add(deletion);
         }
-        return new GraphChanges(repository, ancestors, payloadTypes, change, cascades, new LinkedHashMap<>());
+        return new GraphChanges(repository, ancestors, payloadTypes, change, cascades,
+                                new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashSet<>());
     }
 
     private record GraphChanges(ModelRepository repository, ModelAncestorResolver ancestors,
                                 Map<String, Class<?>> payloadTypes, GetModelChangeResult change,
-                                List<GetModelChangeResult> cascades, Map<AncestryKey, List<GraphRoot>> ancestry) {
+                                List<GetModelChangeResult> cascades, Map<AncestryKey, List<GraphRoot>> ancestry,
+                                Map<AncestryKey, ModelGraphResolver.ModelNode> knownNodes,
+                                Set<AncestryKey> absentSources) {
         private <T> List<Graph<T>> graphs(Class<T> rootType) {
             List<Graph<T>> result = graphsForChange(change, rootType, this, false);
             if (cascades.isEmpty()) { return result; }
@@ -351,9 +355,24 @@ public final class GraphChangeHandlerDecorator {
         }
 
         private <T> void addMetadataAncestors(Map<String, Class<? extends T>> roots, String targetId,
+                                              Class<T> rootType, long currentState, long previousState) {
+            addMetadataAncestors(roots, targetId, rootType, currentState);
+            var node = knownNodes.get(new AncestryKey(targetId, currentState));
+            var head = node != null && node.entity() instanceof ModelGraphResolver.HeadValue value ? value.head() : null;
+            if (head != null && targetId.equals(head.getModelId())
+                && head.isHistoryComplete() && head.getSequenceNumber() == 0 && head.getStateIndex() == currentState
+                && ancestry.get(new AncestryKey(targetId, currentState)).isEmpty()) {
+                // A complete first revision proves that this Model and its parent relationships did not exist before creation.
+                absentSources.add(new AncestryKey(targetId, previousState));
+            } else if (previousState >= -1L) {
+                addMetadataAncestors(roots, targetId, rootType, previousState);
+            }
+        }
+
+        private <T> void addMetadataAncestors(Map<String, Class<? extends T>> roots, String targetId,
                                               Class<T> rootType, long stateIndex) {
             for (GraphRoot root : ancestry.computeIfAbsent(new AncestryKey(targetId, stateIndex),
-                    key -> loadMetadataAncestors(repository, key))) {
+                    key -> loadMetadataAncestors(repository, key, knownNodes, absentSources))) {
                 if (rootType.isAssignableFrom(root.type())) {
                     roots.putIfAbsent(root.id(), root.type().asSubclass(rootType));
                 }
@@ -380,23 +399,17 @@ public final class GraphChangeHandlerDecorator {
             Class<?> targetType = targetType(
                     target, payloadTypes, repository);
             if (targetType == null) {
-                changes.addMetadataAncestors(roots, target.getModelId(), rootType, currentState);
-                if (previousState >= -1L) {
-                    changes.addMetadataAncestors(roots, target.getModelId(), rootType, previousState);
-                }
+                changes.addMetadataAncestors(roots, target.getModelId(), rootType, currentState, previousState);
                 continue;
             }
             if (rootType.isAssignableFrom(targetType)) {
                 roots.putIfAbsent(
                         target.getModelId(), targetType.asSubclass(rootType));
-                continue;
             }
-            if (repository instanceof ModelGraphResolver resolver && resolver.documentFallbackEnabled()) {
+            if (repository instanceof ModelGraphResolver resolver
+                && (repository.getClass() == DefaultModelRepository.class || resolver.documentFallbackEnabled())) {
                 // Discover affected roots without materializing unavailable historical document values.
-                changes.addMetadataAncestors(roots, target.getModelId(), rootType, currentState);
-                if (previousState >= -1L) {
-                    changes.addMetadataAncestors(roots, target.getModelId(), rootType, previousState);
-                }
+                changes.addMetadataAncestors(roots, target.getModelId(), rootType, currentState, previousState);
                 continue;
             }
             addRoots(roots, changes.ancestors().loadAncestorGraphs(
@@ -414,16 +427,19 @@ public final class GraphChangeHandlerDecorator {
             targets.forEach(target -> cascadeTargetIds.add(target.getModelId()));
         }
         roots.forEach((rootId, concreteType) -> {
-            Graph<T> current = cast(Graphs.changedGraph(rootId, concreteType, currentState, repository));
-            Graph<T> previous = previousState < -1L ? null
-                    : cast(Graphs.changedGraph(rootId, concreteType, previousState, repository));
+            var currentNode = changes.knownNodes().get(new AncestryKey(rootId, currentState));
+            Graph<T> current = cast(Graphs.changedGraph(rootId, concreteType, currentState, repository, currentNode));
+            AncestryKey previousKey = new AncestryKey(rootId, previousState);
+            var previousNode = changes.knownNodes().get(previousKey);
+            Graph<T> previous = previousState < -1L || changes.absentSources().contains(previousKey) ? null
+                    : cast(Graphs.changedGraph(rootId, concreteType, previousState, repository, previousNode));
             if (cascade && !cascadeTargetIds.contains(rootId)
-                && current.isEmpty() && (previous == null || previous.isEmpty())) {
+                && isEmpty(current, rootId, concreteType, currentState, currentNode)
+                && (previous == null || isEmpty(previous, rootId, concreteType, previousState, previousNode))) {
                 return; // The ordinary deletion already notified an explicitly deleted ancestor.
             }
-            if (previous != null
-                && previous.isEmpty()
-                && current.isPresent()) {
+            if (previous != null && isEmpty(previous, rootId, concreteType, previousState, previousNode)
+                && !isEmpty(current, rootId, concreteType, currentState, currentNode)) {
                 previous = null;
             }
             result.add(Graphs.withPrevious(current, previous));
@@ -431,13 +447,22 @@ public final class GraphChangeHandlerDecorator {
         return List.copyOf(result);
     }
 
-    private static List<GraphRoot> loadMetadataAncestors(ModelRepository repository, AncestryKey key) {
+    private static boolean isEmpty(Graph<?> graph, String id, Class<?> type, long stateIndex,
+                                   ModelGraphResolver.ModelNode node) {
+        var head = Graphs.changedGraphHead(id, type, stateIndex, node);
+        return head == null ? graph.isEmpty() : head.isDeleted();
+    }
+
+    private static List<GraphRoot> loadMetadataAncestors(ModelRepository repository, AncestryKey key,
+                                                         Map<AncestryKey, ModelGraphResolver.ModelNode> knownNodes,
+                                                         Set<AncestryKey> absentSources) {
         if (!(repository instanceof ModelGraphResolver resolver)) {
             throw new UnsupportedOperationException("Unknown Graph-change targets require metadata-only ancestor resolution");
         }
         LinkedHashSet<String> visited = new LinkedHashSet<>();
         LinkedHashSet<GraphRoot> roots = new LinkedHashSet<>();
         List<String> frontier = List.of(key.modelId());
+        boolean standard = repository.getClass() == DefaultModelRepository.class;
         var boundary = ModelReadBoundary.state(key.stateIndex(), false);
         while (!frontier.isEmpty()) {
             visited.addAll(frontier);
@@ -448,7 +473,14 @@ public final class GraphChangeHandlerDecorator {
             }
             // A resolver may return the full closure or only the requested direct collections.
             visited.addAll(relations.completeCollections());
+            if (standard && frontier.contains(key.modelId()) && !relations.models().containsKey(key.modelId())) {
+                // Standard relationship resolution verifies a head or absence for every requested source.
+                absentSources.add(key);
+            }
             relations.models().values().forEach(node -> {
+                if (standard) {
+                    knownNodes.putIfAbsent(new AncestryKey(node.id(), key.stateIndex()), node);
+                }
                 if (!node.id().equals(key.modelId()) && node.knownType() != null) {
                     roots.add(new GraphRoot(node.id(), node.knownType()));
                 }

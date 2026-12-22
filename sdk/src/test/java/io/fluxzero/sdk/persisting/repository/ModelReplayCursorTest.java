@@ -1059,8 +1059,9 @@ class ModelReplayCursorTest {
         verify(client, never()).getModelEvents(any());
     }
 
-    @Test
-    void exactGraphResolvesAMissingInlineHeadBeforeChoosingDocumentReconstruction() {
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void exactGraphResolvesAMissingInlineHeadBeforeChoosingDocumentReconstruction(boolean metadata) {
         String modelId = "exact-document-with-deferred-head";
         long boundary = 42L;
         ModelHeadState head = directDocumentHead(modelId, 2L, boundary);
@@ -1086,12 +1087,18 @@ class ModelReplayCursorTest {
                 documentReader, mock(ModelRepository.class),
                 ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
 
-        Graph<CurrentDocument> result = loader.graph(
-                modelId, CurrentDocument.class, Graph.Options.DEFAULT,
-                ModelReadBoundary.at(boundary), "test", Map.of());
-
-        assertEquals(value, result.get());
-        assertEquals(boundary, result.stateIndex());
+        if (metadata) {
+            var relations = loader.graphRelations(List.of(modelId), io.fluxzero.common.api.modeling.ModelRelationshipRead.Direction.PARENTS,
+                    ModelReadBoundary.at(boundary), Map.of(), true, true);
+            assertEquals(value, relations.models().get(modelId).entity().get().get());
+            assertEquals(boundary, relations.boundary().stateIndex());
+        } else {
+            Graph<CurrentDocument> result = loader.graph(
+                    modelId, CurrentDocument.class, Graph.Options.DEFAULT,
+                    ModelReadBoundary.at(boundary), "test", Map.of());
+            assertEquals(value, result.get());
+            assertEquals(boundary, result.stateIndex());
+        }
         verify(client).getModelEvents(any());
     }
 
