@@ -115,6 +115,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$GraphReadProof",
     "kind" : "class"
   }, {
+    "file" : "CommitAttempt.IncompatibleLoadedType.json",
+    "name" : "CommitAttempt.IncompatibleLoadedType",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$IncompatibleLoadedType",
+    "kind" : "class"
+  }, {
     "file" : "CommitAttempt.ReadBoundaryConflict.json",
     "name" : "CommitAttempt.ReadBoundaryConflict",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$ReadBoundaryConflict",

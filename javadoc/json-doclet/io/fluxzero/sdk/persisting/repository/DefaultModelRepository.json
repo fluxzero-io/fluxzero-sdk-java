@@ -1640,6 +1640,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "hasModelSubtypes",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#hasModelSubtypes",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether a Model of another type can be stored for this one: an abstract type, or a known Model subtype. "
+  }, {
     "name" : "historicalDocumentFallback",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#historicalDocumentFallback",
     "returnType" : "java.lang.Object",

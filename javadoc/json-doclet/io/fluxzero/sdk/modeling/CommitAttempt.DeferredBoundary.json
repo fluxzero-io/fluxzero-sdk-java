@@ -26,6 +26,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "unverifiedAbsence",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$DeferredBoundary.unverifiedAbsence",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "verification",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$DeferredBoundary.verification",
     "type" : "java.util.function.LongSupplier",

@@ -1,0 +1,33 @@
+{
+  "name" : "IncompatibleLoadedType",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$IncompatibleLoadedType",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "class",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : "Internal signal: a loaded Model does not have the type that an evaluation targets. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.IllegalArgumentException",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "IncompatibleLoadedType",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$IncompatibleLoadedType#IncompatibleLoadedType",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

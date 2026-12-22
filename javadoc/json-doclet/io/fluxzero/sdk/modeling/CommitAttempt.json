@@ -2343,6 +2343,28 @@
     "varArgs" : false,
     "documentation" : "Creates an SDK validation context that records ordinary Graph reads against this commit attempt. "
   }, {
+    "name" : "verifyAbsenceOnRejection",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#verifyAbsenceOnRejection",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Internal: the single Model was read as absent from the store of its own type only, so a rejection that follows\n from its absence is verified against the namespace before it is reported.\n"
+  }, {
+    "name" : "verifyRejectedAbsence",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#verifyRejectedAbsence",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt.ReadBoundaryConflict",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Verifies an absence that was read from one type's store only; {@code null} when it holds or none was assumed. "
+  }, {
     "name" : "withAliasResolutions",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#withAliasResolutions",
     "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
@@ -2541,6 +2563,12 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$GraphReadProof",
     "kind" : "class",
     "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "IncompatibleLoadedType",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$IncompatibleLoadedType",
+    "kind" : "class",
+    "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ]
   }, {
     "name" : "ReadBoundaryConflict",
