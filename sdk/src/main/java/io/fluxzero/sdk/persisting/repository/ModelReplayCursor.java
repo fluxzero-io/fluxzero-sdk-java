@@ -84,6 +84,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -387,11 +388,12 @@ final class ModelReplayCursor {
     }
 
     private LoadResult loadOwnedCursors(LinkedHashMap<String, Long> cursors, ModelReadBoundary boundary,
-                                        Consumer<ValidatedPage> pageConsumer, HeadProbe probe) {
+                                        Consumer<ValidatedPage> pageConsumer, HeadProbe probe,
+                                        BiPredicate<String, ModelHeadState> absentAlias) {
         Objects.requireNonNull(boundary, "boundary");
         Objects.requireNonNull(pageConsumer, "pageConsumer");
         cursors.forEach(ModelReplayCursor::validateCursor);
-        return loadValidated(cursors, boundary, pageConsumer, false, true, probe);
+        return loadValidated(cursors, boundary, pageConsumer, false, true, probe, absentAlias);
     }
 
     // May mutate this private validated map; its owner must not reuse it after this call.
@@ -399,6 +401,13 @@ final class ModelReplayCursor {
     private LoadResult loadValidated(LinkedHashMap<String, Long> validatedCursors, ModelReadBoundary boundary,
                                      Consumer<ValidatedPage> pageConsumer, boolean headsOnly,
                                      boolean requireCompleteHistory, HeadProbe probe) {
+        return loadValidated(validatedCursors, boundary, pageConsumer, headsOnly, requireCompleteHistory, probe, null);
+    }
+
+    private LoadResult loadValidated(LinkedHashMap<String, Long> validatedCursors, ModelReadBoundary boundary,
+                                     Consumer<ValidatedPage> pageConsumer, boolean headsOnly,
+                                     boolean requireCompleteHistory, HeadProbe probe,
+                                     BiPredicate<String, ModelHeadState> absentAlias) {
         if (validatedCursors.isEmpty()) {
             GetModelEventsResult response = getModelEvents(
                     new GetModelEvents(
@@ -416,7 +425,7 @@ final class ModelReplayCursor {
                 ? settings.maxStreamsPerRequest()
                 : Math.min(settings.maxStreamsPerRequest(), settings.maxMembershipsPerRequest());
         if (validatedCursors.size() <= maxStreamsPerChunk) {
-            return loadChunk(validatedCursors, boundary, pageConsumer, headsOnly, requireCompleteHistory, probe);
+            return loadChunk(validatedCursors, boundary, pageConsumer, headsOnly, requireCompleteHistory, probe, absentAlias);
         }
         List<String> ids = List.copyOf(validatedCursors.keySet());
         ModelReadBoundary pinned = boundary;
@@ -428,7 +437,7 @@ final class ModelReplayCursor {
             chunkIds.forEach(modelId -> chunkCursors.put(modelId, validatedCursors.get(modelId)));
             LoadResult chunk = loadChunk(
                     chunkCursors, pinned,
-                    pageConsumer, headsOnly, requireCompleteHistory, probe);
+                    pageConsumer, headsOnly, requireCompleteHistory, probe, absentAlias);
             pinned = ModelReadBoundary.state(chunk.stateIndex(), false);
             heads.putAll(chunk.heads());
         }
@@ -455,13 +464,19 @@ final class ModelReplayCursor {
 
     private LoadResult loadHeads(List<String> modelIds, ModelReadBoundary boundary,
                                  boolean requireCompleteHistory, HeadProbe probe) {
+        return loadHeads(modelIds, boundary, requireCompleteHistory, probe, null);
+    }
+
+    private LoadResult loadHeads(List<String> modelIds, ModelReadBoundary boundary,
+                                 boolean requireCompleteHistory, HeadProbe probe,
+                                 BiPredicate<String, ModelHeadState> absentAlias) {
         Objects.requireNonNull(boundary, "boundary");
         List<String> ids = validateIds(modelIds);
         LinkedHashMap<String, Long> cursors = new LinkedHashMap<>();
         ids.forEach(id -> cursors.put(id, -1L));
         return loadValidated(
                 cursors, boundary, ignored -> {
-                }, true, requireCompleteHistory, probe);
+                }, true, requireCompleteHistory, probe, absentAlias);
     }
 
     private LoadResult loadChunk(
@@ -469,7 +484,7 @@ final class ModelReplayCursor {
             ModelReadBoundary boundary,
             Consumer<ValidatedPage> pageConsumer,
             boolean headsOnly,
-            boolean requireCompleteHistory, HeadProbe probe) {
+            boolean requireCompleteHistory, HeadProbe probe, BiPredicate<String, ModelHeadState> absentAlias) {
         // This is already a private validated/chunk-local copy of the original caller's cursors.
         LinkedHashMap<String, ModelHeadState> heads = new LinkedHashMap<>();
         ModelReadBoundary pinned = boundary;
@@ -487,7 +502,7 @@ final class ModelReplayCursor {
             ValidatedPage page = validatePage(
                     response, pageRequest.active(), cursors, heads,
                     pageRequest.perStreamLimit(),
-                    settings.maxPayloadBytes(), requireCompleteHistory);
+                    settings.maxPayloadBytes(), requireCompleteHistory, absentAlias);
             if (headsOnly) {
                 pageConsumer.accept(page);
                 return new LoadResult(responseStateIndex, heads);
@@ -668,6 +683,14 @@ final class ModelReplayCursor {
             int perStreamLimit,
             long maxPayloadBytes,
             boolean requireCompleteHistory) {
+        return validatePage(response, requestedIds, cursors, knownHeads, perStreamLimit, maxPayloadBytes,
+                            requireCompleteHistory, null);
+    }
+
+    private static ValidatedPage validatePage(
+            GetModelEventsResult response, List<String> requestedIds, Map<String, Long> cursors,
+            Map<String, ModelHeadState> knownHeads, int perStreamLimit, long maxPayloadBytes,
+            boolean requireCompleteHistory, BiPredicate<String, ModelHeadState> absentAlias) {
         PayloadLookup payloads = PayloadLookup.validate(
                 Objects.requireNonNull(response.getPayloads(), "Model event payloads"),
                 response.getStateIndex(), maxPayloadBytes);
@@ -690,6 +713,7 @@ final class ModelReplayCursor {
                                 .formatted(i, requestedId, stream == null ? null : stream.getModelId()));
             }
             ModelHeadState head = stream.getHead();
+            boolean absent = absentAlias != null && absentAlias.test(requestedId, head);
             long cursor = cursors.get(requestedId);
             boolean knownHead = knownHeads.containsKey(requestedId);
             ModelHeadState previousHead = knownHeads.get(requestedId);
@@ -699,7 +723,7 @@ final class ModelReplayCursor {
                 }
                 validateHead(
                         requestedId, head, response.getStateIndex(), previousHead,
-                        requireCompleteHistory);
+                        requireCompleteHistory && !absent);
                 if (cursor > head.getSequenceNumber()) {
                     throw invalid(
                             "Model stream '%s' starts after pinned head sequence %d"
@@ -709,7 +733,9 @@ final class ModelReplayCursor {
                 throw invalid("Model head disappeared while loading " + requestedId);
             }
             if (!knownHead) {
-                knownHeads.put(requestedId, head);
+                // A foreign alias proves this primary write identity absent. Retain the original response for
+                // protocol validation, but do not require or page through that unrelated owner's history.
+                knownHeads.put(requestedId, absent ? null : head);
             }
 
             List<ModelEventMembership> memberships =
@@ -1265,7 +1291,7 @@ final class ModelReplayCursor {
                 ModelHeadState head = alias.heads().get(target.modelId());
                 String resolvedId = head == null
                         ? target.modelId() : head.getModelId();
-                if (!resolvedId.equals(target.modelId())) {
+                if (!resolvedId.equals(target.modelId()) && !aliasOfOtherModel(target, target.modelId(), head)) {
                     if (readToken != null) {
                         readToken.close();
                         readToken = resolvedTypeReads == null ? ((ModelCache) modelCache).beginRead(resolvedId)
@@ -1424,6 +1450,23 @@ final class ModelReplayCursor {
     private boolean aliasOfOtherModel(MutationPlan.ResolvedModel target, String requestedId, ModelHeadState head) {
         return head != null && !requestedId.equals(head.getModelId()) && target.access().writes()
                && otherModelType(target, head);
+    }
+
+    private BiPredicate<String, ModelHeadState> absentAliases(List<MutationPlan.ResolvedModel> targets) {
+        if (primaryOnly) { return null; }
+        Map<String, MutationPlan.ResolvedModel> writes = null;
+        for (var target : targets) {
+            if (target.access().writes()) {
+                if (writes == null) { writes = new HashMap<>(); }
+                writes.put(target.modelId(), target);
+            }
+        }
+        if (writes == null) { return null; }
+        Map<String, MutationPlan.ResolvedModel> selected = writes;
+        return (id, head) -> {
+            var target = selected.get(id);
+            return target != null && aliasOfOtherModel(target, id, head);
+        };
     }
 
     /** The stored concrete type when the target declares a supertype of it, otherwise {@code null}. */
@@ -3380,7 +3423,7 @@ final class ModelReplayCursor {
                 && modelCache instanceof ModelCache guarded && guarded.mayHaveEntries()
                 && targets.stream().anyMatch(target -> mayNeedHistoricalHead(target, window))) {
                 LoadResult heads = loadHeads(targets.stream().map(MutationPlan.ResolvedModel::modelId).toList(),
-                        window.boundary(), true, probe);
+                        window.boundary(), true, probe, absentAliases(targets));
                 var pinned = ReplayWindow.complete(ModelReadBoundary.at(heads.stateIndex()));
                 return reuseRetained(targets, heads.heads(), heads.stateIndex(), true, missing ->
                         reconstruct(missing, pinned, false, probe, null, heads.heads(), null, null));
@@ -3455,6 +3498,7 @@ final class ModelReplayCursor {
             Map<String, ModelHeadState> canonicalHeads = new LinkedHashMap<>();
             for (MutationPlan.ResolvedModel target : targets) {
                 ModelHeadState head = heads.get(target.modelId());
+                if (aliasOfOtherModel(target, target.modelId(), head)) { head = null; }
                 String id = head == null ? target.modelId() : head.getModelId();
                 if (canonicalHeads.containsKey(id)) {
                     throw new EventSourcingException("Multiple requested model IDs resolve to " + id);
@@ -3531,7 +3575,9 @@ final class ModelReplayCursor {
             LinkedHashMap<String, MutableReconstruction> states = new LinkedHashMap<>(targets.size());
             LinkedHashMap<String, Long> cursors = new LinkedHashMap<>(targets.size());
             boolean resolveSnapshotOwners = false;
+            boolean hasWriteTargets = false;
             for (MutationPlan.ResolvedModel target : targets) {
+                hasWriteTargets |= target.access().writes();
                 ModelKey key = preparedBases == null ? null : new ModelKey(target.modelId(), target.modelType());
                 Entity<?> base = preparedBases == null ? null : preparedBases.get(key);
                 // Reuse both selected bases and misses from before the owner probe, without another search.
@@ -3568,7 +3614,12 @@ final class ModelReplayCursor {
                             page -> {
                                 if (expectedHeads != null) {
                                     for (ModelEventStream stream : page.response().getStreams()) {
-                                        if (!Objects.equals(expectedHeads.get(stream.getModelId()), stream.getHead())) {
+                                        var target = states.get(stream.getModelId()).target;
+                                        ModelHeadState expected = expectedHeads.get(stream.getModelId());
+                                        ModelHeadState actual = stream.getHead();
+                                        if (aliasOfOtherModel(target, stream.getModelId(), expected)) { expected = null; }
+                                        if (aliasOfOtherModel(target, stream.getModelId(), actual)) { actual = null; }
+                                        if (!Objects.equals(expected, actual)) {
                                             throw new EventSourcingException("Resolved Model revision is no longer available for '"
                                                     + stream.getModelId() + "' at state " + window.boundary().stateIndex());
                                         }
@@ -3578,7 +3629,8 @@ final class ModelReplayCursor {
                                     observeReplayStorageBoundary(page.response().getStateIndex());
                                 }
                                 applyPage(page, states, window);
-                            }, probe);
+                            }, probe, !primaryOnly && hasWriteTargets
+                                    ? (id, head) -> aliasOfOtherModel(states.get(id).target, id, head) : null);
             LinkedHashMap<String, Entity<?>> cacheCandidates =
                     new LinkedHashMap<>(Math.min(16, targets.size()));
             LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>(targets.size());
@@ -3853,14 +3905,16 @@ final class ModelReplayCursor {
                             "Model event store returned unrelated stream "
                             + stream.getModelId());
                 }
+                if (aliasOfOtherModel(state.target, stream.getModelId(), stream.getHead())) {
+                    return;
+                }
                 if (stream.getHead() != null
                     && !stream.getHead().isHistoryComplete()) {
                     throw incompleteHistory(stream.getModelId());
                 }
                 // An unchanged cached revision still needs head/alias validation and publication fencing,
                 // but has no replay work and must not copy or activate entity-loading context caches.
-                if (stream.getMemberships().isEmpty()
-                    || aliasOfOtherModel(state.target, stream.getModelId(), stream.getHead())) {
+                if (stream.getMemberships().isEmpty()) {
                     return;
                 }
                 rejectWriteToOtherModelType(state.target, stream.getHead());
@@ -3937,6 +3991,7 @@ final class ModelReplayCursor {
                 MutableReconstruction state,
                 PayloadLookup payloads,
                 ReplayWindow window) {
+            if (aliasOfOtherModel(state.target, stream.getModelId(), stream.getHead())) { return true; }
             ModelEventMembership previous = state.previous;
             Iterator<ModelEventMembership> memberships = window.memberships(stream);
             while (memberships.hasNext()) {
