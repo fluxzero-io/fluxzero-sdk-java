@@ -28,14 +28,6 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : "FluxzeroTestServer"
-  }, {
-    "name" : "latestState",
-    "qualifiedName" : "io.fluxzero.testserver.TestServer.latestState",
-    "type" : "io.fluxzero.testserver.TestServer.ServerState",
-    "modifiers" : [ "private", "static", "volatile" ],
-    "annotations" : [ ],
-    "documentation" : null,
-    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "TestServer",
@@ -49,20 +41,20 @@
     "documentation" : null
   } ],
   "methods" : [ {
-    "name" : "closeCommandIdempotencyStore",
-    "qualifiedName" : "io.fluxzero.testserver.TestServer#closeCommandIdempotencyStore",
-    "returnType" : "void",
+    "name" : "createRouter",
+    "qualifiedName" : "io.fluxzero.testserver.TestServer#createRouter",
+    "returnType" : "io.fluxzero.testserver.websocket.JettyWebsocketRouter",
     "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "commandIdempotencyStore",
-      "type" : "io.fluxzero.testserver.websocket.CommandIdempotencyStore",
+      "name" : "state",
+      "type" : "io.fluxzero.testserver.TestServer.ServerState",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "commandIdempotencyStoreClosed",
-      "type" : "java.util.concurrent.atomic.AtomicBoolean",
+      "name" : "readRequestObserver",
+      "type" : "java.util.function.Consumer<io.fluxzero.common.tracking.WebSocketTracker>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -109,6 +101,11 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "server",
+      "type" : "org.eclipse.jetty.server.Server",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "namespace",
       "type" : "java.lang.String",
       "varArgs" : false,
@@ -225,18 +222,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "commandIdempotencyStore",
-      "type" : "io.fluxzero.testserver.websocket.CommandIdempotencyStore",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "commandIdempotencyStoreClosed",
-      "type" : "java.util.concurrent.atomic.AtomicBoolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "runtimeLifecycleMetrics",
-      "type" : "io.fluxzero.testserver.TestServer.RuntimeLifecycleMetrics",
+      "name" : "state",
+      "type" : "io.fluxzero.testserver.TestServer.ServerState",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -421,7 +408,7 @@
     "name" : "startServer",
     "qualifiedName" : "io.fluxzero.testserver.TestServer#startServer",
     "returnType" : "org.eclipse.jetty.server.Server",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -482,13 +469,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "commandIdempotencyStore",
-      "type" : "io.fluxzero.testserver.websocket.CommandIdempotencyStore",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "commandIdempotencyStoreClosed",
-      "type" : "java.util.concurrent.atomic.AtomicBoolean",
+      "name" : "state",
+      "type" : "io.fluxzero.testserver.TestServer.ServerState",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

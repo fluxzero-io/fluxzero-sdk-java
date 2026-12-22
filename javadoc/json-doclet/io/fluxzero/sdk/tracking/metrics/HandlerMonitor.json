@@ -49,6 +49,27 @@
     "name" : "formatType",
     "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#formatType",
     "returnType" : "java.lang.String",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "formatType",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#formatType",
+    "returnType" : "java.lang.String",
     "modifiers" : [ "protected" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -190,13 +211,18 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "publishHandlerMethodMetrics",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#publishHandlerMethodMetrics",
+    "name" : "publishBoundMetrics",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#publishBoundMetrics",
     "returnType" : "void",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "owner",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "handler",
       "type" : "io.fluxzero.common.handling.HandlerDescriptor",
       "varArgs" : false,
@@ -219,47 +245,6 @@
     }, {
       "name" : "result",
       "type" : "java.lang.Object",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "publishMetrics",
-    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#publishMetrics",
-    "returnType" : "void",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "handler",
-      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "message",
-      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "exceptionalResult",
-      "type" : "boolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "start",
-      "type" : "java.time.Instant",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "result",
-      "type" : "java.lang.Object",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "typeFormatter",
-      "type" : "java.util.function.Function<io.fluxzero.sdk.common.serialization.DeserializingMessage,java.lang.String>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -303,6 +288,47 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "publishMetrics",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#publishMetrics",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "owner",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "exceptionalResult",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "start",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "result",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "publishPreparedMetrics",
     "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.HandlerMonitor#publishPreparedMetrics",
     "returnType" : "void",
@@ -310,6 +336,11 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "owner",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "handler",
       "type" : "io.fluxzero.common.handling.HandlerDescriptor",
       "varArgs" : false,

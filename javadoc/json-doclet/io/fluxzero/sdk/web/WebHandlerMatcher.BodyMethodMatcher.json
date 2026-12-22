@@ -10,19 +10,6 @@
   "superClass" : "io.fluxzero.common.handling.HandlerInspector.MethodHandlerMatcher<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
   "interfaces" : [ ],
   "fields" : [ {
-    "name" : "autowired",
-    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher.autowired",
-    "type" : "java.lang.Class<? extends java.lang.annotation.Annotation>",
-    "modifiers" : [ "final", "private", "static" ],
-    "annotations" : [ {
-      "annotationType" : "java.lang.SuppressWarnings",
-      "values" : {
-        "value" : "\"unchecked\""
-      }
-    } ],
-    "documentation" : null,
-    "constantValue" : null
-  }, {
     "name" : "bodyCandidates",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher.bodyCandidates",
     "type" : "java.util.Set<java.lang.reflect.Parameter>",

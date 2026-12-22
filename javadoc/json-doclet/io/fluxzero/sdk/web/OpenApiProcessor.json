@@ -1490,6 +1490,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isAutowired",
+    "qualifiedName" : "io.fluxzero.sdk.web.OpenApiProcessor#isAutowired",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "javax.lang.model.element.VariableElement",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "isBinaryType",
     "qualifiedName" : "io.fluxzero.sdk.web.OpenApiProcessor#isBinaryType",
     "returnType" : "boolean",

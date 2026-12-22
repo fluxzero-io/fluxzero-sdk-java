@@ -6,13 +6,31 @@
   "modifiers" : [ "public" ],
   "annotations" : [ {
     "annotationType" : "lombok.extern.slf4j.Slf4j",
-    "values" : {}
+    "values" : {
+      "topic" : "io.fluxzero.diagnostics.metrics"
+    }
   } ],
   "documentation" : null,
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.tracking.BatchInterceptor" ],
-  "fields" : [ ],
+  "fields" : [ {
+    "name" : "WARNING_INTERVAL_NANOS",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.TrackerMonitor.WARNING_INTERVAL_NANOS",
+    "type" : "long",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "lastWarning",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.TrackerMonitor.lastWarning",
+    "type" : "java.util.concurrent.atomic.AtomicLong",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
   "constructors" : [ {
     "name" : "TrackerMonitor",
     "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.TrackerMonitor#TrackerMonitor",
@@ -61,6 +79,48 @@
     }, {
       "name" : "tracker",
       "type" : "io.fluxzero.sdk.tracking.Tracker",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "publish",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.TrackerMonitor#publish",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "fluxzero",
+      "type" : "io.fluxzero.sdk.Fluxzero",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.tracking.metrics.ProcessBatchEvent",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "reportFailure",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.metrics.TrackerMonitor#reportFailure",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "consumer",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "failure",
+      "type" : "java.lang.Throwable",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

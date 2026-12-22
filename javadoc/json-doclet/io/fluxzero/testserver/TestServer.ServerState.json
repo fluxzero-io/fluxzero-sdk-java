@@ -8,11 +8,27 @@
   "documentation" : null,
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
-  "interfaces" : [ ],
+  "interfaces" : [ "java.lang.AutoCloseable" ],
   "fields" : [ {
     "name" : "clients",
     "qualifiedName" : "io.fluxzero.testserver.TestServer$ServerState.clients",
     "type" : "io.fluxzero.common.MemoizingFunction<java.lang.String,io.fluxzero.sdk.configuration.client.Client>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "closed",
+    "qualifiedName" : "io.fluxzero.testserver.TestServer$ServerState.closed",
+    "type" : "java.util.concurrent.atomic.AtomicBoolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "commandIdempotencyStore",
+    "qualifiedName" : "io.fluxzero.testserver.TestServer$ServerState.commandIdempotencyStore",
+    "type" : "io.fluxzero.testserver.websocket.CommandIdempotencyStore",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -29,6 +45,14 @@
     "name" : "namespaces",
     "qualifiedName" : "io.fluxzero.testserver.TestServer$ServerState.namespaces",
     "type" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "runtimeLifecycleMetrics",
+    "qualifiedName" : "io.fluxzero.testserver.TestServer$ServerState.runtimeLifecycleMetrics",
+    "type" : "io.fluxzero.testserver.TestServer.RuntimeLifecycleMetrics",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -63,6 +87,20 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "close",
+    "qualifiedName" : "io.fluxzero.testserver.TestServer$ServerState#close",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

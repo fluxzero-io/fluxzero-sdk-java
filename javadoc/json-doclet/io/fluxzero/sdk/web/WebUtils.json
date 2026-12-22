@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "AUTOWIRED",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils.AUTOWIRED",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : "org.springframework.beans.factory.annotation.Autowired"
+  }, {
     "name" : "PATH_PARAM_PATTERN",
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils.PATH_PARAM_PATTERN",
     "type" : "java.util.regex.Pattern",
@@ -304,6 +312,22 @@
     "parameters" : [ {
       "name" : "value",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isAutowired",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#isAutowired",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parameter",
+      "type" : "java.lang.reflect.Parameter",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
