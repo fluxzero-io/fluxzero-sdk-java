@@ -20,27 +20,53 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
+import java.net.InetSocketAddress;
+import java.time.Duration;
+
 @Execution(ExecutionMode.CONCURRENT)
 @Order(2) // Start expensive classes early in the shared parallel suite.
 class DocumentGraphContractTest extends DocumentGraphContract {
     private static Server server;
+    private static Server lateReaderServer;
     private static int port;
 
     @BeforeAll
     static void start() {
-        server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
+        server = TestServer.startServer(new InetSocketAddress("127.0.0.1", 0));
         port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
     }
 
     @AfterAll
     static void stop() throws Exception { server.stop(); }
 
-    @Override
-    protected Client[] clients(String namespace) {
-        return new Client[]{client(namespace), client(namespace)};
+    @AfterAll
+    static void stopLateReaderServer() throws Exception {
+        if (lateReaderServer != null) {
+            lateReaderServer.stop();
+        }
     }
 
-    private static Client client(String namespace) {
+    @Override
+    protected Client[] clients(String namespace) {
+        return new Client[]{client(namespace, port), client(namespace, port)};
+    }
+
+    @Override
+    protected Client[] lateReaderClients(String namespace) {
+        int readerPort = lateReaderPort();
+        return new Client[]{client(namespace, readerPort), client(namespace, readerPort)};
+    }
+
+    private static synchronized int lateReaderPort() {
+        // Keep the normal startup window for unrelated asynchronous fixtures.
+        if (lateReaderServer == null) {
+            lateReaderServer = TestServer.startServer(new InetSocketAddress("127.0.0.1", 0), false,
+                                                      ignored -> {}, Duration.ZERO);
+        }
+        return ((ServerConnector) lateReaderServer.getConnectors()[0]).getLocalPort();
+    }
+
+    private static Client client(String namespace, int port) {
         return new WebSocketClient(WebSocketClient.ClientConfig.builder().name("document-contract")
                 .namespace(namespace).runtimeBaseUrl("ws://127.0.0.1:" + port).disableMetrics(true).build(), null) {
             @Override
