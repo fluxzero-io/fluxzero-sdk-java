@@ -1406,7 +1406,7 @@ final class ModelReplayCursor {
 
     /** The stored concrete type when the target declares a supertype of it, otherwise {@code null}. */
     private Class<?> storedSubtype(MutationPlan.ResolvedModel target, ModelHeadState head) {
-        if (head.getModelType() == null || modelTypeResolver == null
+        if (head.getModelType() == null || head.getModelType().isBlank() || modelTypeResolver == null
             || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
             return null;
         }
@@ -1485,8 +1485,9 @@ final class ModelReplayCursor {
     private static final class StoredSubtypeException extends EventSourcingException {
         private final RuntimeException original;
 
-        private StoredSubtypeException(String modelId, RuntimeException original) {
-            super("Model '%s' is stored as a subtype of its write target".formatted(modelId), original);
+        private StoredSubtypeException(RuntimeException original) {
+            // Where no retry applies, the failure reads as it did before.
+            super(original.getMessage(), original);
             this.original = original;
         }
 
@@ -3685,7 +3686,7 @@ final class ModelReplayCursor {
                         if (target.access().writes() && cached.type() != null
                             && target.modelType().isAssignableFrom(cached.type())) {
                             // The cached value is valid for its own type: keep it for the retry with that type.
-                            throw new StoredSubtypeException(target.modelId(), mismatch);
+                            throw new StoredSubtypeException(mismatch);
                         }
                         modelCache.remove(
                                 target.modelId());
@@ -3822,10 +3823,12 @@ final class ModelReplayCursor {
                                         stream.getHead() == null ? null : stream.getHead().getModelType(),
                                         current.target.modelType(), storedEvent.event().getData(), serializer, failure,
                                         membership.getStateIndex());
-                                if (current.target.access().writes() && stream.getHead() != null
+                                // Only an event that targets the stored subtype qualifies; a failing apply does not.
+                                if (failure instanceof CommitAttempt.IncompatibleLoadedType
+                                    && current.target.access().writes() && stream.getHead() != null
                                     && current.target.modelId().equals(stream.getHead().getModelId())
                                     && storedSubtype(current.target, stream.getHead()) != null) {
-                                    throw new StoredSubtypeException(current.target.modelId(), readFailure);
+                                    throw new StoredSubtypeException(readFailure);
                                 }
                                 throw readFailure;
                             }

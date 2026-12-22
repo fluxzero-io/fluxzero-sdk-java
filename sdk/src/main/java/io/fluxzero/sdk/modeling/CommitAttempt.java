@@ -902,12 +902,17 @@ public final class CommitAttempt {
         }
         Class<?> loadedType = entity.type();
         if (loadedType == null || !target.modelType().isAssignableFrom(loadedType)) {
-            throw new IllegalArgumentException(
+            throw new IncompatibleLoadedType(
                     "Loaded model '%s' has incompatible type %s; expected %s"
                             .formatted(target.modelId(),
                                        loadedType == null ? "null" : loadedType.getName(),
                                        target.modelType().getName()));
         }
+    }
+
+    /** Internal signal: a loaded Model does not have the type that an evaluation targets. */
+    public static final class IncompatibleLoadedType extends IllegalArgumentException {
+        private IncompatibleLoadedType(String message) { super(message); }
     }
 
     /**

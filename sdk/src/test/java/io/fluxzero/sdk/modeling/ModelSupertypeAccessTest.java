@@ -18,6 +18,10 @@ import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * A command may declare the abstract supertype of a Model as its write target, and a Model may be loaded by that
  * supertype. Events, cached values and documents belong to the stored concrete type, so both resolve it.
@@ -143,6 +147,23 @@ class ModelSupertypeAccessTest {
                 .expectExceptionalResult(ModelErrors.idUsedByOtherModel("p1", "YearPlan")).expectNoEvents();
     }
 
+    @ParameterizedTest @CsvSource({"false", "true"})
+    void aFailingApplyDuringReplayIsNotRepeatedForTheStoredType(boolean async) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenAnyPlan(new PlanId("p1")), new Review(new PlanId("p1")));
+        fixture.getFluxzero().cache().clear();
+        Review.calls.set(0);
+        Review.failing = true;
+        try {
+            // Replay through the supertype worked for this Model; its failure is not a reason to replay again.
+            fixture.whenCommand(new Extend(new PlanId("p1")))
+                    .expectExceptionalResult(Throwable.class).expectNoEvents()
+                    .expectThat(fz -> assertEquals(1, Review.calls.get()));
+        } finally {
+            Review.failing = false;
+        }
+    }
+
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
 
     static class AccountId extends Id<Account> { AccountId(String id) { super(id); } }
@@ -182,6 +203,16 @@ class ModelSupertypeAccessTest {
     }
     record ExtendMonthPlan(PlanId planId) {
         @Apply MonthPlan apply(MonthPlan plan) { return new MonthPlan(planId, plan.extensions() + 1); }
+    }
+    record Review(PlanId planId) {
+        static final AtomicInteger calls = new AtomicInteger();
+        static volatile boolean failing;
+
+        @Apply Plan apply(Plan plan) {
+            calls.incrementAndGet();
+            if (failing) { throw new IllegalStateException("review failed"); }
+            return new YearPlan(planId, plan.extensions() + 1);
+        }
     }
     record Cancel(PlanId planId) { @Apply Plan apply(Plan plan) { return null; } }
 }
