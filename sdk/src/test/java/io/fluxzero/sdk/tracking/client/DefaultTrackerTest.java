@@ -837,4 +837,28 @@ class DefaultTrackerTest {
             throw new InterruptedException("stop");
         }
     }
+
+    @Test
+    void aRunningTrackerNeedNotHaveCompletedItsFirstRead() throws Exception {
+        var client = trackingClient();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var config = ConsumerConfiguration.builder().name("pending-read").threads(1).build();
+        when(client.getMessageType()).thenReturn(MessageType.EVENT);
+        when(client.readAndWait(anyString(), any(), same(config))).thenAnswer(invocation -> {
+            entered.countDown();
+            release.await();
+            return null;
+        });
+        var group = assertInstanceOf(DefaultTracker.TrackerRegistration.class,
+                DefaultTracker.start(messages -> {}, config, client));
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(group.isRunning());
+        } finally {
+            release.countDown();
+            group.cancel();
+        }
+        assertFalse(group.isRunning());
+    }
 }
