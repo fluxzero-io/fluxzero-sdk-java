@@ -202,10 +202,18 @@ class ModelIdentityRejectionTest {
                 .whenCommand(new CreateShipmentAndLedger(new ShipmentId("s1"), new LedgerId("x1")))
                 .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
         fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("s1")).get()).expectNoResult();
-        // The same command succeeds when no target collides.
+        // The same commands succeed when no target collides.
         fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
                 .whenCommand(new CreateLedgerAndBook(new LedgerId("x2"), new BookId("b1")))
                 .expectSuccessfulResult().expectNoErrors();
+        fixture = fixture(async);
+        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null))
+                .whenCommand(new CreateShipmentAndLedger(new ShipmentId("s1"), new LedgerId("x2")))
+                .expectSuccessfulResult().expectNoErrors();
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("s1")).get())
+                .expectResult(new Shipment(new ShipmentId("s1")));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new LedgerId("x2")).get())
+                .expectResult(new Ledger(new LedgerId("x2"), 0));
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})

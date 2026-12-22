@@ -1,0 +1,98 @@
+/*
+ * Copyright (c) Fluxzero IP B.V. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.fluxzero.sdk.modeling;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.test.TestFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * A command may declare the abstract supertype of a DOCUMENT Model as its write target. The document is stored for
+ * the concrete type, so the mutation reads and replaces the document of the stored type.
+ */
+class DocumentModelSupertypeWriteTest {
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aStoredConcreteModelIsUpdatedThroughItsSupertype(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenSavings(new AccountId("a1")), new Deposit(new AccountId("a1")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new Deposit(new AccountId("a1"))).expectSuccessfulResult().expectNoErrors();
+        fixture.getFluxzero().cache().clear();
+        fixture.whenApplying(fz -> Fluxzero.loadModel("a1", Savings.class).get())
+                .expectResult(new Savings(new AccountId("a1"), 2));
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aSearchableConcreteModelIsUpdatedThroughItsSupertype(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenListed(new ListedId("l1")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new Relist(new ListedId("l1"))).expectSuccessfulResult().expectNoErrors();
+        fixture.whenApplying(fz -> Fluxzero.loadModel("l1", ListedSavings.class).get())
+                .expectResult(new ListedSavings(new ListedId("l1"), 1));
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aStoredConcreteModelIsDeletedThroughItsSupertype(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenSavings(new AccountId("a1")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new Close(new AccountId("a1"))).expectSuccessfulResult().expectNoErrors();
+        fixture.whenApplying(fz -> Fluxzero.loadModel("a1", Savings.class).get()).expectNoResult();
+    }
+
+    @ParameterizedTest @CsvSource({"false", "true"})
+    void anAbsentModelIsNotFoundThroughItsSupertype(boolean async) {
+        fixture(async).givenCommands(new OpenSavings(new AccountId("a1")))
+                .whenCommand(new Deposit(new AccountId("a2"))).expectExceptionalResult(ModelErrors.notFound())
+                .expectNoEvents();
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aWriteThroughTheConcreteTypeIsUnaffected(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new OpenSavings(new AccountId("a1")), new Deposit(new AccountId("a1")));
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenCommand(new DepositSavings(new AccountId("a1"))).expectSuccessfulResult().expectNoErrors();
+        fixture.whenApplying(fz -> Fluxzero.loadModel("a1", Savings.class).get())
+                .expectResult(new Savings(new AccountId("a1"), 2));
+    }
+
+    static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
+
+    static class AccountId extends Id<Account> { AccountId(String id) { super(id); } }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    interface Account { @EntityId AccountId accountId(); int deposits(); }
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    record Savings(@EntityId AccountId accountId, int deposits) implements Account {}
+    record OpenSavings(AccountId accountId) { @Apply Savings apply() { return new Savings(accountId, 0); } }
+    record Deposit(AccountId accountId) {
+        @Apply Account apply(Account account) { return new Savings(accountId, account.deposits() + 1); }
+    }
+    record DepositSavings(AccountId accountId) {
+        @Apply Savings apply(Savings savings) { return new Savings(accountId, savings.deposits() + 1); }
+    }
+    record Close(AccountId accountId) { @Apply Account apply(Account account) { return null; } }
+
+    static class ListedId extends Id<Listed> { ListedId(String id) { super(id); } }
+    @Model(persistence = ModelPersistence.DOCUMENT) interface Listed { @EntityId ListedId listedId(); int relisted(); }
+    @Model(persistence = ModelPersistence.DOCUMENT)
+    record ListedSavings(@EntityId ListedId listedId, int relisted) implements Listed {}
+    record OpenListed(ListedId listedId) { @Apply ListedSavings apply() { return new ListedSavings(listedId, 0); } }
+    record Relist(ListedId listedId) {
+        @Apply Listed apply(Listed listed) { return new ListedSavings(listedId, listed.relisted() + 1); }
+    }
+}

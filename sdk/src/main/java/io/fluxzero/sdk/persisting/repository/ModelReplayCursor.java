@@ -1251,6 +1251,14 @@ final class ModelReplayCursor {
                     entity = document.entity();
                 }
             }
+            if (document.head() == null && namespaceHead != null && !ownedByAlias) {
+                Class<?> storedType = storedSubtype(target, namespaceHead);
+                if (storedType != null) {
+                    // A declared supertype has no document of its own: read the one of the stored concrete type.
+                    document = documentReader.load(target.modelId(), storedType, migration);
+                    entity = document.entity();
+                }
+            }
             if (currentDocumentHeads != null
                 && !(ownedByAlias && document.head() == null && otherModelType(target, namespaceHead))
                 && !Objects.equals(currentDocumentHeads.heads().get(target.modelId()), document.head())) {
@@ -1390,6 +1398,17 @@ final class ModelReplayCursor {
             throw ModelErrors.idUsedByOtherModel(
                     target.modelId(), storedType == null ? head.getModelType() : storedType.getSimpleName());
         }
+    }
+
+    /** The stored concrete type when the target declares a supertype of it, otherwise {@code null}. */
+    private Class<?> storedSubtype(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (head.getModelType() == null || modelTypeResolver == null
+            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
+            return null;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        return storedType != null && storedType != target.modelType()
+               && target.modelType().isAssignableFrom(storedType) ? storedType : null;
     }
 
     /** Whether the head belongs to a stored Model type that the target type can neither read nor replace. */
