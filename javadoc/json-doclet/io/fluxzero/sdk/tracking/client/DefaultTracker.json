@@ -8,7 +8,7 @@
     "annotationType" : "lombok.extern.slf4j.Slf4j",
     "values" : {}
   } ],
-  "documentation" : " A tracker keeps reading messages until it is stopped (generally only when the application is shut down).\n <p>\n A tracker is always running in a single thread. To balance the processing load over multiple threads create multiple\n trackers with the same name but different tracker id.\n <p>\n Trackers with different names will receive the same messages. Trackers with the same name will not. (Fluxzero\n will load balance between trackers with the same name).\n <p>\n Tracking stops if the provided message consumer throws an exception while handling messages (i.e. the tracker will\n need to be manually restarted in that case). However, if the tracker encounters an exception while fetching messages\n it will retry fetching indefinitely until this succeeds.\n <p>\n Trackers can choose a desired maximum batch size for consuming. By default this batch size will be the same as the\n batch size the tracker uses to fetch messages from Fluxzero. Each time the consumer has finished consuming a\n batch the tracker will update its position with Fluxzero.\n <p>\n Trackers can be configured to use batch interceptors. A batch interceptor manages the invocation of the message\n consumer. It is therefore typically used to manage a database transaction around the invocation of the consumer. Note\n that if the interceptor gives rise to an exception the tracker will be stopped.\n",
+  "documentation" : " A tracker keeps reading messages until it is stopped (generally only when the application is shut down).\n <p>\n A tracker is always running in a single thread. To balance the processing load over multiple threads create multiple\n trackers with the same name but different tracker id.\n <p>\n Trackers with different names will receive the same messages. Trackers with the same name will not. (Fluxzero\n will load balance between trackers with the same name).\n <p>\n Tracking stops if the provided message consumer throws an exception while handling messages (i.e. the tracker will\n need to be manually restarted in that case). However, if the tracker encounters an exception while fetching messages\n it will retry fetching indefinitely until this succeeds.\n <p>\n Trackers can choose a desired maximum batch size for consuming. By default this batch size will be the same as the\n batch size the tracker uses to fetch messages from Fluxzero. Each time the consumer has finished consuming a\n batch the tracker will update its position with Fluxzero.\n <p>\n Batch interceptors can manage resources such as a database transaction around the message consumer.\n When a batch reaches the exclusive upper index, the interceptors finish before the tracker waits for a position\n reset. An exception escaping the interceptor chain stops the tracker.\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.Registration", "java.lang.Runnable" ],
@@ -179,6 +179,14 @@
     "modifiers" : [ "private", "volatile" ],
     "annotations" : [ ],
     "documentation" : "Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. ",
+    "constantValue" : null
+  }, {
+    "name" : "suspendAfterBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.suspendAfterBatch",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
     "constantValue" : null
   }, {
     "name" : "suspendedPollDelay",
