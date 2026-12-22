@@ -1197,10 +1197,15 @@ final class ModelReplayCursor {
         for (MutationPlan.ResolvedModel target : documentTargets) {
             EntityMetadata metadata = EntityMetadata.validate(
                     target.modelType());
-            if (currentDocumentHeads != null) {
+            ModelHeadState namespaceHead = currentDocumentHeads == null ? null
+                    : currentDocumentHeads.heads().get(target.modelId());
+            // An alias of another Model does not occupy the ID: a Model stored under it as its own ID shadows
+            // the alias, as it does for an event-sourced target.
+            boolean ownedByAlias = namespaceHead != null && !target.modelId().equals(namespaceHead.getModelId());
+            if (!ownedByAlias) {
                 // The document of this type can never match a head that another Model type owns. Refuse the write
                 // as replay does, instead of retrying the preparation as if the document had moved.
-                rejectWriteToOtherModelType(target, currentDocumentHeads.heads().get(target.modelId()));
+                rejectWriteToOtherModelType(target, namespaceHead);
             }
             ModelCache.ReadToken readToken = documentCacheBoundary != null && modelCache instanceof ModelCache guarded
                     ? resolvedTypeReads == null ? guarded.beginRead(target.modelId())
@@ -1247,6 +1252,7 @@ final class ModelReplayCursor {
                 }
             }
             if (currentDocumentHeads != null
+                && !(ownedByAlias && document.head() == null && otherModelType(target, namespaceHead))
                 && !Objects.equals(currentDocumentHeads.heads().get(target.modelId()), document.head())) {
                 ModelHeadState expected = currentDocumentHeads.heads().get(target.modelId());
                 if (expected != null && (document.head() == null
@@ -1378,15 +1384,22 @@ final class ModelReplayCursor {
      * failure: a wrong type there is a programming error.
      */
     private void rejectWriteToOtherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
-        if (!target.access().writes() || head == null || head.getModelType() == null || modelTypeResolver == null
-            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
-            return;
-        }
-        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
-        if (storedType == null || !EntityMetadata.compatibleTypes(target.modelType(), storedType)) {
+        if (target.access().writes() && otherModelType(target, head)) {
+            Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId())
+                    .orElse(null);
             throw ModelErrors.idUsedByOtherModel(
                     target.modelId(), storedType == null ? head.getModelType() : storedType.getSimpleName());
         }
+    }
+
+    /** Whether the head belongs to a stored Model type that the target type can neither read nor replace. */
+    private boolean otherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (head == null || head.getModelType() == null || modelTypeResolver == null
+            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
+            return false;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        return storedType == null || !EntityMetadata.compatibleTypes(target.modelType(), storedType);
     }
 
     private static boolean requiresStoredReadTypes(List<MutationPlan.ResolvedModel> targets) {
