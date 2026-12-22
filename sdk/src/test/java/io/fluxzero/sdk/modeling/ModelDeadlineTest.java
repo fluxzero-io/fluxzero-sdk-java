@@ -109,6 +109,24 @@ class ModelDeadlineTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void aNewAttemptDoesNotRearmAnElapsedDeadline(boolean async) {
+        var fixture = async ? TestFixture.createAsync(ExplicitAlarm.class, new Alarms())
+                : TestFixture.create(ExplicitAlarm.class, new Alarms());
+        var next = DUE.plusSeconds(60);
+        fixture.atFixedTime(START).givenCommands(new SetAlarm("alarm", DUE, "first"))
+                .whenTimeAdvancesTo(DUE)
+                .expectOnlyEvents(new Alarm("first")).expectNoErrors()
+                .andThen().whenCommand(new SetAlarm("alarm", next, "second"))
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(new ExplicitAlarm("alarm", next, "second"),
+                                               Fluxzero.loadModel("alarm", ExplicitAlarm.class).get()))
+                .expectOnlyActiveScheduledCommands()
+                .andThen().whenTimeAdvancesTo(next)
+                .expectNoEvents().expectNoErrors();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void aTimeChangeDuringHandlingDoesNotCreateAnotherDeadline(boolean async) {
         var fixture = async ? TestFixture.createAsync(ExplicitAlarm.class, new MovingAlarms())
                 : TestFixture.create(ExplicitAlarm.class, new MovingAlarms());
