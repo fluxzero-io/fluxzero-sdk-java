@@ -390,6 +390,13 @@ fun callsExternalApi() {
 Repeat with `createAsync` when consumer/tracking behavior is relevant. If you cannot annotate the stub,
 select it through a builder-level `ConsumerConfiguration` instead.
 
+From `fluxzero.defaults.version` `2026.12.22` the fixture does this for you: a handler class from test sources
+without consumer configuration gets a default consumer of its own, named with a `test_` prefix, apart from the
+application's handlers. The annotation is then only needed when two test handlers wait for each other. The
+fixture recognizes test sources by their output directory (Maven `test-classes`, a Gradle or IDE `test`
+directory), so a stub from a jar still needs its own consumer. Set `fluxzero.test.isolateTestHandlers`
+(`FLUXZERO_TEST_ISOLATE_TEST_HANDLERS`) to choose explicitly.
+
 ### Defaults and registration
 
 Keep the application's consumer configuration intact and register stubs before the first request. The fixture

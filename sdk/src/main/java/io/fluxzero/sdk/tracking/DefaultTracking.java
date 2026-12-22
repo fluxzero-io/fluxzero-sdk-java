@@ -183,6 +183,7 @@ public class DefaultTracking implements Tracking {
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
     private final AtomicReference<Registration> shutdownFunction = new AtomicReference<>(Registration.noOp());
     private final ConcurrentHashMap<Class<?>, Integer> registeredHandlerTypes = new ConcurrentHashMap<>();
+    private volatile Function<Class<?>, String> unconfiguredConsumerPrefix;
 
     public DefaultTracking(MessageType messageType, ResultGateway resultGateway,
                            List<ConsumerConfiguration> customConfigurations,
@@ -488,12 +489,54 @@ public class DefaultTracking implements Tracking {
         UnconfiguredHandlerConsumerMode mode = unconfiguredHandlerConsumerMode(fluxzero.propertySource());
         if (mode == UnconfiguredHandlerConsumerMode.DEFAULT_APP_CONSUMER) {
             return assignHandlersToConsumers(
-                    handlers, Stream.concat(explicitConfigurations.stream(), defaultConfigurations.stream()));
+                    handlers, Stream.concat(explicitConfigurations.stream(),
+                                            sharedDefaultConsumerConfigurations(handlers)));
         }
         List<Object> fallbackHandlers = fallbackHandlers(handlers, explicitConfigurations);
         return assignHandlersToConsumers(
                 handlers, Stream.concat(explicitConfigurations.stream(),
                                         defaultConsumerConfigurations(fluxzero, fallbackHandlers, mode)));
+    }
+
+    /**
+     * Sets a prefix for the name of the default consumer of a handler type that has no consumer configuration of its
+     * own. Handler types with different prefixes never share a default consumer. The function returns an empty string
+     * for a handler type that keeps its ordinary default consumer.
+     * <p>
+     * This exists for test harnesses, which use it to keep handlers that only exist in a test apart from the handlers
+     * of the application. It applies to handlers that are registered afterwards. Explicit consumer configurations are
+     * not affected.
+     *
+     * @param prefix the prefix per handler type, or {@code null} to remove it
+     */
+    public void setUnconfiguredConsumerPrefix(Function<Class<?>, String> prefix) {
+        this.unconfiguredConsumerPrefix = prefix;
+    }
+
+    private String unconfiguredConsumerPrefix(Object handler) {
+        Function<Class<?>, String> prefix = unconfiguredConsumerPrefix;
+        Class<?> handlerType = prefix == null ? null : ReflectionUtils.asClass(handler);
+        String result = handlerType == null ? null : prefix.apply(handlerType);
+        return result == null ? "" : result;
+    }
+
+    private Stream<ConsumerConfiguration> sharedDefaultConsumerConfigurations(List<?> handlers) {
+        if (unconfiguredConsumerPrefix == null) {
+            return defaultConfigurations.stream();
+        }
+        List<String> prefixes = handlers.stream().map(this::unconfiguredConsumerPrefix)
+                .filter(prefix -> !prefix.isEmpty()).distinct().toList();
+        if (prefixes.isEmpty()) {
+            return defaultConfigurations.stream();
+        }
+        return defaultConfigurations.stream().flatMap(configuration -> Stream.concat(
+                Stream.of(configuration.toBuilder().handlerFilter(configuration.getHandlerFilter().and(
+                        handler -> unconfiguredConsumerPrefix(handler).isEmpty())).build()),
+                prefixes.stream().map(prefix -> configuration.toBuilder()
+                        .name(prefix + configuration.getName())
+                        .handlerFilter(configuration.getHandlerFilter().and(
+                                handler -> unconfiguredConsumerPrefix(handler).equals(prefix)))
+                        .build())));
     }
 
     private Stream<ConsumerConfiguration> explicitConfigurations(List<?> handlers) {
@@ -652,48 +695,53 @@ public class DefaultTracking implements Tracking {
                 .forEach(name -> simpleNameCounts.merge(name, 1, Integer::sum));
         return handlerTypes.stream().map(handlerType -> defaultConsumerConfiguration(
                 fluxzero.client().name(), template, handlerType,
-                simpleNameCounts.get(consumerSimpleName(handlerType)) > 1));
+                simpleNameCounts.get(consumerSimpleName(handlerType)) > 1,
+                unconfiguredConsumerPrefix(handlerType)));
     }
 
-    private static Stream<ConsumerConfiguration> defaultPackageConsumerConfigurations(
+    private Stream<ConsumerConfiguration> defaultPackageConsumerConfigurations(
             String applicationName,
             ConsumerConfiguration template,
             List<Object> handlers) {
+        record PackageConsumer(String prefix, String packageName) {
+        }
         return handlers.stream()
-                .map(ReflectionUtils::asClass)
-                .filter(Objects::nonNull)
-                .map(Class::getPackageName)
+                .filter(handler -> ReflectionUtils.asClass(handler) != null)
+                .map(handler -> new PackageConsumer(unconfiguredConsumerPrefix(handler),
+                                                    ReflectionUtils.asClass(handler).getPackageName()))
                 .distinct()
-                .map(packageName -> {
+                .map(consumer -> {
                     Predicate<Object> handlerFilter = handler -> {
                         Class<?> handlerType = ReflectionUtils.asClass(handler);
                         return handlerType != null
-                               && handlerType.getPackageName().equals(packageName);
+                               && handlerType.getPackageName().equals(consumer.packageName())
+                               && unconfiguredConsumerPrefix(handler).equals(consumer.prefix());
                     };
-                    String packageKey = packageName.isBlank()
-                            ? "default" : packageName.replace('.', '_');
+                    String packageKey = consumer.packageName().isBlank()
+                            ? "default" : consumer.packageName().replace('.', '_');
                     return template.toBuilder()
                             .name(defaultApplicationConsumerName(
-                                    applicationName, "package_" + packageKey))
+                                    applicationName, consumer.prefix() + "package_" + packageKey))
                             .handlerFilter(template.getHandlerFilter().and(handlerFilter))
                             .build();
                 });
     }
 
     private static ConsumerConfiguration defaultConsumerConfiguration(
-            String applicationName, ConsumerConfiguration template, Class<?> handlerType, boolean includePackageName) {
+            String applicationName, ConsumerConfiguration template, Class<?> handlerType, boolean includePackageName,
+            String prefix) {
         Predicate<Object> handlerFilter = h -> ReflectionUtils.asClass(h).equals(handlerType);
         return template.toBuilder()
-                .name(defaultConsumerName(applicationName, handlerType, includePackageName))
+                .name(defaultConsumerName(applicationName, handlerType, includePackageName, prefix))
                 .handlerFilter(template.getHandlerFilter().and(handlerFilter))
                 .build();
     }
 
     private static String defaultConsumerName(String applicationName, Class<?> handlerType,
-                                              boolean includePackageName) {
+                                              boolean includePackageName, String prefix) {
         String handlerName = includePackageName ? handlerType.getName() : consumerSimpleName(handlerType);
         String sanitizedHandlerName = handlerName.replace('.', '_').replace('$', '_');
-        return defaultApplicationConsumerName(applicationName, sanitizedHandlerName);
+        return defaultApplicationConsumerName(applicationName, prefix + sanitizedHandlerName);
     }
 
     private static String defaultApplicationConsumerName(

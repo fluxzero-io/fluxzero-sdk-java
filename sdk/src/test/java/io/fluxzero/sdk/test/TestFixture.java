@@ -131,6 +131,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -421,6 +422,31 @@ public class TestFixture implements Given<TestFixture>, When {
      * the test properties, to compare the messages as they are stored: with protected values removed.
      */
     public static final String RESTORE_PROTECTED_DATA_PROPERTY = "fluxzero.test.restoreProtectedData";
+
+    /**
+     * Whether a handler class that comes from test sources and has no consumer configuration of its own gets a default
+     * consumer apart from the handlers of the application. The name of that consumer starts with {@code test_}. A stub
+     * for an external service, or another helper handler in a test, can then share a package with the handler that
+     * waits for it without the two blocking each other.
+     * <p>
+     * A class counts as a test class when it is loaded from a directory of compiled test classes: Maven's
+     * {@code test-classes}, a Gradle source set whose name contains {@code test} such as {@code classes/java/test}, or
+     * an IDE's {@code out/test} or {@code bin/test}. A class from a jar never counts. A handler with a
+     * {@link io.fluxzero.sdk.tracking.Consumer} annotation or a matching {@link ConsumerConfiguration} keeps that
+     * consumer.
+     * <p>
+     * Defaults to {@code true} from {@code fluxzero.defaults.version} {@code 2026.12.22}. Environment variable:
+     * {@code FLUXZERO_TEST_ISOLATE_TEST_HANDLERS}. Set it with {@link FluxzeroBuilder#replacePropertySource} or in the
+     * test properties: it is read when the fixture is created.
+     */
+    public static final String ISOLATE_TEST_HANDLERS_PROPERTY = "fluxzero.test.isolateTestHandlers";
+    private static final LocalDate ISOLATE_TEST_HANDLERS_DEFAULTS_VERSION = LocalDate.of(2026, 12, 22);
+    private static final String TEST_CONSUMER_PREFIX = "test_";
+    /**
+     * Replaces, for fixtures created on this thread, the rule that decides whether a handler class comes from test
+     * sources. Only for the SDK's own tests, where every class is a test class.
+     */
+    static final ThreadLocal<Predicate<Class<?>>> testSourceOverride = new ThreadLocal<>();
     public static Duration defaultResultTimeout = Duration.ofSeconds(2L);
     private static final String SDK_PACKAGE = Fluxzero.class.getPackageName() + ".";
     private static final String HANDLING_FRAME_CLASS = GivenWhenThenInterceptor.class.getName();
@@ -447,10 +473,12 @@ public class TestFixture implements Given<TestFixture>, When {
     private final Map<HandlerConsumerKey, Set<ConsumerConfiguration>> handlerConsumerConfigurations =
             new ConcurrentHashMap<>();
     private final Set<String> requestDispatches = ConcurrentHashMap.newKeySet();
+    private volatile Function<Class<?>, String> unconfiguredConsumerPrefix;
     private final Map<String, Object> unprotectedPayloads = new ConcurrentHashMap<>();
     private final Set<String> droppedProtectedData = ConcurrentHashMap.newKeySet();
     private final ThreadLocal<Deque<ActiveHandler>> activeHandlers = ThreadLocal.withInitial(ArrayDeque::new);
     private final ThreadLocal<Deque<Handling>> asyncHandlings = new ThreadLocal<>();
+    private final Map<String, List<Handling>> asyncRequestWaiters = new ConcurrentHashMap<>();
     private final List<Handler<DeserializingMessage>> asyncHandlers = new CopyOnWriteArrayList<>();
     private final Queue<Object> unassignedAsyncHandlers = new ConcurrentLinkedQueue<>();
     private final Map<String, ByteArrayOutputStream> streamedWebResponses = new ConcurrentHashMap<>();
@@ -587,6 +615,7 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         this.fluxzero = new FixtureFluxzero(spying ? new SpyingFluxzero(built) : built);
         TestFixtureLifecycle.register(this);
+        isolateTestHandlers();
         if (synchronous) {
             localHandlerRegistries(fluxzero).forEach(r -> r.setSelfHandlerFilter(synchronousSelfHandlerFilter()));
         }
@@ -901,6 +930,57 @@ public class TestFixture implements Given<TestFixture>, When {
         }
     }
 
+    private void isolateTestHandlers() {
+        PropertySource propertySource = fluxzero.propertySource();
+        String configured = propertySource.get(ISOLATE_TEST_HANDLERS_PROPERTY);
+        boolean enabled = configured != null ? Boolean.parseBoolean(configured.trim())
+                : defaultsVersionAtLeast(propertySource, ISOLATE_TEST_HANDLERS_DEFAULTS_VERSION);
+        if (!enabled) {
+            return;
+        }
+        Predicate<Class<?>> override = testSourceOverride.get();
+        Predicate<Class<?>> testSource = override != null ? override : TestFixture::isTestSource;
+        Map<Class<?>, String> prefixes = new ConcurrentHashMap<>();
+        unconfiguredConsumerPrefix = handlerType -> prefixes.computeIfAbsent(
+                handlerType, type -> testSource.test(type) ? TEST_CONSUMER_PREFIX : "");
+        for (MessageType type : MessageType.values()) {
+            if (fluxzero.tracking(type) instanceof DefaultTracking tracking) {
+                tracking.setUnconfiguredConsumerPrefix(unconfiguredConsumerPrefix);
+            }
+        }
+    }
+
+    /**
+     * Whether the class is loaded from a directory of compiled test classes. See
+     * {@link #ISOLATE_TEST_HANDLERS_PROPERTY} for the directories that count.
+     */
+    static boolean isTestSource(Class<?> type) {
+        try {
+            var codeSource = type.getProtectionDomain().getCodeSource();
+            return codeSource != null && codeSource.getLocation() != null
+                   && isTestOutput(codeSource.getLocation().getProtocol(), codeSource.getLocation().getPath());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    static boolean isTestOutput(String protocol, String path) {
+        if (!"file".equals(protocol) || path == null || !path.endsWith("/")) {
+            return false; // a jar, or a class that is not loaded from a directory
+        }
+        String[] segments = path.split("/");
+        if (segments.length == 0) {
+            return false;
+        }
+        String last = segments[segments.length - 1].toLowerCase(Locale.ROOT);
+        return last.contains("test") || segments.length > 1 && segments[segments.length - 2].equals("test");
+    }
+
+    private String unconfiguredConsumerPrefix(Object handler) {
+        Class<?> handlerType = unconfiguredConsumerPrefix == null ? null : ReflectionUtils.asClass(handler);
+        return handlerType == null ? "" : unconfiguredConsumerPrefix.apply(handlerType);
+    }
+
     private Class<?> handlerType(Object handler) {
         return ifClass(handler) instanceof Class<?> handlerClass ? handlerClass : handler instanceof Handler<?> h
                 ? h.getTargetClass() : handler.getClass();
@@ -946,7 +1026,7 @@ public class TestFixture implements Given<TestFixture>, When {
         if (mode == UnconfiguredHandlerConsumerMode.DEFAULT_APP_CONSUMER) {
             return assignHandlersToConsumers(
                     handlers, Stream.concat(explicitConfigurations.stream(),
-                                            sharedDefaultConsumerConfiguration(messageType)));
+                                            sharedDefaultConsumerConfiguration(messageType, handlers)));
         }
         List<Object> fallbackHandlers = fallbackHandlers(handlers, explicitConfigurations);
         return assignHandlersToConsumers(
@@ -1040,12 +1120,28 @@ public class TestFixture implements Given<TestFixture>, When {
         return fallbackHandlers;
     }
 
-    private Stream<ConsumerConfiguration> sharedDefaultConsumerConfiguration(MessageType messageType) {
-        return ofNullable(fluxzero.configuration().defaultConsumerConfigurations().get(messageType))
-                .map(configuration -> configuration.toBuilder()
-                        .name(defaultApplicationConsumerName(
-                                fluxzero.client().name(), configuration.getName()))
-                        .build()).stream();
+    private Stream<ConsumerConfiguration> sharedDefaultConsumerConfiguration(MessageType messageType,
+                                                                             List<?> handlers) {
+        ConsumerConfiguration configuration = fluxzero.configuration().defaultConsumerConfigurations().get(messageType);
+        if (configuration == null) {
+            return Stream.empty();
+        }
+        List<String> prefixes = handlers.stream().map(this::unconfiguredConsumerPrefix)
+                .filter(prefix -> !prefix.isEmpty()).distinct().toList();
+        ConsumerConfiguration shared = configuration.toBuilder()
+                .name(defaultApplicationConsumerName(fluxzero.client().name(), configuration.getName())).build();
+        if (prefixes.isEmpty()) {
+            return Stream.of(shared);
+        }
+        return Stream.concat(
+                Stream.of(shared.toBuilder().handlerFilter(shared.getHandlerFilter().and(
+                        handler -> unconfiguredConsumerPrefix(handler).isEmpty())).build()),
+                prefixes.stream().map(prefix -> shared.toBuilder()
+                        .name(defaultApplicationConsumerName(fluxzero.client().name(),
+                                                             prefix + configuration.getName()))
+                        .handlerFilter(shared.getHandlerFilter().and(
+                                handler -> unconfiguredConsumerPrefix(handler).equals(prefix)))
+                        .build()));
     }
 
     private Stream<ConsumerConfiguration> defaultConsumerConfigurations(
@@ -1069,29 +1165,33 @@ public class TestFixture implements Given<TestFixture>, When {
                 .forEach(name -> simpleNameCounts.merge(name, 1, Integer::sum));
         return handlerTypes.stream().map(handlerType -> defaultConsumerConfiguration(
                 fluxzero.client().name(), template, handlerType,
-                simpleNameCounts.get(consumerSimpleName(handlerType)) > 1));
+                simpleNameCounts.get(consumerSimpleName(handlerType)) > 1,
+                unconfiguredConsumerPrefix(handlerType)));
     }
 
-    private static Stream<ConsumerConfiguration> defaultPackageConsumerConfigurations(
+    private Stream<ConsumerConfiguration> defaultPackageConsumerConfigurations(
             String applicationName,
             ConsumerConfiguration template,
             List<Object> handlers) {
+        record PackageConsumer(String prefix, String packageName) {
+        }
         return handlers.stream()
-                .map(ReflectionUtils::asClass)
-                .filter(Objects::nonNull)
-                .map(Class::getPackageName)
+                .filter(handler -> ReflectionUtils.asClass(handler) != null)
+                .map(handler -> new PackageConsumer(unconfiguredConsumerPrefix(handler),
+                                                    ReflectionUtils.asClass(handler).getPackageName()))
                 .distinct()
-                .map(packageName -> {
+                .map(consumer -> {
                     Predicate<Object> handlerFilter = handler -> {
                         Class<?> handlerType = ReflectionUtils.asClass(handler);
                         return handlerType != null
-                               && handlerType.getPackageName().equals(packageName);
+                               && handlerType.getPackageName().equals(consumer.packageName())
+                               && unconfiguredConsumerPrefix(handler).equals(consumer.prefix());
                     };
-                    String packageKey = packageName.isBlank()
-                            ? "default" : packageName.replace('.', '_');
+                    String packageKey = consumer.packageName().isBlank()
+                            ? "default" : consumer.packageName().replace('.', '_');
                     return template.toBuilder()
                             .name(defaultApplicationConsumerName(
-                                    applicationName, "package_" + packageKey))
+                                    applicationName, consumer.prefix() + "package_" + packageKey))
                             .handlerFilter(template.getHandlerFilter().and(handlerFilter))
                             .build();
                 });
@@ -1124,10 +1224,11 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private static ConsumerConfiguration defaultConsumerConfiguration(
-            String applicationName, ConsumerConfiguration template, Class<?> handlerType, boolean includePackageName) {
+            String applicationName, ConsumerConfiguration template, Class<?> handlerType, boolean includePackageName,
+            String prefix) {
         Predicate<Object> handlerFilter = h -> ReflectionUtils.asClass(h).equals(handlerType);
         return template.toBuilder()
-                .name(defaultConsumerName(applicationName, handlerType, includePackageName))
+                .name(defaultConsumerName(applicationName, handlerType, includePackageName, prefix))
                 .handlerFilter(template.getHandlerFilter().and(handlerFilter))
                 .build();
     }
@@ -1138,10 +1239,10 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private static String defaultConsumerName(String applicationName, Class<?> handlerType,
-                                              boolean includePackageName) {
+                                              boolean includePackageName, String prefix) {
         String handlerName = includePackageName ? handlerType.getName() : consumerSimpleName(handlerType);
         String sanitizedHandlerName = handlerName.replace('.', '_').replace('$', '_');
-        return defaultApplicationConsumerName(applicationName, sanitizedHandlerName);
+        return defaultApplicationConsumerName(applicationName, prefix + sanitizedHandlerName);
     }
 
     private static String consumerSimpleName(Class<?> handlerType) {
@@ -2329,13 +2430,23 @@ public class TestFixture implements Given<TestFixture>, When {
      * Reports a handler that waits for a request which only its own consumer can handle. The asynchronous fixture runs
      * real consumers, so the wait would otherwise last until the request times out. The check runs on the handler's
      * thread when it sends the request, and only for a send that blocks until the result arrives.
+     * <p>
+     * A handler that waits for this handler's own result is waiting as well, although it runs on another thread. The
+     * fixture therefore remembers per blocking request which handlers wait for it, and includes them when the handler
+     * of that request sends a blocking request in turn. For such a handler on another thread only a consumer with a
+     * single thread counts: with more threads the consumer can still handle the request.
      */
     private void assertNoAsynchronousConsumerDeadlock(Message request, MessageType messageType, String topic) {
-        Deque<Handling> waitingHandlings = synchronous ? null : asyncHandlings.get();
-        if (waitingHandlings == null || waitingHandlings.isEmpty() || !messageType.isRequest()
+        Deque<Handling> currentHandlings = synchronous ? null : asyncHandlings.get();
+        if (currentHandlings == null || currentHandlings.isEmpty() || !messageType.isRequest()
             || !senderWaitsForResult()) {
             return;
         }
+        List<Handling> waitingHandlings = new ArrayList<>(currentHandlings);
+        for (Handling handling : currentHandlings) {
+            waitingHandlings.addAll(asyncRequestWaiters.getOrDefault(handling.message().getMessageId(), List.of()));
+        }
+        asyncRequestWaiters.put(request.getMessageId(), waitingHandlings);
         for (Object handler; (handler = unassignedAsyncHandlers.poll()) != null; ) {
             rememberConsumerAssignments(List.of(handler));
         }
@@ -2352,10 +2463,13 @@ public class TestFixture implements Given<TestFixture>, When {
             if (nestedHandler == null || nestedHandler.isPassive() || nestedHandler.getConsumers().isEmpty()) {
                 continue;
             }
-            for (Handling waiting : waitingHandlings) {
+            for (int i = 0; i < waitingHandlings.size(); i++) {
+                Handling waiting = waitingHandlings.get(i);
+                boolean otherThread = i >= currentHandlings.size();
                 ActiveHandler waitingHandler = activeHandler(waiting.message(), waiting.invoker());
                 List<ConsumerIdentity> sharedConsumers = nestedHandler.getConsumers().stream()
                         .filter(waitingHandler.getConsumers()::contains)
+                        .filter(consumer -> !otherThread || consumer.getThreads() <= 1)
                         .toList();
                 if (!sharedConsumers.isEmpty()) {
                     throw consumerDeadlock("TestFixture detected a consumer deadlock.",

@@ -462,6 +462,12 @@ public class ApplicationProperties {
      *         <td>{@code fluxzero.auth.broadMethodSelection=true}</td>
      *         <td>Let the sender choose between equally specific handler methods across declarations.</td>
      *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2026.12.22}</td>
+     *         <td>{@code fluxzero.test.isolateTestHandlers=true}</td>
+     *         <td>In a {@code TestFixture}, give handler classes from test sources that have no consumer
+     *         configuration a default consumer apart from the application's handlers.</td>
+     *     </tr>
      * </table>
      * <p>
      * Consumer delivery filtering and fifteen-minute idle reads are enabled automatically on supporting Runtime
