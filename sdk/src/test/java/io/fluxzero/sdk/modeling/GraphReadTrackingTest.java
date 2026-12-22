@@ -15,6 +15,13 @@
  */
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
+import io.fluxzero.common.serialization.JsonUtils;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.persisting.repository.ModelIdResolution;
 import io.fluxzero.common.api.ErrorResult;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelGraphEdge;
@@ -39,6 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -82,6 +91,34 @@ class GraphReadTrackingTest {
                 .valueHistory(false).root();
         assertEquals(root.get(), graph.get());
         verify(source).loadGraphValue("parent", true, Node.class, boundary, false);
+    }
+
+    @Test
+    void storedAliasIdentityRetainsCustomPinnedValueResolverWithDefaultIdentityMethods() {
+        NavigableRepository source = mock(NavigableRepository.class, CALLS_REAL_METHODS);
+        ModelReadBoundary boundary = ModelReadBoundary.at(42L);
+        when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
+        doReturn(new ModelGraphResolver.Value(parent, boundary, false)).when(source)
+                .loadGraphValue("parent", true, Node.class, boundary, false);
+        var resolution = ModelIdResolution.FUNCTIONAL;
+        String encoded = JsonUtils.asJson(
+                Map.of(attempt.lookupKey("selected", "selected", Node.class, resolution), "parent"));
+        var event = new DeserializingMessage(
+                new Message("event", Metadata.of(
+                        ModelEventMetadata.ALIAS_BINDINGS, encoded)),
+                MessageType.EVENT, null);
+        attempt.withReplayReads(source, boundary, null, () -> 42L).withReplayLookupBindings(event, "parent");
+        boolean loading = Entity.isLoading();
+        Entity.loading.set(true);
+        try {
+            assertEquals(parent.get(), read(() -> GraphState.identity(
+                    "selected", "selected", false, Node.class, source, boundary, Map.of())
+                    .valueHistory(false).trackLookup("selected", "selected", Node.class, resolution).root().get()));
+        } finally {
+            Entity.loading.set(loading);
+        }
+        verify(source).loadGraphValue("parent", true, Node.class, boundary, false);
+        verify(source, never()).loadGraphValue("selected", false, Node.class, boundary, false);
     }
 
     @Test
@@ -175,7 +212,7 @@ class GraphReadTrackingTest {
         ModelReadBoundary boundary = ModelReadBoundary.state(42L, true);
         Graph<Node> source = attempt.trackGraph(GraphState.entity(parent, 42L, repository,
                 Map.of("parent", parent), false, true, boundary, Map.of())
-                .trackLookup("selected", "selected", Node.class).root(), repository);
+                .trackLookup("selected", "selected", Node.class, ModelIdResolution.FUNCTIONAL).root(), repository);
         when(repository.loadGraph("parent", Node.class, boundary, Graph.Options.DEFAULT))
                 .thenReturn(Graphs.compose("parent", 42L, Map.of("parent", parent, "child", child),
                         List.of(new ModelGraphEdge("child", "parent", Node.class.getName(), "children", 0L, null, false)),
@@ -201,7 +238,7 @@ class GraphReadTrackingTest {
         attempt.bindGraphReads(attempt);
         Graph<AliasedNode> graph = attempt.trackGraph(GraphState.identity("selected", "selected", false,
                 AliasedNode.class, source, ModelReadBoundary.state(42L, true), Map.of())
-                .trackLookup("selected", "selected", AliasedNode.class).root(), source);
+                .trackLookup("selected", "selected", AliasedNode.class, ModelIdResolution.FUNCTIONAL).root(), source);
         assertEquals(AliasedNode.class, read(() -> graph.knownType().orElseThrow()));
         assertEquals("AliasedNode", read(graph::modelName));
         assertTrue(graph.isStrict());
@@ -238,7 +275,7 @@ class GraphReadTrackingTest {
         when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
         Graph<Node> graph = attempt.trackGraph(GraphState.entity(parent, 42L, source,
                 Map.of("parent", parent), false, true, boundary, Map.of())
-                .trackLookup("selected", "selected", Node.class).root(), source);
+                .trackLookup("selected", "selected", Node.class, ModelIdResolution.FUNCTIONAL).root(), source);
         Graph<Node> current = read(() -> graph.current().current());
         assertTrue(attempt.readAliasIds(ModelConflictPolicy.ACCEPT).isEmpty());
         attempt.collectReads(new HashSet<>());

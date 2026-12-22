@@ -172,15 +172,20 @@ public final class Graphs {
                 throw new UnsupportedOperationException("Transactional Graph reads require a ModelGraphResolver");
             }
             ModelReadBoundary boundary = context.graphReadBoundary();
-            ModelGraphResolver.Identity identity = resolution.resolveIdentity(resolver, modelId, requestedType, boundary, false);
+            String primary = resolution.primaryId(modelId, requestedType);
+            String bound = context.replayLookup(modelId, primary, requestedType, resolution);
+            ModelGraphResolver.Identity identity = bound == null
+                    ? resolution.resolveIdentity(resolver, modelId, requestedType, boundary, false)
+                    : ModelIdResolution.EXACT.resolveIdentity(resolver, bound, requestedType, boundary, false);
             if (identity == null) {
                 throw new UnsupportedOperationException("Transactional untyped Graph reads require identity metadata");
             }
             Map<String, Entity<?>> models = context.graphEntities();
             ModelBatchScope.Snapshot snapshot = resolver.graphStagedValues(boundary).withValues(models);
-            String primary = resolution.primaryId(modelId, requestedType);
-            Entity<?> overlay = snapshot.overlayIdentity(primary, requestedType, identity.modelId(), identity.hasIdentity());
-            if ((overlay == null ? !identity.present() : overlay.isEmpty()) && !primary.equals(modelId.toString())) {
+            Entity<?> overlay = bound == null
+                    ? snapshot.overlayIdentity(primary, requestedType, identity.modelId(), identity.hasIdentity())
+                    : snapshot.overlayExactIdentity(bound, requestedType);
+            if (bound == null && (overlay == null ? !identity.present() : overlay.isEmpty()) && !primary.equals(modelId.toString())) {
                 Entity<?> alias = snapshot.overlayIdentity(modelId.toString(), requestedType,
                                                            identity.modelId(), identity.hasIdentity());
                 if (alias != null && alias.isPresent()
@@ -193,7 +198,7 @@ public final class Graphs {
                     ? GraphState.identity(identity.modelId(), identity.modelId(), true, type, repository, boundary, models)
                             .retainIdentity(identity)
                     : GraphState.entity(overlay, context.readStateIndex(), repository, models, false, true, boundary, Map.of());
-            state.trackLookup(modelId, primary, requestedType);
+            state.trackLookup(modelId, primary, requestedType, resolution);
             return context.trackGraph(state.valueHistory(false).batchSnapshot(snapshot).root(), repository);
         }
         if (repository instanceof ModelGraphResolver resolver) {
@@ -367,12 +372,14 @@ public final class Graphs {
             throw new UnsupportedOperationException("Transactional Graph reads require a ModelGraphResolver");
         }
         Map<String, Entity<?>> models = context.graphEntities();
-        Entity<?> loaded = models.get(repositoryId);
+        String bound = exact ? null : context.replayLookup(requestedId, repositoryId, type, resolution);
+        Entity<?> loaded = models.get(bound == null ? repositoryId : bound);
+        if (loaded != null && bound != null && !bound.equals(loaded.id().toString())) { loaded = null; }
         ModelReadBoundary boundary = context.graphReadBoundary();
         GraphState state = loaded != null && type.isAssignableFrom(loaded.type())
                 ? GraphState.entity(loaded, context.readStateIndex(), repository, models, false, true, boundary, Map.of())
                 : GraphState.identity(requestedId, repositoryId, resolution, type, repository, boundary, models);
-        if (!exact && (loaded == null || loaded.isEmpty())) { state.trackLookup(requestedId, repositoryId, type); }
+        if (!exact) { state.trackLookup(requestedId, repositoryId, type, resolution); }
         return context.trackGraph(state.valueHistory(false).batchSnapshot(
                 ((ModelGraphResolver) repository).graphStagedValues(boundary).withValues(models)).root(), repository);
     }
@@ -934,11 +941,45 @@ final class GraphState {
     private volatile ModelGraphResolver.Value sourceRead;
     private volatile ModelGraphResolver.Identity identityRead;
     private AliasLookup aliasLookup;
+    private CommitAttempt replayLookupContext;
+    private volatile LookupKey retainedLookupKey;
+    private record LookupKey(String scope, String key) {}
 
     /** Keep the requested lookup separate from the canonical identity, also in normalized untyped views. */
-    GraphState trackLookup(Object requested, String primary, Class<?> type) {
-        aliasLookup = new AliasLookup(this, requested.toString(), primary, type);
+    GraphState trackLookup(Object requested, String primary, Class<?> type, ModelIdResolution resolution) {
+        aliasLookup = new AliasLookup(this, requested.toString(), primary, type, resolution);
+        CommitAttempt replay = CommitAttempt.currentReplayContext(repository);
+        if (replay != null) {
+            replayLookupContext = replay;
+        }
         return this;
+    }
+
+    Class<?> lookupType() { return aliasLookup.source().root.data().type(); }
+
+    void readLookup(CommitAttempt context, BiConsumer<String, String> consumer) {
+        if (aliasLookup == null) { return; }
+        GraphState source = aliasLookup.source();
+        NodeData data = source.root.data();
+        if (source.identityRead == null && source.sourceRead == null && !data.entityResolved) { return; }
+        String scope = context.lookupScope();
+        LookupKey retained = source.retainedLookupKey;
+        if (retained == null || !retained.scope().equals(scope)) {
+            source.retainedLookupKey = retained = new LookupKey(scope, context.lookupKey(
+                    aliasLookup.requested(), aliasLookup.primary(), aliasLookup.type(), aliasLookup.resolution()));
+        }
+        consumer.accept(retained.key(), data.id());
+    }
+
+    private String replayLookup(ModelReadBoundary selected) {
+        if (replayLookupContext == null || selected.before()) { return null; }
+        ModelReadBoundary input = replayLookupContext.graphReadBoundary();
+        boolean matches = input.commitId() == null
+                ? selected.commitId() == null && selected.eventIndex() == null
+                  && Objects.equals(selected.stateIndex(), input.stateIndex())
+                : input.commitId().equals(selected.commitId()) && Objects.equals(input.substep(), selected.substep());
+        return !matches ? null : replayLookupContext.replayLookup(aliasLookup.requested(), aliasLookup.primary(),
+                aliasLookup.type(), aliasLookup.resolution());
     }
 
     void readAliases(BiConsumer<String, String> consumer) {
@@ -947,7 +988,8 @@ final class GraphState {
 
     boolean hasAliasReads() { return aliasLookup != null; }
 
-    private record AliasLookup(GraphState source, String requested, String primary, Class<?> type) {
+    private record AliasLookup(GraphState source, String requested, String primary, Class<?> type,
+                               ModelIdResolution resolution) {
         void read(BiConsumer<String, String> consumer) {
             NodeData data = source.root.data();
             ModelGraphResolver.Identity identity = source.identityRead;
@@ -1460,7 +1502,10 @@ final class GraphState {
             NodeData node, ModelBatchScope.Snapshot snapshot, ModelReadBoundary selected) {
         NodeData.LazyIdentity identity = (NodeData.LazyIdentity) node.resolution;
         ModelGraphResolver resolver = (ModelGraphResolver) repository;
-        ModelGraphResolver.Identity loaded = exactBoundary && !historicalValues
+        String bound = replayLookup(selected);
+        ModelGraphResolver.Identity loaded = bound != null
+                ? ModelIdResolution.EXACT.resolveIdentity(resolver, bound, node.type(), selected, false)
+                : exactBoundary && !historicalValues
                 ? identity.resolution().resolveIdentity(resolver, identity.exact() ? node.id : identity.requestedId(),
                         node.type(), selected, false)
                 : identity.resolution().resolveIdentity(resolver, identity.exact() ? node.id : identity.requestedId(),
@@ -1468,10 +1513,11 @@ final class GraphState {
         if (loaded == null) {
             return null;
         }
-        Entity<?> overlay = identity.exact() ? snapshot.overlayExactIdentity(node.id, node.type())
+        Entity<?> overlay = bound != null ? snapshot.overlayExactIdentity(bound, node.type())
+                : identity.exact() ? snapshot.overlayExactIdentity(node.id, node.type())
                 : snapshot.overlayIdentity(node.id, node.type(), loaded.modelId(), loaded.hasIdentity());
         boolean present = overlay == null ? loaded.present() : overlay.isPresent();
-        if (!identity.exact() && !present && !node.id.equals(identity.requestedId().toString())) {
+        if (bound == null && !identity.exact() && !present && !node.id.equals(identity.requestedId().toString())) {
             Entity<?> alias = snapshot.overlayIdentity(identity.requestedId().toString(), node.type(),
                                                        loaded.modelId(), loaded.hasIdentity());
             if (alias != null && alias.isPresent()
@@ -1503,7 +1549,10 @@ final class GraphState {
             initialSnapshot = resolver.graphStagedValues(boundary);
         }
         NodeData.LazyIdentity identity = (NodeData.LazyIdentity) node.resolution;
-        ModelGraphResolver.Value loaded = exactBoundary && !historicalValues
+        String bound = replayLookup(boundary);
+        ModelGraphResolver.Value loaded = bound != null
+                ? boundSourceValue(resolver, bound, node.type(), boundary)
+                : exactBoundary && !historicalValues
                 ? identity.resolution().loadValue(resolver, identity.exact() ? node.id : identity.requestedId(),
                                           node.type(), boundary, false)
                 : identity.resolution().loadValue(resolver, identity.exact() ? node.id : identity.requestedId(),
@@ -1514,8 +1563,29 @@ final class GraphState {
         return entity;
     }
 
+    private static ModelGraphResolver.Value boundSourceValue(
+            ModelGraphResolver resolver, String bound, Class<?> type, ModelReadBoundary boundary) {
+        ModelGraphResolver.Identity identity = ModelIdResolution.EXACT.resolveIdentity(
+                resolver, bound, type, boundary, false);
+        if (identity != null) {
+            return new ModelGraphResolver.Value(identity.entity().get(), identity.boundary(), identity.historical());
+        }
+        // Identity metadata is optional for custom resolvers; retain their exact value-based contract.
+        ModelGraphResolver.Value value = ModelIdResolution.EXACT.loadValue(resolver, bound, type, boundary, false);
+        if (!bound.equals(value.entity().id().toString())) {
+            throw new IllegalStateException("Exact Model lookup redirected stored identity " + bound);
+        }
+        return value;
+    }
+
     private Entity<?> overlaySource(ModelBatchScope.Snapshot snapshot, NodeData node,
                                     NodeData.LazyIdentity identity, Entity<?> durable, ModelReadBoundary readBoundary) {
+        String bound = replayLookup(readBoundary);
+        if (bound != null) {
+            Entity<?> overlay = snapshot.overlayExactIdentity(bound, node.type());
+            Entity<?> known = knownModels.get(bound);
+            return known != null && bound.equals(known.id().toString()) ? known : overlay == null ? durable : overlay;
+        }
         Entity<?> overlay = identity.exact() ? snapshot.overlayExactIdentity(node.id, node.type()) : null;
         Entity<?> entity = identity.exact() ? (overlay == null ? durable : overlay)
                 : snapshot.overlay(node.id, node.type(), durable);
@@ -1699,8 +1769,11 @@ final class GraphState {
 
         synchronized Entity<?> sourceValue(NodeData node) {
             NodeData.LazyIdentity identity = (NodeData.LazyIdentity) node.resolution;
-            ModelGraphResolver.Value loaded = identity.resolution().loadValue(resolver,
-                    identity.exact() ? node.id : identity.requestedId(), node.type(), boundary);
+            String bound = replayLookup(boundary);
+            ModelGraphResolver.Value loaded = bound != null
+                    ? boundSourceValue(resolver, bound, node.type(), boundary)
+                    : identity.resolution().loadValue(resolver,
+                            identity.exact() ? node.id : identity.requestedId(), node.type(), boundary);
             if (boundary.stateIndex() != null && !boundary.stateIndex().equals(loaded.boundary().stateIndex())) {
                 throw new IllegalStateException("Graph source value changed its pinned boundary");
             }

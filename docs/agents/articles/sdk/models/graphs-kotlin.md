@@ -328,7 +328,16 @@ current alias table even for historical Model reads; the selected canonical ID o
 with the value/relationship boundary. Alias reassignment cannot redirect that Graph. Inside a Model mutation,
 consumed alias lookups also participate in commit conflict detection, including absent aliases, `id()` and
 relation-only access. Exact-ID reads remain independent of alias mappings. Root lookup errors are not empty child
-collections. This does not add historical alias reconstruction; the initial lookup still uses the current mapping.
+collections.
+
+Model/Graph lookups consumed inside `@Apply` retain their selected identity in SDK-owned event metadata. Replay
+uses that identity at its original input boundary instead of resolving the alias again. Directly consumed root
+overlays are retained; this does not add general same-substep descendant-overlay reconstruction.
+Later alias changes cannot redirect the lookup; an erased owner remains absent rather than selecting its new
+alias owner. Unused lazy Graphs add no binding. Readers must understand these bindings; older events without them
+cannot recover former alias ownership. Explicit historical Graph lookup still starts from the current alias
+mapping: no historical alias catalogue is introduced. The Runtime stores and forwards these metadata values
+without parsing their SDK-owned format.
 Remote alias navigation requires the accompanying Runtime update: alias heads use the existing general
 transport to preserve both requested and canonical IDs; non-alias compact replies remain unchanged.
 

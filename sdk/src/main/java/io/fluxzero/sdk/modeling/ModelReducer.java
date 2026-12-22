@@ -399,6 +399,8 @@ public final class ModelReducer {
             try {
                 result = message.apply(ignored -> CommitAttempt.withGraphReads(beginState,
                         () -> ModelApplyPublicationGuard.run(handler.executable(),
+                                handler.receiverModelType() == null ? null : beginState.resolve(handler.receiverModelType(), null),
+                                handler.modelHandler() ? CommitAttempt.LookupPhase.MODEL : CommitAttempt.LookupPhase.PAYLOAD,
                                 () -> directApply.invoker().invoke(receiver, (Object) message.getPayload()))));
             } finally {
                 beginState.collectReads(previousReads);
@@ -541,6 +543,9 @@ public final class ModelReducer {
         }
         LinkedHashMap<String, AppliedValue> result = new LinkedHashMap<>(values);
         elements.forEach((modelId, plan) -> {
+            if (Entity.isLoading() && beginState.replayElements != null && !beginState.replayElements.contains(modelId)) {
+                return;
+            }
             for (MutationPlan.CompiledHandler handler : plan.applies()) {
                 AppliedValue current = result.get(modelId);
                 if (current.value() == null) {
@@ -565,7 +570,7 @@ public final class ModelReducer {
                         continue;
                     }
                     value = CommitAttempt.withGraphReads(context, () -> ModelApplyPublicationGuard.run(
-                            invoker.getMethod(), invoker::invoke));
+                            invoker.getMethod(), modelId, CommitAttempt.LookupPhase.ELEMENT, invoker::invoke));
                 } finally {
                     context.collectReads(previous);
                     beginState.attachTo(message);
@@ -577,7 +582,7 @@ public final class ModelReducer {
                 }
                 // The originating apply stays the write's handler: it decides how the target was resolved.
                 result.put(modelId, new AppliedValue(modelId, current.modelType(), value, current.handler(),
-                                                     current.effect().then(handler.effect())));
+                                                     current.effect().then(handler.effect()), current.payloadProducer(), true));
             }
         });
         return result;
@@ -737,13 +742,19 @@ public final class ModelReducer {
                 if (mismatch != null) { mismatches.add(mismatch); }
                 continue;
             }
-            Object result = ModelApplyPublicationGuard.run(invoker.getMethod(), invoker::invoke);
-            IncompatibleApply mismatch = factoryConflict(compiledHandler, context, result);
-            if (mismatch != null) {
-                mismatches.add(mismatch);
-                continue;
-            }
-            List<?> values = MutationPlan.applyResults(handler, result);
+            List<?> values = ModelApplyPublicationGuard.run(invoker.getMethod(),
+                    handler.receiverModelType() == null ? null : context.resolve(handler.receiverModelType(), null),
+                    handler.modelHandler() ? CommitAttempt.LookupPhase.MODEL : CommitAttempt.LookupPhase.PAYLOAD, () -> {
+                        Object result = invoker.invoke();
+                        IncompatibleApply mismatch = factoryConflict(compiledHandler, context, result);
+                        if (mismatch != null) {
+                            mismatches.add(mismatch);
+                            return null;
+                        }
+                        // A returned collection may evaluate user code while being traversed.
+                        return MutationPlan.applyResults(handler, result);
+                    });
+            if (values == null) { continue; }
             for (int resultIndex = 0; resultIndex < values.size(); resultIndex++) {
                 results = addApplyResult(
                         results, compiledHandler,
@@ -835,7 +846,7 @@ public final class ModelReducer {
         }
         LinkedHashMap<String, Object> staged = new LinkedHashMap<>(values.size());
         values.forEach((modelId, value) -> staged.put(modelId, value.value()));
-        return context.withValues(staged);
+        return context.withValues(staged).withLookupOverlay(values);
     }
 
     private List<Change> finishApply(
@@ -1326,12 +1337,18 @@ public final class ModelReducer {
                 effect);
     }
 
-    private record AppliedValue(
+    record AppliedValue(
             String modelId,
             Class<?> modelType,
             Object value,
             MutationPlan.CompiledHandler handler,
-            MutationPlan.EffectOverrides effect) {
+            MutationPlan.EffectOverrides effect, MutationPlan.CompiledHandler payloadProducer, boolean elementApplied) {
+
+        AppliedValue(String modelId, Class<?> modelType, Object value, MutationPlan.CompiledHandler handler,
+                     MutationPlan.EffectOverrides effect) {
+            this(modelId, modelType, value, handler, effect,
+                    handler == null || handler.method().modelHandler() ? null : handler, false);
+        }
 
         private AppliedValue then(AppliedValue addition) {
             if (!EntityMetadata.compatibleTypes(modelType, addition.modelType)) {
@@ -1344,7 +1361,8 @@ public final class ModelReducer {
                     modelType.isAssignableFrom(addition.modelType)
                             ? addition.modelType : modelType,
                     addition.value, addition.handler,
-                    effect.then(addition.effect));
+                    effect.then(addition.effect), addition.payloadProducer == null ? payloadProducer : addition.payloadProducer,
+                    elementApplied || addition.elementApplied);
         }
     }
 

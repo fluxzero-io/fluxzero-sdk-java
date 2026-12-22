@@ -39,6 +39,10 @@ import java.lang.annotation.Target;
  * over an equal alias. Aliases which are intentionally local to one aggregate tree should not be exposed as independent-model
  * aliases.
  * <p>
+ * Model and Graph lookups consumed inside {@code @Apply} retain their selected identity in event metadata, so a
+ * later alias reassignment cannot redirect replay. Events without such bindings cannot recover former ownership;
+ * explicit historical Graph lookup still starts from the current alias mapping.
+ * <p>
  * With {@code fluxzero.model.aliasTargets=true}, a mutation property with the same name as an alias property selects
  * through that alias when no explicit Graph, association, primary-ID property or typed ID selects the Model.
  * Alias prefix/postfix settings apply to the selector. Several alias properties (or collection values) must select

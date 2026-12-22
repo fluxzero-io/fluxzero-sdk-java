@@ -361,22 +361,65 @@ public final class MutationPlan {
          */
         public MutationPlan compileReplay(Class<?> payloadType, Class<?> modelType) {
             return replayPlans.computeIfAbsent(
-                    new ReplayKey(payloadType, modelType), this::compileReplay);
+                    new ReplayKey(payloadType, modelType, Set.of(), false), this::compileReplay);
+        }
+
+        /** Includes only payload overlays consumed by this target's stored Apply invocations. */
+        public MutationPlan compileReplay(Class<?> payloadType, Class<?> modelType,
+                                          DeserializingMessage event, String targetId) {
+            if (!CommitAttempt.hasReplayLookupOverlays(event.getMetadata().get(
+                    io.fluxzero.common.api.modeling.ModelEventMetadata.ALIAS_BINDINGS))) {
+                return compileReplay(payloadType, modelType);
+            }
+            Set<String> unboundReaders = EntityMetadata.of(modelType).applyMethods().stream()
+                    .filter(handler -> handler.receiverModelType() == null
+                                       && EntityMetadata.acceptsPayload(handler, payloadType))
+                    .map(handler -> CommitAttempt.lookupMethodSignature(handler.executable())).collect(java.util.stream.Collectors.toSet());
+            CommitAttempt.ReplayOverlays overlays = CommitAttempt.replayLookupOverlays(event, targetId, unboundReaders);
+            return overlays.producers().isEmpty() ? compileReplay(payloadType, modelType)
+                    : replayPlans.computeIfAbsent(new ReplayKey(payloadType, modelType, overlays.producers(), overlays.elementTarget()),
+                                                  this::compileReplay);
         }
 
         private MutationPlan compileReplay(ReplayKey key) {
+            Set<String> overlayTypes = new LinkedHashSet<>();
+            Set<String> overlayWriters = new LinkedHashSet<>();
+            List<EntityMetadata.HandlerMethod> payloadHandlers = EntityMetadata.of(key.payloadType()).applyMethods();
+            for (String overlay : key.overlays()) {
+                int separator = overlay.indexOf('\n');
+                String type = overlay.substring(0, separator);
+                String writer = overlay.substring(separator + 1);
+                overlayTypes.add(type);
+                if (writer.isEmpty()) { continue; } // An embedded-only change needs its owning Model plan.
+                if (payloadHandlers.stream().anyMatch(handler -> CommitAttempt.lookupMethodSignature(handler.executable()).equals(writer))) {
+                    overlayWriters.add(writer);
+                } else {
+                    var candidates = payloadHandlers.stream().filter(handler -> handler.targetModelTypes().stream()
+                            .anyMatch(target -> target.getName().equals(type))).toList();
+                    if (candidates.size() != 1) {
+                        throw new io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException(
+                                "Stored Model lookup requires an unavailable or ambiguous payload writer: " + writer);
+                    }
+                    overlayWriters.add(CommitAttempt.lookupMethodSignature(candidates.getFirst().executable()));
+                }
+            }
             LinkedHashSet<EntityMetadata.HandlerMethod> selected = new LinkedHashSet<>();
             EntityMetadata.of(key.payloadType()).applyMethods().stream()
                     .filter(handler -> handler.dynamicApplyResult()
+                                       || overlayWriters.contains(CommitAttempt.lookupMethodSignature(handler.executable()))
                                        || handler.targetModelTypes().stream()
                                                .anyMatch(target -> EntityMetadata.compatibleTypes(
                                                        target, key.modelType())))
                     .forEach(selected::add);
             EntityMetadata.of(key.modelType()).applyMethods().stream()
+                    .filter(handler -> !key.elementTarget())
                     .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType()))
                     .forEach(selected::add);
             List<EntityMetadata.HandlerMethod> handlers = List.copyOf(selected);
-            List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(key.payloadType(), List.of(key.modelType()));
+            List<Class<?>> overlayModels = new ArrayList<>();
+            overlayModels.add(key.modelType());
+            overlayTypes.stream().map(ReflectionUtils::classForName).forEach(overlayModels::add);
+            List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(key.payloadType(), overlayModels);
             DirectSingleTargetApply direct = embedded.isEmpty() && handlers.size() == 1
                     && handlers.getFirst().targetModelTypes().size() == 1
                     && EntityMetadata.compatibleTypes(
@@ -388,7 +431,7 @@ public final class MutationPlan {
                     ModelCommitPolicy.SYNC_AFTER_HANDLER, !handlers.isEmpty() || !embedded.isEmpty(), false);
         }
 
-        private record ReplayKey(Class<?> payloadType, Class<?> modelType) {
+        private record ReplayKey(Class<?> payloadType, Class<?> modelType, Set<String> overlays, boolean elementTarget) {
         }
 
     }
@@ -633,12 +676,12 @@ public final class MutationPlan {
         if (result == null) {
             throw new IllegalStateException(
                     "Apply %s returned null instead of a model collection"
-                            .formatted(handler.executable().toGenericString()));
+                            .formatted(CommitAttempt.lookupMethodSignature(handler.executable())));
         }
         if (!(result instanceof Collection<?> values)) {
             throw new IllegalStateException(
                     "Apply %s returned %s instead of a model collection"
-                            .formatted(handler.executable().toGenericString(), result.getClass().getName()));
+                            .formatted(CommitAttempt.lookupMethodSignature(handler.executable()), result.getClass().getName()));
         }
         List<Object> snapshot = new ArrayList<>(values.size());
         int index = 0;
@@ -646,7 +689,7 @@ public final class MutationPlan {
             if (value == null) {
                 throw new IllegalStateException(
                         "Apply %s returned a null model at collection index %d; use Graph.delete() for deletion"
-                                .formatted(handler.executable().toGenericString(), index));
+                                .formatted(CommitAttempt.lookupMethodSignature(handler.executable()), index));
             }
             snapshot.add(value);
             index++;
@@ -663,7 +706,7 @@ public final class MutationPlan {
             if (result != null && !targetType.isInstance(result)) {
                 throw new IllegalStateException(
                         "Apply %s returned %s instead of %s%s".formatted(
-                                handler.executable().toGenericString(), result.getClass().getName(),
+                                CommitAttempt.lookupMethodSignature(handler.executable()), result.getClass().getName(),
                                 targetType.getName(),
                                 handler.collectionApplyResult() ? " at collection index " + resultIndex : ""));
             }
@@ -672,13 +715,13 @@ public final class MutationPlan {
         if (result == null) {
             throw new IllegalStateException(
                     "Apply %s returned null for a dynamically typed model result"
-                            .formatted(handler.executable().toGenericString()));
+                            .formatted(CommitAttempt.lookupMethodSignature(handler.executable())));
         }
         EntityMetadata metadata = EntityMetadata.validate(result.getClass());
         if (!metadata.isModel()) {
             throw new IllegalStateException(
                     "Apply %s returned %s%s, which is not annotated with @Model".formatted(
-                            handler.executable().toGenericString(), result.getClass().getName(),
+                            CommitAttempt.lookupMethodSignature(handler.executable()), result.getClass().getName(),
                             handler.collectionApplyResult() ? " at collection index " + resultIndex : ""));
         }
         return result.getClass();

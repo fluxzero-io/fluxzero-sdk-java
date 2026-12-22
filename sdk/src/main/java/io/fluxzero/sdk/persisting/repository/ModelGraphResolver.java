@@ -116,11 +116,15 @@ public interface ModelGraphResolver {
         return exact ? null : resolveGraphIdentity(modelId, modelType, boundary);
     }
 
-    /** Resolves metadata at a pinned boundary with an explicit current versus historical value contract. */
+    /**
+     * Resolves metadata at a pinned boundary with an explicit current versus historical value contract.
+     * Returns {@code null} when the optional metadata path does not support this mode; the caller can then
+     * use {@link #loadGraphValue(Object, boolean, Class, ModelReadBoundary, boolean)}.
+     */
     default Identity resolveGraphIdentity(Object modelId, boolean exact, Class<?> modelType,
                                           ModelReadBoundary boundary, boolean historical) {
         if (historical != boundary.historical()) {
-            throw new UnsupportedOperationException("Repository does not support pinned current Graph identities");
+            return null;
         }
         return resolveGraphIdentity(modelId, exact, modelType, boundary);
     }

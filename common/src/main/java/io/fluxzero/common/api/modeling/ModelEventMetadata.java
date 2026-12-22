@@ -41,7 +41,11 @@ public final class ModelEventMetadata {
      */
     public static final String SUBSTEP = "$modelCommitSubstep";
 
-    /** Canonical property-qualified Model references observed by this substep, encoded as a JSON string map. */
+    /**
+     * SDK-owned replay bindings observed by this substep, encoded as a JSON string map. Includes property-qualified
+     * references and internal invocation-qualified Model/Graph lookups and their required staged inputs.
+     * The Runtime preserves this value without interpreting its keys or embedded format.
+     */
     public static final String ALIAS_BINDINGS = "$modelAliasBindings";
 
     /**

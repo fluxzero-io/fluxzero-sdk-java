@@ -27,6 +27,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -218,8 +219,347 @@ class ManualGraphReplayTest {
         }
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "model,moved", "graph,moved", "untyped,moved",
+            "model,removed", "graph,assigned", "model,staged",
+            "literal,moved", "untyped-graph,moved", "identity,moved", "present,removed", "unused,moved", "repeat,moved", "children,moved"
+    })
+    void replayResolvesAliasAtApplyInput(String route, String change) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", change.equals("assigned") ? null : "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            if (route.equals("children")) { run(app, new PutAliasChild("child", "a")); }
+            var observe = new ObserveAliasValue("receipt", route);
+            run(app, change.equals("staged") ? new SetAndObserveAlias(observe) : observe);
+            int expected = switch (change) {
+                case "assigned" -> -1;
+                case "staged" -> 3;
+                default -> 1;
+            };
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().observed()).intValue());
+
+            var stored = app.client().getEventStoreClient().getModelEvents(new io.fluxzero.common.api.modeling.GetModelEvents(
+                    List.of(new io.fluxzero.common.api.modeling.ModelEventStreamRequest("receipt", -1, 10)),
+                    io.fluxzero.common.api.modeling.ModelReadBoundary.current(), 0));
+            String bindings = stored.getPayloads().getFirst().getEvent().getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS);
+            if (route.equals("unused")) { assertNull(bindings); } else { assertTrue(bindings.contains("$lookup:v1:")); }
+            run(app, new SetAlias("a", null, 1));
+            if (!change.equals("removed")) {
+                run(app, new SetAlias("b", "selected", 2));
+            }
+            app.cache().clear();
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().observed()).intValue());
+        }
+    }
+
+    private static void run(Fluxzero app, Object command) {
+        app.apply(fc -> fc.executeModelCommit(Message.asMessage(command)).join());
+    }
+
+    @Test
+    void firstAliasReadInModelPhaseRetainsItsBinding() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            run(app, new ObserveInModelPhase("receipt"));
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+            run(app, new SetAlias("a", null, 1));
+            run(app, new SetAlias("b", "selected", 2));
+            app.cache().clear();
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+        }
+    }
+
     @Model(searchable = false)
-    record AliasedCounter(@EntityId(prefix = "counter-") String id, @Alias String alias, int value) {}
+    record ModelPhaseReceipt(@EntityId String receiptId, int observed) {
+        @Apply ModelPhaseReceipt after(PhaseAliasUpdate event) {
+            return new ModelPhaseReceipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).get().value());
+        }
+        @Apply ModelPhaseReceipt after(MoveAliasInPayload event) {
+            return new ModelPhaseReceipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).get().value());
+        }
+        @Apply ModelPhaseReceipt after(ObserveInModelPhase event) {
+            return new ModelPhaseReceipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).get().value());
+        }
+    }
+
+    record ObserveInModelPhase(String receiptId) {
+        @Apply ModelPhaseReceipt apply() { return new ModelPhaseReceipt(receiptId, 0); }
+    }
+
+    @Test
+    void eachSubstepRetainsItsOwnAliasSelection() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            run(app, new ObserveAcrossAliasMove());
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("first", Receipt.class).get().observed()).intValue());
+            assertEquals(2, app.apply(fc -> Fluxzero.loadModel("second", Receipt.class).get().observed()).intValue());
+            run(app, new SetAlias("b", null, 2));
+            run(app, new SetAlias("a", "selected", 3));
+            app.cache().clear();
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("first", Receipt.class).get().observed()).intValue());
+            assertEquals(2, app.apply(fc -> Fluxzero.loadModel("second", Receipt.class).get().observed()).intValue());
+        }
+    }
+
+    record ObserveAcrossAliasMove() {
+        @InterceptApply List<Object> split() {
+            return List.of(new ObserveAliasValue("first", "graph"), new SetAlias("a", null, 1),
+                    new SetAlias("b", "selected", 2), new ObserveAliasValue("second", "graph"));
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true"})
+    void aliasReadsBeforeAndAfterPayloadOverlayRetainTheirOwnIdentities(boolean lazy, boolean created) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", "selected", 1));
+            if (!created) { run(app, new SetAlias("b", null, 2)); }
+            run(app, new SeedLookupDependency("dependency"));
+            run(app, new MoveAliasInPayload("receipt", lazy));
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+            run(app, new SetAlias("b", null, 2));
+            run(app, new SetAlias("a", "selected", 3));
+            app.modelRepository().deleteModel("dependency", io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE).join();
+            app.cache().clear();
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+        }
+    }
+
+    record MoveAliasInPayload(String receiptId, boolean lazy) {
+        @Apply List<AliasedCounter> move() {
+            List<AliasedCounter> result = List.of(new AliasedCounter("a", null, 1), new AliasedCounter("b", "selected", 9));
+            if (lazy) {
+                return new java.util.AbstractList<>() {
+                    @Override public AliasedCounter get(int index) {
+                        assertEquals(1, Fluxzero.loadGraph("selected", AliasedCounter.class).get().value());
+                        return result.get(index);
+                    }
+                    @Override public int size() { return result.size(); }
+                };
+            }
+            assertEquals(1, Fluxzero.loadGraph("selected", AliasedCounter.class).get().value());
+            return result;
+        }
+        @Apply ModelPhaseReceipt receipt() { return new ModelPhaseReceipt(receiptId, 0); }
+        @Apply List<AliasedCounter> unrelated() {
+            int value = Fluxzero.loadModel("dependency", Receipt.class).get().observed();
+            return List.of(new AliasedCounter("unrelated", null, value));
+        }
+    }
+
+    record SeedLookupDependency(String receiptId) {
+        @Apply Receipt apply() { return new Receipt(receiptId, 7); }
+    }
+
+    @Model(searchable = false)
+    record AliasChild(@EntityId String childId,
+                      @Parent(value = AliasedCounter.class, pathInParent = "children") String parent) {}
+
+    record PutAliasChild(String childId, String parent) {
+        @Apply AliasChild apply() { return new AliasChild(childId, parent); }
+    }
+
+    @Test
+    void replayRestoresOnlyRequiredEarlierElementsOfTheSameModelType() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SeedLookupDependency("dependency"));
+            run(app, new CreateAliasElements());
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("b", AliasElement.class).get().value()).intValue());
+            app.modelRepository().deleteModel("dependency", io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE).join();
+            app.cache().clear();
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("b", AliasElement.class).get().value()).intValue());
+        }
+    }
+
+    record CreateAliasElements() {
+        @Apply List<AliasElement> apply() {
+            return List.of(new AliasElement("a", "element-a", 1), new AliasElement("b", null, 0),
+                    new AliasElement("c", null, 0));
+        }
+    }
+
+    @Test
+    void replayDoesNotFollowAnElementPhaseAfterTheObservedPayloadValue() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SeedLookupDependency("dependency"));
+            run(app, new CreateReverseAliasElements());
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("b", ReverseAliasElement.class).get().value()).intValue());
+            app.modelRepository().deleteModel("dependency", io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE).join();
+            app.cache().clear();
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("b", ReverseAliasElement.class).get().value()).intValue());
+        }
+    }
+
+    record CreateReverseAliasElements() {
+        @Apply List<ReverseAliasElement> elements() {
+            return List.of(new ReverseAliasElement("b", null, 0), new ReverseAliasElement("a", "element-a", 1));
+        }
+        @Apply List<AliasedCounter> other() {
+            return List.of(new AliasedCounter("d", "element-d", Fluxzero.loadModel("dependency", Receipt.class).get().observed()));
+        }
+    }
+
+    @Model(searchable = false)
+    record ReverseAliasElement(@EntityId String id, @Alias String alias, int value) {
+        @Apply ReverseAliasElement after(CreateReverseAliasElements event) {
+            int next = id.equals("b") ? Fluxzero.loadGraph("element-a", ReverseAliasElement.class).get().value()
+                    : Fluxzero.loadGraph("element-d", AliasedCounter.class).get().value();
+            return new ReverseAliasElement(id, alias, next);
+        }
+    }
+    @Model(searchable = false)
+    record AliasElement(@EntityId String id, @Alias String alias, int value) {
+        @Apply AliasElement after(CreateAliasElements event) {
+            int next = switch (id) {
+                case "a" -> 9;
+                case "b" -> Fluxzero.loadGraph("element-a", AliasElement.class).get().value();
+                default -> Fluxzero.loadModel("dependency", Receipt.class).get().observed();
+            };
+            return new AliasElement(id, alias, next);
+        }
+    }
+
+    @Test
+    void replayDoesNotAdvanceAnotherModelsFinalApplyPhase() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            run(app, new PhaseAliasUpdate("a", "receipt"));
+            assertEquals(10, app.apply(fc -> Fluxzero.loadModel("a", AliasedCounter.class).get().value()).intValue());
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+            run(app, new SetAlias("a", null, 1));
+            run(app, new SetAlias("b", "selected", 2));
+            app.cache().clear();
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+        }
+    }
+
+    record PhaseAliasUpdate(String counterId, String receiptId) {
+        @Apply AliasedCounter update(@Association("counterId") AliasedCounter before) {
+            return new AliasedCounter(before.id(), before.alias(), 9);
+        }
+        @Apply ModelPhaseReceipt receipt() { return new ModelPhaseReceipt(receiptId, 0); }
+    }
+
+    @Test
+    void aliasReadsRestoreEmbeddedOnlyChangesBeforeTheModelPhase() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("nested-owner", "nested", 1));
+            run(app, new PutEmbeddedAlias("root", "embedded", 1));
+            run(app, new PutEmbeddedAlias("other", null, 2));
+            run(app, new ObserveEmbedded(new EmbeddedAliasId("root"), "receipt", "part"));
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", EmbeddedReceipt.class).get().observed()).intValue());
+            run(app, new PutEmbeddedAlias("root", null, 1));
+            run(app, new PutEmbeddedAlias("other", "embedded", 2));
+            app.cache().clear();
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", EmbeddedReceipt.class).get().observed()).intValue());
+        }
+    }
+
+    @Model(searchable = false)
+    record EmbeddedAlias(@EntityId String id, @Alias String alias, @Member AliasPart part) {}
+    record AliasPart(@EntityId String memberId, int value) {
+        @Apply AliasPart apply(ObserveEmbedded event) {
+            return new AliasPart(memberId, Fluxzero.loadGraph("nested", AliasedCounter.class).get().value());
+        }
+    }
+    static final class EmbeddedAliasId extends Id<EmbeddedAlias> {
+        EmbeddedAliasId(String id) { super(id); }
+    }
+    record PutEmbeddedAlias(String id, String alias, int value) {
+        @Apply EmbeddedAlias apply(@jakarta.annotation.Nullable EmbeddedAlias before) {
+            return new EmbeddedAlias(id, alias, new AliasPart("part", value));
+        }
+    }
+    record ObserveEmbedded(EmbeddedAliasId rootId, String receiptId, String memberId) {
+        @Apply EmbeddedReceipt apply() { return new EmbeddedReceipt(receiptId, 0); }
+        @Apply List<AliasedCounter> nested() { return List.of(new AliasedCounter("nested-owner", "nested", 9)); }
+    }
+    @Model(searchable = false)
+    record EmbeddedReceipt(@EntityId String receiptId, int observed) {
+        @Apply EmbeddedReceipt after(ObserveEmbedded event) {
+            return new EmbeddedReceipt(receiptId, Fluxzero.loadGraph("embedded", EmbeddedAlias.class).get().part().value());
+        }
+    }
+
+    @Test
+    void anErasedPrimaryLoadedByAnAssertionNeverRedirectsToANewAliasOwner() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", null, 1));
+            run(app, new SetAlias("b", null, 2));
+            run(app, new ObserveCanonicalAfterAssertion("receipt", "a"));
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().observed()).intValue());
+            var stored = app.client().getEventStoreClient().getModelEvents(new io.fluxzero.common.api.modeling.GetModelEvents(
+                    List.of(new io.fluxzero.common.api.modeling.ModelEventStreamRequest("receipt", -1, 10)),
+                    io.fluxzero.common.api.modeling.ModelReadBoundary.current(), 0));
+            String bindings = stored.getPayloads().getFirst().getEvent().getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS);
+            assertTrue(bindings != null && bindings.contains("$lookup:v1:"), () -> "Missing dynamic binding: " + bindings);
+            app.modelRepository().deleteModel("counter-a", io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE).join();
+            run(app, new SetAlias("b", "counter-a", 2));
+            app.cache().clear();
+            assertEquals(-1, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().observed()).intValue());
+        }
+    }
+
+    record ObserveCanonicalAfterAssertion(String receiptId, String counterId) {
+        @AssertLegal void prime(@Association("counterId") AliasedCounter counter) { assertEquals(1, counter.value()); }
+        @Apply Receipt apply() {
+            AliasedCounter counter = Fluxzero.loadModel(counterId, AliasedCounter.class).get();
+            return new Receipt(receiptId, counter == null ? -1 : counter.value());
+        }
+    }
+
+    record SetAlias(String id, String alias, int value) {
+        @Apply AliasedCounter apply(@jakarta.annotation.Nullable AliasedCounter before) {
+            return new AliasedCounter(id, alias, value);
+        }
+    }
+
+    record ObserveAliasValue(String receiptId, String route) {
+        @Apply Receipt apply() {
+            if (route.equals("unused")) {
+                Fluxzero.loadGraph("selected", AliasedCounter.class);
+                return new Receipt(receiptId, 1);
+            }
+            if (route.equals("children")) {
+                return new Receipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).children().size());
+            }
+            if (route.equals("present")) {
+                return new Receipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).isPresent() ? 1 : -1);
+            }
+            if (route.equals("identity")) {
+                return new Receipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).id().equals("counter-a") ? 1 : 2);
+            }
+            AliasedCounter selected = switch (route) {
+                case "graph" -> Fluxzero.loadGraph("selected", AliasedCounter.class).get();
+                case "literal" -> Fluxzero.loadGraph("selected", AliasedCounter.class, false).get();
+                case "untyped" -> (AliasedCounter) Fluxzero.loadModel("selected").get();
+                case "untyped-graph" -> (AliasedCounter) Fluxzero.loadGraph((Object) "selected").get();
+                case "repeat" -> {
+                    var first = Fluxzero.loadGraph("selected", AliasedCounter.class).get();
+                    var second = Fluxzero.loadModel("selected", AliasedCounter.class).get();
+                    assertEquals(first, second);
+                    yield second;
+                }
+                default -> Fluxzero.loadModel("selected", AliasedCounter.class).get();
+            };
+            return new Receipt(receiptId, selected == null ? -1 : selected.value());
+        }
+    }
+
+    record SetAndObserveAlias(ObserveAliasValue observe) {
+        @InterceptApply List<Object> split() {
+            return List.of(new SetAlias("a", "selected", 3), observe);
+        }
+    }
+
+    @Model(searchable = false)
+    record AliasedCounter(@EntityId(prefix = "counter-") String id, @Alias String alias, int value) {
+        @Apply AliasedCounter after(PhaseAliasUpdate event) { return new AliasedCounter(id, alias, value + 1); }
+    }
     record CreateAliased(String id) {
         @Apply AliasedCounter apply() { return new AliasedCounter(id, "selected", 1); }
     }

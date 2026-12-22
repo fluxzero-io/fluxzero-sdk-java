@@ -99,13 +99,35 @@ public final class ModelApplyPublicationGuard implements DispatchInterceptor, Mo
      * @param task        the invocation
      * @return the result of the invocation
      */
-    @SneakyThrows
     public static <T> T run(Executable applyMethod, Callable<T> task) {
+        return run(applyMethod, null, CommitAttempt.LookupPhase.PAYLOAD, task);
+    }
+
+    /** Runs an Apply while retaining the identity of a separately invoked Model or member receiver. */
+    @SneakyThrows
+    static <T> T run(Executable applyMethod, Object receiverIdentity, CommitAttempt.LookupPhase phase, Callable<T> task) {
         Executable previous = currentApply.get();
+        CommitAttempt context = CommitAttempt.lookupInvocation();
+        Executable previousLookup = context == null ? null : context.lookupMethod;
+        Object previousReceiver = context == null ? null : context.lookupReceiver;
+        String previousScope = context == null ? null : context.lookupScope;
+        CommitAttempt.LookupPhase previousPhase = context == null ? null : context.lookupPhase;
+        if (context != null) {
+            context.lookupMethod = applyMethod;
+            context.lookupReceiver = receiverIdentity;
+            context.lookupScope = null;
+            context.lookupPhase = phase;
+        }
         currentApply.set(applyMethod);
         try {
             return task.call();
         } finally {
+            if (context != null) {
+                context.lookupMethod = previousLookup;
+                context.lookupReceiver = previousReceiver;
+                context.lookupScope = previousScope;
+                context.lookupPhase = previousPhase;
+            }
             if (previous == null) {
                 currentApply.remove();
             } else {

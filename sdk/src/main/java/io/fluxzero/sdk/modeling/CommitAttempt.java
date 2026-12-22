@@ -18,14 +18,20 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
+import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelRelationshipRead;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
+import io.fluxzero.sdk.persisting.repository.ModelIdResolution;
+import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 
+import java.lang.reflect.Executable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -37,6 +43,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -269,6 +276,8 @@ public final class CommitAttempt {
     }
 
     void joinReads(CommitAttempt parent) {
+        lookupSource = parent.lookupSource;
+        lookupOverlayValues = parent.lookupOverlayValues;
         readCollector = parent.readCollector;
         bindGraphReads(parent.graphReadOwner);
         targets().forEach(target -> recordGraphValue(this, target.modelId(), target.modelType()));
@@ -306,9 +315,180 @@ public final class CommitAttempt {
         return identityReads == null ? List.of() : List.copyOf(identityReads.values());
     }
 
+    private CommitAttempt lookupSource = this;
+    private Map<String, String> lookupBindings;
+    private Map<String, String> replayLookupBindings = Map.of();
+    private static final String LOOKUP_PREFIX = "$lookup:v1:";
+    private static final String LOOKUP_OVERLAY_PREFIX = "$lookup-overlay:v1:";
+    private Map<String, ModelReducer.AppliedValue> lookupOverlayValues = Map.of();
+
+    Executable lookupMethod;
+    Object lookupReceiver;
+    String lookupScope;
+    enum LookupPhase { PAYLOAD, MODEL, ELEMENT, MEMBER }
+    LookupPhase lookupPhase = LookupPhase.PAYLOAD;
+    Set<String> replayElements;
+
+    static CommitAttempt lookupInvocation() { return graphInvocation.get(); }
+
+    private record LookupMethods(Map<Executable, String> signatures) {}
+
+    static String lookupMethodSignature(Executable method) {
+        return ReflectionUtils.getTypeMetadata(method.getDeclaringClass())
+                .specializedMetadata(LookupMethods.class,
+                        ignored -> new LookupMethods(new ConcurrentHashMap<>()))
+                .signatures().computeIfAbsent(method, Executable::toGenericString);
+    }
+
+    private static String lookupSuffix(Object requested, String primary, Class<?> type,
+                                       ModelIdResolution resolution) {
+        return resolution.name() + ":" + type.getName() + ":" + primary.length() + ":" + primary + requested;
+    }
+
+    String lookupKey(Object requested, String primary, Class<?> type,
+                     ModelIdResolution resolution) {
+        return lookupScope() + lookupSuffix(requested, primary, type, resolution);
+    }
+
+    String lookupScope() {
+        if (lookupScope != null) { return lookupScope; }
+        String scope = lookupMethod == null ? "" : lookupMethodSignature(lookupMethod);
+        Object receiver = lookupReceiver;
+        if (receiver instanceof Entity<?> entity) {
+            Entity<?> root = entity.root();
+            String rootId = root.id().toString();
+            receiver = root == entity ? "r:" + rootId : "m:" + rootId.length() + ":" + rootId + entity.id();
+        } else if (receiver != null) {
+            receiver = "r:" + receiver;
+        }
+        if (receiver != null) { scope += ":" + receiver; }
+        return lookupScope = LOOKUP_PREFIX + scope.length() + ":" + scope;
+    }
+
+    String replayLookup(Object requested, String primary, Class<?> type,
+                        ModelIdResolution resolution) {
+        if (replayLookupBindings.isEmpty()) { return null; }
+        String selected = replayLookupBindings.get(lookupKey(requested, primary, type, resolution));
+        if (selected != null) { return selected; }
+        // A harmless handler rename need not invalidate an unambiguous original lookup. Never guess when
+        // different Apply invocations observed different owners of the same lookup within this substep.
+        String suffix = lookupSuffix(requested, primary, type, resolution);
+        for (var entry : replayLookupBindings.entrySet()) {
+            String key = entry.getKey();
+            if (!key.startsWith(LOOKUP_PREFIX)) { continue; }
+            int separator = key.indexOf(':', LOOKUP_PREFIX.length());
+            if (separator < 0) { continue; }
+            int length = Integer.parseInt(key.substring(LOOKUP_PREFIX.length(), separator));
+            if (length < 0 || length > key.length() - separator - 1
+                || !key.substring(separator + 1 + length).equals(suffix)) { continue; }
+            if (selected != null && !selected.equals(entry.getValue())) {
+                throw new EventSourcingException(
+                        "Stored Model lookup became ambiguous after its Apply handler changed: " + requested);
+            }
+            selected = entry.getValue();
+        }
+        return selected;
+    }
+
+    /** Retains the persisted dynamic lookup identities of the event being reconstructed. */
+    public CommitAttempt withReplayLookupBindings(DeserializingMessage event, String targetId) {
+        ReplayLookups lookups = replayLookups(event);
+        replayLookupBindings = lookups.bindings();
+        ReplayOverlays overlays = lookups.overlays().get(targetId);
+        replayElements = overlays == null || overlays.producers().isEmpty() ? null : overlays.elements();
+        return this;
+    }
+
+    private record ReplayLookups(Map<String, String> bindings, Map<String, ReplayOverlays> overlays) {
+        private static final ReplayLookups EMPTY = new ReplayLookups(Map.of(), Map.of());
+    }
+
+    private static ReplayLookups replayLookups(DeserializingMessage event) {
+        String encoded = event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS);
+        if (encoded == null) { return ReplayLookups.EMPTY; }
+        return event.computeContextIfAbsent(ReplayLookups.class, ignored -> new ReplayLookups(
+                JsonUtils.fromJson(encoded,
+                        factory -> factory.constructMapType(Map.class, String.class, String.class)), new ConcurrentHashMap<>()));
+    }
+
+    /** Whether an event may require an earlier phase of its own payload during reconstruction. */
+    public static boolean hasReplayLookupOverlays(String encoded) {
+        return encoded != null && encoded.contains(LOOKUP_OVERLAY_PREFIX);
+    }
+
+    record ReplayOverlays(Set<String> producers, Set<String> elements, boolean elementTarget) {}
+
+    /** Required earlier-phase producers for this target and its consumed member/element dependencies. */
+    static ReplayOverlays replayLookupOverlays(DeserializingMessage event, String targetId,
+                                               Set<String> unboundReaders) {
+        ReplayLookups lookups = replayLookups(event);
+        return lookups.overlays().computeIfAbsent(targetId,
+                ignored -> selectReplayOverlays(lookups.bindings(), targetId, unboundReaders));
+    }
+
+    private static ReplayOverlays selectReplayOverlays(Map<String, String> bindings, String targetId,
+                                                       Set<String> unboundReaders) {
+        Set<String> result = new LinkedHashSet<>(), elements = new LinkedHashSet<>(), readers = new LinkedHashSet<>();
+        readers.add(targetId);
+        List<String> pending = new ArrayList<>(readers);
+        boolean elementTarget = false;
+        for (int i = 0; i < pending.size(); i++) {
+            String reader = pending.get(i);
+            boolean ownTarget = reader.equals(targetId);
+            for (var entry : bindings.entrySet()) {
+                String key = entry.getKey(), overlay = entry.getValue();
+                if (!key.startsWith(LOOKUP_OVERLAY_PREFIX)) { continue; }
+                int phaseEnd = overlay.indexOf('\n');
+                String phase = overlay.substring(0, phaseEnd);
+                if (!ownTarget && !phase.equals(LookupPhase.MEMBER.name()) && !phase.equals(LookupPhase.ELEMENT.name())) {
+                    continue; // Other Models' final Model phase is not part of this target's input.
+                }
+                if (!ownTarget && phase.equals(LookupPhase.ELEMENT.name()) && !elements.contains(reader)) {
+                    continue; // The reader may have consumed this Model before its element phase ran.
+                }
+                String lookup = key.substring(LOOKUP_OVERLAY_PREFIX.length());
+                int separator = lookup.indexOf(':', LOOKUP_PREFIX.length());
+                int length = Integer.parseInt(lookup.substring(LOOKUP_PREFIX.length(), separator));
+                String scope = lookup.substring(separator + 1, separator + 1 + length);
+                int receiverSeparator = scope.indexOf(':');
+                boolean selected;
+                if (receiverSeparator < 0) {
+                    selected = ownTarget && unboundReaders.contains(scope);
+                } else {
+                    String receiver = scope.substring(receiverSeparator + 1);
+                    selected = receiver.equals("r:" + reader)
+                            || receiver.startsWith("m:" + reader.length() + ":" + reader);
+                }
+                if (selected) {
+                    int sourcePhase = overlay.lastIndexOf('\n');
+                    result.add(overlay.substring(phaseEnd + 1, sourcePhase));
+                    String dependency = bindings.get(lookup);
+                    if (dependency != null) {
+                        boolean elementAdded = Boolean.parseBoolean(overlay.substring(sourcePhase + 1))
+                                && elements.add(dependency);
+                        if (readers.add(dependency) || elementAdded) { pending.add(dependency); }
+                    }
+                    if (ownTarget && phase.equals(LookupPhase.ELEMENT.name())) {
+                        elementTarget = true;
+                        elements.add(targetId);
+                    }
+                }
+            }
+        }
+        return new ReplayOverlays(Set.copyOf(result), Set.copyOf(elements), elementTarget);
+    }
+
+    /** Carries an event's lookup identities into its lazily loaded dependency context. */
+    public CommitAttempt withReplayLookupBindings(CommitAttempt source) {
+        replayLookupBindings = source.replayLookupBindings;
+        replayElements = source.replayElements;
+        return this;
+    }
+
     Map<String, String> aliasReplayBindings() {
-        if (identitySelections.isEmpty()) { return Map.of(); }
-        Map<String, String> result = new LinkedHashMap<>();
+        Map<String, String> captured = lookupSource.lookupBindings;
+        if (identitySelections.isEmpty() && captured == null) { return Map.of(); }
+        Map<String, String> result = captured == null ? new LinkedHashMap<>() : new LinkedHashMap<>(captured);
         for (var selection : identitySelections) {
             for (var selector : selection.target().values()) {
                 result.put(selection.target().modelType().getName() + ":" + selector.property().property().name(),
@@ -565,8 +745,32 @@ public final class CommitAttempt {
         if (!graph.state().hasAliasReads()) { return; }
         CommitAttempt context = graphReadContext(graph);
         if (context != null) {
+            recordLookup(context, graph.state());
             graph.state().readAliases((alias, owner) -> recordGraphAlias(context, alias, owner));
         }
+    }
+
+    private static void recordLookup(CommitAttempt context, GraphState state) {
+        if (context.readCollector == null) { return; }
+        state.readLookup(context, (key, owner) -> {
+            CommitAttempt source = context.lookupSource;
+            synchronized (source) {
+                if (source.lookupBindings == null) { source.lookupBindings = new LinkedHashMap<>(); }
+                String previous = source.lookupBindings.putIfAbsent(key, owner);
+                if (previous != null) {
+                    if (!previous.equals(owner)) { throw new ReadBoundaryConflict(owner, context.readStateIndex()); }
+                    return;
+                }
+                ModelReducer.AppliedValue value = context.lookupOverlayValues.get(owner);
+                if (value != null) {
+                    String producer = value.payloadProducer() == null ? ""
+                            : lookupMethodSignature(value.payloadProducer().method().executable());
+                    source.lookupBindings.put(LOOKUP_OVERLAY_PREFIX + key,
+                            context.lookupPhase.name() + "\n" + state.lookupType().getName() + "\n" + producer
+                            + "\n" + value.elementApplied());
+                }
+            }
+        });
     }
 
     static GraphReadProof aliasReadProof(GraphView<?> graph) {
@@ -575,6 +779,7 @@ public final class CommitAttempt {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) { return null; }
         if (!graph.state().hasAliasReads()) { return retained; }
+        recordLookup(context, graph.state());
         GraphReadProof proof = new GraphReadProof(context.graphReadOwner);
         graph.state().readAliases((alias, owner) -> {
             proof.aliases.add(new AliasRead(alias, owner));
@@ -1100,6 +1305,11 @@ public final class CommitAttempt {
         return false;
     }
 
+    CommitAttempt withLookupOverlay(Map<String, ModelReducer.AppliedValue> values) {
+        lookupOverlayValues = values;
+        return this;
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     CommitAttempt withValues(Map<String, Object> values) {
         if (values.isEmpty()) {
@@ -1138,6 +1348,15 @@ public final class CommitAttempt {
         result.replayRepository = replayRepository;
         result.replayBoundary = replayBoundary;
         result.replayMembership = replayMembership;
+        result.replayLookupBindings = replayLookupBindings;
+        result.replayElements = replayElements;
+        result.lookupSource = lookupSource;
+        result.lookupOverlayValues = lookupOverlayValues;
+
+        result.lookupMethod = lookupMethod;
+        result.lookupReceiver = lookupReceiver;
+        result.lookupScope = lookupScope;
+        result.lookupPhase = lookupPhase;
         result.replayStorageFence = replayStorageFence;
         result.graphReadOwner = graphReadOwner;
         result.readCollector = readCollector;
@@ -1326,7 +1545,7 @@ public final class CommitAttempt {
         return afterAssertions == null ? List.of() : afterAssertions;
     }
 
-    boolean markCascadeInvocation(int step, String id, java.lang.reflect.Executable method) {
+    boolean markCascadeInvocation(int step, String id, Executable method) {
         if (cascadeInvocations == null) { cascadeInvocations = new java.util.HashMap<>(); }
         return cascadeInvocations.computeIfAbsent(step, ignored -> new java.util.HashSet<>())
                 .add(new ModelReducer.CascadeInvocation(id, method));

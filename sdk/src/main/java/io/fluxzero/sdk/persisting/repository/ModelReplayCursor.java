@@ -26,6 +26,7 @@ import io.fluxzero.common.api.modeling.GetModelEventsResult;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.GetModelGraphResult;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelEventPayload;
 import io.fluxzero.common.api.modeling.ModelEventStream;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
@@ -3962,6 +3963,9 @@ final class ModelReplayCursor {
         private MutationPlan directReplayPlan(
                 SerializedMessage event,
                 Class<?> modelType) {
+            if (CommitAttempt.hasReplayLookupOverlays(event.getMetadataValue(ModelEventMetadata.ALIAS_BINDINGS))) {
+                return null;
+            }
             Class<?> payloadType =
                     serializer.serializedClassWithoutUpcasting(
                             event);
@@ -4490,7 +4494,7 @@ final class ModelReplayCursor {
                         Class<?> payloadType =
                                 event.getPayloadClass();
                         MutationPlan definition = modelDefinitionCompiler.compileReplay(
-                                payloadType, target.modelType());
+                                payloadType, target.modelType(), event, target.modelId());
                         return new PreparedReplay(
                                 event,
                                 definition,
@@ -4513,7 +4517,8 @@ final class ModelReplayCursor {
                 context.withReplayReads(repository, membership.getSubstep() == 0
                         ? ModelReadBoundary.at(membership.getReadStateIndex())
                         : ModelReadBoundary.commit(membership.getCommitId(), membership.getSubstep() - 1),
-                        membership, replayStorageFence);
+                        membership, replayStorageFence)
+                        .withReplayLookupBindings(event, target.modelId());
                 DeserializingMessage replayEvent = definition.direct()
                         ? event : new DeserializingMessage(
                                 event.toMessage(), EVENT, null, serializer);
@@ -4553,7 +4558,8 @@ final class ModelReplayCursor {
                         membership.getSubstep(), membership.getStateIndex()));
             }
             return CommitAttempt.create(context.readStateIndex(), resolution, loaded)
-                    .withReplayReads(repository, context.graphReadBoundary(), membership, replayStorageFence);
+                    .withReplayReads(repository, context.graphReadBoundary(), membership, replayStorageFence)
+                    .withReplayLookupBindings(context);
         }
 
         private List<DeserializingMessage> deserialize(
