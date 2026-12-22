@@ -23,6 +23,7 @@ import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
@@ -63,6 +64,7 @@ public class HandlerMonitor implements HandlerInterceptor {
         boolean alwaysLog = localHandler.map(LocalHandler::logMetrics).orElse(false);
         boolean selfTracking = handler.getTargetClass() != null
                                && isSelfTracking(handler.getTargetClass(), handler.getMethod());
+        boolean defaultMonitor = getClass() == HandlerMonitor.class;
         return new PreparedHandlerInterceptor() {
             @Override
             public Object interceptHandling(DeserializingMessage message, HandlerDescriptor descriptor,
@@ -72,22 +74,28 @@ public class HandlerMonitor implements HandlerInterceptor {
                     && Objects.equals(descriptor.getTargetClass(), message.getPayloadClass())) {
                     return next.apply(message, descriptor, combiner);
                 }
+                // The global application can change while a local handler runs.
+                Fluxzero owner = Fluxzero.getOptionally().orElse(null);
+                // Subclasses may still use the protected metrics hook without an application.
+                if (owner == null && defaultMonitor) {
+                    return next.apply(message, descriptor, combiner);
+                }
                 Instant start = Instant.now();
                 try {
                     Object result = next.apply(message, descriptor, combiner);
                     if (!(descriptor instanceof HandlerInvoker invoker) || !invoker.wasSkipped()) {
-                        publishPreparedMetrics(descriptor, message, false, start, result);
+                        publishPreparedMetrics(owner, descriptor, message, false, start, result);
                     }
                     return result;
                 } catch (Throwable e) {
-                    publishPreparedMetrics(descriptor, message, true, start, e);
+                    publishPreparedMetrics(owner, descriptor, message, true, start, e);
                     throw e;
                 }
             }
 
             @Override
             public boolean supportsHandlerMethod() {
-                return HandlerMonitor.this.getClass() == HandlerMonitor.class;
+                return defaultMonitor;
             }
         };
     }
@@ -119,50 +127,73 @@ public class HandlerMonitor implements HandlerInterceptor {
         return true;
     }
 
-    private void publishPreparedMetrics(HandlerDescriptor handler, DeserializingMessage message,
+    private void publishPreparedMetrics(Fluxzero owner, HandlerDescriptor handler, DeserializingMessage message,
                                         boolean exceptionalResult, Instant start, Object result) {
-        if (handler instanceof HandlerInvoker invoker) {
+        Fluxzero current = Fluxzero.instance.get();
+        if (owner == null || owner == current) {
+            publishBoundMetrics(owner, handler, message, exceptionalResult, start, result);
+        } else if (owner.getClass() == DefaultFluxzero.class) {
+            // Bind only the monitor and its completion snapshot, without allocating a task per local call.
+            try {
+                Fluxzero.instance.set(owner);
+                publishBoundMetrics(owner, handler, message, exceptionalResult, start, result);
+            } finally {
+                Fluxzero.instance.set(current);
+            }
+        } else {
+            // Custom implementations may isolate more than the application binding.
+            try {
+                owner.execute(fc -> publishBoundMetrics(fc, handler, message, exceptionalResult, start, result));
+            } catch (Exception e) {
+                log.error("Failed to publish handler metrics", e);
+            }
+        }
+    }
+
+    private void publishBoundMetrics(Fluxzero owner, HandlerDescriptor handler, DeserializingMessage message,
+                                     boolean exceptionalResult, Instant start, Object result) {
+        if (getClass() != HandlerMonitor.class && handler instanceof HandlerInvoker invoker) {
             publishMetrics(invoker, message, exceptionalResult, start, result);
         } else {
-            publishHandlerMethodMetrics(handler, message, exceptionalResult, start, result);
+            publishMetrics(owner, handler, message, exceptionalResult, start, result);
         }
     }
 
     protected void publishMetrics(HandlerInvoker invoker, DeserializingMessage message,
                                   boolean exceptionalResult, Instant start, Object result) {
-        publishMetrics(invoker, message, exceptionalResult, start, result, m -> formatType(m, invoker));
+        publishMetrics(Fluxzero.getOptionally().orElse(null), invoker, message, exceptionalResult, start, result);
     }
 
-    private void publishHandlerMethodMetrics(HandlerDescriptor handler, DeserializingMessage message,
-                                             boolean exceptionalResult, Instant start, Object result) {
-        publishMetrics(handler, message, exceptionalResult, start, result, m -> formatHandlerType(m, handler));
-    }
-
-    private void publishMetrics(HandlerDescriptor handler, DeserializingMessage message,
-                                boolean exceptionalResult, Instant start, Object result,
-                                Function<DeserializingMessage, String> typeFormatter) {
+    private void publishMetrics(Fluxzero owner, HandlerDescriptor handler, DeserializingMessage message,
+                                boolean exceptionalResult, Instant start, Object result) {
         try {
+            if (owner == null) {
+                return;
+            }
             String consumer = Tracker.current().map(Tracker::getName).orElseGet(() -> "local-" + message.getMessageType());
             boolean completed = !(result instanceof CompletableFuture<?>) || ((CompletableFuture<?>) result).isDone();
-            Fluxzero.getOptionally().ifPresent(fc -> forMonitor(fc).publish(new HandleMessageEvent(
+            forMonitor(owner).publish(new HandleMessageEvent(
                     consumer, handler.getTargetClass().getSimpleName(),
                     message.getIndex(), message.getMessageType(), message.getTopic(),
-                    typeFormatter.apply(message), exceptionalResult, start.until(Instant.now(), NANOS), completed)));
+                    formatType(message, handler), exceptionalResult, start.until(Instant.now(), NANOS), completed));
             if (!completed) {
                 Map<String, String> correlationData = Fluxzero.currentCorrelationData();
                 var context = message.captureContext();
-                ((CompletionStage<?>) result).whenComplete(context.wrap((r, e) ->
-                        Fluxzero.getOptionally().ifPresent(fc -> forMonitor(fc).publish(
-                                new CompleteMessageEvent(
-                                        consumer, handler.getTargetClass().getSimpleName(),
-                                        message.getIndex(), message.getMessageType(), message.getTopic(),
-                                        typeFormatter.apply(message),
-                                        e != null, start.until(Instant.now(), NANOS)),
-                                Metadata.of(correlationData)))));
+                ((CompletionStage<?>) result).whenComplete(context.wrap((r, e) -> forMonitor(owner).publish(
+                        new CompleteMessageEvent(
+                                consumer, handler.getTargetClass().getSimpleName(),
+                                message.getIndex(), message.getMessageType(), message.getTopic(),
+                                formatType(message, handler), e != null, start.until(Instant.now(), NANOS)),
+                        Metadata.of(correlationData))));
             }
         } catch (Exception e) {
             log.error("Failed to publish handler metrics", e);
         }
+    }
+
+    private String formatType(DeserializingMessage message, HandlerDescriptor handler) {
+        return handler instanceof HandlerInvoker invoker
+                ? formatType(message, invoker) : formatHandlerType(message, handler);
     }
 
     protected String formatType(DeserializingMessage message, HandlerInvoker invoker) {
