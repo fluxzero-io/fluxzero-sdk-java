@@ -252,12 +252,18 @@ does ask for one.
 | Mock Fluxzero with Mockito | `TestFixture` |
 | Check the stored state of a Model in a test, for example with `Fluxzero.loadModel` | Expect what a caller can observe: the events, the result of a query or the response of an endpoint |
 | Build commands, events or expected results with constructors in a test | A JSON file; only a query uses its constructor. A guide may use constructors to keep an example short |
+| Keep a list of handled messages to survive a repeat | A rule in the command or a key for the other party; see `/docs/sdk/manuals/handlers` |
 | Build a technical construct of your own, such as idempotency handling, a workflow engine, a retry mechanism or a cache | Keep it simple: the nearest standard construct, and an issue in the SDK repository for what is missing |
 
 ## Guides
 
 | Task | Article |
 | --- | --- |
+| **Project** | |
+| Start a project | `/docs/sdk/guides/start-a-project` |
+| Run and test locally | `/docs/sdk/guides/run-and-test-locally` |
+| Check or repair the build | `/docs/sdk/manuals/maven`, `/docs/sdk/manuals/gradle` |
+| Sign in users | `/docs/sdk/guides/sign-in-users` |
 | **Messaging** | |
 | Send messages | `/docs/sdk/manuals/sending` |
 | Handle messages | `/docs/sdk/manuals/handlers` |

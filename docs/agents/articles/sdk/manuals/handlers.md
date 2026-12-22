@@ -83,6 +83,22 @@ class; see `/docs/sdk/manuals/queries`.
 | A method in a handler class | The work needs a client, a setting or another object, or follows an event |
 | A handler class that calls `Fluxzero.assertAndApply(command)` | The command changes a Model and has to do something around it; see `/docs/sdk/manuals/apply` |
 
+## A handler that runs a second time
+
+A message is normally handled once. After a crash in the middle of the work, or when the past is handled again, a
+handler gets the same message a second time. Do not keep a list of handled messages. Let the thing that is changed
+decide:
+
+| The handler | The second time does no harm when |
+| --- | --- |
+| Sends a command to a Model | The command has a rule: an `@AssertLegal` that refuses it, or an `@Apply` that returns the Model unchanged. An unchanged Model publishes no event, so nothing follows |
+| Calls another party | The call carries an ID from the message, such as the payment ID, as the key by which the other party recognizes a repeat |
+| Fills a view or a document | Always; writing the same document again changes nothing |
+| Sends mail, or does something else that nobody can recognize | It cannot be excluded. First record the fact in a Model with a command as above and send from the event of that command; a repeat is then only possible when that one handler stops halfway |
+
+A command that is refused in an event handler fails the handler, and the failure is logged; see
+`/docs/sdk/manuals/errors`. Use the `@Apply` that changes nothing when a repeat is normal and should stay quiet.
+
 ## Options
 
 | Need | Use |

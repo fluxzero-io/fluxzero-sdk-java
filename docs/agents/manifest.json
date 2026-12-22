@@ -369,7 +369,7 @@
     {
       "path": "/docs",
       "title": "Fluxzero Agent Docs",
-      "summary": "Start here when a coding agent needs compact Fluxzero SDK, testing, and cloud deployment guidance.",
+      "summary": "Start here: where to go for building an application, starting a project, running it locally and deploying it.",
       "source": "articles/index.md",
       "symbols": [
         "Fluxzero",
@@ -400,6 +400,14 @@
         {
           "description": "Choose domain-first application packages before creating files and check the final tree",
           "path": "/docs/sdk/project-setup/package-structure"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "No project yet"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Running and testing"
         }
       ]
     },
@@ -7471,15 +7479,15 @@
         },
         {
           "path": "/docs/sdk/entities/relationships",
-          "description": "Independent Model Relationships — supplementary examples"
+          "description": "Independent Model Relationships \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/graphs",
-          "description": "Loading Models And Temporal Graphs — supplementary examples"
+          "description": "Loading Models And Temporal Graphs \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/graph-events",
-          "description": "Graph Change Subscriptions — supplementary examples"
+          "description": "Graph Change Subscriptions \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/graph-search",
@@ -7487,19 +7495,19 @@
         },
         {
           "path": "/docs/sdk/entities/legacy-migration",
-          "description": "Legacy Model Migration — supplementary examples"
+          "description": "Legacy Model Migration \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/testing/model-transitions",
-          "description": "Testing Model Transitions — supplementary examples"
+          "description": "Testing Model Transitions \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/search/model-relationships",
-          "description": "Search Through Model Relationships — supplementary examples"
+          "description": "Search Through Model Relationships \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/kotlin-models",
-          "description": "Kotlin Models And Updates — supplementary examples"
+          "description": "Kotlin Models And Updates \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/models/migration-testing",
@@ -8665,6 +8673,26 @@
         {
           "path": "/docs/sdk/guides/erase-personal-data",
           "description": "Erase personal data"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/manuals/maven",
+          "description": "Maven build"
+        },
+        {
+          "path": "/docs/sdk/manuals/gradle",
+          "description": "Gradle build"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
         }
       ]
     },
@@ -9083,6 +9111,10 @@
         {
           "path": "/docs/sdk/manuals/web-requests",
           "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         }
       ]
     },
@@ -9281,6 +9313,10 @@
         {
           "path": "/docs/sdk/authentication/http-identity",
           "description": "Production HTTP Identity Boundary"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
         }
       ]
     },
@@ -10717,6 +10753,195 @@
         {
           "path": "/docs/sdk/manuals/test-fixture",
           "description": "TestFixture"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/start-a-project",
+      "title": "Start a project",
+      "summary": "Guide for a new application: generate the starter with fz init, check the Java version, what the starter contains and how to replace its example.",
+      "source": "articles/sdk/guides/start-a-project.md",
+      "symbols": [
+        "fz init",
+        "flux-basic-java",
+        "flux-basic-kotlin",
+        "starter",
+        "new project",
+        "package-info",
+        "fluxzero.defaults.version"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/manuals/maven",
+          "description": "Maven build"
+        },
+        {
+          "path": "/docs/sdk/manuals/gradle",
+          "description": "Gradle build"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/run-and-test-locally",
+      "title": "Run and test locally",
+      "summary": "Guide for the local environment: start it with start_dev or fz dev, let it own build and tests, wait for the result of a change, which tests run, and the fallback.",
+      "source": "articles/sdk/guides/run-and-test-locally.md",
+      "symbols": [
+        "fz dev",
+        "start_dev",
+        "fluxzero-dev",
+        "wait_for_change",
+        "get_status",
+        "get_active_problems",
+        "dev.yaml",
+        "local environment",
+        "affected tests"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/maven",
+      "title": "Maven build",
+      "summary": "Manual for the pom.xml of a Fluxzero application: BOM, sdk and its tests classifier, annotation processor, parameter names, repository, plugin, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/maven.md",
+      "symbols": [
+        "pom.xml",
+        "fluxzero-bom",
+        "annotationProcessorPaths",
+        "tests classifier",
+        "fluxzero-maven-plugin",
+        "mvnw",
+        "Maven"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/manuals/gradle",
+          "description": "Gradle build"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/project-setup/kotlin",
+          "description": "Kotlin project setup"
+        },
+        {
+          "path": "/docs/cloud",
+          "description": "Cloud"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/gradle",
+      "title": "Gradle build",
+      "summary": "Manual for the build.gradle.kts of a Fluxzero application: BOM, sdk and its tests classifier, annotation processor, parameter names, repositories, plugin, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/gradle.md",
+      "symbols": [
+        "build.gradle.kts",
+        "settings.gradle.kts",
+        "annotationProcessor",
+        "io.fluxzero.tools.gradle.plugin",
+        "gradlew",
+        "Gradle"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/manuals/maven",
+          "description": "Maven build"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/project-setup/kotlin",
+          "description": "Kotlin project setup"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/sign-in-users",
+      "title": "Sign in users",
+      "summary": "Guide for browser sign-in with the client-bff library: the endpoints it serves, the mapper from a signed-in person to the Sender, creating the user, the frontend script and the tests.",
+      "source": "articles/sdk/guides/sign-in-users.md",
+      "symbols": [
+        "client-bff",
+        "OidcUserMapper",
+        "FluxzeroOidcUserMapper",
+        "FluxzeroOidcUser",
+        "FluxzeroIdpStub",
+        "sign in",
+        "login",
+        "session cookie",
+        "X-CSRF-Token",
+        "fluxzero.auth.oidc.disabled"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Roles and requirements"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
         }
       ]
     },

@@ -1,13 +1,13 @@
-Fluxzero is the product cloud. As a coding agent, use its SDK to express the product behavior the user needs with domain messages, while the cloud provides the managed execution and data services. Agent plugins, the CLI, and the Dev Server support building and testing those applications locally before publishing them on Fluxzero. Navigate these docs like a graph: choose the closest topic, then follow parent, sibling, or detail links only when they help the current edit.
+Fluxzero is a cloud for applications. An application is written with the Fluxzero SDK: it describes its behavior
+in messages, Models and handlers, and Fluxzero stores, delivers and schedules them.
 
-This is the SDK documentation graph. Its content can be read locally or served through MCP; transport authentication and development controls belong to the hosting tool. Documentation does not itself grant login, package-publication or deployment capabilities. Select the graph matching the project SDK and reuse unchanged articles rather than loading the entire corpus.
+Choose where to go:
 
-For application work, prefer this order:
+- Building or changing an application: `/docs/sdk/essentials`. It names the standard construct for each need and
+  links to a manual or a guide for each of them.
+- No project yet: `/docs/sdk/guides/start-a-project`.
+- Running and testing: `/docs/sdk/guides/run-and-test-locally`.
+- Publishing or deploying: `/docs/cloud`.
 
-1. Read the SDK overview.
-2. Before creating application files, choose owning domains and package paths with `/docs/sdk/project-setup/package-structure`; then model commands, independent `@Model` state, legal assertions and handlers.
-3. Test behavior locally with `TestFixture`.
-4. Add search/read models and thin web endpoints.
-5. Read cloud pages only when the user asks about publishing or demo deployment.
-
-This checkout documents SDK v2 (Java 25+). For new state, start with Models and Graphs.
+Read the documentation of the SDK version that the project uses. The other articles below `/docs/sdk` hold details
+for special cases; a manual links to them where they apply.

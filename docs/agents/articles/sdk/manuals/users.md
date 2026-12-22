@@ -107,6 +107,7 @@ import io.fluxzero.sdk.tracking.handling.authentication.User;
 
 ## More
 
-How the provider is registered, and how a web request gets its user from a session or a token, is in
-`/docs/sdk/authentication/authorization` and `/docs/sdk/authentication/http-identity`. Roles and requirements are
+Signing in with a browser is in `/docs/sdk/guides/sign-in-users`. How the provider is registered, and how a web
+request with a token gets its user, is in `/docs/sdk/authentication/authorization` and
+`/docs/sdk/authentication/http-identity`. Roles and requirements are
 in `/docs/sdk/manuals/authorization`.
