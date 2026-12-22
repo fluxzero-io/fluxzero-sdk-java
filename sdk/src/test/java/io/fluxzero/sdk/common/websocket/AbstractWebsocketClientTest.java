@@ -49,8 +49,12 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.modeling.ModelApplyPublicationGuard;
+import io.fluxzero.sdk.publishing.client.GatewayClient;
+import io.fluxzero.sdk.publishing.client.WebsocketGatewayClient;
 import io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.client.DefaultTracker;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -135,6 +139,75 @@ class AbstractWebsocketClientTest {
                     assertEquals(request, codec.decode(bytes));
                 }
             }
+        }
+    }
+
+    @Test
+    void eventConsumerAdvancesWhileTheMetricsSessionReconnects() throws Exception {
+        var original = mockSession("client_original");
+        var replacement = mockSession("client_replacement");
+        when(original.isOpen()).thenReturn(true);
+        when(replacement.isOpen()).thenReturn(true);
+        when(replacement.sendBinaryAsync(any(), anyInt())).thenReturn(CompletableFuture.completedFuture(null));
+
+        var worker = new AtomicReference<Thread>();
+        var progressed = new CompletableFuture<Boolean>();
+        var reconnect = new CountDownLatch(1);
+        var transport = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
+                .runtimeBaseUrl("ws://localhost").name("metrics").build());
+        var metrics = new WebsocketGatewayClient("ws://localhost", transport, MessageType.METRICS, null) {
+            @Override
+            protected WebsocketSession connectToServer(WebsocketConnector connector, URI uri,
+                                                       WebsocketSession previous) throws InterruptedException {
+                if (previous == null) {
+                    return original;
+                }
+                // A worker waiting here cannot take the next batch before the connection returns.
+                if (Thread.currentThread() == worker.get()) {
+                    progressed.complete(false);
+                }
+                assertTrue(reconnect.await(5, TimeUnit.SECONDS));
+                return replacement;
+            }
+        };
+        var client = new LocalClient(Duration.ofMinutes(2)) {
+            @Override
+            protected GatewayClient createGatewayClient(MessageType type, String topic) {
+                return type == MessageType.METRICS ? metrics : super.createGatewayClient(type, topic);
+            }
+        };
+        try (metrics; var app = DefaultFluxzero.builder().disableAutomaticTracking().disableApplicationLifecycleMetrics()
+                .disableKeepalive().disableShutdownHook().build(client)) {
+            assertEquals(List.of(original), metrics.sessionsForCapabilities());
+            when(original.isOpen()).thenReturn(false);
+            var config = ConsumerConfiguration.builder().name("events").threads(1).maxFetchSize(1).build();
+            var first = new Message("first").serialize(app.serializer());
+            var second = new Message("second").serialize(app.serializer());
+            var secondIndex = new CompletableFuture<Long>();
+            var tracker = DefaultTracker.start(batch -> {
+                worker.set(Thread.currentThread());
+                if (batch.getFirst().getMessageId().equals(second.getMessageId())) {
+                    progressed.complete(true);
+                    secondIndex.complete(batch.getFirst().getIndex());
+                }
+            }, MessageType.EVENT, config, app);
+            boolean advancedBeforeReconnect;
+            long index;
+            try {
+                client.getGatewayClient(MessageType.EVENT).append(Guarantee.STORED, first, second)
+                        .get(5, TimeUnit.SECONDS);
+                advancedBeforeReconnect = progressed.get(2, TimeUnit.SECONDS);
+                reconnect.countDown();
+                index = secondIndex.get(5, TimeUnit.SECONDS);
+            } finally {
+                reconnect.countDown();
+                tracker.cancel();
+            }
+            assertEquals(index, client.getTrackingClient(MessageType.EVENT).getPosition(config.getName())
+                    .getIndex(0).orElseThrow());
+            assertTrue(advancedBeforeReconnect, "EVENT worker waited for the METRICS connection");
+        } finally {
+            transport.shutDown();
         }
     }
 
