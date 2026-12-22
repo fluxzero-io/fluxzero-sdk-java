@@ -8,14 +8,20 @@ service, and runs the tests that a change affects.
 
 ## 1. Start the environment
 
-A coding agent with the Fluxzero plugin calls the tool `start_dev` of the `fluxzero-dev` server. A person runs:
+A coding agent with the Fluxzero plugin calls the tool `start_dev` of the `fluxzero-dev` server, without
+arguments. It starts the environment in the background, or uses the one that already runs. While it reports that
+it is starting, call `get_status` until it is ready. A person runs:
 
 ```bash
 fz dev
 ```
 
-`./mvnw fluxzero:dev` and `./gradlew fluxzeroDev` do the same from the build. The environment chooses a free port
-and reports the address of the application.
+That keeps the environment in the terminal and stops it when the terminal closes. `./mvnw fluxzero:dev` and
+`./gradlew fluxzeroDev` do the same from the build. The environment chooses a free port and reports the address of
+the application.
+
+The tools of the environment change apart from the SDK. `get_workflow` gives the steps of the installed version;
+follow it where it differs from this page.
 
 ## 2. Let the environment do the work
 
@@ -57,9 +63,10 @@ Open the address that the environment reports. `/api/me` answers 401 until a use
   installed version. The folder `.fluxzero/dev/` holds the state of one session and is not committed.
 - **A failed start keeps the old application.** After a compile error the last working application keeps
   answering, so an address that responds does not prove that the change is loaded.
-- **Without the environment.** Run the wrapper once, such as `./mvnw test`, when the environment is not available,
-  for a full run before a release, or after a change to the build that the environment does not pick up. Say that
-  you did.
+- **Do not run tests yourself.** The environment chooses the tests and when they run. Do not run a test again to
+  get a fresh result, and do not run the whole suite after a change; the build server of the project runs it.
+- **Without the environment.** Only when it cannot be used, run the wrapper once, such as `./mvnw test`, and say
+  that you did.
 - **No `TestApp`.** Do not add a main class in the tests that starts a test server and a proxy; the environment
   replaces it.
 

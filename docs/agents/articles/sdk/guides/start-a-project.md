@@ -8,7 +8,13 @@ tests. Start from it instead of writing those files by hand, then replace the ex
 
 ## 1. Generate the starter
 
-Run this in the empty folder of the project:
+First make sure the CLI is the current release, because an older CLI makes a starter with an older SDK:
+
+```bash
+fz upgrade
+```
+
+Then run this in the empty folder of the project:
 
 ```bash
 fz init --in-place --template flux-basic-java --name shop --package com.example.shop --build maven

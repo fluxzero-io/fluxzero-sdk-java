@@ -96,8 +96,41 @@ decide:
 | Fills a view or a document | Always; writing the same document again changes nothing |
 | Sends mail, or does something else that nobody can recognize | It cannot be excluded. First record the fact in a Model with a command as above and send from the event of that command; a repeat is then only possible when that one handler stops halfway |
 
-A command that is refused in an event handler fails the handler, and the failure is logged; see
-`/docs/sdk/manuals/errors`. Use the `@Apply` that changes nothing when a repeat is normal and should stay quiet.
+The first row, for a handler that marks a refund as paid when the payment provider reports it:
+
+```java
+public class RefundHandler {
+    @HandleEvent
+    void handle(PspRefundCompleted event) {
+        Fluxzero.sendCommandAndWait(new MarkRefundPaid(event.refundId()));
+    }
+}
+
+public record MarkRefundPaid(RefundId refundId) {
+    @Apply
+    Refund apply(Refund refund) {
+        return refund.paid() ? refund : refund.toBuilder().paid(true).build();
+    }
+}
+```
+
+The second time the refund is already paid, the Model stays as it is and no `MarkRefundPaid` event is published.
+With an `@AssertLegal` that throws instead, the second command is refused; that fails the event handler, and the
+failure is logged, see `/docs/sdk/manuals/errors`. Use the rule that throws when a repeat is a mistake of a caller,
+and the `@Apply` that changes nothing when a repeat is normal.
+
+The second row, for a handler that asks the payment provider for the refund:
+
+```java
+@HandleEvent
+void handle(RequestRefund event) {
+    Fluxzero.sendWebRequestAndWait(WebRequest.post("https://psp.example/refunds")
+            .header("Idempotency-Key", event.refundId().toString())
+            .payload(new PspRefund(event.amount())).build());
+}
+```
+
+The key is the ID of the refund, so it is the same every time this event is handled.
 
 ## Options
 
