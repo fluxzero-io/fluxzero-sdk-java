@@ -37,6 +37,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,6 +53,23 @@ class OpenApiDocumentResourceTest {
 
             assertTrue(result.path("paths").has("/first"));
             assertTrue(result.path("paths").has("/second"));
+        }
+    }
+
+    @Test
+    void omittingOneContributorStillProducesAReadablePartialDocument(@TempDir Path tempDir) throws Exception {
+        Path items = writeResource(tempDir.resolve("items"), document("3.0.1", "/items", "listItems"));
+        Path orders = writeResource(tempDir.resolve("orders"), document("3.0.1", "/orders", "listOrders"));
+
+        try (var complete = new URLClassLoader(new URL[]{items.toUri().toURL(), orders.toUri().toURL()}, null);
+             var partial = new URLClassLoader(new URL[]{items.toUri().toURL()}, null)) {
+            var allPaths = parsedDocument(complete).path("paths");
+            assertTrue(allPaths.has("/items"));
+            assertTrue(allPaths.has("/orders"));
+
+            var packagedPaths = parsedDocument(partial).path("paths");
+            assertTrue(packagedPaths.has("/items"));
+            assertFalse(packagedPaths.has("/orders"));
         }
     }
 
