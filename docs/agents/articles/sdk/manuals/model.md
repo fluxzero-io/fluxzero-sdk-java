@@ -171,5 +171,6 @@ import lombok.With;
 
 The Javadoc of `io.fluxzero.sdk.modeling.Model` has the exact contract of each option. Related manuals:
 `/docs/sdk/manuals/ids` for the typed ID, `/docs/sdk/manuals/apply` and `/docs/sdk/manuals/assert-legal` for
-changes and rules, `/docs/sdk/manuals/parent` for Models that belong together. For one complete application, see
-`/docs/sdk/essentials/example-app`.
+changes and rules, `/docs/sdk/manuals/parent` for Models that belong together. The storage options and what a
+search of an owner finds are in `/docs/sdk/deep-dives/model-storage`; two commands at the same moment in
+`/docs/sdk/deep-dives/concurrent-commands`. For one complete application, see `/docs/sdk/essentials/example-app`.

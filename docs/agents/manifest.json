@@ -218,40 +218,6 @@
       ]
     },
     {
-      "path": "/docs/sdk/models/state-boundaries",
-      "title": "Model state and protection boundaries",
-      "summary": "Choose atomic state, eventless DOCUMENT, search visibility and erasure without treating storage options as secret protection.",
-      "source": "articles/sdk/models/state-boundaries.md",
-      "symbols": [
-        "protected state",
-        "DOCUMENT",
-        "EventPublication.NEVER",
-        "searchable = false",
-        "deleteModel",
-        "@ProtectData",
-        "erasure fences",
-        "backup"
-      ],
-      "links": [
-        {
-          "path": "/docs/sdk/models",
-          "description": "Choose Model state and lifecycle"
-        },
-        {
-          "path": "/docs/sdk/models/migration",
-          "description": "Qualify storage changes and compatible writers"
-        },
-        {
-          "path": "/docs/sdk/validation/protected-data",
-          "description": "Protect message fields and handle missing protected data"
-        },
-        {
-          "path": "/docs/sdk/models/migration-testing",
-          "description": "Test retained state and independent source/projection migration"
-        }
-      ]
-    },
-    {
       "path": "/docs/sdk/testing/http-stubs",
       "title": "External HTTP stubs and consumers",
       "summary": "Configure independent HTTP test doubles without changing consumer defaults; verify sync/async, late registration, namespaces and authorization.",
@@ -4959,8 +4925,8 @@
           "path": "/docs/sdk/entities/assert-legal"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Distinguish message redaction from persistent Model-state protection"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         }
       ]
     },
@@ -7518,8 +7484,8 @@
           "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Separate storage and search visibility from protection and erasure guarantees"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/recipes-java",
@@ -7532,10 +7498,6 @@
         {
           "path": "/docs/sdk/models/temporal-graphs",
           "description": "Navigate Graph history and compare complete changes"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Introduce optional settings only when required"
         },
         {
           "path": "/docs/sdk/models/published-event-migration",
@@ -7595,16 +7557,12 @@
           "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Choose eventless current state with explicit privacy and erasure boundaries"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/recipes-java",
           "description": "Use companions, derived preferences and explicit execution boundaries"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Introduce optional settings only when required"
         }
       ]
     },
@@ -7850,16 +7808,12 @@
           "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Choose eventless current state with explicit privacy and erasure boundaries"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/recipes-kotlin",
           "description": "Use companions, derived preferences and explicit execution boundaries"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Introduce optional settings only when required"
         }
       ]
     },
@@ -8117,8 +8071,8 @@
           "description": "Kotlin relationships, lazy Graphs and temporal reads"
         },
         {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Configure search activation and Graph document handlers"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/migration-testing",
@@ -8256,41 +8210,48 @@
       ]
     },
     {
-      "path": "/docs/sdk/models/configuration",
-      "title": "Model configuration",
-      "summary": "Keep Model defaults; opt into storage, search projections, caching and publication settings only for concrete requirements.",
-      "source": "articles/sdk/models/configuration.md",
+      "path": "/docs/sdk/deep-dives/model-storage",
+      "title": "How a Model is stored and found",
+      "summary": "The three ways to store a Model, a Model without events, and which Models a search of an owner finds.",
+      "source": "articles/sdk/deep-dives/model-storage.md",
       "symbols": [
-        "@Model",
+        "Model#persistence",
         "ModelPersistence",
-        "Model.searchable",
+        "EVENT_SOURCED",
+        "DOCUMENT",
+        "EventPublication.NEVER",
         "SearchSettings",
-        "Parent.propagateSearch",
+        "includeDescendants",
         "propagateSearch",
-        "DocumentSource",
-        "GraphMigrationTarget",
-        "GraphProjectionMode",
-        "GraphProjection",
+        "pathInParent",
         "snapshotPeriod",
-        "eventPublication",
-        "commitPolicy"
+        "maxSnapshotCount",
+        "fluxzero.model.namePrefix"
       ],
       "links": [
         {
-          "path": "/docs/sdk/models",
-          "description": "Start with independent Models"
+          "path": "/docs/sdk/manuals/model",
+          "description": "The Model and its options"
         },
         {
-          "path": "/docs/sdk/entities/graph-search",
-          "description": "Choose search and Graph capabilities"
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search Models"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Understand persistence and protection"
+          "path": "/docs/sdk/manuals/parent",
+          "description": "Owners and children"
         },
         {
-          "path": "/docs/sdk/models/temporal-graphs",
-          "description": "Temporal Graphs"
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Keep a value out of logs and storage"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may see a Model"
+        },
+        {
+          "path": "/docs/sdk/models/migration-testing",
+          "description": "Change the storage of a Model that has data"
         }
       ]
     },
@@ -8823,6 +8784,14 @@
         {
           "path": "/docs/sdk/manuals/queries",
           "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Two commands on the same Model at the same time"
         }
       ]
     },
