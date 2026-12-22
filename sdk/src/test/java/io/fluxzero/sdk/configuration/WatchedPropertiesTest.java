@@ -675,6 +675,19 @@ class WatchedPropertiesTest {
     }
 
     @Test
+    void fixtureCopiesConfigurationWithoutRetainingAnEarlierBuildsValues() throws Exception {
+        var file = write("service", "old=1");
+        var builder = builder(source("watch:" + file));
+        try (var app = builder.build(LocalClient.newInstance())) {
+            assertEquals("1", app.propertySource().get("old"));
+        }
+        Files.writeString(file, "current=2");
+        var fixture = TestFixture.create(builder).getFluxzero();
+        assertEquals("2", fixture.propertySource().get("current"));
+        assertNull(fixture.propertySource().get("old"));
+    }
+
+    @Test
     void fixtureOverridesAndFileChangesRemainInstanceLocal() throws Exception {
         var file = write("source", "service=initial");
         var fixture = TestFixture.create(builder(source("watch:" + file)));

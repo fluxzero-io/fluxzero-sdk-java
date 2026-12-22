@@ -539,6 +539,7 @@ public class DefaultFluxzero implements Fluxzero {
             copy.packageAliases = new LinkedHashMap<>(packageAliases);
             copy.defaultConsumerConfigurations = new HashMap<>(defaultConsumerConfigurations);
             copy.customConsumerConfigurations = copyLists(customConsumerConfigurations);
+            copy.propertySource = configuredSource;
             copy.resetResolvedConsumerConfigurations();
             copy.registeredParameterResolvers = new ArrayList<>(registeredParameterResolvers);
             copy.registeredDispatchInterceptors = copyLists(registeredDispatchInterceptors);
