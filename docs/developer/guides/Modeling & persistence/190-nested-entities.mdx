@@ -582,7 +582,8 @@ data class AddInvoiceNote(val invoiceId: InvoiceId, val noteId: String, val text
 </Tabs>
 
 An `@Apply` that takes the existing note changes it, and one that returns `null` removes it. A command with an
-untyped invoice ID does not name its owner; apply it with `Fluxzero.loadGraph(invoiceId).assertAndApply(command)`.
+untyped invoice ID does not name its owner. It is handled when the invoice Model is registered as a handler, as
+Spring component scanning does; elsewhere apply it with `Fluxzero.loadGraph(invoiceId).assertAndApply(command)`.
 
 If a note needs its own history, retention, deletion or changing relationships, model it separately with `@Parent`.
 Changing an existing member into a Model requires a deliberate data migration; adding `@Model` alone does not

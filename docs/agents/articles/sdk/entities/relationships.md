@@ -109,8 +109,8 @@ retention and deletion all belong to the root. If any of those concerns can dive
 use `@Member`.
 
 A command adds, changes or removes a member by returning it from `@Apply`. It is handled automatically when it
-addresses the owner with a typed ID; with an untyped owner ID, apply it with
-`Fluxzero.loadGraph(ownerId).assertAndApply(command)`.
+addresses the owner with a typed ID. With an untyped owner ID the owner Model must be registered as a handler, as
+Spring component scanning does; otherwise apply it with `Fluxzero.loadGraph(ownerId).assertAndApply(command)`.
 
 ```java
 public record AddInvoiceLine(InvoiceId invoiceId, LineId lineId, BigDecimal amount) {

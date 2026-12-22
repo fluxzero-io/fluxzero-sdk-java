@@ -246,6 +246,17 @@ public class FluxzeroSpringConfigTest {
     }
 
     @Test
+    void commandsThatApplyToAMemberFindTheScannedOwnerByUntypedId() {
+        assertRegisteredAsPrototype(AddScannedItem.class);
+        assertNotRegisteredAsPrototype(ScannedItem.class);
+
+        assertNull(fluxzero.commandGateway().sendAndWait(new CreateScannedBasket("scanned-basket")));
+        assertNull(fluxzero.commandGateway().sendAndWait(new AddScannedItem("scanned-basket", "item", "added")));
+        assertEquals(List.of(new ScannedItem("item", "added")),
+                     fluxzero.modelRepository().load("scanned-basket", ScannedBasket.class).get().items());
+    }
+
+    @Test
     void modelHandlersAreDiscoveredAsAsynchronousPrototypes() {
         assertRegisteredAsPrototype(ScannedModel.class);
         assertRegisteredAsPrototype(ScannedModelCommand.class);
@@ -641,6 +652,27 @@ public class FluxzeroSpringConfigTest {
     }
 
     record RemoveScannedPart(ScannedOwnerId ownerId, String partId) {
+    }
+
+    @Model(searchable = false)
+    record ScannedBasket(@EntityId String basketId, @io.fluxzero.sdk.modeling.Member List<ScannedItem> items) {
+    }
+
+    record ScannedItem(@EntityId String itemId, String value) {
+    }
+
+    record CreateScannedBasket(String basketId) {
+        @Apply
+        ScannedBasket apply() {
+            return new ScannedBasket(basketId, List.of());
+        }
+    }
+
+    record AddScannedItem(String basketId, String itemId, String value) {
+        @Apply
+        ScannedItem apply() {
+            return new ScannedItem(itemId, value);
+        }
     }
 
     @Component

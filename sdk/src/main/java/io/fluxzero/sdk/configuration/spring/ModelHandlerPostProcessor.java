@@ -40,7 +40,7 @@ import java.util.stream.Stream;
  * registered model chain contains a reachable model {@link Apply @Apply}. An interceptor with a dynamically typed
  * result is also tracked because its concrete output can only be known during command handling.
  * A command whose {@code @Apply} returns a {@link io.fluxzero.sdk.modeling.Member member} is discovered when it
- * addresses the owning Model with a typed ID.
+ * addresses the owning Model with a typed ID, or when a Model of the same component scan holds that member.
  */
 public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcessor {
 
@@ -96,8 +96,11 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
                                                      ComponentScan componentScan,
                                                      BeanDefinitionRegistry registry,
                                                      ResourceLoader resourceLoader) {
+        // a command with an untyped owner ID names no owner; the Models of the same scan are its possible owners
+        List<Class<?>> models = candidates.stream().filter(type -> EntityMetadata.of(type).isModel()).toList();
         return candidates.stream().filter(type -> !memberApplyCandidates.contains(type.getName())
-                                                  || ModelCommitHandlerRegistry.declaresMemberApply(type));
+                                                  || ModelCommitHandlerRegistry.declaresMemberApply(type)
+                                                  || ModelCommitHandlerRegistry.declaresMemberApply(type, models));
     }
 
     @Override

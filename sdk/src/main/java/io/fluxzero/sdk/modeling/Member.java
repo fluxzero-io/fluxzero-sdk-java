@@ -79,7 +79,8 @@ import java.lang.annotation.Target;
  * {@code @Apply InvoiceLine apply()} to add one or {@code @Apply InvoiceLine apply(InvoiceLine line)} to change one.
  * The command must address the owning Model with a typed ID, such as an {@code InvoiceId} that extends
  * {@link Id}{@code <Invoice>}; the command type is then discovered like a command that returns a Model. With an
- * untyped owner ID the command does not name its owner: register the command type as a handler, or apply it with
+ * untyped owner ID the command does not name its owner. It is then handled when the owning Model is registered as
+ * a handler, which Spring component scanning does for a Model in the same scan; otherwise apply it with
  * {@code Fluxzero.loadGraph(ownerId).assertAndApply(command)}.</li>
  * </ul>
  * <p>

@@ -77,6 +77,24 @@ class ModelMemberCommandTest {
                 .expectThat(fc -> assertEquals(List.of(), Fluxzero.loadModel(bill).get().lines()));
     }
 
+    /** An untyped owner ID does not name the owner, so the registered Model is the owner in both fixtures. */
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void applyDeclaredOnTheCommandFindsARegisteredOwnerByUntypedId(boolean async) {
+        fixture(async, true, Cart.class)
+                .givenCommands(new OpenCart("cart"))
+                .whenCommand(new AddCartLine("cart", "line", 5))
+                .expectSuccessfulResult().expectNoErrors()
+                .expectEvents(new AddCartLine("cart", "line", 5))
+                .expectThat(fc -> assertEquals(List.of(new CartLine("line", 5)),
+                                               Fluxzero.loadModel("cart", Cart.class).get().lines()))
+                .andThen()
+                .whenCommand(new ChangeCartLine("cart", "line", 9))
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of(new CartLine("line", 9)),
+                                               Fluxzero.loadModel("cart", Cart.class).get().lines()));
+    }
+
     private static List<TabLine> lines(TabId tab) {
         return Fluxzero.loadModel(tab).get().lines();
     }
@@ -104,6 +122,23 @@ class ModelMemberCommandTest {
 
     record RemoveTabLine(TabId tabId, String lineId) {
         @Apply TabLine apply(TabLine line) { return null; }
+    }
+
+    @Model(searchable = false)
+    record Cart(@EntityId String cartId, @Member List<CartLine> lines) {}
+
+    record CartLine(@EntityId String lineId, int amount) {}
+
+    record OpenCart(String cartId) {
+        @Apply Cart apply() { return new Cart(cartId, List.of()); }
+    }
+
+    record AddCartLine(String cartId, String lineId, int amount) {
+        @Apply CartLine apply() { return new CartLine(lineId, amount); }
+    }
+
+    record ChangeCartLine(String cartId, String lineId, int amount) {
+        @Apply CartLine apply(CartLine line) { return new CartLine(lineId, amount); }
     }
 
     static class BillId extends Id<Bill> {
