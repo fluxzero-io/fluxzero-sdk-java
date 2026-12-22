@@ -43,6 +43,8 @@ import io.fluxzero.sdk.tracking.handling.Invocation;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -74,6 +76,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WatchedPropertiesTest {
+    private static final Duration CHECK_INTERVAL = Duration.ofHours(1);
+
     @TempDir
     Path root;
 
@@ -82,7 +86,7 @@ class WatchedPropertiesTest {
         String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
         var file = write("mode", key + "=ASYNC");
         try (var app = DefaultFluxzero.builder().disableShutdownHook().disableKeepalive()
-                .makeApplicationInstance(false).replacePropertySource(i -> source("watch:" + file))
+                .makeApplicationInstance(false).replacePropertySource(i -> watching(file))
                 .build(LocalClient.newInstance())) {
             app.registerHandlers(new Object() {
                 @HandleCommand
@@ -99,7 +103,7 @@ class WatchedPropertiesTest {
     @Test
     void capturesTheInitialDefaultsVersionIncludingFileAliases() throws Exception {
         var file = write("defaults", "FLUXZERO_DEFAULTS_VERSION=2026.06.20\ncopy=${fluxzero.defaults.version}");
-        withProperties(source("watch:" + file), f -> {
+        withProperties(watching(file), f -> {
             assertEquals("2026.06.20", getProperty(DEFAULTS_VERSION_PROPERTY));
             assertEquals(ConsumerHandlingMode.ASYNC, f.configuration().defaultConsumerConfigurations()
                     .get(MessageType.WEBREQUEST).getHandlingMode());
@@ -111,34 +115,10 @@ class WatchedPropertiesTest {
     }
 
     @Test
-    void refreshDuringComponentConstructionDoesNotSplitTheStartupSnapshot() throws Exception {
-        String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
-        var file = write("mode", key + "=ASYNC");
-        var clock = new DelegatingClock();
-        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
-        var scheduler = new InMemoryTaskScheduler("watch", clock, DirectExecutorService.newInstance(), false);
-        var changed = new AtomicBoolean();
-        var settings = source("watch:" + file).andThen(onLookup(DEFAULT_DELIVERY_GUARANTEE_PROPERTY, () -> {
-            if (changed.compareAndSet(false, true)) {
-                assertDoesNotThrow(() -> Files.writeString(file, key + "=SYNC"));
-                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(3601), ZoneOffset.UTC));
-            }
-            return null;
-        }));
-        try (var app = builder(settings).replaceTaskScheduler(c -> scheduler).build(LocalClient.newInstance())) {
-            assertEquals(ConsumerHandlingMode.ASYNC, app.configuration().defaultConsumerConfigurations()
-                    .get(MessageType.COMMAND).getHandlingMode());
-            assertEquals("ASYNC", app.configuration().propertySource().get(key));
-            assertEquals("SYNC", app.propertySource().get(key));
-            app.execute(f -> assertEquals(2, reloadMetrics().get(1).appliedRevision()));
-        }
-    }
-
-    @Test
     void invalidComponentSettingsReleaseTheStartupSubscriptionsAndClient() throws Exception {
         var file = write("mode", ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY + "=invalid");
-        assertFailedStartupReleasesResources("watch:" + file);
-        assertFailedStartupReleasesResources(root.resolve("missing") + ",watch:" + file);
+        assertFailedStartupReleasesResources(watching(file));
+        assertFailedStartupReleasesResources(source(root.resolve("missing") + ",watch:" + file));
     }
 
     @Test
@@ -146,18 +126,18 @@ class WatchedPropertiesTest {
         var file = write("mode", ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY + "=invalid");
         var cache = mock(Cache.class);
         when(cache.isEmpty()).thenReturn(true);
-        var builder = builder(source("watch:" + file)).replaceCache(cache).withModelCache(cache);
+        var builder = builder(watching(file)).replaceCache(cache).withModelCache(cache);
         assertThrows(IllegalArgumentException.class, () -> builder.build(LocalClient.newInstance()));
         verify(cache).close();
     }
 
-    private void assertFailedStartupReleasesResources(String locations) {
+    private void assertFailedStartupReleasesResources(PropertySource source) {
         var client = LocalClient.newInstance();
         var stopped = new AtomicInteger();
         client.beforeShutdown(stopped::incrementAndGet);
         var scheduler = new InMemoryTaskScheduler();
         try {
-            assertThrows(IllegalArgumentException.class, () -> builder(source(locations))
+            assertThrows(IllegalArgumentException.class, () -> builder(source)
                     .replaceTaskScheduler(c -> scheduler).build(client));
             assertTrue(scheduler.getScheduledDeadlines().isEmpty());
             assertEquals(1, stopped.get());
@@ -200,7 +180,7 @@ class WatchedPropertiesTest {
             }
         }
         var file = write("live", "port=8080\nregion=eu");
-        withProperties(new Ports(source("watch:" + file)), f -> {
+        withProperties(new Ports(watching(file)), f -> {
             assertFalse(writeAndRefresh(file, "port=invalid\nregion=us"));
             assertFalse(writeAndRefresh(file, "PORT=invalid\nregion=us"));
             assertEquals("8080", getProperty("port"));
@@ -315,7 +295,7 @@ class WatchedPropertiesTest {
     void startupAndRefreshValidateWithoutTheCallingMessage() throws Exception {
         var file = write("service", "copy=${region}");
         var checks = new AtomicInteger();
-        var source = source("watch:" + file).andThen(onLookup("region", () -> {
+        var source = watching(file).andThen(onLookup("region", () -> {
             assertNull(DeserializingMessage.getCurrent());
             checks.incrementAndGet();
             return "eu";
@@ -336,50 +316,15 @@ class WatchedPropertiesTest {
     }
 
     @Test
-    void revalidatesAChangeDuringStartupAndRecordsJointActivation() throws Exception {
-        var first = write("first", "copy=${second}-${resolved}");
-        var second = write("second", "second=one");
-        var clock = new DelegatingClock();
-        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
-        var timer = new InMemoryTaskScheduler("watch", clock, DirectExecutorService.newInstance(), false);
-        var changed = new AtomicBoolean();
-        var source = source("watch:" + first + ",watch:" + second).andThen(onLookup("resolved", () -> {
-            if (changed.compareAndSet(false, true)) {
-                assertDoesNotThrow(() -> Files.writeString(second, "second=two"));
-                // Moving the clock waits for the scheduled check while the first validation is in flight.
-                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(3601), ZoneOffset.UTC));
-            }
-            return "yes";
-        }));
-        var build = CompletableFuture.supplyAsync(
-                () -> builder(source).replaceTaskScheduler(c -> timer).build(LocalClient.newInstance()),
-                Thread::startVirtualThread);
-        try (var app = build.get(5, TimeUnit.SECONDS)) {
-            app.execute(f -> {
-                var initial = reloadMetrics();
-                assertEquals(2, initial.size());
-                assertEquals(Instant.EPOCH, initial.get(1).observedAt());
-                assertEquals(2, initial.get(2).appliedRevision());
-                initial.values().forEach(u -> assertEquals(Instant.ofEpochSecond(3601), u.appliedAt()));
-                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(3602), ZoneOffset.UTC));
-                assertFalse(writeAndRefresh(second, "elsewhere=gone"));
-                assertEquals(Instant.ofEpochSecond(3602), reloadMetrics().get(2).observedAt());
-                assertEquals(Instant.ofEpochSecond(3601), reloadMetrics().get(2).appliedAt());
-                assertEquals("two-yes", getProperty("copy"));
-            });
-        }
-    }
-
-    @Test
     void rejectsOnlyTheInvalidFileInAProjectionAndKeepsLayerOrder() throws Exception {
-        var locations = new StringJoiner(",");
-        for (int i = 0; i < 32; i++) {
-            locations.add("watch:" + write("file-" + i, "key." + i + "=before"));
+        var paths = new Path[32];
+        for (int i = 0; i < paths.length; i++) {
+            paths[i] = write("file-" + i, "key." + i + "=before");
         }
-        withProperties(source(locations.toString()), f -> {
-            for (int i = 0; i < 32; i++) {
-                write("file-" + i, "key." + i + "=after\norder=" + i
-                                   + (i == 31 ? "\ninvalid=encrypted|unknown|hidden" : ""));
+        withProperties(watching(paths), f -> {
+            for (int i = 0; i < paths.length; i++) {
+                String extra = i == 31 ? "\ninvalid=encrypted|unknown|hidden" : "";
+                Files.writeString(paths[i], "key." + i + "=after\norder=" + i + extra);
             }
             assertTrue(refresh());
             for (int i = 0; i < 31; i++) {
@@ -390,13 +335,14 @@ class WatchedPropertiesTest {
             assertEquals(FileWatcher.Status.REJECTED, reloadMetrics().get(32).status());
             // Drain dependency rechecks requested by the other files before publishing the repair.
             assertFalse(refresh());
-            assertTrue(writeAndRefresh(root.resolve("file-31"), "key.31=after\norder=31\ncopy=${key.0}"));
+            assertTrue(writeAndRefresh(paths[31], "key.31=after\norder=31\ncopy=${key.0}"));
             assertEquals("after", getProperty("copy"));
             assertEquals("31", getProperty("order"));
 
             // Keep the keys stable so these replacements can share validation.
             for (int i = 0; i < 31; i++) {
-                write("file-" + i, "key." + i + "=" + (i == 0 ? "encrypted|unknown|hidden" : "ok") + "\norder=" + i);
+                String value = i == 0 ? "encrypted|unknown|hidden" : "ok";
+                Files.writeString(paths[i], "key." + i + "=" + value + "\norder=" + i);
             }
             assertTrue(refresh());
             assertEquals("after", getProperty("key.0"));
@@ -410,7 +356,7 @@ class WatchedPropertiesTest {
     @Test
     void interruptedStartupClosesTheClientAndRestoresInterruptStatus() throws Exception {
         var file = write("service", "port=${stop}");
-        var source = source("watch:" + file).andThen(onLookup("stop", () -> {
+        var source = watching(file).andThen(onLookup("stop", () -> {
             Thread.currentThread().interrupt();
             throw new IllegalStateException();
         }));
@@ -430,15 +376,8 @@ class WatchedPropertiesTest {
     @Test
     void failedStartDoesNotExposeAStagedLayerOrKeepTheSchedulerAlive() throws Exception {
         var file = root.resolve("config.json");
-        var source = source("watch:" + file);
-        var scheduler = new InMemoryTaskScheduler();
-        try {
-            assertThrows(IllegalArgumentException.class, () -> builder(source).replaceTaskScheduler(c -> scheduler)
-                    .build(LocalClient.newInstance()));
-            assertTrue(scheduler.getScheduledDeadlines().isEmpty());
-        } finally {
-            scheduler.shutdown();
-        }
+        var source = watching(file);
+        assertFailedStartupReleasesResources(source);
         Files.writeString(file, "{broken");
         assertThrows(IllegalArgumentException.class, () -> start(source("watch:optional:" + file)));
         Files.writeString(file, "{\"value\":\"${missing}\"}");
@@ -492,7 +431,7 @@ class WatchedPropertiesTest {
             }
         };
         var first = new SimplePropertySource(Map.of("fixed", "first", "service", "override"));
-        var settings = source("watch:" + file + ",watch:" + second).andThen(first).andThen(custom);
+        var settings = watching(file, second).andThen(first).andThen(custom);
         withProperties(settings, f -> {
             assertEquals("preserved", getProperty("custom"));
             assertEquals("override", getProperty("service"));
@@ -547,39 +486,10 @@ class WatchedPropertiesTest {
     }
 
     @Test
-    void registeringHandlersDoesNotWaitForAnExpiredFileCheck() throws Exception {
-        var file = write("service", "before");
-        var clock = new DelegatingClock();
-        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
-        // Let handler registration claim the expired task before a background poll or clock listener can.
-        var timer = new InMemoryTaskScheduler("watch", Clock.offset(clock, Duration.ofMillis(1)),
-                                              DirectExecutorService.newInstance(), false);
-        var pause = new Pause();
-        class Handler {
-            @HandleCommand void accept(String value) {}
-        }
-        try (var pool = Executors.newVirtualThreadPerTaskExecutor();
-             var app = builder(source("")).replaceTaskScheduler(c -> timer).build(LocalClient.newInstance())) {
-            app.watchFile(file, change -> {
-                if (change instanceof FileWatcher.FileRefreshed f && "after".equals(new String(f.contents(), UTF_8))) {
-                    pause.block();
-                }
-            });
-            Files.writeString(file, "after");
-            clock.setDelegate(Clock.fixed(Instant.EPOCH.plusSeconds(3601), ZoneOffset.UTC));
-            var registered = pool.submit(() -> app.registerHandlers(new Handler()));
-            pause.whileBlocked(() -> {
-                registered.get(5, TimeUnit.SECONDS).cancel();
-                pool.submit(() -> app.close(true)).get(5, TimeUnit.SECONDS);
-            });
-        }
-    }
-
-    @Test
     void scopedRefreshSkipsOtherSubscribersEvenToTheSameFile() throws Exception {
         var file = write("source", "key=first");
         var calls = new AtomicInteger();
-        var app = start(source("watch:" + file));
+        var app = start(watching(file));
         var scheduler = (InMemoryTaskScheduler) app.taskScheduler();
         WatchedFile subscription;
         try (app) {
@@ -610,7 +520,7 @@ class WatchedPropertiesTest {
         var first = write("first", "x=one");
         var second = write("second", "y=two");
         var other = write("other", "copy=${x}/${y}");
-        withProperties(source("watch:" + first + ",watch:" + second + ",watch:" + other), f -> {
+        withProperties(watching(first, second, other), f -> {
             Files.writeString(first, "y=new");
             Files.writeString(second, "x=new");
             assertFalse(refresh());
@@ -665,7 +575,7 @@ class WatchedPropertiesTest {
             return "two";
         });
         try (var pool = Executors.newVirtualThreadPerTaskExecutor();
-             var app = start(source("watch:" + file).andThen(blocked))) {
+             var app = start(watching(file).andThen(blocked))) {
             Files.writeString(file, "version=${wait}");
             var result = pool.submit(() -> app.apply(f -> refresh()));
             pause.whileBlocked(() -> {
@@ -680,7 +590,7 @@ class WatchedPropertiesTest {
     @Test
     void fixtureCopiesConfigurationWithoutRetainingAnEarlierBuildsValues() throws Exception {
         var file = write("service", "old=1");
-        var builder = builder(source("watch:" + file));
+        var builder = builder(watching(file));
         try (var app = builder.build(LocalClient.newInstance())) {
             assertEquals("1", app.propertySource().get("old"));
         }
@@ -693,7 +603,7 @@ class WatchedPropertiesTest {
     @Test
     void fixtureOverridesAndFileChangesRemainInstanceLocal() throws Exception {
         var file = write("source", "service=initial");
-        var fixture = TestFixture.create(builder(source("watch:" + file)));
+        var fixture = TestFixture.create(builder(watching(file)));
         var async = fixture.async();
         var spy = async.spy().withProperty("service", "test");
         Files.writeString(file, "service=updated");
@@ -726,18 +636,19 @@ class WatchedPropertiesTest {
             return "yes";
         });
         var settings = new SimplePropertySource(Map.of(CONFIG_RELOAD_ERROR_AFTER_PROPERTY, "PT0S"));
-        var files = source("watch:" + first + ",watch:" + second);
+        var files = watching(first, second);
         withProperties(settings.andThen(files).andThen(listener), f -> {
             assertFalse(writeAndRefresh(first, "one=${dependency}/${retry}"));
             assertEquals("before", getProperty("one"));
             Files.writeString(second, "dependency=ready");
             // A regular tick skips unchanged rejected bytes. Only the dependency can trigger a retry.
-            f.withClock(Clock.fixed(f.clock().instant().plus(Duration.ofHours(1)), ZoneOffset.UTC));
+            f.withClock(Clock.fixed(f.clock().instant().plus(CHECK_INTERVAL), ZoneOffset.UTC));
             retried.get(5, TimeUnit.SECONDS);
             assertFalse(refresh());
             assertEquals("ready/yes", getProperty("one"));
             assertEquals(2, reloadMetrics().get(1).appliedRevision());
 
+            // The reverse reference would introduce a cycle across the two files.
             assertFalse(writeAndRefresh(second, "dependency=${one}\npartial=hidden"));
             assertNull(getProperty("partial"));
             assertEquals("ready/yes", getProperty("one"));
@@ -749,7 +660,7 @@ class WatchedPropertiesTest {
     @Test
     void decryptsOnceWithOrWithoutACustomLookup() throws Exception {
         var file = write("service", "");
-        var base = source("watch:" + file).andThen(new DefaultPropertySource());
+        var base = watching(file).andThen(new DefaultPropertySource());
         var encryption = new DefaultEncryption();
         String inner = encryption.encrypt("inner");
         for (var source : List.of(new DecryptingPropertySource(base, encryption),
@@ -796,7 +707,7 @@ class WatchedPropertiesTest {
     @Test
     void missingKeyPolicyIsLocalAndCannotBeChangedByTheFile() throws Exception {
         var file = write("service", "size=1\nfluxzero.config.failOnUnresolvedPlaceholders=false");
-        var source = source("watch:" + file);
+        var source = watching(file);
         try (var strict = start(source); var templates = start(allowTemplates(source))) {
             Files.writeString(file, "size=2\ntext=$${later}\nfluxzero.config.failOnUnresolvedPlaceholders=false");
             strict.execute(f -> assertFalse(refresh()));
@@ -815,7 +726,7 @@ class WatchedPropertiesTest {
         var live = write("settings.json", "{\"region\":\"eu\",\"text\":\"${region}-$${unknown}\"}");
         var templates = write("templates.properties",
                               "greeting=Hello ${customer} from ${region}\nlabel=Region ${region}");
-        var source = source("watch:" + live + ",watch:" + templates);
+        var source = watching(live, templates);
         assertThrows(IllegalArgumentException.class, () -> start(source));
         withProperties(allowTemplates(source), f -> {
             assertNull(getProperty("customer"));
@@ -858,8 +769,8 @@ class WatchedPropertiesTest {
         var file = write("live", "key=ok");
         var limits = new SimplePropertySource(Map.of("fluxzero.config.maxFileBytes", "6",
                                                      "fluxzero.config.maxConcurrentReads", "1"));
-        try (var small = start(limits.andThen(source("watch:" + file)));
-             var normal = start(source("watch:" + file))) {
+        try (var small = start(limits.andThen(watching(file)));
+             var normal = start(watching(file))) {
             Files.writeString(file, "key=changed\nfluxzero.config.maxFileBytes=1000");
             small.execute(f -> assertFalse(refresh()));
             normal.execute(f -> assertTrue(refresh()));
@@ -897,12 +808,114 @@ class WatchedPropertiesTest {
         assertEquals(Duration.ofSeconds(3), ApplicationProperties.watchSettings(new SimplePropertySource(Map.of(
                 CONFIG_REFRESH_INTERVAL_PROPERTY, "PT3S", CONFIG_RELOAD_ERROR_AFTER_PROPERTY, "PT0S"))).refreshInterval());
         var app = start(name -> null);
-        app.execute(f -> {
-            assertFalse(refresh());
-            assertTrue(reloadMetrics().isEmpty());
-        });
-        app.close();
+        try (app) {
+            app.execute(f -> {
+                assertFalse(refresh());
+                assertTrue(reloadMetrics().isEmpty());
+            });
+        }
         assertThrows(IllegalStateException.class, () -> app.watchFile(root.resolve("late"), change -> fail()));
+    }
+
+    @Nested
+    class ScheduledRefresh {
+        private static final Instant FIRST_CHECK = Instant.EPOCH.plus(CHECK_INTERVAL).plusSeconds(1);
+        private final DelegatingClock clock = new DelegatingClock();
+
+        @BeforeEach
+        void freezeClock() {
+            advanceTo(Instant.EPOCH);
+        }
+
+        private void advanceTo(Instant instant) {
+            clock.setDelegate(Clock.fixed(instant, ZoneOffset.UTC));
+        }
+
+        private InMemoryTaskScheduler scheduler(Clock time) {
+            return new InMemoryTaskScheduler("watch", time, DirectExecutorService.newInstance(), false);
+        }
+
+        @Test
+        void refreshDuringComponentConstructionDoesNotSplitTheStartupSnapshot() throws Exception {
+            String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
+            var file = write("mode", key + "=ASYNC");
+            var timer = scheduler(clock);
+            var changed = new AtomicBoolean();
+            var settings = watching(file).andThen(onLookup(DEFAULT_DELIVERY_GUARANTEE_PROPERTY, () -> {
+                if (changed.compareAndSet(false, true)) {
+                    assertDoesNotThrow(() -> Files.writeString(file, key + "=SYNC"));
+                    advanceTo(FIRST_CHECK);
+                }
+                return null;
+            }));
+            try (var app = builder(settings).replaceTaskScheduler(c -> timer).build(LocalClient.newInstance())) {
+                assertEquals(ConsumerHandlingMode.ASYNC, app.configuration().defaultConsumerConfigurations()
+                        .get(MessageType.COMMAND).getHandlingMode());
+                assertEquals("ASYNC", app.configuration().propertySource().get(key));
+                assertEquals("SYNC", app.propertySource().get(key));
+                app.execute(f -> assertEquals(2, reloadMetrics().get(1).appliedRevision()));
+            }
+        }
+
+        @Test
+        void revalidatesAChangeDuringStartupAndRecordsJointActivation() throws Exception {
+            var first = write("first", "copy=${second}-${resolved}");
+            var second = write("second", "second=one");
+            var timer = scheduler(clock);
+            var changed = new AtomicBoolean();
+            var source = watching(first, second).andThen(onLookup("resolved", () -> {
+                if (changed.compareAndSet(false, true)) {
+                    assertDoesNotThrow(() -> Files.writeString(second, "second=two"));
+                    // Moving the clock waits for the scheduled check while the first validation is in flight.
+                    advanceTo(FIRST_CHECK);
+                }
+                return "yes";
+            }));
+            var build = CompletableFuture.supplyAsync(
+                    () -> builder(source).replaceTaskScheduler(c -> timer).build(LocalClient.newInstance()),
+                    Thread::startVirtualThread);
+            try (var app = build.get(5, TimeUnit.SECONDS)) {
+                app.execute(f -> {
+                    var initial = reloadMetrics();
+                    assertEquals(2, initial.size());
+                    assertEquals(Instant.EPOCH, initial.get(1).observedAt());
+                    assertEquals(2, initial.get(2).appliedRevision());
+                    initial.values().forEach(u -> assertEquals(FIRST_CHECK, u.appliedAt()));
+                    advanceTo(FIRST_CHECK.plusSeconds(1));
+                    assertFalse(writeAndRefresh(second, "elsewhere=gone"));
+                    assertEquals(FIRST_CHECK.plusSeconds(1), reloadMetrics().get(2).observedAt());
+                    assertEquals(FIRST_CHECK, reloadMetrics().get(2).appliedAt());
+                    assertEquals("two-yes", getProperty("copy"));
+                });
+            }
+        }
+
+        @Test
+        void registeringHandlersDoesNotWaitForAnExpiredFileCheck() throws Exception {
+            var file = write("service", "before");
+            // Let handler registration claim the expired task before a background poll or clock listener can.
+            var timer = scheduler(Clock.offset(clock, Duration.ofMillis(1)));
+            var pause = new Pause();
+            class Handler {
+                @HandleCommand void accept(String value) {}
+            }
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor();
+                 var app = builder(source("")).replaceTaskScheduler(c -> timer).build(LocalClient.newInstance())) {
+                app.watchFile(file, change -> {
+                    if (change instanceof FileWatcher.FileRefreshed f
+                        && "after".equals(new String(f.contents(), UTF_8))) {
+                        pause.block();
+                    }
+                });
+                Files.writeString(file, "after");
+                advanceTo(FIRST_CHECK);
+                var registered = pool.submit(() -> app.registerHandlers(new Handler()));
+                pause.whileBlocked(() -> {
+                    registered.get(5, TimeUnit.SECONDS).cancel();
+                    pool.submit(() -> app.close(true)).get(5, TimeUnit.SECONDS);
+                });
+            }
+        }
     }
 
     private static PropertySource allowTemplates(PropertySource source) {
@@ -947,9 +960,18 @@ class WatchedPropertiesTest {
         return Files.writeString(root.resolve(name), content);
     }
 
-    static PropertySource source(String locations) {
-        return new SimplePropertySource(Map.of("fluxzero.config.locations", locations, CONFIG_WATCH_MODE_PROPERTY, "FILE",
-                                               CONFIG_REFRESH_INTERVAL_PROPERTY, "PT1H"));
+    static PropertySource watching(Path... paths) {
+        var locations = new StringJoiner(",");
+        for (var path : paths) {
+            locations.add("watch:" + path);
+        }
+        return source(locations.toString());
+    }
+
+    private static PropertySource source(String locations) {
+        return new SimplePropertySource(Map.of("fluxzero.config.locations", locations,
+                                               CONFIG_WATCH_MODE_PROPERTY, "FILE",
+                                               CONFIG_REFRESH_INTERVAL_PROPERTY, CHECK_INTERVAL.toString()));
     }
 
     static FluxzeroBuilder builder(PropertySource source) {

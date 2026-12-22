@@ -77,8 +77,11 @@ class FileWatcherTest {
 
     @AfterEach
     void stop() {
-        assertTrue(scheduler.getScheduledDeadlines().isEmpty());
-        scheduler.shutdown();
+        try {
+            assertTrue(scheduler.getScheduledDeadlines().isEmpty());
+        } finally {
+            scheduler.shutdown();
+        }
     }
 
     @Test
@@ -655,6 +658,8 @@ class FileWatcherTest {
                     done.complete(null);
                 }
             });
+            // A callback assertion failure is reported as a rejected delivery.
+            assertUpdate(first.lastUpdate(), APPLIED, 1, 1);
             assertEquals(2, checks.get());
             context.set("sensitive");
             Files.writeString(file, "two");

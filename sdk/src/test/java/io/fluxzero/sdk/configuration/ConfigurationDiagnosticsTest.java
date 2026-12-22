@@ -34,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static io.fluxzero.common.TestUtils.callWithSystemProperties;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.*;
 import static io.fluxzero.sdk.configuration.WatchedPropertiesTest.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,17 +45,7 @@ class ConfigurationDiagnosticsTest {
     void reopensWatchedFilesBeforeConfiguringComponentsFromAReusedSource(@TempDir Path root) throws Exception {
         String key = ConsumerConfiguration.DEFAULT_HANDLING_MODE_PROPERTY;
         var file = Files.writeString(root.resolve("app.properties"), key + "=SYNC");
-        String previous = System.setProperty("fluxzero.config.locations", "watch:" + file);
-        DefaultPropertySource source;
-        try {
-            source = new DefaultPropertySource();
-        } finally {
-            if (previous == null) {
-                System.clearProperty("fluxzero.config.locations");
-            } else {
-                System.setProperty("fluxzero.config.locations", previous);
-            }
-        }
+        var source = callWithSystemProperties(DefaultPropertySource::new, "fluxzero.config.locations", "watch:" + file);
         Files.writeString(file, key + "=ASYNC");
         try (var app = builder(source).build(LocalClient.newInstance())) {
             assertEquals("ASYNC", app.propertySource().get(key));
@@ -67,7 +58,7 @@ class ConfigurationDiagnosticsTest {
     @Test
     void onlyFixtureStartupUsesDebug(@TempDir Path root) throws Exception {
         var file = Files.writeString(root.resolve("page.properties"), "size=10");
-        var source = source("watch:" + file);
+        var source = watching(file);
         var logger = (Logger) LoggerFactory.getLogger("io.fluxzero.diagnostics.configuration");
         var previous = logger.getLevel();
         var logs = new ListAppender<ILoggingEvent>();
