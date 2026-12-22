@@ -16,32 +16,22 @@
 
 package io.fluxzero.sdk.test;
 
-import io.fluxzero.common.MessageType;
 import io.fluxzero.common.TestTask;
-import io.fluxzero.common.api.tracking.MessageBatch;
-import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.Consumer;
-import io.fluxzero.sdk.tracking.ConsumerConfiguration;
-import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class TestFixtureRunningScheduleTest {
     private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
@@ -118,52 +108,6 @@ class TestFixtureRunningScheduleTest {
                 .andThen().whenTimeElapses(Duration.ofMinutes(1)).expectOnlyEvents("retried").expectNoErrors();
 
         assertTrue(fixture.checkConsumers());
-    }
-
-    @Test
-    void completingOneTrackerKeepsAnotherRunningTrackerPending() throws Exception {
-        var fixture = TestFixture.createAsync();
-        var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
-        var tracker = scheduleTracker();
-        var entered = new CountDownLatch(1);
-        var release = new CompletableFuture<Void>();
-        var first = interceptor.intercept(batch -> {
-            entered.countDown();
-            release.join();
-        }, tracker);
-        var second = interceptor.intercept(batch -> {}, tracker);
-
-        try (var execution = new TestTask(() -> first.accept(emptyBatch()), () -> release.complete(null))) {
-            assertTrue(entered.await(2, SECONDS));
-            second.accept(emptyBatch());
-            assertFalse(fixture.checkConsumers());
-            release.complete(null);
-            execution.awaitCompletion(TIMEOUT);
-        }
-        assertTrue(fixture.checkConsumers());
-    }
-
-    @Test
-    void failingBatchPropagatesFailureAndReleasesRunningTracker() {
-        var fixture = TestFixture.createAsync();
-        var failure = new IllegalStateException("batch failure");
-        var consumer = new TestFixture.GivenWhenThenInterceptor(fixture).intercept(batch -> {
-            throw failure;
-        }, scheduleTracker());
-
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> consumer.accept(emptyBatch())));
-        assertTrue(fixture.checkConsumers());
-    }
-
-    private static Tracker scheduleTracker() {
-        var tracker = mock(Tracker.class);
-        when(tracker.getMessageType()).thenReturn(MessageType.SCHEDULE);
-        when(tracker.getConfiguration()).thenReturn(ConsumerConfiguration.builder().name("schedules").build());
-        return tracker;
-    }
-
-    private static MessageBatch emptyBatch() {
-        return new MessageBatch(new int[]{0, 128}, List.of(), null, Position.newPosition(), true);
     }
 
     private static TestFixture fixture(Object handler) {

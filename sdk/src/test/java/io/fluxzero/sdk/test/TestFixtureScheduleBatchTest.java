@@ -105,6 +105,41 @@ class TestFixtureScheduleBatchTest {
     }
 
     @Test
+    void waitsForBothOverlappingBatchesOnTheSameTracker() throws Exception {
+        var fixture = TestFixture.createAsync();
+        var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
+        var tracker = scheduleTracker();
+        var entered = new CountDownLatch(1);
+        var release = new CompletableFuture<Void>();
+        var first = interceptor.intercept(batch -> {
+            entered.countDown();
+            release.join();
+        }, tracker);
+        var second = interceptor.intercept(batch -> {}, tracker);
+
+        try (var execution = new TestTask(() -> first.accept(emptyBatch()), () -> release.complete(null))) {
+            assertTrue(entered.await(2, SECONDS));
+            second.accept(emptyBatch());
+            assertFalse(fixture.checkConsumers());
+            release.complete(null);
+            execution.awaitCompletion(Duration.ofSeconds(2));
+        }
+        assertTrue(fixture.checkConsumers());
+    }
+
+    @Test
+    void failingBatchPropagatesFailureAndReleasesRunningTracker() {
+        var fixture = TestFixture.createAsync();
+        var failure = new IllegalStateException("batch failure");
+        var consumer = new TestFixture.GivenWhenThenInterceptor(fixture).intercept(batch -> {
+            throw failure;
+        }, scheduleTracker());
+
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> consumer.accept(emptyBatch())));
+        assertTrue(fixture.checkConsumers());
+    }
+
+    @Test
     void shuttingDownOneTrackerKeepsItsRunningSiblingPending() throws Exception {
         var fixture = TestFixture.createAsync();
         var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
@@ -118,7 +153,7 @@ class TestFixtureScheduleBatchTest {
             release.join();
         }, active);
         var second = interceptor.intercept(input -> {}, idle);
-        var empty = batch(List.of(), null);
+        var empty = emptyBatch();
         boolean readyAfterShutdown;
 
         try (var execution = new TestTask(() -> first.accept(empty), () -> release.complete(null))) {
@@ -211,12 +246,11 @@ class TestFixtureScheduleBatchTest {
                 return ready;
             }
         };
-        var config = ConsumerConfiguration.builder().name(CONSUMER).build();
-        var tracker = new Tracker("worker", SCHEDULE, null, config, null);
+        var tracker = scheduleTracker();
         var consumer = new TestFixture.GivenWhenThenInterceptor(fixture).intercept(input -> {}, tracker);
 
         fixture.checks = 0;
-        consumer.accept(batch(List.of(), null));
+        consumer.accept(emptyBatch());
         assertEquals(1, fixture.checks);
         assertTrue(fixture.ready, "The check should observe the completed batch");
 
@@ -230,14 +264,13 @@ class TestFixtureScheduleBatchTest {
     void stoppingTheLastWorkerFromInsideItsBatchWaitsForThatBatch() {
         var fixture = TestFixture.createAsync();
         var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
-        var config = ConsumerConfiguration.builder().name(CONSUMER).build();
-        var tracker = new Tracker("worker", SCHEDULE, null, config, null);
+        var tracker = scheduleTracker();
         var consumer = interceptor.intercept(input -> {
             interceptor.shutdown(tracker);
             assertFalse(fixture.checkConsumers());
         }, tracker);
 
-        consumer.accept(batch(List.of(), null));
+        consumer.accept(emptyBatch());
         assertTrue(fixture.checkConsumers());
     }
 
@@ -270,6 +303,15 @@ class TestFixtureScheduleBatchTest {
         retry.accept(batch);
         assertTrue(fixture.checkConsumers());
         interceptor.shutdown(second);
+    }
+
+    private static Tracker scheduleTracker() {
+        var config = ConsumerConfiguration.builder().name(CONSUMER).build();
+        return new Tracker("worker", SCHEDULE, null, config, null);
+    }
+
+    private static MessageBatch emptyBatch() {
+        return batch(List.of(), null);
     }
 
     private static TrackingClient trackingClient() {
