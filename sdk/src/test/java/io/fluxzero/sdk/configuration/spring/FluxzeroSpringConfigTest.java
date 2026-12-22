@@ -26,6 +26,7 @@ import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.persisting.caching.DefaultCache;
@@ -53,6 +54,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
@@ -70,6 +72,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import java.util.concurrent.atomic.AtomicReference;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,6 +116,29 @@ public class FluxzeroSpringConfigTest {
             assertTrue(selected.get() instanceof io.fluxzero.sdk.configuration.client.WebSocketClient);
             assertEquals("spring-app", selected.get().name());
             assertEquals("spring-namespace", selected.get().namespace());
+        } finally {
+            if (selected.get() != null) {
+                selected.get().shutDown();
+            }
+            configuration.destroy();
+        }
+    }
+
+    @Test
+    void missingConnectionPropertiesSelectLocalStorage() {
+        var context = mock(ApplicationContext.class);
+        var builder = mock(FluxzeroBuilder.class);
+        when(builder.propertySource()).thenReturn(new SimplePropertySource(Map.of()));
+        var result = mock(Fluxzero.class);
+        var selected = new AtomicReference<Client>();
+        when(builder.build(any(Client.class))).thenAnswer(invocation -> {
+            selected.set(invocation.getArgument(0));
+            return result;
+        });
+        var configuration = new FluxzeroSpringConfig(context);
+        try {
+            assertEquals(result, configuration.fluxzero(builder, List.of()));
+            assertTrue(selected.get() instanceof LocalClient);
         } finally {
             if (selected.get() != null) {
                 selected.get().shutDown();
