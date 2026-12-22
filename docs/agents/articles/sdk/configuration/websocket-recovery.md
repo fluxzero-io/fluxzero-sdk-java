@@ -54,7 +54,7 @@ and namespace, each with its own inbound limits. Commands and route monitoring k
 Each extra connection closes after five idle minutes. Pending reads, filter updates, handling and position
 acknowledgements keep it open. Pings do not. No wire format change or coordinated Runtime rollout is required.
 
-Only automatic default trackers using a direct WebSocket tracking client can switch after a confirmed position
+Only automatic default trackers using the standard WebSocket request transport can switch after a confirmed position
 and a batch indicating more work. The first read and reads during connection setup use ordinary sessions.
 Reaching the tail returns the tracker to ordinary routing.
 After storing a caught-up position, a tracker needs two successive stored pages with `caughtUp=false` to

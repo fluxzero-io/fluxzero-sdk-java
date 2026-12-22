@@ -233,6 +233,61 @@ class ConsumerFilterPeerTest {
     }
 
     @Test
+    void disconnectedReplayRecoversOnOrdinarySessionAndTheOtherSlotStillExpires() throws Exception {
+        var clock = new DelegatingClock();
+        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        var scheduler = new InMemoryTaskScheduler("replay", clock, DirectExecutorService.newInstance(), false);
+        var owner = owner(1, 2);
+        try (var client = new PeerClient(owner, List.of(true, true, true), scheduler)) {
+            var ordinary = client.peers.getFirst();
+            var failed = client.peers.get(1);
+            var remaining = client.peers.getLast();
+            when(remaining.session.closeAsync(any())).thenReturn(CompletableFuture.completedFuture(null));
+            var config = ConsumerConfiguration.builder().name("recover").threads(1).build();
+            var worker = DefaultTracker.start(messages -> DefaultTracker.currentTracker().orElseThrow().cancel(),
+                                              config, client);
+            try {
+                for (int i = 1; i <= 3; i++) {
+                    var read = ordinary.nextRead();
+                    client.awaitPeers(i);
+                    ordinary.acknowledge(read, progress(i, false));
+                    ordinary.confirm(ordinary.nextStore(i));
+                }
+                Read interrupted = failed.nextRead();
+                client.closePeer(failed);
+                Read retry = ordinary.nextRead();
+                assertEquals(interrupted.getRequestId(), retry.getRequestId());
+                assertEquals(3L, retry.getLastIndex());
+                ordinary.acknowledge(retry, progress(4, false));
+                ordinary.confirm(ordinary.nextStore(4));
+                Read resumed = remaining.nextRead();
+                assertEquals(4L, resumed.getLastIndex());
+                assertEquals(interrupted.getTrackerId(), resumed.getTrackerId());
+                client.completeReplay(resumed, progress(5, true));
+                ordinary.confirm(ordinary.nextStore(5));
+                Read live = ordinary.nextRead();
+                assertEquals(5L, live.getLastIndex());
+                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(301), ZoneOffset.UTC));
+                verify(failed.session, never()).closeAsync(any());
+                verify(remaining.session).closeAsync(any());
+                verify(ordinary.session, never()).closeAsync(any());
+                var message = new SerializedMessage(new Data<>(new byte[0], "Hit", 0, Data.JSON_FORMAT),
+                                                    Metadata.empty(), "done", 0L);
+                message.setIndex(6L);
+                ordinary.acknowledge(live, new MessageBatch(new int[]{0, 128}, List.of(message), 6L,
+                                                            Position.newPosition(), true));
+                ordinary.confirm(ordinary.nextStore(6));
+                ordinary.confirm(assertInstanceOf(DisconnectTracker.class, ordinary.commands.poll(2, TimeUnit.SECONDS)));
+            } finally {
+                worker.cancel();
+            }
+        } finally {
+            scheduler.shutdown();
+            owner.shutDown();
+        }
+    }
+
+    @Test
     void idleCloseWaitsForHandlerAndStoredPositionBeforeReleasingItsSegment() throws Exception {
         var clock = new DelegatingClock();
         clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
@@ -446,7 +501,7 @@ class ConsumerFilterPeerTest {
         }
 
         void completeReplay(Read read, MessageBatch batch) {
-            handleResult(new ReadResult(read.getRequestId(), batch), null, "peer-1");
+            handleResult(new ReadResult(read.getRequestId(), batch), null, "peer-" + (peers.size() - 1));
         }
 
         void closePeer(Peer peer) {

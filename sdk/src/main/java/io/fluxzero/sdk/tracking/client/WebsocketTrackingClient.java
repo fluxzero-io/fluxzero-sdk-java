@@ -37,6 +37,7 @@ import io.fluxzero.common.api.tracking.ReadResult;
 import io.fluxzero.common.api.tracking.ResetPosition;
 import io.fluxzero.common.api.tracking.StorePosition;
 import io.fluxzero.common.api.tracking.TrackingWebSocketCodec;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.websocket.WebSocketPayloadCodec;
 import io.fluxzero.common.websocket.WebSocketCapabilities;
 import io.fluxzero.sdk.common.websocket.AbstractWebsocketClient;
@@ -48,6 +49,7 @@ import lombok.Getter;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -69,6 +71,8 @@ import static io.fluxzero.sdk.common.ClientUtils.waitForResults;
  * commands, queries, events, and other custom message types.
  * <p>
  * Requires an active WebSocket connection to the Fluxzero Runtime’s tracking service.
+ * Subclasses overriding either request {@code send} method retain their own read transport and do not
+ * automatically open replay sessions.
  *
  * @see WebSocketClient
  */
@@ -106,10 +110,20 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
         super(endPointUri, client, sendMetrics, client.getClientConfig().getTrackingConfigs().get(type).getSessions());
         var config = client.getClientConfig().getTrackingConfigs().get(type);
         this.replaySession = config.getReplaySessions() > 0 && config.getCacheSize() == 0
+                             && usesStandardSend()
                 ? additionalReadSessions(config.getReplaySessions(), idleScheduler) : null;
         this.messageType = type;
         this.topic = topic;
         this.metricsMetadata = Metadata.of("messageType", type).with("topic", topic);
+    }
+
+    // A selected peer goes directly to the transport. Never bypass a subclass's request handling,
+    // or start a real connection on behalf of a client that supplies its own transport.
+    private boolean usesStandardSend() {
+        return getClass() == WebsocketTrackingClient.class || ReflectionUtils.getAllMethods(getClass()).stream()
+                .noneMatch(m -> m.getName().equals("send") && m.getDeclaringClass() != AbstractWebsocketClient.class
+                                && (Arrays.equals(m.getParameterTypes(), new Class<?>[]{Request.class})
+                                    || Arrays.equals(m.getParameterTypes(), new Class<?>[]{Request.class, Object.class})));
     }
 
     final boolean hasReplaySessions() {

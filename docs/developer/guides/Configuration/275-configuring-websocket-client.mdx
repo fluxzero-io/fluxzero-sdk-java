@@ -273,8 +273,8 @@ can open it again.
 
 This option applies to automatic trackers using the WebSocket client directly. Local tracking caches, manually
 stored positions, client-controlled cursors and direct calls to `TrackingClient.read` keep their usual behavior.
-A burst of initial reads can still delay live delivery. Measure both latency and replay throughput before enabling
-isolation broadly.
+Clients that override either WebSocket request `send` method keep their own transport. A burst of initial
+reads can still delay live delivery. Measure both latency and replay throughput when choosing the session count.
 
 ---
 
