@@ -69,6 +69,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static io.fluxzero.common.ObjectUtils.unwrapException;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Shared public-API contract, inherited by LocalClient and PostgreSQL/WebSocket suites. */
@@ -131,6 +132,36 @@ public abstract class DocumentGraphContract {
                     })));
             assertInstanceOf(ModelCommitConflictException.class, io.fluxzero.common.ObjectUtils.unwrapException(failure));
             assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    void losingAPinnedDocumentDuringInterceptionReportsAReadConflict() {
+        try (var h = new Harness()) {
+            write(h.writer, new SetRoot("root", 1));
+            h.set(1);
+            var calls = new AtomicInteger();
+            var message = new Message(new ObserveDuringInterception("root", calls));
+            h.beforeDocument.set(() -> h.set(2));
+
+            var failure = assertThrows(Exception.class,
+                    () -> h.reader.apply(fc -> fc.executeModelCommit(message).join()));
+            assertEquals(1, h.gates.get());
+            assertEquals(1, calls.get(), "An intercepted decision must not run twice");
+            assertEquals(0, h.commits.get());
+            var conflict = assertInstanceOf(ModelCommitConflictException.class, unwrapException(failure));
+            assertNull(conflict.getResult());
+            assertEquals("doc-one", conflict.getReadConflict().modelId());
+            assertEquals(message.getMessageId(), conflict.getReadConflict().commitId());
+        }
+    }
+
+    public record ObserveDuringInterception(String rootId, @JsonIgnore AtomicInteger calls) {
+        @InterceptApply
+        SetRoot intercept(Graph<Root> root) {
+            calls.incrementAndGet();
+            assertEquals(1, root.get().version());
+            return new SetRoot(rootId, graph(false, "one").get().version());
         }
     }
 
