@@ -54,6 +54,25 @@ import static org.mockito.Mockito.*;
 
 class ConsumerFilterRecoveryTest {
     @Test
+    void customSendHooksKeepAllReadsOnTheirOwnTransport() {
+        var owner = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
+                .name("hooks").runtimeBaseUrl("ws://localhost:1").disableMetrics(true).build());
+        try (var custom = new DelayedClient(owner);
+             var contextual = new WebsocketTrackingClient(URI.create("ws://localhost:1"), owner, EVENT, null, false) {
+                 @Override
+                 protected <R extends RequestResult> CompletableFuture<R> send(Request request, Object context) {
+                     return super.send(request, context);
+                 }
+             }) {
+            assertEquals(1, owner.getClientConfig().getTrackingConfigs().get(EVENT).getReplaySessions());
+            assertFalse(custom.hasReplaySessions());
+            assertFalse(contextual.hasReplaySessions());
+        } finally {
+            owner.shutDown();
+        }
+    }
+
+    @Test
     void adaptsEveryAttemptToItsActualPeerWithoutChangingExplicitCursors() {
         var owner = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
                 .name("capabilities").runtimeBaseUrl("ws://localhost:1").disableMetrics(true).build());

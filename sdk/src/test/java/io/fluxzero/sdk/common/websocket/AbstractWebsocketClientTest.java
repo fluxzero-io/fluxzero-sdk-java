@@ -139,6 +139,68 @@ class AbstractWebsocketClientTest {
     }
 
     @Test
+    void replayIdleClockWaitsForBothTheReadAndFilterBroadcast() throws Exception {
+        var scheduler = new ManuallyTriggeredTaskScheduler();
+        var peer = mockSession("client_replay");
+        when(peer.isOpen()).thenReturn(true);
+        peer.getUserProperties().put(AbstractWebsocketClient.SELECTED_COMPRESSION_ALGORITHM_USER_PROPERTY,
+                                     CompressionAlgorithm.NONE);
+        peer.getUserProperties().put(AbstractWebsocketClient.SELECTED_TRANSPORT_FORMAT_USER_PROPERTY,
+                                     WebSocketTransportFormat.JSON);
+        var sends = new java.util.concurrent.LinkedBlockingQueue<Boolean>();
+        when(peer.sendBinaryAsync(any(), anyInt())).thenAnswer(call -> {
+            sends.add(true);
+            return CompletableFuture.completedFuture(null);
+        });
+        when(peer.closeAsync(any())).thenReturn(CompletableFuture.completedFuture(null));
+        var config = WebSocketClient.ClientConfig.builder().runtimeBaseUrl("ws://localhost")
+                .name("replay").disableMetrics(true).build();
+        try (var client = new TestClient(mock(WebsocketConnector.class), config, scheduler) {
+            @Override
+            protected WebsocketSession connectToServer(WebsocketConnector connector, URI uri, WebsocketSession previous) {
+                return peer;
+            }
+        }) {
+            var extra = client.additionalReadSessions(1, null);
+            java.util.function.Supplier<WebsocketSession> select =
+                    () -> extra.apply(CompletableFuture.completedFuture(null));
+            assertNull(select.get());
+            assertTrue(scheduler.awaitPendingTaskCount(1, Duration.ofSeconds(2)));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (select.get() == null && System.nanoTime() < deadline) Thread.yield();
+            assertEquals(peer, select.get());
+            var read = new Read(MessageType.EVENT, "consumer", "tracker", 10, 900_000L,
+                                null, false, false, false, false, 10L, null);
+            var pending = client.sendReadOnSession(read, peer);
+            assertEquals(true, sends.poll(2, TimeUnit.SECONDS));
+            var update = new Read(MessageType.EVENT, "consumer", "tracker", 0, 0L,
+                                  null, false, false, false, false, 10L, null);
+            update.setConsumerFilter(ConsumerFilter.unrestricted());
+            var broadcast = client.<ReadResult>sendToAllSessions(() -> update);
+            assertEquals(true, sends.poll(2, TimeUnit.SECONDS));
+            assertEquals(300_000, scheduler.nextDeadline());
+            scheduler.advance(Duration.ofMinutes(5));
+            scheduler.dequeue().run();
+            client.handleResult(new ReadResult(read.getRequestId(), null), null, "client_replay");
+            pending.get(1, TimeUnit.SECONDS);
+            scheduler.advance(Duration.ofMinutes(5));
+            scheduler.dequeue().run();
+            verify(peer, never()).closeAsync(any());
+            scheduler.advance(Duration.ofSeconds(10));
+            client.handleResult(new ReadResult(update.getRequestId(), null), null, "client_replay");
+            broadcast.get(1, TimeUnit.SECONDS);
+            scheduler.advance(Duration.ofSeconds(290));
+            scheduler.dequeue().run();
+            verify(peer, never()).closeAsync(any());
+            assertEquals(910_000, scheduler.nextDeadline());
+            scheduler.advance(Duration.ofSeconds(10));
+            scheduler.dequeue().run();
+            verify(peer).closeAsync(any());
+            assertEquals(0, scheduler.pendingTaskCount());
+        }
+    }
+
+    @Test
     void concurrentReplayCannotChangeTheWireRequestOfAnAlreadySelectedSession() throws Exception {
         var legacy = mockSession("client_legacy");
         var current = mockSession("client_current");
@@ -1145,7 +1207,7 @@ class AbstractWebsocketClientTest {
     }
 
     @Test
-    void pingTimeoutRunsOnDedicatedWorkerInsteadOfSchedulerThread() {
+    void pingTimeoutRunsOnDedicatedWorkerInsteadOfSchedulerThread() throws Exception {
         WebSocketClient.ClientConfig clientConfig = WebSocketClient.ClientConfig.builder()
                 .runtimeBaseUrl("ws://localhost")
                 .name("test-client")
@@ -1154,17 +1216,17 @@ class AbstractWebsocketClientTest {
         TestClient client = new TestClient(mock(WebsocketConnector.class), clientConfig, 2);
         WebsocketSession session = mockSession("client123_runtime456");
         when(session.isOpen()).thenReturn(true);
-        AtomicReference<String> closeThread = new AtomicReference<>();
+        var closeThread = new CompletableFuture<String>();
         when(session.closeAsync(any())).thenAnswer(invocation -> {
-            closeThread.set(Thread.currentThread().getName());
+            closeThread.complete(Thread.currentThread().getName());
             return CompletableFuture.completedFuture(null);
         });
 
         try {
             client.sendPing(session);
 
-            verify(session, org.mockito.Mockito.timeout(1_000)).closeAsync(any());
-            assertFalse(closeThread.get().contains("pingScheduler"));
+            assertFalse(closeThread.get(1, TimeUnit.SECONDS).contains("pingScheduler"));
+            verify(session).closeAsync(any());
         } finally {
             client.close();
         }
