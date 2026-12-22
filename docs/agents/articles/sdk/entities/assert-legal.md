@@ -110,7 +110,7 @@ transactional. The query guide at `/docs/sdk/entities/graph-search` covers docum
 
 Use `@AssertLegal(cascade = true)` on an independent Model to guard its own mutations and known descendants.
 `allowedClasses` selects payload families without requiring an unused payload argument. This opt-in does not change
-ordinary aggregate/entity assertions. Read the [Java](../deep-dives/model-commands.md#rules-inherited-from-a-parent) or
+ordinary aggregate/entity assertions. Read the [Java](../manuals/assert-legal.md#a-rule-that-several-commands-share) or
 [Kotlin](../models/actions-kotlin.md#guard-a-model-and-its-descendants) guide for timing, injection, exceptions and
 conflicts: an attempt using these guards upgrades ACCEPT to FAIL to protect validation reads.
 

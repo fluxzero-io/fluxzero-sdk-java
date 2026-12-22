@@ -1,7 +1,7 @@
 # Model relationships and lazy Graphs (Java)
 
 For a rule that guards a Model and all its known descendants, use
-[`@AssertLegal(cascade = true)`](../deep-dives/model-commands.md#rules-inherited-from-a-parent).
+[`@AssertLegal(cascade = true)`](../manuals/assert-legal.md#a-rule-that-several-commands-share).
 For example, closing a Project can block changes to its Tasks and their children.
 `@Parent(validateAncestors = false)` cuts one inheritance route;
 per-action exceptions belong on `@Apply(ancestorValidation = AncestorValidation.DISABLED)`.

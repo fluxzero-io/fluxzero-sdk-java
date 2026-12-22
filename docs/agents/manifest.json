@@ -162,7 +162,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-commands",
-          "description": "Model commands in depth"
+          "description": "What each step of a Model command sees"
         },
         {
           "path": "/docs/sdk/entities/ids",
@@ -7412,7 +7412,7 @@
           "path": "/docs/sdk/models/state-java"
         },
         {
-          "description": "Model commands in depth",
+          "description": "What each step of a Model command sees",
           "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
@@ -7537,7 +7537,7 @@
           "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
-          "description": "Model commands in depth",
+          "description": "What each step of a Model command sees",
           "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
@@ -7568,56 +7568,34 @@
     },
     {
       "path": "/docs/sdk/deep-dives/model-commands",
-      "title": "Model commands in depth",
-      "summary": "Atomic command steps, final-state rules, explicit parent targets, dynamic Model results and inherited rules.",
+      "title": "What each step of a Model command sees",
+      "summary": "How intermediate state flows through split payloads and Model applies, why final-state rules see later changes, and where rollback ends.",
       "source": "articles/sdk/deep-dives/model-commands.md",
       "symbols": [
         "@Apply",
         "@AssertLegal",
         "@InterceptApply",
         "afterHandler",
-        "Graph.childModels",
-        "cascade",
-        "validateAncestors",
-        "ancestorValidation",
-        "AutomaticModelHandling"
+        "intermediate state",
+        "final state",
+        "atomic Model operation"
       ],
       "links": [
         {
           "path": "/docs/sdk/manuals/apply",
-          "description": "Apply a command to Models"
+          "description": "Read first: Apply"
         },
         {
           "path": "/docs/sdk/manuals/assert-legal",
-          "description": "Rules and recursive validation"
+          "description": "Read first: AssertLegal"
         },
         {
           "path": "/docs/sdk/manuals/intercept-apply",
-          "description": "Replace or split a command"
-        },
-        {
-          "path": "/docs/sdk/manuals/parent",
-          "description": "Model relationships"
-        },
-        {
-          "path": "/docs/sdk/manuals/ids",
-          "description": "Identity and aliases"
-        },
-        {
-          "path": "/docs/sdk/manuals/local-handling",
-          "description": "Local and tracked command handling"
+          "description": "Read first: InterceptApply"
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Conflict checks and retries"
-        },
-        {
-          "path": "/docs/sdk/guides/erase-personal-data",
-          "description": "Physical erasure"
-        },
-        {
-          "path": "/docs/sdk/entities/intercept-apply",
-          "description": "Detailed interceptor contracts"
+          "description": "Conflict checks after evaluation"
         }
       ]
     },
@@ -7677,7 +7655,7 @@
           "path": "/docs/sdk/models/state-java"
         },
         {
-          "description": "Model commands in depth",
+          "description": "What each step of a Model command sees",
           "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
@@ -8126,7 +8104,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-commands",
-          "description": "Model commands in depth"
+          "description": "What each step of a Model command sees"
         }
       ],
       "title": "Testing Model Transitions",
@@ -8739,7 +8717,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-commands",
-          "description": "Atomic steps, dynamic targets and inherited rules"
+          "description": "What each step of a Model command sees"
         }
       ]
     },
