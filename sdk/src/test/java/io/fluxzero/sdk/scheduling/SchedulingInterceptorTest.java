@@ -29,6 +29,8 @@ import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -41,13 +43,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
+import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.common.MessageType.SCHEDULE;
 import static io.fluxzero.sdk.common.ClientUtils.runInLocalHandlerNamespace;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -143,6 +148,45 @@ class SchedulingInterceptorTest {
                         schedule.getPayload() instanceof DynamicDelaySchedule
                         && INTENTIONAL_DELAY_DEADLINE.equals(schedule.getDeadline())
                         && !wasCronScheduled(schedule.getMetadata()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void restartingAfterAFailedPeriodicWritePreservesOnlyFutureSchedules(boolean replaced) {
+        Fluxzero app = mock(Fluxzero.class);
+        var scheduler = schedulerMock();
+        when(app.messageScheduler()).thenReturn(scheduler);
+        when(app.clock()).thenReturn(Clock.fixed(START, ZoneOffset.UTC));
+        when(app.identityProvider()).thenReturn(mock(IdentityProvider.class));
+        when(scheduler.forNamespace("tenant")).thenReturn(scheduler);
+        var id = CurrentCronSchedule.class.getName();
+        var periodic = periodicMethod(CurrentCronHandler.class);
+        var due = START.minusSeconds(600);
+        var current = new Schedule(new CurrentCronSchedule(), cronMetadata(periodic), id, due);
+        var stored = new AtomicReference<>(current);
+        when(scheduler.getSchedule(id)).thenAnswer(invocation -> Optional.of(stored.get()));
+        when(scheduler.schedule(any(Schedule.class), eq(false), eq(STORED)))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("store unavailable")))
+                .thenAnswer(invocation -> {
+                    stored.set(invocation.getArgument(0));
+                    return CompletableFuture.completedFuture(null);
+                });
+        var message = new DeserializingMessage(new Message(current.getPayload(), current.getMetadata()
+                .with(Schedule.scheduleIdMetadataKey, id)), SCHEDULE, new JacksonSerializer())
+                .putContext(ConsumerConfiguration.class, ConsumerConfiguration.builder()
+                        .name("tenant-schedules").namespace("tenant").build());
+
+        withFluxzero(app, () -> {
+            new SchedulingInterceptor().handleResult(null, message, due, periodic);
+            verify(scheduler).schedule(argThat(next -> id.equals(next.getScheduleId())
+                    && NEXT_HOURLY_DEADLINE.equals(next.getDeadline())), eq(false), eq(STORED));
+            if (replaced) {
+                stored.set(new Schedule(new CurrentCronSchedule(), current.getMetadata(), id,
+                                        INTENTIONAL_DELAY_DEADLINE));
+            }
+            new SchedulingInterceptor().initializePeriodicSchedules(new CurrentCronHandler(), "tenant");
+        });
+        assertEquals(replaced ? INTENTIONAL_DELAY_DEADLINE : NEXT_HOURLY_DEADLINE, stored.get().getDeadline());
     }
 
     @Test
