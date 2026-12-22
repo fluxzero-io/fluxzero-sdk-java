@@ -27,6 +27,9 @@ import java.time.Duration;
  * lightweight, local event store client, primarily for testing or non-distributed environments.
  */
 public class LocalEventStoreClient extends LocalTrackingClient implements EventStoreClient {
+    @Override
+    public boolean supportsModelReadFacts() { return getClass() == LocalEventStoreClient.class && getMessageStore().supportsModelReadFacts(); }
+
 
     private final Runnable initializeValues;
 

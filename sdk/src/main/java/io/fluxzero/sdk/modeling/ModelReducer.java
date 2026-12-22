@@ -582,7 +582,7 @@ public final class ModelReducer {
                 }
                 // The originating apply stays the write's handler: it decides how the target was resolved.
                 result.put(modelId, new AppliedValue(modelId, current.modelType(), value, current.handler(),
-                                                     current.effect().then(handler.effect()), current.payloadProducer(), true));
+                                                     current.effect().then(handler.effect()), current.payloadProducer(), true, current.origin()));
             }
         });
         return result;
@@ -670,7 +670,7 @@ public final class ModelReducer {
                         effects = effects.then(MutationPlan.EffectOverrides.of(invoker.getMethod()));
                     }
                     result.put(root.id().toString(), new AppliedValue(root.id().toString(), root.type(),
-                            after.get(), null, effects));
+                            after.get(), null, effects, before.entity(root.id().toString())));
                 }
                 return result.isEmpty() ? null : result;
             });
@@ -1244,7 +1244,7 @@ public final class ModelReducer {
                 ? value.getClass() : target.type();
         return new AppliedValue(
                 targetId, resolvedTargetType, value,
-                compiledHandler, compiledHandler.effect());
+                compiledHandler, compiledHandler.effect(), target);
     }
 
     private static Change directTransition(
@@ -1342,12 +1342,12 @@ public final class ModelReducer {
             Class<?> modelType,
             Object value,
             MutationPlan.CompiledHandler handler,
-            MutationPlan.EffectOverrides effect, MutationPlan.CompiledHandler payloadProducer, boolean elementApplied) {
+            MutationPlan.EffectOverrides effect, MutationPlan.CompiledHandler payloadProducer, boolean elementApplied, Entity<?> origin) {
 
         AppliedValue(String modelId, Class<?> modelType, Object value, MutationPlan.CompiledHandler handler,
-                     MutationPlan.EffectOverrides effect) {
+                     MutationPlan.EffectOverrides effect, Entity<?> origin) {
             this(modelId, modelType, value, handler, effect,
-                    handler == null || handler.method().modelHandler() ? null : handler, false);
+                    handler == null || handler.method().modelHandler() ? null : handler, false, origin);
         }
 
         private AppliedValue then(AppliedValue addition) {
@@ -1362,7 +1362,7 @@ public final class ModelReducer {
                             ? addition.modelType : modelType,
                     addition.value, addition.handler,
                     effect.then(addition.effect), addition.payloadProducer == null ? payloadProducer : addition.payloadProducer,
-                    elementApplied || addition.elementApplied);
+                    elementApplied || addition.elementApplied, origin);
         }
     }
 

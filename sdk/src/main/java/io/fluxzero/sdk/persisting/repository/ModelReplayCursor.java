@@ -2273,6 +2273,9 @@ final class ModelReplayCursor {
                                         && EntityMetadata.validate(valueType).rootConfiguration().orElseThrow()
                                                 .eventSourced();
                                 Entity<?> entity = values.get(target, head, tracked, position, parentId, path);
+                                if (!historical && !boundary.before() && repository instanceof DefaultModelRepository owner) {
+                                    owner.rememberGraphValue(entity, pinned);
+                                }
                                 return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
                             }
                         }));

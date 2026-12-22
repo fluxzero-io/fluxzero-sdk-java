@@ -75,6 +75,42 @@ class ModelAssertionConflictTest {
     static void stop() throws Exception { server.stop(); }
 
     @Test
+    void independentlyObservedFactsSurviveWebSocketCommitAndColdReplay() {
+        String namespace = "read-facts-" + UUID.randomUUID();
+        GateClient client = new GateClient(config(namespace, "reader"));
+        try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
+             Fluxzero writer = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                     .build(WebSocketClient.newInstance(config(namespace, "writer")))) {
+            execute(writer, new SetFactLeft("left", 2), false);
+            execute(writer, new SetFactRight("right", 3), false);
+            AtomicBoolean perFact = new AtomicBoolean();
+            client.beforeCommit = request -> perFact.set(request.hasReadStateIndices());
+            app.apply(fc -> new io.fluxzero.sdk.common.serialization.DeserializingMessage(
+                    io.fluxzero.sdk.common.Message.asMessage("handler"), io.fluxzero.common.MessageType.COMMAND,
+                    fc.serializer()).apply(message -> {
+                assertEquals(2, Fluxzero.loadModel("left", FactLeft.class).get().value());
+                execute(writer, new SetFactRight("right", 4), false);
+                Fluxzero.assertAndApply(new SumFacts("left", "right"));
+                return null;
+            }));
+            assertTrue(perFact.get(), "Handshake must enable heterogeneous read validation");
+            assertEquals(6, writer.apply(fc -> Fluxzero.loadModel("left", FactLeft.class).get().value()).intValue());
+        }
+    }
+
+    @Model(searchable = false, cached = false) record FactLeft(@EntityId String leftId, int value) {}
+    @Model(searchable = false, cached = false) record FactRight(@EntityId String rightId, int value) {}
+    record SetFactLeft(String leftId, int value) {
+        @Apply FactLeft apply(@Nullable FactLeft before) { return new FactLeft(leftId, value); }
+    }
+    record SetFactRight(String rightId, int value) {
+        @Apply FactRight apply(@Nullable FactRight before) { return new FactRight(rightId, value); }
+    }
+    record SumFacts(String leftId, String rightId) {
+        @Apply FactLeft apply(FactLeft left, FactRight right) { return new FactLeft(leftId, left.value() + right.value()); }
+    }
+
+    @Test
     void modelServerCannotBeShadowedOnItsClientAddress() throws Exception {
         try (ServerSocket other = new ServerSocket()) {
             other.setReuseAddress(true);

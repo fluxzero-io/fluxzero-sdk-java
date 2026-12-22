@@ -94,7 +94,16 @@ disconnected cache tracker and same-head source rewrites. Missing evidence falls
 DOCUMENT-only Models keep one direct value. A historical Graph may have a predecessor *view* even when
 the previous document body is unavailable.
 
-Current Model loads can use cache entries whose state has been validated against the model store. The SDK starts
+With a supporting Runtime, current event-sourced reads in the default repository share one local read unit per
+message handler, even with `cached = false`. Handler reads can supply later actions, but only facts consumed by
+assertions, interceptors and applies are validated at commit. Accepted writes replace the unit's values; a coherent
+retry refreshes its inputs. Separate explicit commits remain independent, and retries do not rerun handler code.
+Current actions may use cached revisions without prior head validation: Runtime checks each consumed fact against
+its original observation. Documents, aliases requiring target resolution, constrained parent operations, explicit
+namespace boundaries and older peers retain coherent preparation. Ancestor selection still uses retained
+relationships; a child's unchanged `@Parent` value cannot prove an edge survived parent deletion.
+
+Outside that current-action path, Model loads can use cache entries whose state has been validated against the model store. The SDK starts
 boundary observation asynchronously and maintains one tracking loop per cache tracker; concurrent first loads do
 not create additional loops or reset its cursor. A transient initial failure leaves current loads on the ordinary
 store-validation path and allows a later load to retry initialization.

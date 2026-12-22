@@ -228,6 +228,9 @@ class TestServerWebsocketContractTest {
                     return message;
                 }, METRICS);
         try (var app = builder.build(WebSocketClient.newInstance(config))) {
+            // An empty namespace proves every identity absent locally. Seed an unrelated Model so both
+            // phases must exercise a real storage read and its trace/recursion contract.
+            app.apply(fc -> fc.executeModelCommit(new Message(new SeedReading("seed"))).join());
             var update = new Message(new CreateReading("counter"), Metadata.of("$traceId", "write-trace"));
             app.apply(fc -> fc.executeModelCommit(update).join());
             var read = new DeserializingMessage(new Message("read", Metadata.of("$traceId", "read-trace")),
@@ -251,6 +254,10 @@ class TestServerWebsocketContractTest {
 
     @io.fluxzero.sdk.modeling.Model(searchable = false, cached = false)
     record Reading(@io.fluxzero.sdk.modeling.EntityId String id, boolean present) {}
+
+    record SeedReading(String id) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply Reading apply() { return new Reading(id, false); }
+    }
 
     record CreateReading(String id) {
         @io.fluxzero.sdk.persisting.eventsourcing.Apply

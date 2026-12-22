@@ -1001,6 +1001,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 modelId, modelType, MutationPlan.Access.READ_ONLY,
                 List.of(metadata.entityId().orElseThrow().name()));
         var resolution = new MutationPlan.Resolution(List.of(target), List.of());
+        if (handlerBoundary == null && !boundary.historical() && probe == null
+            && shareableCurrentFacts(metadata)) {
+            return loadFactContext(resolution);
+        }
         CommitAttempt context = coveredReplayContext(resolution, boundary, handlerBoundary);
         if (context == null) {
             context = replayCursor.contextWithHeadProbe(resolution, boundary, modelCacheTracker,
@@ -1050,7 +1054,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         MutationPlan.Access.READ_ONLY,
                         List.of(idProperty)))
                 .toList();
-        CommitAttempt context = loadContext(new MutationPlan.Resolution(targets, List.of()));
+        CommitAttempt context = handlerBoundary() == null && shareableCurrentFacts(metadata)
+                ? loadFactContext(new MutationPlan.Resolution(targets, List.of()))
+                : loadContext(new MutationPlan.Resolution(targets, List.of()));
         return context.modelIds().stream()
                 .map(context::entity)
                 .map(DefaultModelRepository::<T>cast)
@@ -1298,6 +1304,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         EntityMetadata metadata = EntityMetadata.of(modelType);
         boolean exact = resolution.exact();
         String primary = resolution.primaryId(modelId, modelType);
+        if (!historical && !selected.historical() && modelType != Object.class && shareableCurrentFacts(metadata)) {
+            Map<String, ReadFact> unit = currentFacts(false);
+            ReadFact known = unit == null ? null : unit.get(primary);
+            if (known != null && modelType.isAssignableFrom(known.entity().type())) {
+                return new ModelGraphResolver.Identity(primary, known.entity().isPresent(),
+                        selected.resolved(known.stateIndex()), false, known::entity);
+            }
+        }
         // A root's cached revision cannot establish a current relationship boundary. The head read
         // pins the complete view; its value supplier can still reuse that exact cached revision.
         ModelGraphResolver.Identity result = replayCursor.graphIdentity(primary, modelType, selected,
@@ -1309,7 +1323,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 result = alias;
             }
         }
-        return result;
+        return rememberGraphIdentity(result);
     }
 
     private ModelGraphResolver.Value graphValue(
@@ -1352,6 +1366,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     private ModelGraphResolver.Value loadGraphValueWithPolicy(
             Object modelId, ModelIdResolution resolution, Class<?> modelType, ModelReadBoundary boundary, boolean historical) {
+        if (!historical && !boundary.historical() && !boundary.before()
+            && modelType != Object.class && shareableCurrentFacts(EntityMetadata.of(modelType))) {
+            Map<String, ReadFact> unit = currentFacts(false);
+            ReadFact known = unit == null ? null : unit.get(resolution.primaryId(modelId, modelType));
+            if (known != null && modelType.isAssignableFrom(known.entity().type())) {
+                return new ModelGraphResolver.Value(known.entity(), boundary.resolved(known.stateIndex()), false);
+            }
+        }
         boolean retryCurrent = !historical && !boundary.historical() && !boundary.before()
                                && CommitAttempt.currentReadContext(this) == null;
         for (int attempt = 1; ; attempt++) {
@@ -1385,13 +1407,18 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 result = replayCursor.graphFallbackValue(alias, modelCacheTracker, historical);
             }
         }
+        if (!historical) { rememberGraphValue(result.entity(), result.boundary()); }
         return result;
     }
 
     @Override
     public Map<String, Entity<?>> loadGraphValues(Map<String, Class<?>> modelTypes, ModelReadBoundary boundary,
                                                  Map<String, Entity<?>> staged, boolean historical) {
-        return replayCursor.graphValues(modelTypes, boundary, staged, historical, modelCacheTracker);
+        Map<String, Entity<?>> values = replayCursor.graphValues(modelTypes, boundary, staged, historical, modelCacheTracker);
+        if (!historical) {
+            values.forEach((id, entity) -> { if (!staged.containsKey(id)) { rememberGraphValue(entity, boundary); } });
+        }
+        return values;
     }
 
     /** Pins cascade revision evidence, keeping event-sourced values lazy and verifying exact document revisions. */
@@ -1602,7 +1629,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     rootId, rootType, options, mutation.graphReadBoundary(),
                     messageBatchNamespace(), overlay, false), this);
         }
-        pin(handlerBoundary, result.stateIndex());
+        if (handlerBoundary != null) { pin(handlerBoundary, result.stateIndex()); }
         return result;
     }
 
@@ -1615,7 +1642,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     "Loading an independent model by untyped ID requires model-head type metadata");
         }
         ModelReplayCursor.LoadResult result = replayCursor.loadHeads(List.of(modelId), boundary);
-        pin(handlerBoundary, result.stateIndex());
+        if (handlerBoundary != null) { pin(handlerBoundary, result.stateIndex()); }
         ModelHeadState head = result.heads().get(modelId);
         if (head == null) {
             return null;
@@ -1803,6 +1830,168 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return loadRebaseContext(resolution, current, stagedValues, includeMessageBatch, false);
     }
 
+    /** Replaces stale unit observations with a coherent retry's authoritative input, preserving later local writes. */
+    public void retainFreshCurrentReads(CommitAttempt context, java.util.Set<String> stagedIds) {
+        Map<String, ReadFact> unit = currentFacts(false);
+        if (unit == null) { return; }
+        context.entities().forEach((id, entity) -> {
+            EntityMetadata metadata = EntityMetadata.of(entity.type());
+            if (stagedIds.contains(id) || metadata.hasAliases() || !metadata.rootConfiguration().orElseThrow().eventSourced()
+                || context.isProvisionalRead(id)) { return; }
+            unit.compute(id, (ignored, previous) -> previous != null && previous.stateIndex() > context.readStateIndex()
+                    ? previous : new ReadFact(entity, context.readStateIndex()));
+        });
+    }
+
+    /** Retains only a physically loaded durable value; retries can refresh it without exposing staged changes. */
+    void rememberGraphValue(Entity<?> entity, ModelReadBoundary boundary) {
+        EntityMetadata metadata = EntityMetadata.of(entity.type());
+        if (boundary.stateIndex() == null || metadata.hasAliases()
+            || !metadata.rootConfiguration().orElseThrow().eventSourced()
+            || CommitAttempt.currentReplayContext(this) != null) { return; }
+        CommitAttempt context = CommitAttempt.currentReadContext(this);
+        if (context != null) {
+            Map<String, ReadFact> unit = currentFacts(false);
+            if (unit != null) {
+                unit.compute(entity.id().toString(), (ignored, previous) -> previous != null
+                        && (context.reusesCurrentFacts() || previous.stateIndex() >= boundary.stateIndex())
+                        ? previous : new ReadFact(entity, boundary.stateIndex()));
+            }
+        } else if (shareableCurrentFacts(metadata)) {
+            currentFacts(true).putIfAbsent(entity.id().toString(), new ReadFact(entity, boundary.stateIndex()));
+        }
+    }
+
+    private ModelGraphResolver.Identity rememberGraphIdentity(ModelGraphResolver.Identity identity) {
+        if (identity.historical() || !(identity.entity() instanceof ModelGraphResolver.HeadValue source)
+            || source.type() == null || source.type() == Object.class
+            || CommitAttempt.currentReplayContext(this) != null
+            || EntityMetadata.of(source.type()).hasAliases()
+            || !EntityMetadata.of(source.type()).rootConfiguration().orElseThrow().eventSourced()
+            || DeserializingMessage.getCurrent() == null) {
+            return identity;
+        }
+        return new ModelGraphResolver.Identity(identity.modelId(), identity.present(), identity.boundary(), false,
+                new ModelGraphResolver.HeadValue() {
+                    @Override public Class<?> type() { return source.type(); }
+                    @Override public ModelHeadState head() { return source.head(); }
+                    @Override public Entity<?> get() { return get(null, null); }
+                    @Override public Entity<?> get(String parentId, String path) {
+                        Entity<?> value = source.get(parentId, path);
+                        rememberGraphValue(value, identity.boundary());
+                        return value;
+                    }
+                });
+    }
+
+    private boolean shareableCurrentFacts(EntityMetadata metadata) {
+        return getClass() == DefaultModelRepository.class && DeserializingMessage.getCurrent() != null
+               && (CommitAttempt.currentReadContext(this) == null
+                   || CommitAttempt.currentReadContext(this).reusesCurrentFacts())
+               && CommitAttempt.currentReplayContext(this) == null && !metadata.hasAliases()
+               && metadata.rootConfiguration().orElseThrow().eventSourced()
+               && client.getEventStoreClient().supportsModelReadFacts();
+    }
+
+    private record ReadFact(Entity<?> entity, long stateIndex) {}
+
+    private static final class CurrentFacts {
+        final DefaultModelRepository owner;
+        final Map<String, ReadFact> reads = new ConcurrentHashMap<>();
+        private Map<DefaultModelRepository, Map<String, ReadFact>> otherRepositories;
+
+        CurrentFacts(DefaultModelRepository owner) { this.owner = owner; }
+
+        Map<String, ReadFact> forRepository(DefaultModelRepository repository) {
+            if (owner == repository) { return reads; }
+            synchronized (this) {
+                if (otherRepositories == null) { otherRepositories = new java.util.IdentityHashMap<>(); }
+                return otherRepositories.computeIfAbsent(repository, ignored -> new ConcurrentHashMap<>());
+            }
+        }
+    }
+
+    /** Shares immutable read facts with an explicit action invoked by the current message handler. */
+    public void shareCurrentReads(DeserializingMessage action) {
+        if (getClass() != DefaultModelRepository.class) { return; }
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        if (current != null) {
+            action.putContext(CurrentFacts.class, current.computeContextIfAbsent(CurrentFacts.class, ignored -> new CurrentFacts(this)));
+        }
+    }
+
+    private Map<String, ReadFact> currentFacts(boolean create) {
+        if (getClass() != DefaultModelRepository.class) { return null; }
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        if (current == null) { return null; }
+        CurrentFacts facts = create ? current.computeContextIfAbsent(CurrentFacts.class, ignored -> new CurrentFacts(this))
+                : current.getContext(CurrentFacts.class).orElse(null);
+        return facts == null ? null : facts.forRepository(this);
+    }
+
+    /** Internal current preparation whose independent read facts are validated atomically by the peer. */
+    public CommitAttempt loadFactContext(MutationPlan.Resolution resolution) {
+        Map<String, Entity<?>> values = new LinkedHashMap<>();
+        Map<String, Long> indices = new LinkedHashMap<>();
+        Map<String, ReadFact> unit = currentFacts(true);
+        // Pending predecessors own ordering and provisional revisions; retain their established load path.
+        if (resolution.models().stream().anyMatch(target -> ModelBatchScope.currentValue(
+                messageBatchNamespace(), target.modelId(), modelDefinitionCompiler) != null)) {
+            CommitAttempt loaded = loadCurrentContext(resolution, Map.of(), true);
+            loaded.modelIds().forEach(id -> indices.put(id, loaded.readStateIndex()));
+            loaded.aliasResolutions().keySet().forEach(id -> indices.put(id, loaded.readStateIndex()));
+            return loaded.withReadFacts(indices);
+        }
+        List<MutationPlan.ResolvedModel> missing = new ArrayList<>();
+        for (var target : resolution.models()) {
+            var metadata = EntityMetadata.validate(target.modelType());
+            // Alias selection is a separate fact; only reuse an unambiguous canonical cache entry here.
+            ReadFact known = unit == null || metadata.hasAliases() ? null : unit.get(target.modelId());
+            if (known != null && !target.modelType().isAssignableFrom(known.entity().type())) { known = null; }
+            if (known == null) {
+                var cached = modelCacheTracker == null || metadata.hasAliases()
+                        ? null : modelCacheTracker.cachedVersion(target.modelId(), target.modelType());
+                if (cached != null) { known = new ReadFact(cached.entity(), cached.validThrough()); }
+            }
+            if (known == null) { missing.add(target); }
+            else {
+                values.put(target.modelId(), known.entity());
+                indices.put(target.modelId(), known.stateIndex());
+            }
+        }
+        CommitAttempt loaded = null;
+        if (!missing.isEmpty() || resolution.models().isEmpty()) {
+            var selection = resolution.withResolvedModels(missing);
+            loaded = loadContext(selection, ModelReadBoundary.current(), Map.of(), true);
+            for (String id : loaded.modelIds()) {
+                values.put(id, loaded.entity(id));
+                indices.put(id, loaded.readStateIndex());
+            }
+            for (String alias : loaded.aliasResolutions().keySet()) { indices.put(alias, loaded.readStateIndex()); }
+        }
+        if (loaded != null && !loaded.aliasResolutions().isEmpty()) {
+            // Target normalization remains owned by the established identity loader.
+            if (missing.size() != resolution.models().size()) {
+                loaded = loadCurrentContext(resolution, Map.of(), true);
+                indices.clear();
+                for (String id : loaded.modelIds()) { indices.put(id, loaded.readStateIndex()); }
+                for (String alias : loaded.aliasResolutions().keySet()) { indices.put(alias, loaded.readStateIndex()); }
+            }
+            return loaded.withReadFacts(indices);
+        }
+        if (unit != null) {
+            CommitAttempt source = loaded;
+            values.forEach((id, entity) -> {
+                if (source == null || !source.isProvisionalRead(id)) {
+                    unit.putIfAbsent(id, new ReadFact(entity, indices.get(id)));
+                }
+            });
+        }
+        long boundary = indices.values().stream().mapToLong(Long::longValue).min()
+                .orElse(loaded == null ? -1L : loaded.readStateIndex());
+        return CommitAttempt.create(boundary, resolution, values).withReadFacts(indices);
+    }
+
     /** Internal fast preparation for a direct DOCUMENT target; pending mutations retain eager preparation. */
     public CommitAttempt loadDeferredDocumentContext(MutationPlan.Resolution resolution) {
         if (!ModelBatchScope.currentValues(messageBatchNamespace(), modelDefinitionCompiler).isEmpty()) {
@@ -1930,6 +2119,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         : null,
                 migration ? null : modelCacheTracker, true,
                 migration, advanceIncompleteDocumentBoundary);
+        context.withProvisionalReads(effectiveStagedValues.keySet());
         return includeMessageBatch ? overlayPendingContext(context) : context;
     }
 
@@ -1965,6 +2155,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public void updateAfterCommit(
             List<Commit.Outcome> outcomes) {
         localChanges.incrementAndGet();
+        if (outcomes.size() == 1 && outcomes.getFirst().revisions().size() == 1) {
+            Commit.Outcome outcome = outcomes.getFirst();
+            CommittedRevision revision = outcome.revisions().getFirst();
+            latestLocalCommit.accumulateAndGet(revision.result().getStateIndex(), Math::max);
+            String id = revision.change().modelId();
+            Entity<?> accepted = updateAfterCommit(Map.entry(id, outcome.revisions()));
+            retainAcceptedRead(outcome.readUnit, id, outcome.revisions(), accepted);
+            return;
+        }
         LinkedHashMap<String, List<CommittedRevision>> byModel = new LinkedHashMap<>();
         outcomes.stream().flatMap(outcome -> outcome.revisions().stream())
                 .forEach(revision -> {
@@ -1975,10 +2174,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (byModel.isEmpty()) {
             return;
         }
-        List<Map.Entry<String, List<CommittedRevision>>> committedModels =
-                new ArrayList<>(byModel.entrySet());
-        if (committedModels.size() == 1) {
-            updateAfterCommit(committedModels.getFirst());
+        List<Map.Entry<String, List<CommittedRevision>>> committedModels = new ArrayList<>(byModel.entrySet());
+        if (committedModels.size() == 1 && outcomes.size() == 1) {
+            var committed = committedModels.getFirst();
+            Entity<?> accepted = updateAfterCommit(committed);
+            retainAcceptedRead(outcomes.getFirst().readUnit, committed.getKey(), committed.getValue(), accepted);
             return;
         }
         for (int offset = 0;
@@ -1996,11 +2196,29 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             applyCommittedModel(
                                     current, committed.getKey(), committed.getValue()));
         }
-        if (modelCacheTracker == null) {
-            return;
+        for (Commit.Outcome outcome : outcomes) {
+            if (outcome.readUnit == null) { continue; }
+            Map<String, List<CommittedRevision>> own = new LinkedHashMap<>();
+            outcome.revisions().forEach(revision -> own.computeIfAbsent(revision.change().modelId(),
+                    ignored -> new ArrayList<>()).add(revision));
+            own.forEach((id, revisions) -> retainAcceptedRead(outcome.readUnit, id, revisions, modelCache.get(id)));
         }
-        committedModels.forEach(committed ->
-                updateTrackerAfterCommit(committed));
+        if (modelCacheTracker != null) { committedModels.forEach(this::updateTrackerAfterCommit); }
+    }
+
+    private void retainAcceptedRead(Map<String, ReadFact> unit, String id,
+                                    List<CommittedRevision> revisions, Entity<?> cached) {
+        if (unit == null) { return; }
+        CommittedRevision last = revisions.getLast();
+        long index = last.result().getStateIndex();
+        unit.compute(id, (ignored, previous) -> {
+            // Responses can complete out of storage order. Never undo a newer accepted write or observation.
+            if (previous != null && previous.stateIndex() > index) { return previous; }
+            if (!last.target().isHistoryComplete()) { return null; }
+            Entity<?> accepted = cached != null && ModelReplayCursor.stateIndex(cached) == index ? cached
+                    : committedEntity(id, last.change(), revisions, previous == null ? null : previous.entity());
+            return new ReadFact(accepted, index);
+        });
     }
 
     private Entity<?> applyCommittedModel(
@@ -2061,9 +2279,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return false;
     }
 
-    private void updateAfterCommit(
+    private Entity<?> updateAfterCommit(
             Map.Entry<String, List<CommittedRevision>> committed) {
-        modelCache.<Entity<?>>compute(
+        Entity<?> accepted = modelCache.<Entity<?>>compute(
                 committed.getKey(),
                 (ignored, current) ->
                         applyCommittedModel(
@@ -2071,6 +2289,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (modelCacheTracker != null) {
             updateTrackerAfterCommit(committed);
         }
+        return accepted;
     }
 
     /**
@@ -2098,7 +2317,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
      * Removes commit-scoped entries before a strict-policy retry reload.
      */
     public void invalidateModels(Iterable<String> modelIds) {
+        Map<String, ReadFact> unit = currentFacts(false);
         modelIds.forEach(modelId -> {
+            if (unit != null) { unit.remove(modelId); }
             if (modelCacheTracker != null) {
                 modelCacheTracker.forget(modelId);
             }
@@ -3034,10 +3255,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             boolean possibleDuplicate = possibleDuplicate(evaluation, preparedChanges.values());
             if (protocolSteps.isEmpty()) {
                 if (rebase != null) { throw changedRebaseShape(); }
-                return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause);
+                return new Outcome(null, preparedChanges, existingEvent, eventCreationTime, eventCause, currentFacts(false));
             }
             CommitModels commit = new CommitModels(
-                    commitId, evaluation.readStateIndex(), evaluation.readModelIds(conflictPolicy),
+                    commitId, evaluation.commitReadStateIndex(), evaluation.readModelIds(conflictPolicy),
                     List.copyOf(protocolSteps), conflictPolicy, STORED,
                     possibleDuplicate, migration);
             var relationshipReads = evaluation.readRelationships(conflictPolicy);
@@ -3061,11 +3282,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (migration) {
                 commit = new io.fluxzero.common.api.modeling.CommitModelsWithLiveMigrationDocuments(commit);
             }
+            evaluation.attachReadFacts(commit);
             // The producer switch controls new keys. Already managed references still require links on replay.
             if (checkProtectedKeys) {
                 attachProtectedKeys(commit);
             }
-            var outcome = new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause);
+            var outcome = new Outcome(commit, preparedChanges, existingEvent, eventCreationTime, eventCause, currentFacts(false));
             return rebase == null ? outcome : preserveShape(rebase, outcome);
         }
 
@@ -3174,7 +3396,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 commit.setProtectedValueKeys(candidate.getProtectedValueKeys());
             }
             return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
-                               original.eventCause);
+                               original.eventCause, original.readUnit);
         }
 
         private static void requireSameShape(
@@ -3638,14 +3860,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             private final boolean existingEvent;
             private final Instant eventCreationTime;
             private final EventCause eventCause;
+            private final Map<String, ReadFact> readUnit;
 
             private Outcome(
                     CommitModels commit,
                     Map<ModelCommitTarget, Change> changes,
                     boolean existingEvent,
                     Instant eventCreationTime,
-                    EventCause eventCause) {
-                this(commit, changes, null, List.of(), existingEvent, eventCreationTime, eventCause);
+                    EventCause eventCause, Map<String, ReadFact> readUnit) {
+                this(commit, changes, null, List.of(), existingEvent, eventCreationTime, eventCause, readUnit);
             }
 
             private Outcome(
@@ -3655,7 +3878,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     List<CommittedRevision> revisions,
                     boolean existingEvent,
                     Instant eventCreationTime,
-                    EventCause eventCause) {
+                    EventCause eventCause, Map<String, ReadFact> readUnit) {
                 this.commit = commit;
                 this.changes = new IdentityHashMap<>(Objects.requireNonNull(changes));
                 this.result = result;
@@ -3663,6 +3886,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 this.existingEvent = existingEvent;
                 this.eventCreationTime = eventCreationTime;
                 this.eventCause = eventCause;
+                this.readUnit = readUnit;
             }
 
             /**
@@ -3724,7 +3948,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 }
                 return new Outcome(
                         commit, changes, accepted, List.copyOf(revisions), existingEvent, eventCreationTime,
-                        eventCause);
+                        eventCause, readUnit);
             }
 
             /**

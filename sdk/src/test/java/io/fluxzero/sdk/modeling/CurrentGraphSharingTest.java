@@ -463,6 +463,9 @@ class CurrentGraphSharingTest {
                     EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
                     (proxy, method, arguments) -> {
                         switch (method.getName()) {
+                            // Preserve the coherent-boundary peer contract. Per-fact peers and their boundary
+                            // fallback are covered separately in ModelReadFactsTest.
+                            case "supportsModelReadFacts" -> { return false; }
                             case "commitModels" -> { if (counted == null) { commits.incrementAndGet(); } }
                             case "getModelEvents", "getModelGraph" -> {
                                 if (counted == null) {

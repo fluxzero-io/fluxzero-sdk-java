@@ -101,6 +101,31 @@ class WebSocketEventStoreClientTest {
     }
 
     @Test
+    void perFactRequestsCheckTheSelectedPeerAndNeverReevaluateAnUncertainDuplicate() {
+        var client = new RecordingEventStoreClient();
+        var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);
+        var request = new CommitModels("facts", -1L, List.of("left"), List.of(), ModelConflictPolicy.FAIL, STORED, false);
+        request.setReadModelStateIndices(List.of(-1L));
+        try {
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.MODEL_READ_FACTS_VERSION_HEADER, List.of("1")));
+            org.junit.jupiter.api.Assertions.assertNull(client.localResponseForSession(request, session));
+            String json = io.fluxzero.common.serialization.JsonUtils.asJson(request);
+            var decoded = io.fluxzero.common.serialization.JsonUtils.fromJson(json, CommitModels.class);
+            assertEquals(request.getReadModelStateIndices(), decoded.getReadModelStateIndices());
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of());
+            var fallback = (CommitModelsResult) client.localResponseForSession(request, session);
+            assertTrue(fallback.isRebaseRequired());
+            assertTrue(fallback.getConflicts().isEmpty());
+            assertEquals(-1L, fallback.getRebaseStateIndex());
+            request.markPossibleDuplicate();
+            var uncertain = assertThrows(io.fluxzero.sdk.common.exception.ServiceException.class,
+                    () -> client.localResponseForSession(request, session));
+            assertTrue(uncertain.getMessage().contains("outcome is unknown"));
+        } finally { client.close(); }
+    }
+
+    @Test
     void capabilityLossOnTheSelectedSessionCompletesLocally() {
         var client = new RecordingEventStoreClient();
         var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);

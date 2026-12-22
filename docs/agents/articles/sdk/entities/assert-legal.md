@@ -78,22 +78,29 @@ The same rule can inject `Graph<Product>` and check `get()`. A returned validati
 reads too. Independent calls made outside a mutation remain read-only checks, not reservations of future writes.
 
 If Product changes after a successful read but before commit, RETRY reevaluates and rejects an inactive Product;
-FAIL reports the conflict. A cached starting state is allowed. An assertion that already rejects is final: no
-freshness request or retry is made merely to see whether newer state might permit it.
+FAIL reports the conflict. With a supporting Runtime, current event-sourced actions can start from locally retained
+reads. If domain code rejects those provisional reads, the SDK checks their freshness and reevaluates the action
+when they are stale. A rejection against the refreshed state remains final.
+
+A standalone `Fluxzero.assertLegal` does not perform that freshness check. During a message handler, a successful
+standalone check joins the next Model commit: its reads are validated there, and a retry reruns the check. It reserves
+nothing before that commit. Handler code and earlier successful explicit commits are never rerun.
 
 ## Read boundaries are not interchangeable
 
 | Read during a Model mutation | Snapshot and commit protection |
 | --- | --- |
-| Injected `T` / `Graph<T>` | Attempt snapshot; injected values and inspected relationships are dependencies |
-| Synchronous `loadGraph`, `loadCurrentGraph`, `graph.current()` on its repository/namespace | Same attempt snapshot and staged state; inspected values/relationships join its readset, including empty collections |
-| Arbitrary `loadModel` in a helper | Authoritative load and applicable handler/cache boundary; does not itself register a new dependency: inject the Model or read its Graph |
+| Injected `T` / `Graph<T>` | Attempt inputs; injected values and inspected relationships are dependencies |
+| Synchronous `loadGraph`, `loadCurrentGraph`, `graph.current()` on its repository/namespace | Reuse attempt inputs and staged state; inspected values/relationships join its readset, including empty collections |
+| Synchronous `loadModel` on the same repository/namespace | Reuses the active attempt and registers its consumed Model dependency |
 | Search / `loadCurrentModelState` | Search/document read contract, not a commit dependency or an event-bound Graph |
 | Historical `previous()` / `at...` | Historical view, not a current invariant dependency |
 
-Outside mutations, ordinary Model-event reads use the event's boundary; explicit current Graph reads open a fresh
-storage-verified view. Inside mutations, current shortcuts never create a second snapshot. Do not hand detached
-Graphs from a separate query or earlier operation to an invariant and assume their old reads become protected.
+Outside mutations, ordinary Model-event reads use the event's boundary. Eligible current event-sourced reads can
+reuse facts already consumed during the same message handler. Inside mutations, current shortcuts reuse the active
+attempt and its staged changes. An explicit `Graph.stateIndex()` requires one coherent boundary; the SDK reevaluates
+before exposing it when the inputs came from different observations. Historical views retain their selected boundary.
+Do not treat a detached Graph from another operation as a reservation of its old state.
 Consumed Graph alias lookups also protect the selected mapping (including absence), canonical-ID precedence and
 the selected owner's head. This includes `id()` and relation-only access. Exact-ID reads do not depend on aliases;
 merely creating an unused Graph does not add a lookup dependency. `ACCEPT` retains only apply-time dependencies.

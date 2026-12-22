@@ -110,6 +110,10 @@ import static io.fluxzero.common.ObjectUtils.iterate;
  */
 public class WebSocketEventStoreClient extends AbstractWebsocketClient
         implements EventStoreClient, ModelCommitBatchingClient {
+    @Override
+    public boolean supportsModelReadFacts() { return getClass() == WebSocketEventStoreClient.class && sessionsForCapabilities().stream().allMatch(session ->
+                WebSocketCapabilities.supportsModelReadFacts(session.getHandshakeResponseHeaders())); }
+
 
     private static final int READY_MODEL_COMMIT_BATCH_SIZE = Math.max(
             1, Integer.getInteger("fluxzero.readyModelCommitBatchSize", 256));
@@ -205,6 +209,18 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
     @Override
     protected RequestResult localResponseForSession(Request request,
             WebsocketSession session) {
+        if (request instanceof CommitModels commit && commit.hasReadStateIndices()
+            && !WebSocketCapabilities.supportsModelReadFacts(session.getHandshakeResponseHeaders())) {
+            // A resend may already have committed on the previous peer. Never turn its lost receipt into
+            // a new domain evaluation: the caller must retain the original commit identity for recovery.
+            if (commit.isPossibleDuplicate()) {
+                throw new io.fluxzero.sdk.common.exception.ServiceException(
+                        "Cannot recover Model commit " + commit.getCommitId()
+                        + " on a peer without per-fact support; its outcome is unknown. Reconnect to a supporting peer.");
+            }
+            // Checked again for every selected/reconnected session, before serialization or batching.
+            return CommitModelsResult.rebase(commit.getRequestId(), commit.getCommitId(), List.of(), -1L);
+        }
         if (request instanceof GetModelReconstruction
                 && !WebSocketCapabilities.supportsModelReconstruction(
                         session.getHandshakeResponseHeaders())) {

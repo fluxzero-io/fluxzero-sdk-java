@@ -96,8 +96,9 @@ public class CommitModels extends Command implements RetryAwareRequest {
     /**
      * State index at which each entry of {@link #readModelIds} was observed to be current, parallel to that list.
      * Empty when every read was observed at {@link #readStateIndex}. A store that understands these values checks
-     * each read Model against its own index; {@link #readStateIndex} is then never newer than any of them, so a
-     * store that ignores this field rejects at least what a store that honors it rejects.
+     * each read Model against its own index and records the precommit boundary for replay. Sending these fields
+     * requires the peer's Model read-facts capability; validation alone does not establish correct replay behavior.
+     * {@link #readStateIndex} is never newer than any individual observation.
      */
     @NonFinal
     @JsonInclude(JsonInclude.Include.NON_EMPTY)

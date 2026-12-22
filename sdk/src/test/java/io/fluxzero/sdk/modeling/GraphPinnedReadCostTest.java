@@ -560,6 +560,35 @@ class GraphPinnedReadCostTest {
         }
     }
 
+    @Test
+    void scanningEveryChildKeepsPlacementMetadataLocalAndBatchesValues() throws Exception {
+        var client = new ObservedClient();
+        try (Fluxzero app = app(client)) {
+            commit(app, new PutItem("parent", null, null, 0));
+            for (int i = 0; i < 100; i++) { commit(app, new PutItem("child-" + i, "parent", null, i)); }
+            client.awaitTrackerAtHead();
+            clearCache(app);
+            app.apply(fc -> {
+                Graph<Item> root = Fluxzero.loadCurrentGraph("parent", Item.class);
+                List<Graph<Item>> children = root.children(Item.class);
+                assertEquals(100, children.size());
+                int metadataReads = client.graphReads.size();
+                int valueReads = client.reads.size();
+                for (Graph<Item> child : children) {
+                    assertEquals("children", child.relationshipPath());
+                    assertEquals("parent", child.parent().orElseThrow().id());
+                }
+                assertEquals(4950L, root.childModels(Item.class).stream().mapToLong(Item::version).sum());
+                assertEquals(metadataReads, client.graphReads.size(), "Placement navigation is already known");
+                List<Read> loads = client.reads.subList(valueReads, client.reads.size());
+                assertEquals(2, loads.size(), "One batched head read and one batched event read");
+                assertEquals(List.of(0, 100), loads.stream().map(read -> read.result().getPayloadCount()).toList());
+                assertTrue(loads.stream().allMatch(read -> read.request().getRequests().size() == 100));
+                return null;
+            });
+        }
+    }
+
     private static Fluxzero app(LocalClient client) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
     }

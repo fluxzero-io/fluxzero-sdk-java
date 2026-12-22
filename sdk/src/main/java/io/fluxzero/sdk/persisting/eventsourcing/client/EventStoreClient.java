@@ -114,6 +114,13 @@ public interface EventStoreClient extends AutoCloseable {
      * Custom bindings default to separate reads; implementations must prove that the source is colocated. */
     default boolean supportsModelReconstruction(io.fluxzero.sdk.persisting.search.client.SearchClient snapshotSource) { return false; }
 
+    /**
+     * Whether commits support independent read indices and store the validated precommit replay boundary.
+     * An empty-conflict rebase of such a request requires full coherent reevaluation before resubmission.
+     * Custom clients default to the established coherent protocol.
+     */
+    default boolean supportsModelReadFacts() { return false; }
+
     /** Loads one canonical Model seed and first event page, without executing application code remotely. */
     default io.fluxzero.common.api.modeling.GetModelReconstructionResult getModelReconstruction(
             io.fluxzero.common.api.modeling.GetModelReconstruction request) {

@@ -32,6 +32,7 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.HashSet;
 import java.util.List;
@@ -50,6 +51,154 @@ class ManualGraphReplayTest {
 
     private static FluxzeroBuilder appBuilder() {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plain", "entity", "deleted"})
+    void typedArgumentsRetainTheirEarlierPayloadWriter(String route) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SeedPrefixRoot("root"));
+            run(app, new SeedPrefixChild("child", "root"));
+            run(app, new TypedPrefix("child", "child", "receipt", route));
+            int expected = route.equals("deleted") ? -1 : 9;
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", TypedPrefixReceipt.class).get().value()).intValue());
+            app.cache().clear();
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", TypedPrefixReceipt.class).get().value()).intValue());
+        }
+    }
+
+    @Model(searchable = false) record TypedPrefixReceipt(@EntityId String receiptId, int value) {
+        @Apply TypedPrefixReceipt apply(TypedPrefix event, @jakarta.annotation.Nullable PrefixChild child, @Association("entityChildId") Entity<PrefixChild> entity) {
+            PrefixChild read = event.route().equals("entity") ? entity.get() : child;
+            return new TypedPrefixReceipt(receiptId, read == null ? -1 : read.value());
+        }
+    }
+    record TypedPrefix(String childId, String entityChildId, String receiptId, String route) {
+        @Apply PrefixChild child(PrefixChild before) {
+            return route.equals("deleted") ? null : new PrefixChild(childId, before.rootId(), 9);
+        }
+        @Apply TypedPrefixReceipt receipt() { return new TypedPrefixReceipt(receiptId, 0); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"root", "alias"})
+    void replayRetainsAnEarlierChildValueUnderAnUnchangedRoot(String lookup) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SeedPrefixRoot("root"));
+            run(app, new SeedPrefixChild("child", "root"));
+            run(app, new UpdatePrefixChild("child", "root", "receipt", lookup));
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", PrefixReceipt.class).get().value()).intValue());
+            app.cache().clear();
+            assertEquals(9, app.apply(fc -> Fluxzero.loadModel("receipt", PrefixReceipt.class).get().value()).intValue());
+        }
+    }
+
+    @Model(searchable = false) record PrefixRoot(@EntityId String rootId, @Alias String alias) {}
+    @Model(searchable = false) record PrefixChild(@EntityId String childId,
+            @Parent(value = PrefixRoot.class, pathInParent = "children") String rootId, int value) {}
+    @Model(searchable = false) record PrefixReceipt(@EntityId String receiptId, int value) {
+        @Apply PrefixReceipt apply(UpdatePrefixChild event) {
+            return new PrefixReceipt(receiptId, Fluxzero.loadGraph(event.lookup(), PrefixRoot.class)
+                    .children(PrefixChild.class).getFirst().get().value());
+        }
+    }
+    record SeedPrefixRoot(String rootId) {
+        @Apply PrefixRoot apply() { return new PrefixRoot(rootId, "alias"); }
+    }
+    record SeedPrefixChild(String childId, String rootId) {
+        @Apply PrefixChild apply() { return new PrefixChild(childId, rootId, 1); }
+    }
+    record UpdatePrefixChild(String childId, String rootId, String receiptId, String lookup) {
+        @Apply PrefixChild child(@jakarta.annotation.Nullable PrefixChild before) {
+            return new PrefixChild(childId, rootId, 9);
+        }
+        @Apply PrefixReceipt receipt() { return new PrefixReceipt(receiptId, 0); }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"create,lazy", "move,lazy", "delete,lazy", "create,eager", "move,eager", "delete,eager",
+            "create,filtered", "move,filtered", "delete,filtered"})
+    void replayRetainsEarlierChildRelationshipChanges(String change, String style) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SeedPrefixRoot("root"));
+            if (!change.equals("create")) { run(app, new SeedPrefixChild("child", "root")); }
+            run(app, new ChangePrefixRelationship("child", "receipt", change, style));
+            int expected = change.equals("create") ? 1 : 0;
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", PrefixCount.class).get().count()).intValue());
+            app.cache().clear();
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", PrefixCount.class).get().count()).intValue());
+        }
+    }
+
+    @Model(searchable = false) record PrefixCount(@EntityId String receiptId, int count) {
+        @Apply PrefixCount apply(ChangePrefixRelationship event) {
+            Graph<PrefixRoot> graph = event.style().equals("eager")
+                    ? Fluxzero.get().modelRepository().loadGraph("root", PrefixRoot.class, Graph.Options.DEFAULT)
+                    : Fluxzero.loadGraph("root", PrefixRoot.class);
+            if (event.style().equals("filtered")) { graph = graph.filterBranches(child -> true); }
+            return new PrefixCount(receiptId, graph.children(PrefixChild.class).size());
+        }
+    }
+    record ChangePrefixRelationship(String childId, String receiptId, String change, String style) {
+        @Apply PrefixChild child(@jakarta.annotation.Nullable PrefixChild before) {
+            return change.equals("delete") ? null : new PrefixChild(childId, change.equals("move") ? "other" : "root", 9);
+        }
+        @Apply PrefixCount receipt() { return new PrefixCount(receiptId, 0); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"value", "type", "path", "selected-view", "remapped"})
+    void relationReplayDoesNotRunAnUnrelatedPayloadWriter(String selection) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SeedPrefixRoot("root"));
+            run(app, new SeedPrefixChild("child", "root"));
+            run(app, new SeedLookupDependency("dependency"));
+            run(app, new SelectPrefixChildren("receipt", selection));
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", SelectivePrefixCount.class).get().count()).intValue());
+            app.modelRepository().deleteModel("dependency", io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE).join();
+            app.cache().clear();
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", SelectivePrefixCount.class).get().count()).intValue());
+        }
+    }
+
+    @Model(searchable = false) record PrefixNoise(@EntityId String noiseId,
+            @Parent(value = PrefixRoot.class, pathInParent = "children") String rootId) {}
+    @Model(searchable = false) record MultiPathPrefixChild(@EntityId String childId,
+            @Parent(value = PrefixRoot.class, pathInParent = "selected") String selected,
+            @Parent(value = PrefixRoot.class, pathInParent = "ignored") String ignored) {}
+    @Model(searchable = false) record SelectivePrefixCount(@EntityId String receiptId, int count) {
+        @Apply SelectivePrefixCount apply(SelectPrefixChildren event) {
+            Graph<PrefixRoot> graph = Fluxzero.loadGraph("root", PrefixRoot.class);
+            if (event.selection().equals("selected-view")) { graph = graph.selectPaths("selected"); }
+            if (event.selection().equals("remapped")) { graph = Graphs.remapPaths(graph, Map.of("selected", "renamed")); }
+            int count = event.selection().equals("remapped") ? graph.children("renamed", MultiPathPrefixChild.class).size()
+                    : event.selection().equals("selected-view") ? graph.children(MultiPathPrefixChild.class).size()
+                    : event.selection().equals("path")
+                    ? graph.children("selected", MultiPathPrefixChild.class).size() : graph.children(PrefixChild.class).size();
+            return new SelectivePrefixCount(receiptId, count);
+        }
+    }
+    record SelectPrefixChildren(String receiptId, String selection) {
+        @Apply SelectivePrefixCount receipt() { return new SelectivePrefixCount(receiptId, 0); }
+        @Apply List<PrefixChild> values() {
+            if (!selection.equals("value")) { return List.of(); }
+            PrefixChild before = Fluxzero.loadModel("child", PrefixChild.class).get();
+            return List.of(new PrefixChild(before.childId(), before.rootId(),
+                    Fluxzero.loadModel("dependency", Receipt.class).get().observed()));
+        }
+        @Apply List<PrefixNoise> otherTypes() {
+            if (!selection.equals("type")) { return List.of(); }
+            Fluxzero.loadModel("dependency", Receipt.class).get().observed();
+            return List.of(new PrefixNoise("noise", "root"));
+        }
+        @Apply List<MultiPathPrefixChild> selectedPath() {
+            return (selection.equals("path") || selection.equals("selected-view") || selection.equals("remapped")) ? List.of(new MultiPathPrefixChild("selected", "root", null)) : List.of();
+        }
+        @Apply List<MultiPathPrefixChild> ignoredPath() {
+            if (!selection.equals("path") && !selection.equals("selected-view") && !selection.equals("remapped")) { return List.of(); }
+            Fluxzero.loadModel("dependency", Receipt.class).get().observed();
+            return List.of(new MultiPathPrefixChild("ignored", null, "root"));
+        }
     }
 
     @ParameterizedTest

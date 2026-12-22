@@ -71,6 +71,30 @@ Head-only writes remain batchable. Physical cleanup advances the namespace and a
 payload/history formats are unchanged. Custom repositories must return SDK views such as `Graphs.compose` for
 transactional navigation; opaque custom Graphs fail explicitly, while ordinary custom reads remain supported.
 
+## Local read facts and peer support
+
+`Fluxzero-Model-Read-Facts-Version: 1` advertises validation of each consumed Model/relationship at its own
+observation and replay at the boundary immediately before the accepted commit. The SDK sends optional parallel
+index lists only when observations differ. Homogeneous reads keep the existing compact request and cached planning.
+Alias ownership remains a separate validated observation. No message metadata is interpreted by Runtime.
+
+A current event-sourced action can reuse reads from its handler, cache and earlier accepted explicit actions.
+A successful standalone `assertLegal` in that handler joins the next accepted commit. Its assertion is rerun on
+reevaluation; a no-op does not discard it. Only actual assertion/interceptor/apply reads become dependencies.
+Explicit `Graph.stateIndex()` requires coherent reevaluation. Document and ancestor constraints retain their
+existing coherent path. Complete parallel reads before the action returns; detached work cannot join a finished attempt.
+
+Older peers receive the established coherent request. Capability is checked again on the selected WebSocket
+session, including reconnects. A request not yet sent can be reevaluated coherently with the same commit ID.
+If it may already have committed and the replacement peer lacks support, the SDK reports an unknown outcome
+instead of rerunning domain code. Reconnect to a supporting peer to recover that request; do not submit a new action
+assuming the first failed. Existing durable duplicate receipts remain authoritative.
+
+Runtime with a non-transactional external event log requests coherent reevaluation before publishing a heterogeneous
+read-fact commit. JDBC publication and eventless commits can validate those facts directly. The coherent fallback
+preserves the commit ID and does not consume the domain conflict retry budget. Existing protocols and stored events
+remain readable; this capability does not introduce Models to SDK/Runtime 1.x.
+
 ## Choose the reads a rule actually needs
 
 Membership and values are separate dependencies. For a Project limited to five Tasks:
@@ -96,7 +120,9 @@ AddTask B payloads. Each AddTask checks the five-Task limit before returning its
 
 Starting with four Tasks instead, A stages successfully but B sees five and rejects. Neither addition is stored.
 A storage conflict under RETRY reruns the entire operation against a fresh attempt boundary; it does not retry only
-B against leftover staged A. The ordinary business rejection itself is not retried hoping the rule becomes valid.
+B against leftover staged A. When an action rejects provisional local facts, their freshness is checked first;
+stale facts cause coherent reevaluation. A rejection against refreshed state remains final. Standalone `assertLegal`
+rejections do not trigger this freshness check.
 Put the capacity assertion on AddTask: an assertion matching only the intercepted wrapper does not protect its
 replacement payloads. Separately dispatched commands remain separate operations, even inside one handler.
 Keep outgoing HTTP, scheduling and other external effects outside retryable assertions, interceptors and applies.

@@ -217,8 +217,9 @@ head metadata without replay. These factories pin their boundary during the call
 reads retain that boundary. Untyped root discovery still requires a locally known root Model contract. This
 changes when values are reconstructed, not their authoritative persistence/replay contract or transaction scope.
 
-Outside a mutation, `loadCurrentGraph` establishes a fresh storage boundary even when the root is cached;
-an older root observation cannot prove unchanged relationships. Event-sourced root values remain lazy.
+Outside a mutation, a new `loadCurrentGraph` resolves relationship metadata at a storage boundary; an older root
+value alone cannot prove unchanged relationships. With a supporting Runtime, current event-sourced values already
+consumed during the same message handler may be reused. Event-sourced root values remain lazy.
 While one message is handled, a repeated `loadCurrentGraph` of the same Model returns the Graph resolved first,
 until this application instance starts a Model mutation, commits or deletes a Model, or its Model update tracking
 reports a newer change. A change made by another instance can be missing from that repeated call for a brief
@@ -226,7 +227,7 @@ moment; `graph.current()` always resolves again.
 For a DOCUMENT-only root, the factory resolves its head and document coherently before returning and retains
 that value: subsequent replacement or deletion cannot change the returned root. Relationships and descendants
 remain lazy; this does not create historical document versions.
-Within a mutation it instead reuses the attempt boundary and joins its readset.
+Within a mutation it reuses the attempt inputs and staged state, and consumed reads join its readset.
 An unpinned current value read retries the complete lookup a bounded number of times if its head and document
 change during resolution. Historical, already pinned and mutation-shared reads never silently advance.
 Persistent instability fails with an explicit platform error.
@@ -347,7 +348,7 @@ See [Choosing Model and Graph queries](../model-query-guide) for query semantics
 
 ## Caching
 
-Models use a shared current-state cache and an action-local cache:
+Models use a shared current-state cache and local read reuse:
 
 - a current local hit requires no head-validation round trip;
 - one namespace-level long poll tracks durable model updates;
@@ -382,8 +383,15 @@ or retention limit of historical truth: `EVENT_SOURCED` can reconstruct earlier 
 the depth only when measured historical reads warrant it. `DOCUMENT` alone has no durable previous versions; do not
 make `previous()`-based business logic depend on a coincidentally warm cache.
 
-Disable shared caching with `cached = false`; action-local consistency remains available while evaluating one model
-action.
+With a supporting Runtime, the default repository reuses current event-sourced reads throughout one message handler,
+including successive explicit Model actions. Accepted writes replace that handler's local values immediately.
+Only reads consumed by assertions, interceptors and applies become commit dependencies; an unrelated handler read
+does not. Runtime validates each consumed Model or relationship against its own observation. A conflict reruns the
+action, not the handler or an earlier successful commit. Separate explicit commits remain independently atomic.
+Older Runtimes and custom repositories retain the coherent preparation path.
+
+Disable shared caching with `cached = false`; eligible reads still share the handler's local unit. Event-bound reads,
+explicit historical reads and document-only Models retain their existing boundaries and authority.
 
 ## Snapshots and checkpoints
 

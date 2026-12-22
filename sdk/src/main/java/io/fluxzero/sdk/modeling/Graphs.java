@@ -953,7 +953,8 @@ final class GraphState {
     private final boolean complete;
     final boolean historical;
     private final boolean exactBoundary;
-    private final ModelReadBoundary boundary;
+    private volatile ModelReadBoundary boundary;
+    private Set<GraphState> factGraphs;
     private boolean historicalValues;
     // An eager apply has no replayable mutation, even when a later view or update derives from it.
     private boolean applyResult;
@@ -976,6 +977,35 @@ final class GraphState {
     private CommitAttempt replayLookupContext;
     private volatile LookupKey retainedLookupKey;
     private record LookupKey(String scope, String key) {}
+    private Map<String, CommitAttempt.ReplayOverlay> replayOverlays;
+
+    private Map<ModelRelationshipRead, List<CommitAttempt.RelationshipOverlay>> replayRelationships;
+
+    void retainReplayOverlays(Map<String, CommitAttempt.ReplayOverlay> overlays,
+                              Map<ModelRelationshipRead, List<CommitAttempt.RelationshipOverlay>> relationships) {
+        if (replayOverlays == null) {
+            replayOverlays = overlays;
+            replayRelationships = relationships;
+        }
+    }
+
+    CommitAttempt.ReplayOverlay replayOverlay(String id) {
+        return replayOverlays == null ? null : replayOverlays.get(id);
+    }
+
+    List<CommitAttempt.ReplayOverlay> relationshipOverlays(ModelRelationshipRead read, Class<?> type, String name,
+                                                           ViewContext context, Node node, String viewPath) {
+        if (replayRelationships == null || replayRelationships.isEmpty()) { return List.of(); }
+        return replayRelationships.getOrDefault(new ModelRelationshipRead(read.modelId(), read.direction(), null), List.of())
+                .stream().filter(proof -> proof.deletedParent()
+                        || (read.path() == null || read.path().equals(proof.path() == null ? "" : proof.path()))
+                           && (read.direction() != ModelRelationshipRead.Direction.CHILDREN
+                               || context.includesReplayPath(node, proof.path(), viewPath))
+                           && (type == null || type.isAssignableFrom(proof.producer().modelType()))
+                           && (name == null || name.equals(repository instanceof ModelTypeResolver types
+                                   ? types.modelName(proof.producer().modelType()) : ModelNames.name(proof.producer().modelType()))))
+                .map(CommitAttempt.RelationshipOverlay::producer).distinct().toList();
+    }
 
     /** Keep the requested lookup separate from the canonical identity, also in normalized untyped views. */
     GraphState trackLookup(Object requested, String primary, Class<?> type, ModelIdResolution resolution) {
@@ -1438,8 +1468,30 @@ final class GraphState {
         return result.root();
     }
 
+    void retainFactGraphs(Set<GraphState> graphs) {
+        factGraphs = graphs;
+        graphs.add(this);
+    }
+
+    boolean canFreezeBoundary(long index) {
+        Long observed = boundary().stateIndex();
+        return observed == null || observed == index;
+    }
+
+    synchronized void freezeBoundary(long index) {
+        if (!canFreezeBoundary(index)) { throw new CommitAttempt.CoherentReadRequired(); }
+        boundary = ModelReadBoundary.state(index, boundary.includeMessageBatch());
+        if (navigation != null) {
+            synchronized (navigation) {
+                navigation.boundary = ModelReadBoundary.state(index, navigation.boundary.includeMessageBatch());
+            }
+        }
+    }
+
     private GraphState inheritSnapshot(GraphState derived) {
+        if (factGraphs != null) { derived.retainFactGraphs(factGraphs); }
         derived.applyResult = applyResult;
+        derived.retainReplayOverlays(replayOverlays, replayRelationships);
         return derived.valueHistory(navigation == null ? historicalValues : navigation.historicalValues)
                 .retainIdentity(identityRead)
                 .batchSnapshot(navigation == null ? initialSnapshot : navigation.stagedSnapshot);
@@ -1685,7 +1737,6 @@ final class GraphState {
         private final Map<String, List<ModelGraphEdge>> childEdges = new LinkedHashMap<>();
         private final Map<String, List<ModelGraphEdge>> parentEdges = new LinkedHashMap<>();
         private final Map<Node, List<Node>> children = new IdentityHashMap<>();
-
         private Navigation(ModelGraphResolver resolver) {
             this.resolver = resolver;
             this.boundary = GraphState.this.boundary();
@@ -1722,8 +1773,8 @@ final class GraphState {
             for (int offset = 0; offset < missing.size(); offset += 128) {
                 List<String> batch = missing.subList(offset, Math.min(offset + 128, missing.size()));
                 stagedSnapshot.readRelationships();
-                ModelGraphResolver.Relations relations = resolver.loadGraphRelations(batch, direction, boundary, staged,
-                                                                                     historicalValues);
+                ModelGraphResolver.Relations relations = resolver.loadGraphRelations(
+                        batch, direction, boundary, staged, historicalValues);
                 if (boundary.stateIndex() != null && !boundary.stateIndex().equals(relations.boundary().stateIndex())) {
                     throw new IllegalStateException("Graph metadata changed its pinned boundary");
                 }
@@ -2296,6 +2347,12 @@ final class GraphState {
             return mappedValues;
         }
 
+        boolean includesReplayPath(Node parent, String rawPath, String requested) {
+            String mapped = path.apply(rawPath);
+            return (requested == null || requested.equals(mapped == null ? "" : mapped))
+                   && (selection == null || selection.includesPath(parent, rawPath));
+        }
+
         String readPath(String requested) {
             // A view may merge/remap persisted paths. All paths is a safe bounded dependency when inversion is unknown.
             return pathRemapped() ? null : requested;
@@ -2523,6 +2580,11 @@ final class GraphView<T> implements Graph<T> {
     private final GraphState.ViewContext context;
     private volatile List<Graph<?>> directParents;
     private CommitAttempt.GraphReadProof valueReadProof;
+    // Facts belong to the same attempt already retained by this view's read context. A consumed immutable
+    // view need not merge identical observation indices on every get; phase/capture proof is still replayed.
+    volatile CommitAttempt.ReadFacts valueFacts;
+    volatile boolean materializedFact;
+    volatile CommitAttempt.ReadFacts aliasFacts;
     private volatile boolean valueResolved;
     private boolean previousResolved;
     private Graph<T> previousView;
@@ -2642,6 +2704,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public long stateIndex() {
+        CommitAttempt.graphBoundaryRead(this);
         return state.resolvedStateIndex();
     }
 
@@ -2881,10 +2944,15 @@ final class GraphView<T> implements Graph<T> {
     }
 
     List<Graph<?>> scopedChildren(String path, String modelName, boolean knownOnly, boolean allPaths) {
+        return scopedChildren(path, modelName, knownOnly, allPaths, null);
+    }
+
+    private List<Graph<?>> scopedChildren(String path, String modelName, boolean knownOnly, boolean allPaths,
+                                         Class<?> childType) {
         if (!state.complete() && !state.metadataNavigation()) {
             Graph<?> expanded = expanded();
             return expanded instanceof GraphView<?> view
-                    ? view.scopedChildren(path, modelName, knownOnly, allPaths)
+                    ? view.scopedChildren(path, modelName, knownOnly, allPaths, childType)
                     : expanded.children().stream()
                             .filter(child -> allPaths || Objects.equals(path, child.relationshipPath()))
                             .filter(child -> modelName == null || modelName.equals(child.modelName()))
@@ -2892,7 +2960,8 @@ final class GraphView<T> implements Graph<T> {
         }
         List<GraphState.Node> children = context.metadataChildren(node);
         CommitAttempt.graphRelationshipRead(this, ModelRelationshipRead.Direction.CHILDREN,
-                                            context.readPath(allPaths ? null : path == null ? "" : path));
+                                            context.readPath(allPaths ? null : path == null ? "" : path), childType, modelName,
+                                            allPaths ? null : path == null ? "" : path);
         return children.stream().filter(child -> allPaths || Objects.equals(path, context.path(child)))
                 .filter(child -> modelName == null || modelName.equals(child.data().modelName()))
                 .filter(child -> !knownOnly || child.data().type() != null)
@@ -2913,7 +2982,7 @@ final class GraphView<T> implements Graph<T> {
                     .filter(child -> Objects.equals(path, child.relationshipPath())).toList();
         }
         CommitAttempt.graphRelationshipRead(this,
-                ModelRelationshipRead.Direction.CHILDREN, context.readPath(path));
+                ModelRelationshipRead.Direction.CHILDREN, context.readPath(path), null, null, path);
         var children = context.children(node).stream();
         if (path != null) {
             children = children.filter(child -> Objects.equals(path, context.path(child)));
@@ -2933,7 +3002,7 @@ final class GraphView<T> implements Graph<T> {
     public <C> List<Graph<C>> children(Class<C> childType) {
         registerRequestedType(childType);
         LinkedHashMap<String, List<Graph<C>>> byPath = new LinkedHashMap<>();
-        scopedChildren(null, null, true, true).stream()
+        scopedChildren(null, null, true, true, childType).stream()
                 .filter(child -> Graphs.matchesType(child, childType)).map(Graphs::<C>cast)
                 .forEach(child -> byPath.computeIfAbsent(viewPath(child),
                         ignored -> new ArrayList<>()).add(child));
@@ -2947,7 +3016,7 @@ final class GraphView<T> implements Graph<T> {
     @Override
     public <C> List<Graph<C>> children(String path, Class<C> childType) {
         registerRequestedType(childType);
-        return scopedChildren(path, null, true, false).stream()
+        return scopedChildren(path, null, true, false, childType).stream()
                 .filter(child -> Graphs.matchesType(child, childType))
                 .map(Graphs::<C>cast).toList();
     }

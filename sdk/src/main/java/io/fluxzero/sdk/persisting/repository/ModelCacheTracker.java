@@ -191,6 +191,23 @@ final class ModelCacheTracker implements AutoCloseable {
         return currentVersion(modelId, modelType, null);
     }
 
+    /** Returns immutable cached evidence without waiting for freshness; commit validation owns freshness. */
+    CurrentModel cachedVersion(String modelId, Class<?> modelType) {
+        CurrentModel proven = peekCurrentVersion(modelId, modelType);
+        if (proven != null) { return proven; }
+        if (closed.get() || cache.publishing(modelId)) { return null; }
+        Entry entry = entries.get(modelId);
+        if (entry == null) { return null; }
+        synchronized (entry) {
+            if (entry.retired || entry.pendingLocalCommits.get() > 0) { return null; }
+            Entity<?> entity = cache.get(modelId, entry.cacheStamp);
+            if (entity == null || !modelType.equals(entity.type())) { return null; }
+            long revision = entity instanceof ModelRoot<?> model ? model.stateIndex() : -1L;
+            if (revision > entry.validThrough) { return null; }
+            return new CurrentModel(entity, entry.valueReadIndex, revision, cursor);
+        }
+    }
+
     /** Reuses only already-current evidence; metadata-only reads must not trigger a value refresh/replay. */
     CurrentModel peekCurrentVersion(String modelId, Class<?> modelType) {
         return currentVersion(modelId, modelType, null, false);
@@ -428,6 +445,7 @@ final class ModelCacheTracker implements AutoCloseable {
                 return null;
             }
             entry.cacheStamp = stamp;
+            entry.valueReadIndex = readStateIndex;
             entry.modelType = modelType;
             entry.loaded = true;
             entry.validThrough =
@@ -519,6 +537,7 @@ final class ModelCacheTracker implements AutoCloseable {
                 synchronized (current) {
                     if (current.loaded && !current.stale && !current.retired && cache.isCurrent(stamp)) {
                         current.cacheStamp = stamp;
+                        current.valueReadIndex = stateIndex;
                         current.modelType = modelType;
                         current.validThrough = Math.max(
                                 current.validThrough, stateIndex);
@@ -1238,6 +1257,7 @@ final class ModelCacheTracker implements AutoCloseable {
         private volatile boolean retired;
         private volatile boolean stale;
         private volatile long validThrough = -1L;
+        private long valueReadIndex = -1L;
         private volatile long latestUpdate = -1L;
         private volatile long latestLocalCommit = -1L;
         // Latest examined update that may have created or deleted this Model or changed its parent relationships.

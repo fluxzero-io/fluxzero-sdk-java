@@ -131,8 +131,14 @@ class ModelCreateWithoutReadTest {
         }
         client.reset();
 
-        RuntimeException failure = assertThrows(RuntimeException.class,
-                                                () -> commit(app, new CreateItem("converted", 2)));
+        RuntimeException failure = app.apply(fc -> new io.fluxzero.sdk.common.serialization.DeserializingMessage(
+                Message.asMessage("handler"), io.fluxzero.common.MessageType.COMMAND, fc.serializer()).apply(message -> {
+            RuntimeException rejected = assertThrows(RuntimeException.class,
+                    () -> commit(app, new CreateItem("converted", 2)));
+            assertThrows(EventSourcingException.class, () -> Fluxzero.loadModel("converted", Item.class).get(),
+                         "Catching the creation failure cannot make incomplete history reusable in the handler");
+            return rejected;
+        }));
         Throwable cause = failure;
         while (!(cause instanceof EventSourcingException) && cause.getCause() != null) {
             cause = cause.getCause();

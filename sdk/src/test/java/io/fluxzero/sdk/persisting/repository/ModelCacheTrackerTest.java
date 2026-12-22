@@ -1609,6 +1609,30 @@ class ModelCacheTrackerTest {
     }
 
     @Test
+    void provisionalCacheReuseKeepsItsPhysicalReadBoundaryAfterTrackingFails() throws Exception {
+        EventStoreClient eventStore = mock(EventStoreClient.class);
+        var polls = polls(eventStore);
+        ModelCache cache = new ModelCache(new DefaultCache());
+        Entity<?> cached = modelEntity(10L);
+        cache.put("sample-1", cached);
+        try (ModelCacheTracker tracker = new ModelCacheTracker(eventStore, cache,
+                (ignored, boundary) -> { throw new AssertionError("A provisional cache fact must not refresh"); })) {
+            tracker.loaded("sample-1", SampleModel.class, 10L);
+            assertSame(cached, awaitCurrent(tracker, "sample-1", SampleModel.class));
+            completeNext(polls, new TrackModelUpdatesResult(1L, 11L, 11L, 10L, List.of(
+                    new ModelUpdate(ModelUpdateKind.COMMIT, "unrelated", 0, 11L, null,
+                            List.of(new ModelCommitTargetResult("other", 0L, true))))));
+            var next = awaitNext(polls);
+            assertEquals(11L, tracker.cachedVersion("sample-1", SampleModel.class).validThrough());
+            next.completeExceptionally(new IllegalStateException("Controlled tracking disconnect"));
+            awaitUnavailable(tracker, "sample-1", SampleModel.class);
+            var provisional = tracker.cachedVersion("sample-1", SampleModel.class);
+            assertSame(cached, provisional.entity());
+            assertEquals(10L, provisional.validThrough(), "Loss of tracker proof retains the physical value observation");
+        } finally { cache.close(); }
+    }
+
+    @Test
     void currentCacheRemainsUsableAtTheProcessedCursorWhileTheRuntimeHeadAdvances()
             throws Exception {
         EventStoreClient eventStore = mock(EventStoreClient.class);

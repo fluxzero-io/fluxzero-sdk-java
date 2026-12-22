@@ -67,6 +67,27 @@ public final class CommitAttempt {
     private LongSupplier replayStorageFence;
     private Map<String, Class<?>> graphReadTypes;
     private Map<String, Entity<?>> graphReadEntities;
+    private Set<String> provisionalReads = Set.of();
+
+    /** Internal provenance: these inputs contain local changes and cannot seed durable read reuse. */
+    public CommitAttempt withProvisionalReads(Collection<String> ids) {
+        if (ids.isEmpty()) { return this; }
+        if (provisionalReads.isEmpty()) {
+            provisionalReads = ids.size() == 1 ? Set.of(ids.iterator().next()) : Set.copyOf(ids);
+        }
+        else if (!provisionalReads.containsAll(ids)) {
+            Set<String> combined = new LinkedHashSet<>(provisionalReads);
+            combined.addAll(ids);
+            provisionalReads = Set.copyOf(combined);
+        }
+        return this;
+    }
+
+    /** Whether this Model input contains a staged action or message-batch value. */
+    public boolean isProvisionalRead(String id) { return provisionalReads.contains(id); }
+
+    /** Whether this current attempt accepts independently observed local inputs. */
+    public boolean reusesCurrentFacts() { return readFacts != null && !readFacts.coherent; }
     private Map<String, Entity<?>> graphOverlayEntities;
     private Set<String> graphApplyReads;
     private Set<ModelRelationshipRead> graphRelationships;
@@ -80,6 +101,154 @@ public final class CommitAttempt {
     private int preparationRetries;
     private boolean durableReadsOnly;
     private Collection<String> failedPreparationReads;
+
+    ReadFacts readFacts;
+    java.util.function.LongFunction<CompletableFuture<CommitAttempt>> coherentRetry;
+
+    static final class ReadFacts {
+        final Map<String, Long> models = new ConcurrentHashMap<>();
+        final Map<ModelRelationshipRead, Long> relationships = new ConcurrentHashMap<>();
+        final Map<String, Long> revisions = new ConcurrentHashMap<>();
+        final Map<String, AliasRead> aliases = new ConcurrentHashMap<>();
+        volatile boolean inconsistentAliases;
+        volatile boolean coherent;
+        volatile Set<GraphState> graphs;
+        volatile RuntimeException boundaryFailure;
+    }
+
+    /** Internal per-fact provenance of a current context, separate from historical replay boundaries. */
+    public CommitAttempt withReadFacts(Map<String, Long> indices) {
+        readFacts = new ReadFacts();
+        readFacts.models.putAll(indices);
+        entities.forEach((id, entity) -> {
+            if (entity instanceof ModelRoot<?> root) { readFacts.revisions.put(id, root.stateIndex()); }
+        });
+        return this;
+    }
+
+    /** Verifies a rejected speculative action without executing its assertions a second time when unchanged. */
+    boolean readFactsChanged(io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient client) {
+        if (readFacts.inconsistentAliases) { return true; }
+        var ids = List.copyOf(readFacts.models.keySet());
+        var current = client.getModelEvents(new io.fluxzero.common.api.modeling.GetModelEvents(
+                ids.stream().map(id -> new io.fluxzero.common.api.modeling.ModelEventStreamRequest(id, -1L, 0)).toList(),
+                ModelReadBoundary.current(), 0));
+        if (current.getStreams().size() != ids.size()) { throw new EventSourcingException("Incomplete Model read validation"); }
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+            var head = current.getStreams().get(i).getHead();
+            AliasRead alias = readFacts.aliases.get(id);
+            if (alias != null) {
+                if (!Objects.equals(alias.owner(), head == null || head.isDeleted() ? null : head.getModelId())) { return true; }
+            } else if (head == null ? readFacts.revisions.getOrDefault(id, 0L) >= 0L
+                    : !id.equals(head.getModelId()) || head.getStateIndex() > readFacts.models.get(id)) {
+                return true;
+            }
+        }
+        // A historical membership query cannot prove an unchanged read after erasure: both the original
+        // and current histories may now be empty. Reevaluate relationship-dependent rejections coherently.
+        return !readFacts.relationships.isEmpty();
+    }
+
+    /** Adds a successful standalone assertion to the next commit's validation set, never to its replay actions. */
+    void retainAssertion(CommitAttempt assertion) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>(readModelIds);
+        ids.addAll(assertion.readModelIds(ModelConflictPolicy.RETRY));
+        readModelIds = List.copyOf(ids);
+        Map<String, Class<?>> types = new LinkedHashMap<>(readModelTypes);
+        types.putAll(assertion.readModelTypes);
+        readModelTypes = Map.copyOf(types);
+        if (graphRelationships == null) { graphRelationships = new LinkedHashSet<>(); }
+        graphRelationships.addAll(assertion.readRelationships(ModelConflictPolicy.RETRY));
+        if (graphAliases == null) { graphAliases = new LinkedHashSet<>(); }
+        graphAliases.addAll(assertion.readAliasIds(ModelConflictPolicy.RETRY));
+        if (identityReads == null) { identityReads = new LinkedHashMap<>(); }
+        assertion.identityReads().forEach(read -> identityReads.putIfAbsent(read.alias(), read));
+        protectAssertionReads();
+        if (readFacts == null) {
+            readFacts = new ReadFacts();
+            readFacts.coherent = true;
+            readModelIds.forEach(id -> readFacts.models.put(id, readStateIndex()));
+        }
+        boolean coherent = readFacts.coherent;
+        for (String id : assertion.readModelIds(ModelConflictPolicy.RETRY)) {
+            long index = assertion.readFacts == null ? assertion.readStateIndex()
+                    : assertion.readFacts.models.getOrDefault(id, assertion.readStateIndex());
+            readFacts.models.merge(id, index, Math::min);
+            if (coherent && index != readStateIndex()) { readFacts.boundaryFailure = new CoherentReadRequired(); }
+        }
+        for (ModelRelationshipRead read : assertion.readRelationships(ModelConflictPolicy.RETRY)) {
+            long index = assertion.readFacts == null ? assertion.readStateIndex()
+                    : assertion.readFacts.relationships.getOrDefault(read, assertion.readStateIndex());
+            readFacts.relationships.merge(read, index, Math::min);
+            if (coherent && index != readStateIndex()) { readFacts.boundaryFailure = new CoherentReadRequired(); }
+        }
+        if (assertion.readFacts != null) {
+            assertion.readFacts.revisions.forEach((id, revision) -> readFacts.revisions.merge(id, revision, Math::max));
+            assertion.readFacts.aliases.forEach((id, alias) -> {
+                AliasRead previous = readFacts.aliases.putIfAbsent(id, alias);
+                if (previous != null && !previous.equals(alias)) { readFacts.inconsistentAliases = true; }
+            });
+        }
+        checkReadBoundary();
+    }
+
+    /** Conservative compatibility index; per-fact peers use each attached observation instead. */
+    public long commitReadStateIndex() {
+        if (readFacts == null) { return readStateIndex(); }
+        return Math.min(readStateIndex(), Math.min(
+                readFacts.models.values().stream().mapToLong(Long::longValue).min().orElse(readStateIndex()),
+                readFacts.relationships.values().stream().mapToLong(Long::longValue).min().orElse(readStateIndex())));
+    }
+
+    /** Internal protocol assembly. Older peers and coherent retries never attach these optional fields. */
+    public void attachReadFacts(io.fluxzero.common.api.modeling.CommitModels commit) {
+        if (readFacts == null || readFacts.coherent) { return; }
+        checkReadBoundary();
+        List<Long> models = commit.getReadModelIds().stream()
+                .map(id -> readFacts.models.getOrDefault(id, readStateIndex())).toList();
+        List<Long> relationships = commit.getReadRelationships().stream()
+                .map(read -> readFacts.relationships.getOrDefault(read, readStateIndex())).toList();
+        if (models.stream().allMatch(index -> index == commit.getReadStateIndex())
+            && relationships.stream().allMatch(index -> index == commit.getReadStateIndex())) { return; }
+        commit.setReadModelStateIndices(models);
+        commit.setReadRelationshipStateIndices(relationships);
+    }
+
+    void requireCoherentBoundary() {
+        if (readFacts != null && !readFacts.coherent) {
+            if (readFacts.boundaryFailure == null) { readFacts.boundaryFailure = new CoherentReadRequired(); }
+            throw readFacts.boundaryFailure;
+        }
+        ensureReadBoundary();
+    }
+
+    void requireCascadeBoundary() {
+        if (readFacts != null && !readFacts.coherent && !readFacts.inconsistentAliases
+            && readFacts.models.values().stream().allMatch(index -> index == readStateIndex())
+            && readFacts.relationships.values().stream().allMatch(index -> index == readStateIndex())) {
+            List<GraphState> live;
+            Set<GraphState> graphs = readFacts.graphs;
+            if (graphs == null) { live = List.of(); }
+            else { synchronized (graphs) { live = List.copyOf(graphs); } }
+            if (live.stream().allMatch(graph -> graph.canFreezeBoundary(readStateIndex()))) {
+                // Weak registration retains only views still held by user code. Pin those views too, preserving
+                // document races after the begin snapshot without retaining every temporary Graph of an action.
+                live.forEach(graph -> graph.freezeBoundary(readStateIndex()));
+                readFacts.coherent = true;
+            }
+        }
+        requireCoherentBoundary();
+    }
+
+    static final class CoherentReadRequired extends RuntimeException {
+        CoherentReadRequired() { super("This operation observes a coherent Model namespace boundary"); }
+    }
+
+    static void graphBoundaryRead(GraphView<?> graph) {
+        CommitAttempt context = graphReadContext(graph);
+        if (context != null) { context.requireCoherentBoundary(); }
+    }
 
     /** Retains only ordering evidence when evaluation rejects provisional state before producing an outcome. */
     void retainFailedPreparationReads(Collection<String> resolvedReads) {
@@ -134,6 +303,7 @@ public final class CommitAttempt {
     }
 
     void checkReadBoundary() {
+        if (readFacts != null && readFacts.boundaryFailure != null) { throw readFacts.boundaryFailure; }
         if (deferredBoundary != null && deferredBoundary.failure != null) { throw deferredBoundary.failure; }
     }
 
@@ -188,6 +358,7 @@ public final class CommitAttempt {
     }
 
     void resetGraphReads() {
+        readFacts = null;
         deadlineOrigins = null;
         identityReads = null;
         deferredBoundary = null;
@@ -258,7 +429,8 @@ public final class CommitAttempt {
 
     /** Input boundary for lazy Graph values and relationships, including earlier stored commit substeps. */
     public ModelReadBoundary graphReadBoundary() {
-        return replayBoundary == null ? ModelReadBoundary.state(readStateIndex(), !readsDurableStateOnly())
+        return readFacts != null && !readFacts.coherent ? ModelReadBoundary.current()
+                : replayBoundary == null ? ModelReadBoundary.state(readStateIndex(), !readsDurableStateOnly())
                 : replayBoundary;
     }
 
@@ -278,6 +450,8 @@ public final class CommitAttempt {
     void joinReads(CommitAttempt parent) {
         lookupSource = parent.lookupSource;
         lookupOverlayValues = parent.lookupOverlayValues;
+        lookupOverlayProofs = parent.lookupOverlayProofs;
+        lookupRelationshipProofs = parent.lookupRelationshipProofs;
         readCollector = parent.readCollector;
         bindGraphReads(parent.graphReadOwner);
         targets().forEach(target -> recordGraphValue(this, target.modelId(), target.modelType()));
@@ -286,6 +460,17 @@ public final class CommitAttempt {
 
     /** Attaches the same attempt provenance to a repository-created Graph without changing its snapshot. */
     public <T> Graph<T> trackGraph(Graph<T> graph, ModelRepository repository) {
+        if (readFacts != null && graph instanceof GraphView<?> view) {
+            synchronized (readFacts) {
+                if (readFacts.graphs == null) {
+                    readFacts.graphs = Collections.synchronizedSet(Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+                }
+                view.state().retainFactGraphs(readFacts.graphs);
+            }
+        }
+        if (graphReadOwner != null && graph instanceof GraphView<?> view) {
+            view.state().retainReplayOverlays(lookupOverlays(), lookupRelationships());
+        }
         return graphReadOwner == null ? graph : Graphs.withReadContext(graph,
                 new GraphReadContext(graphReadOwner, graphReadOwner.graphReadGeneration, repository, readStateIndex()));
     }
@@ -321,6 +506,57 @@ public final class CommitAttempt {
     private static final String LOOKUP_PREFIX = "$lookup:v1:";
     private static final String LOOKUP_OVERLAY_PREFIX = "$lookup-overlay:v1:";
     private Map<String, ModelReducer.AppliedValue> lookupOverlayValues = Map.of();
+    private Map<String, ReplayOverlay> lookupOverlayProofs;
+    private Map<ModelRelationshipRead, List<RelationshipOverlay>> lookupRelationshipProofs;
+    record RelationshipOverlay(ReplayOverlay producer, String path, boolean deletedParent) {}
+
+    record ReplayOverlay(String modelId, Class<?> modelType, String producer, boolean elementApplied) {}
+
+    private Map<String, ReplayOverlay> lookupOverlays() {
+        if (lookupOverlayValues.isEmpty()) { return Map.of(); }
+        if (lookupOverlayProofs == null) {
+            Map<String, ReplayOverlay> result = new LinkedHashMap<>();
+            lookupOverlayValues.forEach((id, value) -> result.put(id, new ReplayOverlay(id, value.modelType(),
+                    value.payloadProducer() == null ? "" : lookupMethodSignature(value.payloadProducer().method().executable()),
+                    value.elementApplied())));
+            lookupOverlayProofs = Map.copyOf(result);
+        }
+        return lookupOverlayProofs;
+    }
+
+    private Map<ModelRelationshipRead, List<RelationshipOverlay>> lookupRelationships() {
+        if (lookupOverlayValues.isEmpty()) { return Map.of(); }
+        if (lookupRelationshipProofs == null) {
+            Map<ModelRelationshipRead, List<RelationshipOverlay>> result = new LinkedHashMap<>();
+            lookupOverlayValues.forEach((id, value) -> {
+                var before = new LinkedHashSet<io.fluxzero.common.api.modeling.ModelGraphEdge>();
+                var after = new LinkedHashSet<io.fluxzero.common.api.modeling.ModelGraphEdge>();
+                if (value.origin() != null) {
+                    Graphs.addParentEdges(id, value.origin().type(), value.origin().get(), before);
+                }
+                Graphs.addParentEdges(id, value.modelType(), value.value(), after);
+                var delta = new LinkedHashSet<>(before);
+                delta.removeAll(after);
+                after.removeAll(before);
+                delta.addAll(after);
+                ReplayOverlay producer = lookupOverlays().get(id);
+                delta.forEach(edge -> {
+                    var proof = new RelationshipOverlay(producer, edge.getPath(), false);
+                    result.computeIfAbsent(new ModelRelationshipRead(edge.getParentId(),
+                            ModelRelationshipRead.Direction.CHILDREN, null), ignored -> new ArrayList<>()).add(proof);
+                    result.computeIfAbsent(new ModelRelationshipRead(id,
+                            ModelRelationshipRead.Direction.PARENTS, null), ignored -> new ArrayList<>()).add(proof);
+                });
+                if (value.value() == null) {
+                    result.computeIfAbsent(new ModelRelationshipRead(id, ModelRelationshipRead.Direction.CHILDREN, null),
+                            ignored -> new ArrayList<>()).add(new RelationshipOverlay(producer, null, true));
+                }
+            });
+            result.replaceAll((read, proofs) -> List.copyOf(proofs));
+            lookupRelationshipProofs = Map.copyOf(result);
+        }
+        return lookupRelationshipProofs;
+    }
 
     Executable lookupMethod;
     Object lookupReceiver;
@@ -537,6 +773,7 @@ public final class CommitAttempt {
 
     void bindGraphReads(CommitAttempt owner) {
         graphReadOwner = owner;
+        if (readFacts != null) { owner.readFacts = readFacts; }
         for (var observation : identityObservations) {
             if (owner.identityReads == null) { owner.identityReads = new LinkedHashMap<>(); }
             var previous = owner.identityReads.putIfAbsent(observation.alias(), observation);
@@ -638,6 +875,16 @@ public final class CommitAttempt {
         }
     }
 
+    private static <K> void observeEarliest(Map<K, Long> observations, K key, long index) {
+        Long previous = observations.get(key);
+        if (previous == null || index < previous) { observations.merge(key, index, Math::min); }
+    }
+
+    private static <K> void observeLatest(Map<K, Long> observations, K key, long index) {
+        Long previous = observations.get(key);
+        if (previous == null || index > previous) { observations.merge(key, index, Math::max); }
+    }
+
     static void graphValueRead(GraphView<?> graph) {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) {
@@ -648,7 +895,18 @@ public final class CommitAttempt {
         }
         replayGraphReads(graph, graph.context().readProof());
         String modelId = graph.node().data().id();
+        boolean materialized = graph.node().data().entityResolved;
+        if (context.readFacts != null && (graph.valueFacts != context.readFacts
+                || !graph.materializedFact && materialized)) {
+            observeEarliest(context.readFacts.models, modelId, graph.state().resolvedStateIndex());
+            if (materialized && graph.node().data().entity() instanceof ModelRoot<?> root) {
+                observeLatest(context.readFacts.revisions, modelId, root.stateIndex());
+            }
+            graph.materializedFact = materialized;
+            graph.valueFacts = context.readFacts;
+        }
         graphAliasRead(graph);
+        recordOverlay(context, graph.state().replayOverlay(modelId));
         recordGraphValue(context, modelId, graph.node().data().type());
         // Keep the already loaded revision, not just its identity. A dynamic @Apply result may
         // promote this read to a write; treating it as a new model loses its expected sequence.
@@ -731,13 +989,32 @@ public final class CommitAttempt {
 
     static void graphRelationshipRead(GraphView<?> graph,
                                      ModelRelationshipRead.Direction direction, String path) {
+        graphRelationshipRead(graph, direction, path, null, null);
+    }
+
+    static void graphRelationshipRead(GraphView<?> graph, ModelRelationshipRead.Direction direction, String path,
+                                      Class<?> selectedType, String selectedName) {
+        graphRelationshipRead(graph, direction, path, selectedType, selectedName, path);
+    }
+
+    static void graphRelationshipRead(GraphView<?> graph, ModelRelationshipRead.Direction direction, String path,
+                                      Class<?> selectedType, String selectedName, String viewPath) {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) {
             return;
         }
         replayGraphReads(graph, graph.context().readProof());
         graphAliasRead(graph);
-        recordGraphRelationship(context, new ModelRelationshipRead(graph.id().toString(), direction, path));
+        ModelRelationshipRead read = new ModelRelationshipRead(graph.id().toString(), direction, path);
+        if (context.readCollector != null || context.graphReadOwner.graphCaptures != null
+                && !context.graphReadOwner.graphCaptures.isEmpty()) {
+            graph.state().relationshipOverlays(read, selectedType, selectedName, graph.context(), graph.node(), viewPath)
+                    .forEach(overlay -> recordOverlay(context, overlay));
+        }
+        if (context.readFacts != null) {
+            observeEarliest(context.readFacts.relationships, read, graph.state().resolvedStateIndex());
+        }
+        recordGraphRelationship(context, read);
     }
 
     static void graphAliasRead(GraphView<?> graph) {
@@ -746,31 +1023,52 @@ public final class CommitAttempt {
         CommitAttempt context = graphReadContext(graph);
         if (context != null) {
             recordLookup(context, graph.state());
-            graph.state().readAliases((alias, owner) -> recordGraphAlias(context, alias, owner));
+            boolean observeFact = context.readFacts != null && graph.aliasFacts != context.readFacts;
+            graph.state().readAliases((alias, owner) -> {
+                if (observeFact) {
+                    long boundary = graph.state().resolvedStateIndex();
+                    observeEarliest(context.readFacts.models, alias, boundary);
+                    if (owner != null) { observeEarliest(context.readFacts.models, owner, boundary); }
+                }
+                recordGraphAlias(context, alias, owner, observeFact);
+            });
+            if (observeFact) { graph.aliasFacts = context.readFacts; }
         }
     }
 
     private static void recordLookup(CommitAttempt context, GraphState state) {
         if (context.readCollector == null) { return; }
-        state.readLookup(context, (key, owner) -> {
-            CommitAttempt source = context.lookupSource;
-            synchronized (source) {
-                if (source.lookupBindings == null) { source.lookupBindings = new LinkedHashMap<>(); }
-                String previous = source.lookupBindings.putIfAbsent(key, owner);
-                if (previous != null) {
-                    if (!previous.equals(owner)) { throw new ReadBoundaryConflict(owner, context.readStateIndex()); }
-                    return;
-                }
-                ModelReducer.AppliedValue value = context.lookupOverlayValues.get(owner);
-                if (value != null) {
-                    String producer = value.payloadProducer() == null ? ""
-                            : lookupMethodSignature(value.payloadProducer().method().executable());
-                    source.lookupBindings.put(LOOKUP_OVERLAY_PREFIX + key,
-                            context.lookupPhase.name() + "\n" + state.lookupType().getName() + "\n" + producer
-                            + "\n" + value.elementApplied());
-                }
+        state.readLookup(context, (key, owner) -> recordLookup(context, key, owner, state.replayOverlay(owner)));
+    }
+
+    private static void recordLookup(CommitAttempt context, String key, String owner, ReplayOverlay overlay) {
+        CommitAttempt source = context.lookupSource;
+        synchronized (source) {
+            if (source.lookupBindings == null) { source.lookupBindings = new LinkedHashMap<>(); }
+            String previous = source.lookupBindings.putIfAbsent(key, owner);
+            if (previous != null) {
+                if (!previous.equals(owner)) { throw new ReadBoundaryConflict(owner, context.readStateIndex()); }
+                return;
             }
-        });
+            if (overlay != null) {
+                source.lookupBindings.put(LOOKUP_OVERLAY_PREFIX + key,
+                        context.lookupPhase.name() + "\n" + overlay.modelType().getName() + "\n" + overlay.producer()
+                        + "\n" + overlay.elementApplied());
+            }
+        }
+    }
+
+    private static void recordOverlay(CommitAttempt context, ReplayOverlay overlay) {
+        if (overlay == null) { return; }
+        if (context.readCollector != null && context.lookupMethod != null) {
+            recordLookup(context, context.lookupKey(overlay.modelId(), overlay.modelId(), overlay.modelType(),
+                    ModelIdResolution.EXACT), overlay.modelId(), overlay);
+        }
+        synchronized (context.graphReadOwner) {
+            if (context.graphReadOwner.graphCaptures != null) {
+                context.graphReadOwner.graphCaptures.forEach(proof -> proof.overlays.add(overlay));
+            }
+        }
     }
 
     static GraphReadProof aliasReadProof(GraphView<?> graph) {
@@ -801,12 +1099,28 @@ public final class CommitAttempt {
         result.relationships.addAll(second.relationships);
         result.aliases.addAll(first.aliases);
         result.aliases.addAll(second.aliases);
+        result.overlays.addAll(first.overlays);
+        result.overlays.addAll(second.overlays);
         return result;
     }
 
     private static void recordGraphAlias(CommitAttempt context, String alias, String resolvedId) {
+        recordGraphAlias(context, alias, resolvedId, true);
+    }
+
+    private static void recordGraphAlias(CommitAttempt context, String alias, String resolvedId, boolean observeFact) {
         CommitAttempt owner = context.graphReadOwner;
         synchronized (owner) {
+            if (observeFact && context.readFacts != null) {
+                String selected = alias.equals(resolvedId) ? null : resolvedId;
+                AliasRead previous = context.readFacts.aliases.get(alias);
+                if (previous == null) {
+                    previous = context.readFacts.aliases.putIfAbsent(alias, new AliasRead(alias, selected));
+                }
+                if (previous != null && !Objects.equals(previous.owner(), selected)) {
+                    context.readFacts.inconsistentAliases = true;
+                }
+            }
             if (owner.graphAliases == null) {
                 owner.graphAliases = new LinkedHashSet<>();
                 owner.graphApplyAliases = new LinkedHashSet<>();
@@ -871,6 +1185,7 @@ public final class CommitAttempt {
         private final Map<String, Class<?>> values = new LinkedHashMap<>();
         private final Set<ModelRelationshipRead> relationships = new LinkedHashSet<>();
         private final Set<AliasRead> aliases = new LinkedHashSet<>();
+        private final Set<ReplayOverlay> overlays = new LinkedHashSet<>();
 
         private GraphReadProof(CommitAttempt owner) {
             this.owner = owner;
@@ -914,6 +1229,7 @@ public final class CommitAttempt {
                 proof.values.forEach((id, type) -> recordGraphValue(context, id, type));
                 proof.relationships.forEach(read -> recordGraphRelationship(context, read));
                 proof.aliases.forEach(read -> recordGraphAlias(context, read.alias(), read.owner()));
+                proof.overlays.forEach(overlay -> recordOverlay(context, overlay));
             }
         }
     }
@@ -940,7 +1256,7 @@ public final class CommitAttempt {
             || provenance.repository() != graph.state().repository()
             || graph.state().boundary().before()
             || graph.state().boundary().commitId() != null || graph.state().boundary().eventIndex() != null
-            || provenance.boundary() != graph.stateIndex()) {
+            || context.readFacts == null && provenance.boundary() != graph.state().resolvedStateIndex()) {
             return null;
         }
         return context;
@@ -1261,6 +1577,9 @@ public final class CommitAttempt {
     }
 
     private Entity<?> recordRead(Entity<?> entity) {
+        if (entity != null && lookupMethod != null && graphReadOwner != null) {
+            recordOverlay(this, lookupOverlays().get(entity.id().toString()));
+        }
         if (readCollector != null && entity != null) {
             readCollector.add(entity.id().toString());
         }
@@ -1307,6 +1626,8 @@ public final class CommitAttempt {
 
     CommitAttempt withLookupOverlay(Map<String, ModelReducer.AppliedValue> values) {
         lookupOverlayValues = values;
+        lookupOverlayProofs = null;
+        lookupRelationshipProofs = null;
         return this;
     }
 
@@ -1344,7 +1665,10 @@ public final class CommitAttempt {
         result.readStateIndex = readStateIndex;
         result.resolution = resolution;
         result.entities = immutable(updated);
+        result.provisionalReads = provisionalReads;
+        result.withProvisionalReads(values.keySet());
         result.deferredBoundary = deferredBoundary;
+        result.readFacts = readFacts;
         result.replayRepository = replayRepository;
         result.replayBoundary = replayBoundary;
         result.replayMembership = replayMembership;
@@ -1352,6 +1676,8 @@ public final class CommitAttempt {
         result.replayElements = replayElements;
         result.lookupSource = lookupSource;
         result.lookupOverlayValues = lookupOverlayValues;
+        result.lookupOverlayProofs = lookupOverlayProofs;
+        result.lookupRelationshipProofs = lookupRelationshipProofs;
 
         result.lookupMethod = lookupMethod;
         result.lookupReceiver = lookupReceiver;

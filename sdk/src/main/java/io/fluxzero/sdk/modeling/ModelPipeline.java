@@ -295,13 +295,52 @@ final class ModelPipeline {
         });
     }
 
+    private static final class AssertionUnit {
+        final Map<ModelPipeline, List<RetainedAssertion>> assertions = new java.util.IdentityHashMap<>();
+    }
+    private record RetainedAssertion(DeserializingMessage message, CommitAttempt proof) {}
+    private record AssertionInputs(AssertionUnit unit, List<RetainedAssertion> assertions) {}
+    private record AssertionEvaluation(CommitAttempt proof) {}
+
+    private void shareAssertions(DeserializingMessage action, boolean includePending) {
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        if (current == null) { return; }
+        AssertionUnit unit = includePending ? current.getContext(AssertionUnit.class).orElse(null)
+                : current.computeContextIfAbsent(AssertionUnit.class, ignored -> new AssertionUnit());
+        if (unit == null) { return; }
+        action.putContext(AssertionUnit.class, unit);
+        if (includePending) { snapshotAssertions(action); }
+    }
+
+    private void snapshotAssertions(DeserializingMessage action) {
+        action.getContext(AssertionUnit.class).ifPresent(unit -> {
+            synchronized (unit) {
+                List<RetainedAssertion> pending = unit.assertions.get(this);
+                if (pending != null && !pending.isEmpty()) {
+                    action.putContext(AssertionInputs.class, new AssertionInputs(unit, List.copyOf(pending)));
+                }
+            }
+        });
+    }
+
+    private void consumeAssertions(DeserializingMessage message) {
+        message.getContext(AssertionInputs.class).ifPresent(inputs -> {
+            synchronized (inputs.unit()) {
+                var pending = inputs.unit().assertions.get(this);
+                if (pending != null) { pending.removeAll(inputs.assertions()); }
+            }
+        });
+    }
+
     private CompletableFuture<Void> assertAndApply(
             Message update,
             ModelCommitBatchingClient.ModelCommitBatch transportBatch,
             int transportSlot) {
-        return assertAndApply(Commit.EventCause.mark(new DeserializingMessage(
-                Objects.requireNonNull(update, "update"),
-                MessageType.COMMAND, serializer)), transportBatch, transportSlot);
+        DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
+                Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer));
+        repository.shareCurrentReads(message);
+        shareAssertions(message, true);
+        return assertAndApply(message, transportBatch, transportSlot);
     }
 
     private CompletableFuture<Void> assertAndApply(
@@ -334,8 +373,19 @@ final class ModelPipeline {
                 ModelReducer.assertWithin(message, parent);
                 return COMPLETED_VOID;
             }
+            repository.shareCurrentReads(message);
+            shareAssertions(message, false);
             return execute(new ExecutionRequest(message, null, -1, Mode.ASSERT), null)
-                    .thenApply(ignored -> null);
+                    .thenApply(ignored -> {
+                        message.getContext(AssertionUnit.class).ifPresent(unit -> {
+                            CommitAttempt proof = message.getContext(AssertionEvaluation.class).orElseThrow().proof();
+                            synchronized (unit) {
+                                unit.assertions.computeIfAbsent(this, key -> new ArrayList<>())
+                                        .add(new RetainedAssertion(message, proof));
+                            }
+                        });
+                        return null;
+                    });
         } catch (Throwable failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -421,8 +471,12 @@ final class ModelPipeline {
                 CompletableFuture<CommitAttempt> ready = dependent
                         ? entry.afterDependencies(
                                 () -> context.supply(() -> ModelBatchScope.withDependency(
-                                        entry, () -> evaluate(
-                                                request, attempt, true, entry.batched()))),
+                                        entry, () -> {
+                                            boolean coherent = attempt.readFacts != null;
+                                            if (coherent) { request.message().putContext(EagerReadBoundary.class, EagerReadBoundary.INSTANCE); }
+                                            try { return evaluate(request, attempt, true, entry.batched()); }
+                                            finally { if (coherent) { request.message().withoutContext(EagerReadBoundary.class); } }
+                                        })),
                                 entry.batched() && asynchronousReevaluation)
                         : CompletableFuture.completedFuture(attempt);
                 return ready.thenCompose(context.wrap(evaluation -> {
@@ -452,11 +506,37 @@ final class ModelPipeline {
         CommitAttempt original = request.message().getContext(CommitAttempt.class).orElse(null);
         try {
             CommitAttempt result = evaluate(request, attempt, false, batched);
+            if (request.mode() == Mode.ASSERT) {
+                request.message().putContext(AssertionEvaluation.class, new AssertionEvaluation(result));
+            } else if (result.readFacts != null && result.transitions().stream().noneMatch(Change::active)
+                       && result.readFactsChanged(eventStoreClient)) {
+                result.readFacts.boundaryFailure = new CommitAttempt.CoherentReadRequired();
+                throw result.readFacts.boundaryFailure;
+            }
             // No more mutation reads can join after evaluation/cascade expansion. A begin-state context retained
             // by an extension must not initiate a new verification after this attempt's own write has committed.
             result.finishReadBoundary();
             return result;
         } catch (Throwable failure) {
+            if (attempt.readFacts != null && failure instanceof RuntimeException
+                && !(failure instanceof java.util.concurrent.CancellationException)
+                && !(failure instanceof ModelCommitConflictException)
+                && (attempt.readFacts.boundaryFailure != null || failure instanceof CommitAttempt.CoherentReadRequired
+                    || request.mode() != Mode.ASSERT && attempt.readFactsChanged(eventStoreClient))) {
+                // A stale cached value must not produce a definitive domain rejection. Reevaluate the action
+                // coherently, including assertions; never rerun the enclosing message handler.
+                if (original == null) { request.message().withoutContext(CommitAttempt.class); }
+                else { original.attachTo(request.message()); }
+                request.message().putContext(EagerReadBoundary.class, EagerReadBoundary.INSTANCE);
+                try {
+                    CommitAttempt result = evaluate(request, attempt, true, batched);
+                    if (request.mode() == Mode.ASSERT) {
+                        request.message().putContext(AssertionEvaluation.class, new AssertionEvaluation(result));
+                    }
+                    return result;
+                }
+                finally { request.message().withoutContext(EagerReadBoundary.class); }
+            }
             CommitAttempt.ReadBoundaryConflict conflict = failure instanceof CommitAttempt.ReadBoundaryConflict read
                     ? read : attempt.readBoundaryConflict();
             if (conflict == null && failure instanceof io.fluxzero.sdk.tracking.handling.IllegalCommandException) {
@@ -595,6 +675,12 @@ final class ModelPipeline {
             boolean existingEvent) {
         ModelConflictPolicy effectiveConflictPolicy =
                 evaluation.conflictPolicy(conflictPolicy);
+        if (evaluation.readFacts != null) {
+            evaluation.coherentRetry = boundary -> reevaluate(entry, message, () ->
+                    validateCascadingAssertions(expandCascadeDeletes(retryWithAssertions(message,
+                            coherentLoader(boundary, evaluation),
+                            CommitModelsResult.rebase(0L, message.getMessageId(), List.of(), boundary)), message)));
+        }
         Retry retry = effectiveConflictPolicy == ModelConflictPolicy.ACCEPT
                 ? Retry.accepting((result, current) -> {
                     try {
@@ -631,8 +717,13 @@ final class ModelPipeline {
             commitAdmission.release(admissionSession);
             committed = CompletableFuture.failedFuture(failure);
         }
-        return committed.handle((commitResult, failure) ->
-                finishEvaluation(evaluation, effectiveConflictPolicy, failure));
+        return committed.handle((commitResult, failure) -> {
+            Object result = finishEvaluation(evaluation, effectiveConflictPolicy, failure);
+            if (failure == null) {
+                if (commitResult.isPresent() && commitResult.get().isAccepted()) { consumeAssertions(message); }
+            }
+            return result;
+        });
     }
 
     static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -729,6 +820,19 @@ final class ModelPipeline {
             int attempts, boolean asynchronousReevaluation, ModelCommitAdmission.Session admissionSession,
             String namespace, ProtectedCommand protection, DiscardedEventValues discarded,
             CommitModelsResult result) {
+        if (prepared.commit().hasReadStateIndices() && result.isRebaseRequired()
+            && result.getConflicts().isEmpty() && result.getUpdates().isEmpty()) {
+            if (evaluation.coherentRetry == null) {
+                return CompletableFuture.failedFuture(new IllegalStateException("Missing coherent Model reevaluation"));
+            }
+            return invoke(context, () -> evaluation.coherentRetry.apply(result.getRebaseStateIndex()),
+                          "Coherent reevaluation returned null", asynchronousReevaluation)
+                    .thenCompose(context.wrap(next -> {
+                        Commit.Outcome coherent = repositoryCommit.prepareRetry(commitId, original, next, conflictPolicy);
+                        return commit(repositoryCommit, commitId, next, conflictPolicy, original, coherent, retry, context,
+                                attempts, null, -1, asynchronousReevaluation, admissionSession, namespace, protection, discarded);
+                    }));
+        }
         if (result.getDeadlineReevaluationTime() != null) {
             return invoke(context, () -> {
                 evaluation.reevaluateDeadlines(result.getDeadlineReevaluationTime());
@@ -919,6 +1023,12 @@ final class ModelPipeline {
                 failure);
     }
 
+    private CommitLoader coherentLoader(long boundary, CommitAttempt evaluation) {
+        CommitLoader loader = new CommitLoader(boundary < 0 ? null : boundary, false, false, readsDocumentModel(evaluation));
+        loader.requiresStorageBoundary = true;
+        return loader;
+    }
+
     private CompletableFuture<CommitAttempt> reload(
             ModelBatchScope.CommitCoordination entry,
             DeserializingMessage message,
@@ -933,7 +1043,7 @@ final class ModelPipeline {
                         staleEvaluation,
                         conflict);
         return reevaluate(entry, message, () -> validateCascadingAssertions(expandCascadeDeletes(
-                ModelReducer.retry(message, new CommitLoader(
+                retryWithAssertions(message, new CommitLoader(
                         retryStateIndex, false, false, readsDocumentModel(staleEvaluation)), conflict), message)));
     }
 
@@ -955,6 +1065,10 @@ final class ModelPipeline {
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
             boolean mayAssumeAbsent) {
+        if (initialMessage.getContext(AssertionInputs.class).isPresent()
+            || initialMessage.getContext(EagerReadBoundary.class).isPresent()) {
+            return evaluate(attempt, initialMessage, null);
+        }
         PrefetchSlot cached = initialMessage.getContext(ExplicitModelTarget.class).isPresent()
                 ? null : prefetch(initialMessage);
         if (cached != null) {
@@ -1010,12 +1124,39 @@ final class ModelPipeline {
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
             PrefetchSlot prefetched) {
-        return validateCascadingAssertions(expandCascadeDeletes(
-                ModelReducer.apply(
-                        attempt, List.of(initialMessage),
-                        new CommitLoader(
-                                null, false, false, false,
-                                initialMessage, prefetched)), initialMessage));
+        CommitLoader loader = new CommitLoader(null, false, false, false, initialMessage, prefetched);
+        loader.requiresStorageBoundary = initialMessage.getContext(EagerReadBoundary.class).isPresent();
+        var pending = initialMessage.getContext(AssertionInputs.class).map(AssertionInputs::assertions).orElse(List.of());
+        boolean repeat = !pending.isEmpty() && (loader.requiresStorageBoundary
+                         || !eventStoreClient.supportsModelReadFacts());
+        List<CommitAttempt> proofs = pending.isEmpty() ? List.of() : repeat ? evaluateAssertions(pending, loader)
+                : pending.stream().map(RetainedAssertion::proof).toList();
+        CommitAttempt result = ModelReducer.apply(attempt, List.of(initialMessage), loader);
+        proofs.forEach(result::retainAssertion);
+        return validateCascadingAssertions(expandCascadeDeletes(result, initialMessage));
+    }
+
+    private List<CommitAttempt> evaluateAssertions(List<RetainedAssertion> assertions, CommitLoader loader) {
+        if (assertions.isEmpty()) { return List.of(); }
+        List<CommitAttempt> proofs = new ArrayList<>(assertions.size());
+        for (RetainedAssertion assertion : assertions) {
+            loader.requiresStorageBoundary = true;
+            loader.assertionsOnly = true;
+            CommitAttempt proof = ModelReducer.assertLegal(new CommitAttempt(), assertion.message(), loader);
+            loader.assertionsOnly = false;
+            loader.pinnedStateIndex = proof.readStateIndex();
+            proofs.add(proof);
+        }
+        return proofs;
+    }
+
+    private CommitAttempt retryWithAssertions(DeserializingMessage message, CommitLoader loader,
+                                               CommitModelsResult conflict) {
+        var pending = message.getContext(AssertionInputs.class).map(AssertionInputs::assertions).orElse(List.of());
+        List<CommitAttempt> proofs = evaluateAssertions(pending, loader);
+        CommitAttempt result = ModelReducer.retry(message, loader, conflict);
+        proofs.forEach(result::retainAssertion);
+        return result;
     }
 
     private CommitAttempt validateCascadingAssertions(CommitAttempt evaluation) {
@@ -1088,7 +1229,7 @@ final class ModelPipeline {
         if (explicitlyDeleted.isEmpty()) {
             return evaluation;
         }
-        evaluation.ensureReadBoundary();
+        evaluation.requireCascadeBoundary();
         ModelReadBoundary boundary = ModelReadBoundary.state(
                 evaluation.readStateIndex(), !evaluation.readsDurableStateOnly());
         ModelBatchScope.Snapshot snapshot = repository.graphStagedValues(boundary);
@@ -1263,6 +1404,9 @@ final class ModelPipeline {
         private boolean durableOnly;
         private boolean permitsDeferredBoundary;
         private CommitAttempt deferredContext;
+        private CommitAttempt.ReadFacts facts;
+        private Long factBoundary;
+        private boolean factMode;
         private final Map<String, Entity<?>> commitEntities = new LinkedHashMap<>();
         private Map<String, String> aliasResolutions = Map.of();
         private final Map<AncestorPlanKey, AncestorPlan> ancestorPlans =
@@ -1326,6 +1470,14 @@ final class ModelPipeline {
             }
             MutationPlan definition = definitionFor(substep);
             requiresStorageBoundary |= definition.reducer().requiresStorageBoundary();
+            if (facts != null && requiresStorageBoundary) { requireCoherentFacts(); }
+            if (requestedStateIndex == null && pinnedStateIndex == null && prefetched == null && !applyOnly && !migration
+                && !durableOnly && !requiresStorageBoundary
+                && substep.getContext(EagerReadBoundary.class).isEmpty()
+                && repository.getClass() == DefaultModelRepository.class
+                && eventStoreClient.supportsModelReadFacts()) {
+                factMode = true;
+            }
             permitsDeferredBoundary = substep == directMessage && definition.reducer().permitsDeferredBoundary()
                     && substep.getContext(EagerReadBoundary.class).isEmpty();
             if (substep == directMessage && prefetched != null && prefetched.assumedAbsent != null
@@ -1413,6 +1565,8 @@ final class ModelPipeline {
         private CommitAttempt resolveIdentities(MutationPlan.Resolution resolution, Long boundary,
                                                 Map<String, Object> stagedValues) {
             if (resolution.aliasTargets().isEmpty()) { return resolve(resolution, boundary, stagedValues); }
+            if (facts != null) { requireCoherentFacts(); }
+            factMode = false;
             List<String> lookups = resolution.aliasTargets().stream().flatMap(target -> target.values().stream())
                     .map(MutationPlan.AliasValue::lookup).distinct().toList();
             var response = eventStoreClient.getModelEvents(new io.fluxzero.common.api.modeling.GetModelEventsByIdentity(
@@ -1549,10 +1703,17 @@ final class ModelPipeline {
                     target.modelId(), Objects.requireNonNull(
                             commitEntities.get(target.modelId()),
                             "Missing commit-scoped model " + target.modelId())));
-            return CommitAttempt.create(stateIndex, effectiveResolution, selected)
+            CommitAttempt result = CommitAttempt.create(facts == null ? stateIndex : factBoundary, effectiveResolution, selected)
                     .shareBoundary(deferredContext)
                     .withAncestorReads(ancestorPlan == null ? null : ancestorPlan.reads())
                     .withAliasResolutions(aliasResolutionsFor(resolution.models()));
+            result.readFacts = facts;
+            return result;
+        }
+
+        private void requireCoherentFacts() {
+            if (facts.boundaryFailure == null) { facts.boundaryFailure = new CommitAttempt.CoherentReadRequired(); }
+            throw facts.boundaryFailure;
         }
 
         private Map<String, String> aliasResolutionsFor(List<MutationPlan.ResolvedModel> targets) {
@@ -1640,6 +1801,7 @@ final class ModelPipeline {
                 MutationPlan.Resolution resolution,
                 Long boundary,
                 Map<String, Object> stagedValues) {
+            if (facts != null && facts.coherent) { factMode = false; }
             if (compiler.aliasTargets()) { resolution = resolution.withPrimaryOnly(); }
             if (durableOnly) {
                 // Callbacks can discover typed assertion dependencies that were not in their initial target plan.
@@ -1664,7 +1826,14 @@ final class ModelPipeline {
                                && !metadata.hasAliases() && metadata.parentReferences().isEmpty()
                                && (policy == ModelConflictPolicy.DEFAULT || policy == ModelConflictPolicy.RETRY);
                     });
-            CommitAttempt loaded = deferred ? repository.loadDeferredDocumentContext(resolution)
+            if (factMode && (requiresStorageBoundary || resolution.hasAncestorDependencies()
+                    || resolution.models().stream().anyMatch(target -> !EntityMetadata.validate(target.modelType())
+                            .rootConfiguration().orElseThrow().eventSourced()))) {
+                if (facts != null) { requireCoherentFacts(); }
+                factMode = false;
+            }
+            CommitAttempt loaded = factMode ? repository.loadFactContext(resolution)
+                    : deferred ? repository.loadDeferredDocumentContext(resolution)
                     : boundary == null && (requiresStorageBoundary || documentOnly) && !migration
                     ? repository.loadCurrentContext(resolution, stagedValues, !durableOnly)
                     : advanceIncompleteDocumentBoundary
@@ -1675,9 +1844,21 @@ final class ModelPipeline {
                                     resolution, boundary, stagedValues, true, true)
                             : repository.loadContext(
                                     resolution, boundary, stagedValues, !durableOnly);
+            if (factMode) {
+                if (facts == null) {
+                    facts = loaded.readFacts;
+                    factBoundary = loaded.readStateIndex();
+                } else {
+                    loaded.readFacts.models.forEach((id, index) -> facts.models.merge(id, index, Math::min));
+                    loaded.readFacts.revisions.forEach((id, index) -> facts.revisions.merge(id, index, Math::max));
+                }
+                loaded.readFacts = facts;
+            }
+            if (!factMode && !applyOnly && !migration && !durableOnly
+                && (requiresStorageBoundary || pinnedStateIndex != null)) { repository.retainFreshCurrentReads(loaded, stagedValues.keySet()); }
             if (durableOnly) { loaded.durableReadsOnly(); }
             if (deferred) { deferredContext = loaded; }
-            if (boundary != null && loaded.readStateIndex() != boundary) {
+            if (!factMode && boundary != null && loaded.readStateIndex() != boundary) {
                 if (!advanceIncompleteDocumentBoundary
                     || loaded.readStateIndex() < boundary) {
                     throw new IllegalStateException(
@@ -1784,6 +1965,7 @@ final class ModelPipeline {
             DeserializingMessage message,
             ModelCommitPolicy commitPolicy,
             ModelBatchScope.CommitCoordination preparedEntry) {
+        snapshotAssertions(message);
         message.putContext(AutomaticExecution.class, AutomaticExecution.INSTANCE);
         ExecutionRequest request = new ExecutionRequest(
                 message, null, -1, Mode.AUTOMATIC);

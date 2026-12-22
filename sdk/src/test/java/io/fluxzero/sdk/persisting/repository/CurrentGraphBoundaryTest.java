@@ -71,7 +71,7 @@ class CurrentGraphBoundaryTest {
 
     @Test
     void staleFunctionalRejectionIsNotRefreshedOrRetried() throws Exception {
-        var client = new DelayedTrackingClient();
+        var client = new DelayedTrackingClient(false);
         try (Fluxzero reader = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
              Fluxzero writer = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
             try {
@@ -464,8 +464,12 @@ class CurrentGraphBoundaryTest {
         final CompletableFuture<Void> releaseUpdates = new CompletableFuture<>();
         final List<GetModelEvents> eventQueries = new CopyOnWriteArrayList<>();
 
-        DelayedTrackingClient() {
+        private final boolean readFacts;
+
+        DelayedTrackingClient() { this(true); }
+        DelayedTrackingClient(boolean readFacts) {
             super(null);
+            this.readFacts = readFacts;
         }
 
         @Override
@@ -473,6 +477,7 @@ class CurrentGraphBoundaryTest {
             EventStoreClient delegate = super.createEventStoreClient();
             return (EventStoreClient) Proxy.newProxyInstance(EventStoreClient.class.getClassLoader(),
                     new Class<?>[]{EventStoreClient.class}, (proxy, method, arguments) -> {
+                        if (method.getName().equals("supportsModelReadFacts")) { return readFacts; }
                         if (method.getName().equals("trackModelUpdates")) {
                             TrackModelUpdates request = (TrackModelUpdates) arguments[0];
                             if (request.getMaxWaitMillis() > 0) {

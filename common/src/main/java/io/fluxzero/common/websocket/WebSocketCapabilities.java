@@ -144,6 +144,16 @@ public final class WebSocketCapabilities {
     /** Peer support for one read returning a Model snapshot and its event suffix. */
     public static final String MODEL_RECONSTRUCTION_VERSION_HEADER = "Fluxzero-Model-Reconstruction-Version";
 
+    /** Per-fact validation with precommit replay and coherent reevaluation before external publication. */
+    public static final String MODEL_READ_FACTS_VERSION_HEADER = "Fluxzero-Model-Read-Facts-Version";
+
+    /** Whether all Model read facts can be validated independently of a namespace snapshot. */
+    public static boolean supportsModelReadFacts(Map<String, List<String>> headers) {
+        return headers != null && headers.entrySet().stream()
+                .filter(e -> MODEL_READ_FACTS_VERSION_HEADER.equalsIgnoreCase(e.getKey()) && e.getValue() != null)
+                .flatMap(e -> e.getValue().stream()).anyMatch("1"::equals);
+    }
+
     public static boolean supportsModelReconstruction(Map<String, List<String>> headers) {
         return headers != null && headers.entrySet().stream()
                 .filter(e -> MODEL_RECONSTRUCTION_VERSION_HEADER.equalsIgnoreCase(e.getKey()))
