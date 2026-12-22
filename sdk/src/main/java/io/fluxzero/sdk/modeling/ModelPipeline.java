@@ -179,6 +179,7 @@ final class ModelPipeline {
     private <T> CompletableFuture<Void> atomicGraphUpdate(AtomicGraphUpdate<T> operation, Message update) {
         DeserializingMessage message = Commit.EventCause.mark(
                 new DeserializingMessage(update, MessageType.COMMAND, serializer));
+        shareAssertions(message, true);
         try {
             if (!repository.sharesReadContext(operation.repository)) {
                 throw new UnsupportedOperationException(
@@ -188,10 +189,16 @@ final class ModelPipeline {
             CommitLoader loader = new CommitLoader(null);
             loader.durableOnly = true;
             loader.requiresStorageBoundary = true;
+            var pending = message.getContext(AssertionInputs.class).map(AssertionInputs::assertions).orElse(List.of());
+            // Atomic callbacks use a fresh durable snapshot. Retained checks must use that same snapshot;
+            // this does not discover or invoke assertions on the callback's replacement payload.
+            List<CommitAttempt> proofs = evaluateAssertions(pending, loader);
             CommitAttempt context = loader.resolveGraph(operation.modelId, operation.modelType, null, Map.of()).context();
             CommitAttempt evaluation;
             try {
-                evaluation = validateCascadingAssertions(expandCascadeDeletes(operation.evaluate(context, loader, message), message));
+                CommitAttempt evaluated = operation.evaluate(context, loader, message);
+                proofs.forEach(evaluated::retainAssertion);
+                evaluation = validateCascadingAssertions(expandCascadeDeletes(evaluated, message));
             } catch (Exception failure) {
                 Exception translated = repository.preparationFailure(
                         message.getMessageId(), context.readStateIndex(), failure);
@@ -212,6 +219,7 @@ final class ModelPipeline {
                     operation.rejected = new ModelCommitConflictException(committed);
                     throw operation.rejected;
                 }
+                consumeAssertions(message);
                 operation.after = repository.committedGraph(
                         prepared.get(), committed, operation.modelId, operation.previous);
             });
@@ -338,8 +346,6 @@ final class ModelPipeline {
             int transportSlot) {
         DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
                 Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer));
-        repository.shareCurrentReads(message);
-        shareAssertions(message, true);
         return assertAndApply(message, transportBatch, transportSlot);
     }
 
@@ -347,6 +353,8 @@ final class ModelPipeline {
             DeserializingMessage message,
             ModelCommitBatchingClient.ModelCommitBatch transportBatch,
             int transportSlot) {
+        repository.shareCurrentReads(message);
+        shareAssertions(message, true);
         try {
             return execute(
                     new ExecutionRequest(message, transportBatch, transportSlot, Mode.LIVE), null)
@@ -506,9 +514,7 @@ final class ModelPipeline {
         CommitAttempt original = request.message().getContext(CommitAttempt.class).orElse(null);
         try {
             CommitAttempt result = evaluate(request, attempt, false, batched);
-            if (request.mode() == Mode.ASSERT) {
-                request.message().putContext(AssertionEvaluation.class, new AssertionEvaluation(result));
-            } else if (result.readFacts != null && result.transitions().stream().noneMatch(Change::active)
+            if (request.mode() != Mode.ASSERT && result.readFacts != null && result.transitions().stream().noneMatch(Change::active)
                        && result.readFactsChanged(eventStoreClient)) {
                 result.readFacts.boundaryFailure = new CommitAttempt.CoherentReadRequired();
                 throw result.readFacts.boundaryFailure;
@@ -530,9 +536,6 @@ final class ModelPipeline {
                 request.message().putContext(EagerReadBoundary.class, EagerReadBoundary.INSTANCE);
                 try {
                     CommitAttempt result = evaluate(request, attempt, true, batched);
-                    if (request.mode() == Mode.ASSERT) {
-                        request.message().putContext(AssertionEvaluation.class, new AssertionEvaluation(result));
-                    }
                     return result;
                 }
                 finally { request.message().withoutContext(EagerReadBoundary.class); }
@@ -573,7 +576,9 @@ final class ModelPipeline {
             case ASSERT -> {
                 CommitLoader loader = new CommitLoader(null);
                 loader.assertionsOnly = true;
-                yield ModelReducer.assertLegal(attempt, request.message(), loader);
+                CommitAttempt result = ModelReducer.assertLegal(attempt, request.message(), loader);
+                request.message().putContext(AssertionEvaluation.class, new AssertionEvaluation(result));
+                yield result;
             }
             case REPLAY, MIGRATE -> ModelReducer.reapply(
                     attempt, List.of(request.message()),

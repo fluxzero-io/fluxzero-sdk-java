@@ -1849,13 +1849,22 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (boundary.stateIndex() == null || metadata.hasAliases()
             || !metadata.rootConfiguration().orElseThrow().eventSourced()
             || CommitAttempt.currentReplayContext(this) != null) { return; }
-        CommitAttempt context = CommitAttempt.currentReadContext(this);
+        ActiveReadScope scoped = activeReadScope.get();
+        CommitAttempt context = scoped != null && scoped.scope.repository == this
+                ? scoped.scope.context.apply(scoped.generation) : CommitAttempt.currentReadContext(this);
+        if (scoped != null && scoped.scope.repository == this && context == null) { return; }
         if (context != null) {
-            Map<String, ReadFact> unit = currentFacts(false);
+            Map<String, ReadFact> unit = scoped != null && scoped.scope.repository == this
+                    ? scoped.scope.unit : currentFacts(false);
             if (unit != null) {
-                unit.compute(entity.id().toString(), (ignored, previous) -> previous != null
-                        && (context.reusesCurrentFacts() || previous.stateIndex() >= boundary.stateIndex())
-                        ? previous : new ReadFact(entity, boundary.stateIndex()));
+                unit.compute(entity.id().toString(), (ignored, previous) -> {
+                    // A worker can finish after its invocation, including while waiting for this entry's lock.
+                    if (scoped != null && scoped.scope.repository == this
+                        && scoped.scope.context.apply(scoped.generation) != context) { return previous; }
+                    return previous != null
+                           && (context.reusesCurrentFacts() || previous.stateIndex() >= boundary.stateIndex())
+                            ? previous : new ReadFact(entity, boundary.stateIndex());
+                });
             }
         } else if (shareableCurrentFacts(metadata)) {
             currentFacts(true).putIfAbsent(entity.id().toString(), new ReadFact(entity, boundary.stateIndex()));
@@ -1894,6 +1903,51 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     }
 
     private record ReadFact(Entity<?> entity, long stateIndex) {}
+
+    private static final ThreadLocal<ActiveReadScope> activeReadScope = new ThreadLocal<>();
+    private record ActiveReadScope(CurrentReadScope scope, long generation) {}
+
+    /** Captures only read retention ownership, without propagating a handler or application context to workers. */
+    public CurrentReadScope captureCurrentReadScope(long generation,
+                                                  java.util.function.LongFunction<CommitAttempt> context) {
+        Map<String, ReadFact> unit = currentFacts(false);
+        return unit == null ? null : new CurrentReadScope(this, unit, generation, context);
+    }
+
+    /** Internal scope for physical Graph loads; staged values still follow the existing loader exclusions. */
+    public static final class CurrentReadScope {
+        private final DefaultModelRepository repository;
+        private final Map<String, ReadFact> unit;
+        private final long generation;
+        private final java.util.function.LongFunction<CommitAttempt> context;
+
+        private CurrentReadScope(DefaultModelRepository repository, Map<String, ReadFact> unit, long generation,
+                                 java.util.function.LongFunction<CommitAttempt> context) {
+            this.repository = repository;
+            this.unit = unit;
+            this.generation = generation;
+            this.context = context;
+        }
+
+        /** Whether a physical load needs an explicit scope instead of the current thread's invocation. */
+        public boolean requiresScope() {
+            CommitAttempt selected = context.apply(generation);
+            return selected == null || selected != CommitAttempt.currentReadContext(repository)
+                   || activeReadScope.get() != null;
+        }
+
+        /** Runs one physical load with its generation-bound retention owner and restores any enclosing scope. */
+        public <T> T supply(Supplier<T> load) {
+            if (!requiresScope()) { return load.get(); }
+            ActiveReadScope previous = activeReadScope.get();
+            activeReadScope.set(new ActiveReadScope(this, generation));
+            try { return load.get(); }
+            finally {
+                if (previous == null) { activeReadScope.remove(); }
+                else { activeReadScope.set(previous); }
+            }
+        }
+    }
 
     private static final class CurrentFacts {
         final DefaultModelRepository owner;
@@ -3395,6 +3449,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (!candidate.getProtectedValueKeys().isEmpty()) {
                 commit.setProtectedValueKeys(candidate.getProtectedValueKeys());
             }
+            commit.setReadModelStateIndices(candidate.getReadModelStateIndices());
+            commit.setReadRelationshipStateIndices(candidate.getReadRelationshipStateIndices());
             return new Outcome(commit, rebased.changes, original.existingEvent, original.eventCreationTime,
                                original.eventCause, original.readUnit);
         }

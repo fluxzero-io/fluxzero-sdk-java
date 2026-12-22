@@ -60,6 +60,7 @@ public final class CommitAttempt {
     private Map<String, String> aliasResolutions = Map.of();
     private Map<String, String> aliasSelections = Map.of();
     private CommitAttempt graphReadOwner;
+    private volatile DefaultModelRepository.CurrentReadScope currentReadScope;
     private ModelReducer.SubstepResolver readResolver;
     private ModelRepository replayRepository;
     private ModelReadBoundary replayBoundary;
@@ -368,6 +369,7 @@ public final class CommitAttempt {
         currentAssertions = null;
         afterAssertions = null;
         graphReadGeneration++;
+        currentReadScope = null;
         graphReadTypes = null;
         graphReadEntities = null;
         graphApplyReads = null;
@@ -470,6 +472,23 @@ public final class CommitAttempt {
         }
         if (graphReadOwner != null && graph instanceof GraphView<?> view) {
             view.state().retainReplayOverlays(lookupOverlays(), lookupRelationships());
+            CommitAttempt owner = graphReadOwner;
+            if (repository instanceof DefaultModelRepository standard) {
+                DefaultModelRepository.CurrentReadScope scope = owner.currentReadScope;
+                if (scope == null) {
+                    synchronized (owner) {
+                        scope = owner.currentReadScope;
+                        if (scope == null) {
+                            scope = standard.captureCurrentReadScope(owner.graphReadGeneration, generation -> {
+                                CommitAttempt active = owner.activeGraphInvocation;
+                                return active != null && owner.graphReadGeneration == generation ? active : null;
+                            });
+                            owner.currentReadScope = scope;
+                        }
+                    }
+                }
+                view.state().retainCurrentReadScope(scope);
+            }
         }
         return graphReadOwner == null ? graph : Graphs.withReadContext(graph,
                 new GraphReadContext(graphReadOwner, graphReadOwner.graphReadGeneration, repository, readStateIndex()));
@@ -893,7 +912,7 @@ public final class CommitAttempt {
         if (graph.node().data().type() == null) {
             throw graph.node().data().unknownType();
         }
-        replayGraphReads(graph, graph.context().readProof());
+        replayGraphReads(context, graph.context().readProof());
         String modelId = graph.node().data().id();
         boolean materialized = graph.node().data().entityResolved;
         if (context.readFacts != null && (graph.valueFacts != context.readFacts
@@ -905,7 +924,7 @@ public final class CommitAttempt {
             graph.materializedFact = materialized;
             graph.valueFacts = context.readFacts;
         }
-        graphAliasRead(graph);
+        graphAliasRead(graph, context);
         recordOverlay(context, graph.state().replayOverlay(modelId));
         recordGraphValue(context, modelId, graph.node().data().type());
         // Keep the already loaded revision, not just its identity. A dynamic @Apply result may
@@ -1003,8 +1022,8 @@ public final class CommitAttempt {
         if (context == null) {
             return;
         }
-        replayGraphReads(graph, graph.context().readProof());
-        graphAliasRead(graph);
+        replayGraphReads(context, graph.context().readProof());
+        graphAliasRead(graph, context);
         ModelRelationshipRead read = new ModelRelationshipRead(graph.id().toString(), direction, path);
         if (context.readCollector != null || context.graphReadOwner.graphCaptures != null
                 && !context.graphReadOwner.graphCaptures.isEmpty()) {
@@ -1018,22 +1037,26 @@ public final class CommitAttempt {
     }
 
     static void graphAliasRead(GraphView<?> graph) {
-        replayGraphReads(graph, graph.context().readProof());
-        if (!graph.state().hasAliasReads()) { return; }
+        GraphReadProof proof = graph.context().readProof();
+        if (proof == null && !graph.state().hasAliasReads()) { return; }
         CommitAttempt context = graphReadContext(graph);
-        if (context != null) {
-            recordLookup(context, graph.state());
-            boolean observeFact = context.readFacts != null && graph.aliasFacts != context.readFacts;
-            graph.state().readAliases((alias, owner) -> {
-                if (observeFact) {
-                    long boundary = graph.state().resolvedStateIndex();
-                    observeEarliest(context.readFacts.models, alias, boundary);
-                    if (owner != null) { observeEarliest(context.readFacts.models, owner, boundary); }
-                }
-                recordGraphAlias(context, alias, owner, observeFact);
-            });
-            if (observeFact) { graph.aliasFacts = context.readFacts; }
-        }
+        replayGraphReads(context, proof);
+        graphAliasRead(graph, context);
+    }
+
+    private static void graphAliasRead(GraphView<?> graph, CommitAttempt context) {
+        if (context == null || !graph.state().hasAliasReads()) { return; }
+        recordLookup(context, graph.state());
+        boolean observeFact = context.readFacts != null && graph.aliasFacts != context.readFacts;
+        graph.state().readAliases((alias, owner) -> {
+            if (observeFact) {
+                long boundary = graph.state().resolvedStateIndex();
+                observeEarliest(context.readFacts.models, alias, boundary);
+                if (owner != null) { observeEarliest(context.readFacts.models, owner, boundary); }
+            }
+            recordGraphAlias(context, alias, owner, observeFact);
+        });
+        if (observeFact) { graph.aliasFacts = context.readFacts; }
     }
 
     private static void recordLookup(CommitAttempt context, GraphState state) {
@@ -1219,11 +1242,11 @@ public final class CommitAttempt {
     }
 
     static void replayGraphReads(GraphView<?> graph, GraphReadProof proof) {
-        if (proof == null) {
-            return;
-        }
-        CommitAttempt context = graphReadContext(graph);
-        if (context != null && proof.owner == context.graphReadOwner
+        if (proof != null) { replayGraphReads(graphReadContext(graph), proof); }
+    }
+
+    private static void replayGraphReads(CommitAttempt context, GraphReadProof proof) {
+        if (proof != null && context != null && proof.owner == context.graphReadOwner
             && proof.generation == context.graphReadOwner.graphReadGeneration) {
             synchronized (proof.owner) {
                 proof.values.forEach((id, type) -> recordGraphValue(context, id, type));
@@ -1253,9 +1276,11 @@ public final class CommitAttempt {
         }
         if (provenance.owner() != context.graphReadOwner
             || provenance.generation() != context.graphReadOwner.graphReadGeneration
-            || provenance.repository() != graph.state().repository()
-            || graph.state().boundary().before()
-            || graph.state().boundary().commitId() != null || graph.state().boundary().eventIndex() != null
+            || provenance.repository() != graph.state().repository()) {
+            return null;
+        }
+        ModelReadBoundary boundary = graph.state().boundary();
+        if (boundary.before() || boundary.commitId() != null || boundary.eventIndex() != null
             || context.readFacts == null && provenance.boundary() != graph.state().resolvedStateIndex()) {
             return null;
         }
@@ -1577,7 +1602,7 @@ public final class CommitAttempt {
     }
 
     private Entity<?> recordRead(Entity<?> entity) {
-        if (entity != null && lookupMethod != null && graphReadOwner != null) {
+        if (entity != null && lookupMethod != null && graphReadOwner != null && !lookupOverlayValues.isEmpty()) {
             recordOverlay(this, lookupOverlays().get(entity.id().toString()));
         }
         if (readCollector != null && entity != null) {

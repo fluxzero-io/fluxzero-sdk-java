@@ -460,6 +460,9 @@ The retry budget is explicit and defaults to zero; it does not inherit the Model
 commits are retried. A transport failure can leave the outcome uncertain. See <Jdoclink className="Graph" /> for
 preconditions, exceptions and the complete commit contract.
 
+Successful `Fluxzero.assertLegal` checks from the same handler also protect these commits. They are reevaluated on
+the operation's durable snapshot and remain pending if the comparison or commit fails.
+
 ### Consume-once versus an external effect
 
 For a value that may be released only once, delete atomically and use the **returned** pre-delete root only

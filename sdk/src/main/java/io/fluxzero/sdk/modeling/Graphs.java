@@ -955,6 +955,7 @@ final class GraphState {
     private final boolean exactBoundary;
     private volatile ModelReadBoundary boundary;
     private Set<GraphState> factGraphs;
+    private volatile DefaultModelRepository.CurrentReadScope currentReadScope;
     private boolean historicalValues;
     // An eager apply has no replayable mutation, even when a later view or update derives from it.
     private boolean applyResult;
@@ -1473,6 +1474,12 @@ final class GraphState {
         graphs.add(this);
     }
 
+    synchronized void retainCurrentReadScope(DefaultModelRepository.CurrentReadScope scope) {
+        if (currentReadScope == null && scope != null) {
+            currentReadScope = scope;
+        }
+    }
+
     boolean canFreezeBoundary(long index) {
         Long observed = boundary().stateIndex();
         return observed == null || observed == index;
@@ -1490,6 +1497,7 @@ final class GraphState {
 
     private GraphState inheritSnapshot(GraphState derived) {
         if (factGraphs != null) { derived.retainFactGraphs(factGraphs); }
+        derived.retainCurrentReadScope(currentReadScope);
         derived.applyResult = applyResult;
         derived.retainReplayOverlays(replayOverlays, replayRelationships);
         return derived.valueHistory(navigation == null ? historicalValues : navigation.historicalValues)
@@ -1868,7 +1876,11 @@ final class GraphState {
         void loadValues(List<NodeData> nodes) {
             LinkedHashMap<String, Class<?>> types = new LinkedHashMap<>();
             nodes.forEach(node -> types.put(node.id(), node.type()));
-            Map<String, Entity<?>> loaded = resolver.loadGraphValues(types, boundary, staged, historicalValues);
+            DefaultModelRepository.CurrentReadScope scope = currentReadScope;
+            Map<String, Entity<?>> loaded = scope == null || !scope.requiresScope()
+                    ? resolver.loadGraphValues(types, boundary, staged, historicalValues)
+                    : scope.supply(
+                            () -> resolver.loadGraphValues(types, boundary, staged, historicalValues));
             nodes.forEach(node -> {
                 synchronized (node) {
                     if (!node.entityResolved) {
@@ -2143,6 +2155,13 @@ final class GraphState {
         }
 
         private Entity<?> entity(NodeData node, Node placement) {
+            DefaultModelRepository.CurrentReadScope scope = state.currentReadScope;
+            return !node.entityResolved && scope != null && scope.requiresScope()
+                    ? scope.supply(() -> resolveEntity(node, placement))
+                    : resolveEntity(node, placement);
+        }
+
+        private Entity<?> resolveEntity(NodeData node, Node placement) {
             if (node.type == null) {
                 throw node.unknownType();
             }
