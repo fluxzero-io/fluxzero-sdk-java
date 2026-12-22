@@ -316,6 +316,18 @@ class ModelWriteTest {
                 .expectSuccessfulResult().expectNoErrors();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUntypedLookupThatFindsNothingKeepsComputing(boolean async) {
+        fixture(async).whenExecuting(fc -> {
+                    Entity<Object> missing = Fluxzero.loadEntity("missing");
+                    assertTrue(missing.isEmpty());
+                    assertEquals("value", missing.update(ignored -> "value").get());
+                    assertTrue(Fluxzero.<Object>loadEntity("missing").isEmpty());
+                })
+                .expectSuccessfulResult().expectNoEvents().expectNoErrors();
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Class<Item> type(boolean document) {
         return (Class) (document ? DocItem.class : EsItem.class);

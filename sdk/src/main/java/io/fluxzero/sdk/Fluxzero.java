@@ -1476,6 +1476,9 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     * <p>
+     * An independently stored {@link Model} is returned as by {@link #loadModel(Object, Class)}: writes on it are
+     * stored.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static <T> Entity<T> loadEntity(Object entityId) {
@@ -1490,18 +1493,26 @@ public interface Fluxzero extends AutoCloseable {
                 return aggregateEntity;
             }
             try {
-                return loadModel(entityId);
+                return knownModel(loadModel(entityId));
             } catch (EventSourcingException ignored) {
                 return aggregateEntity;
             }
         } catch (EventSourcingException aggregateFailure) {
             try {
-                return loadModel(entityId);
+                return knownModel(loadModel(entityId));
             } catch (EventSourcingException modelFailure) {
                 aggregateFailure.addSuppressed(modelFailure);
                 throw aggregateFailure;
             }
         }
+    }
+
+    /**
+     * An untyped lookup that finds no Model keeps the computing entity it always returned: only a stored Model has a
+     * type to write to.
+     */
+    private static <T> Entity<T> knownModel(Entity<T> entity) {
+        return entity.type() != null && entity.type().isAnnotationPresent(Model.class) ? entity : entity.immutable();
     }
 
     /**
@@ -1512,6 +1523,9 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     * <p>
+     * An independently stored {@link Model} is returned as by {@link #loadModel(Object, Class)}: writes on it are
+     * stored.
      */
     static <T> Entity<T> loadEntity(Id<T> entityId) {
         if (entityId.getType().isAnnotationPresent(Model.class)) {
@@ -1572,6 +1586,9 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     * <p>
+     * An independently stored {@link Model} is returned as by {@link #loadModel(Object, Class)}: writes on it are
+     * stored.
      */
     @SuppressWarnings("unchecked")
     static <T> T loadEntityValue(Object entityId) {
@@ -1587,6 +1604,9 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     * <p>
+     * An independently stored {@link Model} is returned as by {@link #loadModel(Object, Class)}: writes on it are
+     * stored.
      */
     @SuppressWarnings("unchecked")
     static <T> T loadEntityValue(Id<T> entityId) {
