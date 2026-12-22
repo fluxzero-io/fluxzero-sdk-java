@@ -20,12 +20,14 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
@@ -293,6 +295,41 @@ class ModelIdentityRejectionTest {
     private static Fluxzero application(LocalClient client, Map<String, String> properties) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
                 .replacePropertySource(ignored -> new SimplePropertySource(properties)).build(client);
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aLoadUnderThePrimaryIdOfAnotherModelTypeNamesItsOwner(boolean async, boolean cold) {
+        TestFixture fixture = fixture(async).givenCommands(
+                new CreateTagged(new TaggedId("t1"), "k"), new CreateShipment(new ShipmentId("k")),
+                new CreateLedger(new LedgerId("d")));
+        // The primary ID shadows the equal alias of the Tagged.
+        expectLoadFailure(fixture, cold, "k", Tagged.class,
+                "ID 'k' is the primary ID of Model type Shipment and cannot be loaded as Tagged. A primary ID takes "
+                + "precedence over an equal alias: load the Tagged by its own ID, or keep the primary IDs and "
+                + "aliases in disjoint namespaces, for example with an ID prefix.");
+        expectLoadFailure(fixture, cold, "k", Order.class,
+                "ID 'k' is the primary ID of Model type Shipment and cannot be loaded as Order.");
+        expectLoadFailure(fixture, cold, "d", Order.class,
+                "ID 'd' is the primary ID of Model type Ledger and cannot be loaded as Order.");
+        // Both owners and the shadowed Model stay loadable by their own IDs.
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("k")).get())
+                .expectResult(new Shipment(new ShipmentId("k")));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new TaggedId("t1")).get())
+                .expectResult(new Tagged(new TaggedId("t1"), "k"));
+        fixture.whenApplying(fz -> Fluxzero.loadModel(new LedgerId("d")).get())
+                .expectResult(new Ledger(new LedgerId("d"), 0));
+    }
+
+    private static void expectLoadFailure(TestFixture fixture, boolean cold, String id, Class<?> type, String message) {
+        if (cold) { fixture.getFluxzero().cache().clear(); }
+        fixture.whenApplying(fz -> {
+            try {
+                return "loaded " + Fluxzero.loadModel(id, type).get();
+            } catch (EventSourcingException failure) {
+                return failure.getMessage();
+            }
+        }).expectResult(message);
     }
 
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }

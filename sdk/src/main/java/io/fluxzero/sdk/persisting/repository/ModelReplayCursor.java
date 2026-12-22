@@ -1428,6 +1428,29 @@ final class ModelReplayCursor {
                && target.modelType().isAssignableFrom(storedType) ? storedType : null;
     }
 
+    /** The known, incompatible Model type that owns the target's ID as its primary ID, or {@code null}. */
+    private Class<?> primaryTypeOfOtherModel(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (head == null || head.getModelType() == null || modelTypeResolver == null
+            || !target.modelId().equals(head.getModelId())) {
+            return null;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        return storedType == null || EntityMetadata.compatibleTypes(target.modelType(), storedType) ? null : storedType;
+    }
+
+    /** A read addressed an ID that is the primary ID of a Model of another type. */
+    private static EventSourcingException primaryOfOtherModel(MutationPlan.ResolvedModel target, Class<?> storedType,
+                                                              RuntimeException cause) {
+        String message = "ID '%s' is the primary ID of Model type %s and cannot be loaded as %s."
+                .formatted(target.modelId(), storedType.getSimpleName(), target.modelType().getSimpleName());
+        if (EntityMetadata.of(target.modelType()).hasAliases()) {
+            message += " A primary ID takes precedence over an equal alias: load the %s by its own ID, or keep the "
+                    .formatted(target.modelType().getSimpleName())
+                    + "primary IDs and aliases in disjoint namespaces, for example with an ID prefix.";
+        }
+        return new EventSourcingException(message, cause);
+    }
+
     /** Whether the head belongs to a stored Model type that the target type can neither read nor replace. */
     private boolean otherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
         if (head == null || head.getModelType() == null || modelTypeResolver == null
@@ -3720,6 +3743,11 @@ final class ModelReplayCursor {
                             && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
                             throw ModelErrors.idUsedByOtherModel(target.modelId(), cached.type().getSimpleName());
                         }
+                        if (cached.type() != null && cached.id() != null
+                            && target.modelId().equals(cached.id().toString())
+                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
+                            throw primaryOfOtherModel(target, cached.type(), mismatch);
+                        }
                         throw mismatch;
                     }
                     return cached;
@@ -3855,6 +3883,11 @@ final class ModelReplayCursor {
                                     && current.target.modelId().equals(stream.getHead().getModelId())
                                     && storedSubtype(current.target, stream.getHead()) != null) {
                                     throw new StoredSubtypeException(readFailure, null);
+                                }
+                                Class<?> storedType = primaryTypeOfOtherModel(current.target, stream.getHead());
+                                if (storedType != null) {
+                                    // The page already names the owner: say so instead of how its events failed.
+                                    throw primaryOfOtherModel(current.target, storedType, readFailure);
                                 }
                                 throw readFailure;
                             }
