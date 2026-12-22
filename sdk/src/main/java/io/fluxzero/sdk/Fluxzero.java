@@ -1478,7 +1478,8 @@ public interface Fluxzero extends AutoCloseable {
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
      * <p>
      * An independently stored {@link Model} is returned as by {@link #loadModel(Object, Class)}: writes on it are
-     * stored.
+     * stored. An ID that no aggregate, member or Model owns yields the empty aggregate entity, whose applies are
+     * committed like those of any aggregate.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static <T> Entity<T> loadEntity(Object entityId) {
@@ -1493,7 +1494,10 @@ public interface Fluxzero extends AutoCloseable {
                 return aggregateEntity;
             }
             try {
-                return knownModel(loadModel(entityId));
+                // Only a stored Model replaces the aggregate entity: an ID that nothing owns stays on the aggregate
+                // path, where an apply is committed with the handler.
+                Entity<T> model = loadModel(entityId);
+                return model.isEmpty() ? aggregateEntity : model;
             } catch (EventSourcingException ignored) {
                 return aggregateEntity;
             }
@@ -1508,8 +1512,8 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * An untyped lookup that finds no Model keeps the computing entity it always returned: only a stored Model has a
-     * type to write to.
+     * After a failed aggregate lookup there is no aggregate entity to return. An untyped lookup that then finds no
+     * Model keeps the computing entity: only a stored Model has a type to write to.
      */
     private static <T> Entity<T> knownModel(Entity<T> entity) {
         return entity.type() != null && entity.type().isAnnotationPresent(Model.class) ? entity : entity.immutable();

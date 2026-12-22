@@ -317,15 +317,15 @@ class ModelWriteTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anUntypedLookupThatFindsNothingKeepsComputing(boolean async) {
-        fixture(async).whenExecuting(fc -> {
-                    Entity<Object> missing = Fluxzero.loadEntity("missing");
-                    assertTrue(missing.isEmpty());
-                    assertEquals("value", missing.update(ignored -> "value").get());
-                    assertTrue(Fluxzero.<Object>loadEntity("missing").isEmpty());
-                })
-                .expectSuccessfulResult().expectNoEvents().expectNoErrors();
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void anUntypedLookupThatFindsNothingReturnsTheAggregate(boolean async, boolean withModels) {
+        TestFixture fixture = withModels ? fixture(async)
+                : async ? TestFixture.createAsync(new LegacyHandler()) : TestFixture.create(new LegacyHandler());
+        if (withModels) { fixture.registerHandlers(new LegacyHandler()); }
+        fixture.whenCommand(new CreateLegacyThroughEntity("legacy"))
+                .expectEvents(new CreateLegacy("legacy")).expectNoErrors()
+                .expectThat(fc -> assertEquals(new Legacy("legacy"),
+                                               Fluxzero.loadAggregate("legacy", Legacy.class).get()));
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -364,6 +364,25 @@ class ModelWriteTest {
             Fluxzero.loadModel(ID, EsItem.class).update(item -> new EsItem(ID, "changed", List.of()));
             assertTrue(Fluxzero.loadGraph(ID, EsItem.class).isPresent());
             throw new IllegalCommandException("after the write");
+        }
+    }
+
+    @SuppressWarnings("removal")
+    @io.fluxzero.sdk.modeling.Aggregate
+    record Legacy(String id) {}
+
+    record CreateLegacy(String id) {
+        @Apply Legacy apply() { return new Legacy(id); }
+    }
+
+    record CreateLegacyThroughEntity(String id) {}
+
+    static class LegacyHandler {
+        @HandleCommand
+        void handle(CreateLegacyThroughEntity command) {
+            Entity<Object> entity = Fluxzero.loadEntity(command.id());
+            assertTrue(entity.isEmpty());
+            assertEquals(new Legacy(command.id()), entity.apply(new CreateLegacy(command.id())).get());
         }
     }
 
