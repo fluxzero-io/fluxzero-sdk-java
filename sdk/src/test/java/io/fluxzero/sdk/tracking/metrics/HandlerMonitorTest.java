@@ -33,6 +33,7 @@ import io.fluxzero.sdk.tracking.TrackSelf;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import lombok.experimental.Delegate;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -42,8 +43,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isA;
@@ -184,12 +188,45 @@ class HandlerMonitorTest {
     }
 
     @Test
+    void reportsCompletionForPendingFuture() {
+        var pending = new CompletableFuture<Void>();
+        assertStageMetrics(pending, pending);
+    }
+
+    @Test
+    void reportsCompletionForMinimalStage() {
+        var pending = new CompletableFuture<Void>();
+        assertStageMetrics(pending, pending.minimalCompletionStage());
+    }
+
+    @Test
+    void reportsCompletionForDelegatingStage() {
+        var pending = new CompletableFuture<Void>();
+        assertStageMetrics(pending, new StageView(pending));
+    }
+
+    private void assertStageMetrics(CompletableFuture<Void> pending, CompletionStage<Void> stage) {
+        var metrics = new ArrayList<Object>();
+        var app = recordingApplication(metrics);
+        Handler<DeserializingMessage> handler = HandlerInspector.createHandler(
+                new AsyncHandler(stage), HandleEvent.class, List.of());
+        var monitored = new HandlerMonitor().wrap(handler);
+        var event = message("external");
+
+        assertSame(stage, app.apply(fc -> monitored.getHandlerMethodOrNull(event).invoke(event)));
+        int beforeCompletion = metrics.size();
+        pending.complete(null);
+
+        assertEquals(1, beforeCompletion);
+        assertFalse(assertInstanceOf(HandleMessageEvent.class, metrics.getFirst()).isCompleted());
+        assertEquals(2, metrics.size());
+        assertFalse(assertInstanceOf(CompleteMessageEvent.class, metrics.getLast()).isExceptionalResult());
+    }
+
+    @Test
     void shutdownSkipsLateHandlerCompletionAndBatchMetrics() throws Exception {
         var metrics = new ArrayList<Object>();
-        var app = TestFixture.create(DefaultFluxzero.builder().addDispatchInterceptor((message, type, topic) -> {
-            metrics.add(message.getPayload());
-            return message;
-        }, MessageType.METRICS)).getFluxzero();
+        var app = recordingApplication(metrics);
         var result = new CompletableFuture<Void>();
         var invoker = HandlerInvoker.noOp(SelfHandler.class, SelfHandler.class.getDeclaredMethod("handle"));
         var monitor = new HandlerMonitor();
@@ -208,6 +245,13 @@ class HandlerMonitorTest {
 
         assertEquals(List.of(HandleMessageEvent.class), metrics.stream().map(Object::getClass).toList());
         assertThrows(GatewayException.class, () -> app.metricsGateway().publish(metrics.getFirst()));
+    }
+
+    private static Fluxzero recordingApplication(List<Object> metrics) {
+        return TestFixture.create(DefaultFluxzero.builder().addDispatchInterceptor((message, type, topic) -> {
+            metrics.add(message.getPayload());
+            return message;
+        }, MessageType.METRICS)).getFluxzero();
     }
 
     private static DeserializingMessage message(Object payload) {
@@ -231,7 +275,10 @@ class HandlerMonitorTest {
         }
     }
 
-    private record AsyncHandler(CompletableFuture<Void> result) {
+    private record StageView(@Delegate CompletionStage<Void> delegate) implements CompletionStage<Void> {
+    }
+
+    private record AsyncHandler(CompletionStage<Void> result) {
         @HandleEvent
         CompletionStage<Void> handle() {
             return result;
