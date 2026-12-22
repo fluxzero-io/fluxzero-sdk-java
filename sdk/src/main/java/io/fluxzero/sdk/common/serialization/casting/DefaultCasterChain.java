@@ -152,6 +152,24 @@ public class DefaultCasterChain<T, S extends SerializedObject<T>> implements Cas
         this.dataType = dataType;
     }
 
+    private DefaultCasterChain(DefaultCasterChain<T, S> source) {
+        this.dataType = source.dataType;
+        this.down = source.down;
+        this.casters = source.casters; // registration replaces this immutable map
+    }
+
+    /** Forks a chain produced by these factories, binding type resolution to the new serializer. */
+    @SuppressWarnings("unchecked")
+    public static <I, O> CasterChain<I, O> copyOf(CasterChain<I, O> source, UnaryOperator<String> inputTypeResolver) {
+        if (source instanceof ConvertingCasterChain<?, ?> chain) {
+            return (CasterChain<I, O>) chain.copy(inputTypeResolver);
+        }
+        if (source instanceof DefaultCasterChain<?, ?> chain) {
+            return (CasterChain<I, O>) new DefaultCasterChain<>(chain);
+        }
+        throw new IllegalArgumentException("Expected a chain created by DefaultCasterChain");
+    }
+
     @Override
     public java.util.List<io.fluxzero.common.api.tracking.ConsumerFilter.PayloadType> inputRevisions() {
         return casters.keySet().stream().map(input ->
@@ -259,6 +277,10 @@ public class DefaultCasterChain<T, S extends SerializedObject<T>> implements Cas
             this.delegate = delegate;
             this.converter = converter;
             this.inputTypeResolver = Objects.requireNonNull(inputTypeResolver);
+        }
+
+        private ConvertingCasterChain<BEFORE, INTERNAL> copy(UnaryOperator<String> resolver) {
+            return new ConvertingCasterChain<>(new DefaultCasterChain<>(delegate), converter, resolver);
         }
 
         @Override

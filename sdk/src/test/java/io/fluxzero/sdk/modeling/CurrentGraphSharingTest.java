@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.sdk.Fluxzero;
@@ -23,11 +24,15 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -41,9 +46,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -219,6 +226,165 @@ class CurrentGraphSharingTest {
         assertEquals(2, client.reads.get());
     }
 
+    @ParameterizedTest
+    @CsvSource({"0,false,false,true", "0,true,false,true", "1,false,false,true", "1,true,false,true",
+                "0,false,true,true", "0,true,true,true", "1,false,true,true", "1,true,true,true",
+                "0,false,true,false", "0,true,true,false", "1,false,true,false", "1,true,true,false"})
+    void graphInjectionStartsAnIndependentMutationAtStorageCurrentState(
+            int initial, boolean retry, boolean graph, boolean precedingCurrentRead)
+            throws Exception {
+        prepareReservation(initial);
+        client.holdTracking();
+        try {
+            commit(otherInstance, new IncrementItem("stock"));
+            inMessage(() -> {
+                if (precedingCurrentRead) {
+                    assertEquals(initial + 1, Fluxzero.loadCurrentGraph("stock", Item.class).get().value());
+                }
+                Probe probe = new Probe();
+                client.probe = probe;
+                client.commits.set(0);
+                try {
+                    if (!graph && initial == 0) {
+                        assertInstanceOf(IllegalCommandException.class,
+                                         rootCause(assertThrows(RuntimeException.class,
+                                                 () -> Fluxzero.assertAndApply(resume(retry, false)))));
+                        assertEquals(List.of(0), probe.observed);
+                        assertEquals(0, client.commits.get(), "An assertion rejection does not reach conflict handling");
+                    } else if (!graph && !retry) {
+                        assertInstanceOf(ModelCommitConflictException.class,
+                                         rootCause(assertThrows(RuntimeException.class,
+                                                 () -> Fluxzero.assertAndApply(resume(false, false)))));
+                        assertEquals(List.of(1), probe.observed);
+                        assertEquals(1, client.commits.get());
+                    } else {
+                        Fluxzero.assertAndApply(resume(retry, graph));
+                        assertEquals(graph ? List.of(initial + 1) : List.of(1, 2), probe.observed);
+                        assertEquals(graph ? 1 : 2, client.commits.get());
+                        assertTrue(Fluxzero.loadModel("reservation", Reservation.class).get().resumed());
+                    }
+                } finally { client.probe = null; }
+                return null;
+            });
+        } finally { client.releaseTracking(); }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void graphInjectionKeepsTheAttemptPinnedAndHonorsConflictsAfterTheAssertionRead(
+            boolean retry, boolean expanded) throws Exception {
+        prepareReservation(0);
+        client.holdTracking();
+        try {
+            commit(otherInstance, new IncrementItem("stock"));
+            inMessage(() -> {
+                assertEquals(1, Fluxzero.loadCurrentGraph("stock", Item.class).get().value());
+                Probe probe = new Probe();
+                probe.afterRead = () -> commit(otherInstance, new IncrementItem("stock"));
+                client.probe = probe;
+                client.commits.set(0);
+                try {
+                    if (retry) {
+                        Fluxzero.assertAndApply(expanded ? new ResumeExpanded("reservation", true) : resume(true, true));
+                        assertEquals(expanded ? List.of(1, 1, 2, 2) : List.of(1, 2), probe.observed);
+                        assertEquals(2, client.commits.get());
+                        assertTrue(Fluxzero.loadModel("reservation", Reservation.class).get().resumed());
+                    } else {
+                        assertInstanceOf(ModelCommitConflictException.class,
+                                         rootCause(assertThrows(RuntimeException.class,
+                                                 () -> Fluxzero.assertAndApply(expanded ? new ResumeExpanded("reservation", false) : resume(false, true)))));
+                        assertEquals(expanded ? List.of(1, 1) : List.of(1), probe.observed);
+                        assertEquals(1, client.commits.get());
+                        assertFalse(Fluxzero.loadCurrentGraph("reservation", Reservation.class).get().resumed());
+                    }
+                } finally { client.probe = null; }
+                return null;
+            });
+        } finally { client.releaseTracking(); }
+    }
+
+    private void prepareReservation(int initial) throws Exception {
+        commit(app, new CreateItem("stock", initial));
+        commit(app, new CreateReservation("reservation", "stock"));
+        client.awaitTrackersAtHead();
+        assertFalse(app.apply(fc -> Fluxzero.loadModel("reservation", Reservation.class).get().resumed()).booleanValue());
+    }
+
+    private static Object resume(boolean retry, boolean graph) {
+        return graph ? retry ? new ResumeGraphRetry("reservation") : new ResumeGraphFail("reservation")
+                : retry ? new ResumePlainRetry("reservation") : new ResumePlainFail("reservation");
+    }
+
+    private static Throwable rootCause(Throwable failure) {
+        while (failure.getCause() != null) { failure = failure.getCause(); }
+        return failure;
+    }
+
+    private static class Probe {
+        final List<Integer> observed = new ArrayList<>();
+        Runnable afterRead;
+    }
+
+    private static void requireStock(Reservation reservation, Long boundary) {
+        Graph<Item> stock = Fluxzero.loadCurrentGraph(reservation.sku(), Item.class);
+        int available = stock.get().value();
+        Probe probe = ((CountingClient) Fluxzero.get().client()).probe;
+        probe.observed.add(available);
+        if (boundary != null) { assertEquals(boundary.longValue(), stock.stateIndex()); }
+        Runnable race = probe.afterRead;
+        probe.afterRead = null;
+        if (race != null) { race.run(); }
+        Graph<Item> again = Fluxzero.loadCurrentGraph(reservation.sku(), Item.class);
+        assertEquals(stock.stateIndex(), again.stateIndex());
+        assertEquals(available, again.get().value(), "Current cannot advance an already pinned attempt");
+        if (available == 0) { throw new IllegalCommandException("Out of stock"); }
+    }
+
+    @Model(searchable = false)
+    record Reservation(@EntityId String reservationId, String sku, boolean resumed) {
+        Reservation resume() { return new Reservation(reservationId, sku, true); }
+    }
+    record CreateReservation(String reservationId, String sku) {
+        @Apply Reservation apply() { return new Reservation(reservationId, sku, false); }
+    }
+    record ResumeExpanded(String reservationId, boolean retry) {
+        @InterceptApply List<?> expand() {
+            return List.of(new ReadBeforeResume(reservationId), resume(retry, true));
+        }
+    }
+    record ReadBeforeResume(String reservationId) {
+        @AssertLegal void check(Reservation reservation) { requireStock(reservation, null); }
+        @Apply Reservation apply(Reservation reservation) { return reservation; }
+    }
+    record ResumeGraphFail(String reservationId) {
+        @AssertLegal void check(Graph<Reservation> reservation) {
+            requireStock(reservation.get(), reservation.stateIndex());
+        }
+        @Apply(conflictPolicy = ModelConflictPolicy.FAIL) Reservation apply(Reservation reservation) {
+            return reservation.resume();
+        }
+    }
+    record ResumeGraphRetry(String reservationId) {
+        @AssertLegal void check(Graph<Reservation> reservation) {
+            requireStock(reservation.get(), reservation.stateIndex());
+        }
+        @Apply(conflictPolicy = ModelConflictPolicy.RETRY) Reservation apply(Reservation reservation) {
+            return reservation.resume();
+        }
+    }
+    record ResumePlainFail(String reservationId) {
+        @AssertLegal void check(Reservation reservation) { requireStock(reservation, null); }
+        @Apply(conflictPolicy = ModelConflictPolicy.FAIL) Reservation apply(Reservation reservation) {
+            return reservation.resume();
+        }
+    }
+    record ResumePlainRetry(String reservationId) {
+        @AssertLegal void check(Reservation reservation) { requireStock(reservation, null); }
+        @Apply(conflictPolicy = ModelConflictPolicy.RETRY) Reservation apply(Reservation reservation) {
+            return reservation.resume();
+        }
+    }
+
     /** Runs the scenario while this instance handles a command and rethrows what it threw. */
     private void inMessage(Callable<?> action) {
         scenario.set(action);
@@ -252,6 +418,8 @@ class CurrentGraphSharingTest {
     /** Counts the reads of the instance under test; the other instance uses the same store uncounted. */
     private static final class CountingClient extends LocalClient {
         final AtomicInteger reads = new AtomicInteger();
+        final AtomicInteger commits = new AtomicInteger();
+        volatile Probe probe;
         private final List<Long> trackingPositions;
         private final AtomicReference<CompletableFuture<Void>> trackingGate =
                 new AtomicReference<>(CompletableFuture.completedFuture(null));
@@ -295,6 +463,7 @@ class CurrentGraphSharingTest {
                     EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
                     (proxy, method, arguments) -> {
                         switch (method.getName()) {
+                            case "commitModels" -> { if (counted == null) { commits.incrementAndGet(); } }
                             case "getModelEvents", "getModelGraph" -> {
                                 if (counted == null) {
                                     reads.incrementAndGet();

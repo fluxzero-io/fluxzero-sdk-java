@@ -14,7 +14,10 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.common.Guarantee;
+import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.publishing.WebRequestGateway;
+import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebRequestSettings;
 import io.fluxzero.sdk.web.WebResponse;
@@ -28,29 +31,50 @@ import java.util.concurrent.CompletableFuture;
 
 final class FixtureWebRequestGateway implements WebRequestGateway {
 
-    @Delegate
+    private final Fluxzero owner;
+    @Delegate(types = HasLocalHandlers.class)
     private final WebRequestGateway delegate;
     private final Map<WebRequestGateway, FixtureWebRequestGateway> gateways;
 
-    FixtureWebRequestGateway(WebRequestGateway delegate) {
-        this(delegate, new IdentityHashMap<>());
+    FixtureWebRequestGateway(Fluxzero owner, WebRequestGateway delegate) {
+        this(owner, delegate, new IdentityHashMap<>());
         gateways.put(delegate, this);
     }
 
-    private FixtureWebRequestGateway(WebRequestGateway delegate,
+    private FixtureWebRequestGateway(Fluxzero owner, WebRequestGateway delegate,
                                      Map<WebRequestGateway, FixtureWebRequestGateway> gateways) {
+        this.owner = owner;
         this.delegate = delegate;
         this.gateways = gateways;
     }
 
     @Override
+    public void close() {
+        delegate.close();
+    }
+
+    @Override
+    public CompletableFuture<Void> sendAndForget(Guarantee guarantee, WebRequest... requests) {
+        return Fluxzero.instance.get() == owner ? delegate.sendAndForget(guarantee, requests)
+                : owner.apply(fc -> delegate.sendAndForget(guarantee, requests));
+    }
+
+    private CompletableFuture<WebResponse> attempt(WebRequest request, WebRequestSettings settings) {
+        return Fluxzero.instance.get() == owner ? delegate.send(request, settings)
+                : owner.apply(fc -> delegate.send(request, settings));
+    }
+
+    @Override
     public CompletableFuture<WebResponse> send(WebRequest request, WebRequestSettings settings) {
+        if (!settings.isUseNativeHttpClient() && settings.getMaxRetries() == 0) {
+            return attempt(request, settings);
+        }
         int retries = settings.retriesFor(request.getMethod(), request.getHeaders());
         WebRequestSettings fixtureSettings = fixtureSettings(settings);
-        CompletableFuture<WebResponse> result = delegate.send(request, fixtureSettings);
+        CompletableFuture<WebResponse> result = attempt(request, fixtureSettings);
         for (int i = 0; i < retries; i++) {
             result = result.thenCompose(response -> shouldRetry(request, settings, response)
-                    ? delegate.send(request, fixtureSettings)
+                    ? attempt(request, fixtureSettings)
                     : CompletableFuture.completedFuture(response));
         }
         return result;
@@ -58,6 +82,12 @@ final class FixtureWebRequestGateway implements WebRequestGateway {
 
     @Override
     public WebResponse sendAndWait(WebRequest request, WebRequestSettings settings) {
+        if (Fluxzero.instance.get() != owner) {
+            return owner.apply(fc -> sendAndWait(request, settings));
+        }
+        if (!settings.isUseNativeHttpClient() && settings.getMaxRetries() == 0) {
+            return delegate.sendAndWait(request, settings);
+        }
         int retries = settings.retriesFor(request.getMethod(), request.getHeaders());
         WebRequestSettings fixtureSettings = fixtureSettings(settings);
         WebResponse result = delegate.sendAndWait(request, fixtureSettings);
@@ -73,9 +103,7 @@ final class FixtureWebRequestGateway implements WebRequestGateway {
     }
 
     private static boolean usesForwardProxy(WebRequest request, WebRequestSettings settings) {
-        String path = request.getPath();
-        return !settings.isUseNativeHttpClient()
-                && (path.regionMatches(true, 0, "http://", 0, 7) || path.regionMatches(true, 0, "https://", 0, 8));
+        return !settings.isUseNativeHttpClient() && ExternalWebRequests.isHttpUrl(request.getPath());
     }
 
     @Override
@@ -84,7 +112,7 @@ final class FixtureWebRequestGateway implements WebRequestGateway {
         synchronized (gateways) {
             FixtureWebRequestGateway result = gateways.get(namespaced);
             if (result == null) {
-                result = new FixtureWebRequestGateway(namespaced, gateways);
+                result = new FixtureWebRequestGateway(owner, namespaced, gateways);
                 gateways.put(namespaced, result);
             }
             return result;

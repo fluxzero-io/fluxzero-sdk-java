@@ -153,7 +153,7 @@ public class ResultValidator<R> implements Then<R> {
     @Override
     public Then<R> asWebParameter(String name) {
         if (result == null) {
-            throw new GivenWhenThenAssertionError("Cannot name last result, no result was returned during the when phase");
+            throw failure("Cannot name last result, no result was returned during the when phase");
         }
         Object value = result instanceof HasMessage m ? m.getPayload() : result;
         testFixture.registerWebParameter(name, value.toString());
@@ -314,16 +314,16 @@ public class ResultValidator<R> implements Then<R> {
         return fluxzero.apply(fc -> {
             Object expected = testFixture.parseObject(expectedResult, callerClass);
             if (result instanceof Throwable e) {
-                throw new GivenWhenThenAssertionError(unexpectedException(e),
+                throw failure(unexpectedException(e),
                                                       expected, describeException(e), e);
             }
             if (!matches(expected, result)) {
                 if (isComparableToActual(expected)) {
-                    throw new GivenWhenThenAssertionError(
+                    throw failure(
                             "Handler returned a result of unexpected type",
                             expected.getClass(), result.getClass());
                 }
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         "Handler returned an unexpected result", expected, result);
             }
             return this;
@@ -333,22 +333,22 @@ public class ResultValidator<R> implements Then<R> {
     @Override
     public <M extends Message> Then<R> expectResultMessage(ThrowingPredicate<M> messagePredicate, String description) {
         if (result instanceof Throwable e) {
-            throw new GivenWhenThenAssertionError(unexpectedException(e),
+            throw failure(unexpectedException(e),
                                                   description, describeException(e), e);
         }
         if (result instanceof Message) {
             if (!testSafely(messagePredicate.asPredicate(), result)) {
                 if (!errors.isEmpty()) {
-                    throw new GivenWhenThenAssertionError(
+                    throw failure(
                             "Handler returned an unexpected result. Probable cause is an exception during handling.",
                             description, describeException(errors.getFirst()), errors.getFirst());
                 }
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         "Handler returned an unexpected result", description, result);
             }
             return this;
         }
-        throw new GivenWhenThenAssertionError(
+        throw failure(
                 "Test fixture result is not of type Message.", description, result);
     }
 
@@ -357,16 +357,16 @@ public class ResultValidator<R> implements Then<R> {
     public <R2 extends R> Then<R2> expectResult(ThrowingPredicate<R2> predicate, String description) {
         return fluxzero.apply(fc -> {
             if (result instanceof Throwable e) {
-                throw new GivenWhenThenAssertionError(unexpectedException(e), e);
+                throw failure(unexpectedException(e), e);
             }
             if (!matches(predicate.asPredicate(), result)) {
                 if (!errors.isEmpty()) {
-                    throw new GivenWhenThenAssertionError("Handler returned an unexpected result. "
+                    throw failure("Handler returned an unexpected result. "
                                                           + "Probable cause is an exception during handling.",
                                                           description, describeException(errors.getFirst()),
                                                           errors.getFirst());
                 }
-                throw new GivenWhenThenAssertionError("Handler returned an unexpected result",
+                throw failure("Handler returned an unexpected result",
                                                       description, result);
             }
             return (Then<R2>) this;
@@ -379,11 +379,11 @@ public class ResultValidator<R> implements Then<R> {
         return fluxzero.apply(fc -> {
             Object notExpected = testFixture.parseObject(value, callerClass);
             if (result instanceof Throwable) {
-                throw new GivenWhenThenAssertionError(unexpectedException((Throwable) result),
+                throw failure(unexpectedException((Throwable) result),
                                                       (Throwable) result);
             }
             if (matches(notExpected, result)) {
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         format("Handler returned the unwanted result.\nExpected not to get: %s\nGot: %s",
                                notExpected, result));
             }
@@ -398,7 +398,7 @@ public class ResultValidator<R> implements Then<R> {
             return expectMapContaining(List.of(results), map);
         }
         if (!(this.result instanceof Collection<?>)) {
-            throw new GivenWhenThenAssertionError("Result is not a collection or map", List.of(results), this.result);
+            throw failure("Result is not a collection or map", List.of(results), this.result);
         }
         return expect(List.of(results), (Collection<?>) this.result);
     }
@@ -407,16 +407,16 @@ public class ResultValidator<R> implements Then<R> {
     public ResultValidator<R> expectExceptionalResult(@NonNull Object expectedException) {
         return fluxzero.apply(fc -> {
             if (!(result instanceof Throwable)) {
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         "Handler returned normally but an exception was expected",
                         expectedException, result);
             }
             if (!matches(expectedException, result)) {
                 if (isComparableToActual(expectedException)) {
-                    throw new GivenWhenThenAssertionError("Handler threw unexpected exception",
+                    throw failure("Handler threw unexpected exception",
                             expectedException.getClass(), result.getClass());
                 }
-                throw new GivenWhenThenAssertionError("Handler threw unexpected exception",
+                throw failure("Handler threw unexpected exception",
                                                       expectedException, result);
             }
             return this;
@@ -428,12 +428,12 @@ public class ResultValidator<R> implements Then<R> {
     public <T extends Throwable> Then<R> expectExceptionalResult(ThrowingPredicate<T> predicate, String description) {
         return fluxzero.apply(fc -> {
             if (!(result instanceof Throwable)) {
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         "Handler returned normally but an exception was expected",
                         description, result);
             }
             if (!predicate.test((T) result)) {
-                throw new GivenWhenThenAssertionError("Handler threw unexpected exception",
+                throw failure("Handler threw unexpected exception",
                                                       description, result);
             }
             return this;
@@ -444,7 +444,7 @@ public class ResultValidator<R> implements Then<R> {
     public Then<R> expectError(Object expectedError) {
         testFixture.showTraceMessageType(ERROR);
         if (errors.isEmpty()) {
-            throw new GivenWhenThenAssertionError("An error was expected but none was published",
+            throw failure("An error was expected but none was published",
                                                   expectedError, null);
         }
         return expect(List.of(expectedError), this.errors);
@@ -454,13 +454,13 @@ public class ResultValidator<R> implements Then<R> {
     public <T extends Throwable> Then<R> expectError(ThrowingPredicate<T> predicate, String description) {
         testFixture.showTraceMessageType(ERROR);
         if (errors.isEmpty()) {
-            throw new GivenWhenThenAssertionError("An error was expected but none was published",
+            throw failure("An error was expected but none was published",
                                                   description, null);
         }
         try {
             expect(List.of(predicate.asPredicate()), this.errors);
         } catch (GivenWhenThenAssertionError e) {
-            throw new GivenWhenThenAssertionError("An unexpected error was published",
+            throw failure("An unexpected error was published",
                                                   description, result);
         }
         return this;
@@ -470,7 +470,7 @@ public class ResultValidator<R> implements Then<R> {
     public Then<R> expectNoErrors() {
         testFixture.showTraceMessageType(ERROR);
         if (!errors.isEmpty()) {
-            throw new GivenWhenThenAssertionError(unexpectedException(errors.getFirst()),
+            throw failure(unexpectedException(errors.getFirst()),
                                                   errors.getFirst());
         }
         return this;
@@ -501,12 +501,12 @@ public class ResultValidator<R> implements Then<R> {
                 check.accept(fc);
             } catch (Throwable e) {
                 if (!errors.isEmpty()) {
-                    throw new GivenWhenThenAssertionError(String.format(
+                    throw failure(String.format(
                             "Verify check failed: %s\nProbable cause is an exception during handling.", e.getMessage()),
                                                           "Successful check", describeException(e),
                                                           errors.getFirst());
                 }
-                throw new GivenWhenThenAssertionError("Verify check failed",
+                throw failure("Verify check failed",
                                                       "Successful check", describeException(e), e);
             }
             return this;
@@ -517,7 +517,7 @@ public class ResultValidator<R> implements Then<R> {
     public Then<R> expectTrue(ThrowingPredicate<Fluxzero> check) {
         return fluxzero.apply(fc -> {
             if (!check.test(fc)) {
-                throw new GivenWhenThenAssertionError("Predicate test failed");
+                throw failure("Predicate test failed");
             }
             return this;
         });
@@ -539,13 +539,13 @@ public class ResultValidator<R> implements Then<R> {
         return fluxzero.apply(fc -> {
             if (!expected.isEmpty() && actual.isEmpty()) {
                 recordMissedExpected(MessageType.SCHEDULE, null, expected, actual);
-                throw new GivenWhenThenAssertionError("No messages were scheduled");
+                throw failure("No messages were scheduled");
             }
             expected.forEach(e -> {
                 if (e instanceof Schedule) {
                     if (actual.stream().noneMatch(s -> Objects.equals(s.getDeadline(), ((Schedule) e).getDeadline()))) {
                         recordMissedExpected(MessageType.SCHEDULE, null, expected, actual);
-                        throw new GivenWhenThenAssertionError(
+                        throw failure(
                                 "Found no schedules with matching deadline",
                                        ((Schedule) e).getDeadline(),
                                        actual.stream().map(Schedule::getDeadline).collect(toList()));
@@ -642,12 +642,12 @@ public class ResultValidator<R> implements Then<R> {
             // An exception explains a message that is missing, not one that was published unexpectedly
             if (!errors.isEmpty() && (actual.isEmpty() || !errors.containsAll(actual))
                 && !containsAll(expected, actual)) {
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         "Published messages did not match. Probable cause is an exception that occurred during handling: "
                         + GivenWhenThenAssertionError.describeCause(errors.getFirst()),
                         expected, actual, errors.getFirst());
             }
-            throw new GivenWhenThenAssertionError("Published messages did not match", expected, actual);
+            throw failure("Published messages did not match", expected, actual);
         });
     }
 
@@ -655,10 +655,10 @@ public class ResultValidator<R> implements Then<R> {
     protected void reportUnwantedMatch(Collection<?> expected, Collection<?> actual) {
         fluxzero.apply(fc -> {
             if (!errors.isEmpty() && (actual.isEmpty() || !errors.containsAll(actual))) {
-                throw new GivenWhenThenAssertionError(unexpectedException(errors.getFirst()),
+                throw failure(unexpectedException(errors.getFirst()),
                                                       (errors.getFirst()));
             }
-            throw new GivenWhenThenAssertionError(
+            throw failure(
                     format("Unwanted match found in published messages.\nExpected not to get: %s\nGot: %s\n",
                            expected, actual), expected, actual);
         });
@@ -687,7 +687,7 @@ public class ResultValidator<R> implements Then<R> {
                 }
             }
             if (!missed.isEmpty()) {
-                throw new GivenWhenThenAssertionError(
+                throw failure(
                         "Result map did not contain expected values or entries", expected, actual);
             }
             return this;
@@ -705,7 +705,7 @@ public class ResultValidator<R> implements Then<R> {
         return fluxzero.apply(fc -> {
             if (!expected.isEmpty() && actual.isEmpty()) {
                 recordMissedExpected(MessageType.SCHEDULE, null, expected, actual);
-                throw new GivenWhenThenAssertionError("No commands were scheduled");
+                throw failure("No commands were scheduled");
             }
             return expectScheduledMessages(expected, actual);
         });
@@ -887,6 +887,26 @@ public class ResultValidator<R> implements Then<R> {
         int maxLength = Math.max(a.length(), b.length());
 
         return 1.0f - ((double) distance / maxLength);
+    }
+
+    private GivenWhenThenAssertionError failure(String message) {
+        return GivenWhenThenAssertionError.withTrace(testFixture::renderTrace,
+                                                      () -> new GivenWhenThenAssertionError(message));
+    }
+
+    private GivenWhenThenAssertionError failure(String message, Throwable cause) {
+        return GivenWhenThenAssertionError.withTrace(testFixture::renderTrace,
+                                                      () -> new GivenWhenThenAssertionError(message, cause));
+    }
+
+    private GivenWhenThenAssertionError failure(String message, Object expected, Object actual) {
+        return GivenWhenThenAssertionError.withTrace(testFixture::renderTrace,
+                                                      () -> new GivenWhenThenAssertionError(message, expected, actual));
+    }
+
+    private GivenWhenThenAssertionError failure(String message, Object expected, Object actual, Throwable cause) {
+        return GivenWhenThenAssertionError.withTrace(testFixture::renderTrace,
+                () -> new GivenWhenThenAssertionError(message, expected, actual, cause));
     }
 
     private static String unexpectedException(Throwable e) {

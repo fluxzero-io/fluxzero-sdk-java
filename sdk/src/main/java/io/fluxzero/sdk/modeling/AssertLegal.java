@@ -39,7 +39,7 @@ import java.lang.annotation.Target;
  *     <li>The command or query object itself</li>
  *     <li>Any matching entity from the aggregate tree (including parent or grandparent entities)</li>
  *     <li>Any independently stored {@link Model @Model} loaded for the current model commit, either as its value or
- *         as {@link Entity}{@code <T>}</li>
+ *         as {@link Graph}{@code <T>} or {@link Entity}{@code <T>}</li>
  *     <li>Other framework-specific types like {@link io.fluxzero.sdk.common.Message} or {@link io.fluxzero.sdk.tracking.handling.authentication.User}</li>
  * </ul>
  * Commit-scoped models injected into an assertion are read-only inputs; injection alone does not target or store them.
@@ -72,6 +72,19 @@ import java.lang.annotation.Target;
  *     }
  * }
  * }</pre>
+ *
+ * <h2>Starting snapshot for Model mutations</h2>
+ * For a new, independent Model mutation with no already selected read boundary, a declared {@code Graph<T>}
+ * parameter on a selected assertion establishes a storage-current starting snapshot before assertions run.
+ * This also covers synchronous Models discovered dynamically by the assertion through
+ * {@link io.fluxzero.sdk.Fluxzero#loadCurrentGraph(Object, Class)} on the same repository and namespace.
+ * An explicit current read earlier in the handler is not required and is not reused as the mutation's boundary.
+ * <p>Once an attempt has a boundary, Graph injection and current-read shortcuts retain it and its staged state;
+ * they do not refresh midway through evaluation. Historical reads and event-sourced replay keep their own
+ * boundaries. A plain Model value parameter may use a coherent cached starting snapshot. An assertion rejection
+ * is not a commit conflict and is not retried just because fresher state could have allowed the update.
+ * Changes to relevant dependencies after a successful assertion remain subject to the commit conflict policy: FAIL rejects,
+ * and RETRY reevaluates the complete attempt at a fresh boundary.</p>
  *
  * <h2>Property-based usage</h2>
  * When placed on a field of a command or query payload (e.g., {@code @AssertLegal UserDetails details}),

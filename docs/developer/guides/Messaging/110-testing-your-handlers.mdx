@@ -516,8 +516,9 @@ fixture
 The string `"pete"` is automatically resolved to a `User` instance using the active `UserProvider`.
 </Aside>
 
-Without a `...ByUser` method, the fixture sends a message as the system user. Pass `null` as the user to send it
-without a sender, for example to test how a handler treats an unauthenticated request:
+Without a `...ByUser` method, the fixture normally sends a message as the system user.
+[External HTTP stubs](/docs/guides/messaging/testing-web-endpoints/#what-the-stub-receives) do not inherit that user.
+Pass `null` to test how a handler treats a request without a sender.
 
 <Tabs>
   <TabItem label="Java">
@@ -645,6 +646,40 @@ Handlers annotated with `@LocalHandler` are still executed synchronously, even i
 </Aside>
 
 The asynchronous fixture registers newly discovered `@TrackSelf` payloads and automatic Model commands before concurrent dispatch proceeds. A failed registration remains a failure for that type; use a fresh fixture after correcting its configuration, rather than retrying a partially installed handler.
+
+### Running the same setup in another fixture
+
+Calling `async()`, `sync()`, `spy()` or `withProductionUserProvider()` creates a new fixture when the requested
+setting changes. It replays the setup and given actions with its own local storage, clock, sender context and
+message history. The original fixture stays usable. Calls that leave the setting unchanged return the same fixture.
+
+Use a handler factory when a handler keeps mutable state or holds a reference to its application. The factory
+runs for each fixture. Passing a handler instance directly uses that same object in every copy.
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+var local = TestFixture.create(fc -> List.of(new GreetingHandler()));
+var tracked = local.async();
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+val local = TestFixture.create { _ -> listOf(GreetingHandler()) }
+val tracked = local.async()
+```
+
+  </TabItem>
+</Tabs>
+
+Finish handling a message before switching fixtures. When several fixtures are open, use the fixture methods or
+`fixture.getFluxzero().apply(...)` to run a task with the intended application and user context.
+
+For a remote backend, create each fixture with its own client and namespace. A fixture cannot automatically
+copy remote storage.
 
 ## Using test fixtures in Spring
 

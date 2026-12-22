@@ -827,6 +827,87 @@ class GraphMetadataNavigationTest {
         }
 
         @Test
+        void firstReadsOnSeparatePathsDoNotLoadUnusedSiblings() {
+            commit(writer, new CreateSummary("summary", "root"));
+            commit(writer, new CreateKnown("known", "root"));
+            commit(writer, new CreateSummary("unused", "root"));
+            var graph = coldGraph(Root.class, Summary.class, KnownChild.class);
+            assertEquals(new Summary("summary", "root"), graph.selectPaths("summaries")
+                    .children(Summary.class).getFirst().get());
+            assertEquals(new KnownChild("known", "root"), graph.selectPaths("children")
+                    .children(KnownChild.class).getFirst().get());
+            assertEquals(List.of(List.of("summary"), List.of("known")), valueBatches(client));
+        }
+
+        @Test
+        void firstReadsUseTheSelectedPathForChildrenWithMultipleRelationships() {
+            for (String id : List.of("first", "second", "unused")) {
+                commit(writer, new CreateDualPath(id, "root", "root"));
+            }
+            for (boolean reverse : List.of(false, true)) {
+                var graph = coldGraph(Root.class, DualPath.class);
+                var first = graph.selectPaths(reverse ? "summaries" : "children").children(DualPath.class);
+                var second = graph.selectPaths(reverse ? "children" : "summaries").children(DualPath.class);
+                assertEquals("first", first.getFirst().get().childId());
+                assertEquals("second", second.get(1).get().childId());
+                assertEquals(List.of(List.of("first"), List.of("second")), valueBatches(client));
+            }
+        }
+
+        @Test
+        void entityMetadataReadsRetainBatchedTraversal() {
+            createKnownChildren(16);
+            List<Consumer<Graph<KnownChild>>> reads = List.of(Graph::aliases, Graph::lastEventId,
+                    Graph::lastEventIndex, Graph::timestamp, Graph::deadlines);
+            for (var read : reads) {
+                var children = coldChildren(KnownChild.class);
+                for (var child : children) {
+                    read.accept(child);
+                    assertEquals(child.id(), child.get().childId());
+                }
+                assertUniqueBatches(16, 5);
+            }
+        }
+
+        @Test
+        void remappedViewsKeepTheirOriginalReadAheadPaths() {
+            for (String id : List.of("first", "second", "unused")) {
+                commit(writer, new CreateDualPath(id, "root", "root"));
+            }
+            var graph = coldGraph(Root.class, DualPath.class);
+            var remapped = Graphs.remapPaths(graph, Map.of("children", "items", "summaries", "details"));
+            assertEquals("first", remapped.selectPaths("items").children(DualPath.class).getFirst().get().childId());
+            assertEquals("second", remapped.selectPaths("details").children(DualPath.class).get(1).get().childId());
+            assertEquals(List.of(List.of("first"), List.of("second")), valueBatches(client));
+            assertEquals("unused", graph.selectPaths("summaries").children(DualPath.class).getLast().get().childId());
+            assertUniqueBatches(3, 3);
+        }
+
+        @Test
+        void fullTraversalBatchesChildrenWithMultipleRelationships() {
+            for (int i = 0; i < 32; i++) {
+                commit(writer, new CreateDualPath("child-" + i, "root", "root"));
+            }
+            for (String path : List.of("children", "summaries")) {
+                for (boolean reverse : List.of(false, true)) {
+                    var graph = coldGraph(Root.class, DualPath.class);
+                    var children = graph.selectPaths(path).children(DualPath.class);
+                    var traversal = reverse ? children.reversed() : children;
+                    for (var child : traversal) {
+                        assertEquals(child.id(), child.get().childId());
+                    }
+                    assertUniqueBatches(32, 6);
+                    var batches = valueBatches(client);
+                    for (var child : graph.selectPaths(path.equals("children") ? "summaries" : "children")
+                            .children(DualPath.class)) {
+                        assertEquals(child.id(), child.get().childId());
+                    }
+                    assertEquals(batches, valueBatches(client));
+                }
+            }
+        }
+
+        @Test
         void lazyChildReadsBatchShortSiblingsWithoutFollowingALongHistory() {
             commit(writer, new CreateKnown("other", "root"));
             revise("history", 128);
@@ -1596,6 +1677,12 @@ class GraphMetadataNavigationTest {
             @Parent(value = Root.class, pathInParent = "children") String rootId) {}
     @Model(searchable = false) record Summary(@EntityId String childId,
             @Parent(value = Root.class, pathInParent = "summaries") String rootId) {}
+    @Model(searchable = false) record DualPath(@EntityId String childId,
+            @Parent(value = Root.class, pathInParent = "children") String primary,
+            @Parent(value = Root.class, pathInParent = "summaries") String secondary) {}
+    record CreateDualPath(String childId, String primary, String secondary) {
+        @Apply DualPath apply() { return new DualPath(childId, primary, secondary); }
+    }
     record CreateSummary(String childId, String rootId) {
         @Apply Summary apply() { return new Summary(childId, rootId); }
     }

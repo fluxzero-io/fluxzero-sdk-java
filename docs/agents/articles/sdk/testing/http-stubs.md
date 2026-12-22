@@ -89,6 +89,14 @@ a real remote HTTP server. Use that server's credential contract. In async HTTP 
 can return an error WebResponse to the calling endpoint; the sync fixture may surface its exception directly.
 Assert the boundary actually under test rather than assuming every downstream rejection fails the outer handler.
 
+## Request identity
+
+For absolute HTTP(S) requests, the fixture marks an implicit sender anonymous before dispatch authentication.
+An employee who calls an application endpoint therefore grants no roles to its outgoing HTTP request.
+The provider can still resolve credentials from headers. An explicit `request.addUser(user)` or a `...ByUser` call
+on the request itself preserves the sender. An unresolved explicit identity still fails authentication.
+Relative routes, WebSocket methods and other schemes retain their usual sender behavior.
+
 ## Request body
 
 A handler of an absolute URL with any scheme (`https://`, `ws://`, a custom `scheme://`) receives the body as the
@@ -101,7 +109,7 @@ Fluxzero endpoint behind the proxy: `WebRequest.getPayload()` is a JSON tree whe
 - Authorization and validation declared on the application's request type (for example a package-level
   `@RequiresAnyRole`) do not apply to the stub. A body parameter of that type applies them again, like a production
   endpoint would.
-- The sender (`$user`), headers, method-level authorization and interceptors still apply.
+- Headers, method-level authorization and interceptors still apply.
 - `expectWebRequests(...)` and `expectOnlyWebRequests(...)` still compare the request as the application published
   it, with the Java payload.
 - Application routes (paths such as `/api/orders`) and bodies that are already bytes, text or a stream are delivered

@@ -19,6 +19,8 @@ import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.ThrowingFunction;
 import io.fluxzero.common.WatchedFile;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.ThreadLocalContext;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.publishing.WebRequestGateway;
 import lombok.experimental.Delegate;
 
@@ -33,7 +35,7 @@ final class FixtureFluxzero implements Fluxzero {
 
     FixtureFluxzero(Fluxzero delegate) {
         this.delegate = delegate;
-        this.webRequestGateway = new FixtureWebRequestGateway(delegate.webRequestGateway());
+        this.webRequestGateway = new FixtureWebRequestGateway(this, delegate.webRequestGateway());
     }
 
     @Override
@@ -57,13 +59,33 @@ final class FixtureFluxzero implements Fluxzero {
         return delegate;
     }
 
+    // A handler also owns batch callbacks and model state outside the propagating thread context.
+    static void checkNotHandling() {
+        if (DeserializingMessage.getCurrent() != null) {
+            throw new IllegalStateException("Cannot switch fixtures while handling a message");
+        }
+    }
+
+    static void checkDispatch(Fluxzero owner) {
+        if (instance.get() instanceof FixtureFluxzero current && current != owner) {
+            throw new IllegalStateException("Use the owning fixture's apply or execute method for this dispatch");
+        }
+    }
+
     @Override
     public <R> R apply(ThrowingFunction<Fluxzero, R> function) {
+        if (instance.get() instanceof FixtureFluxzero current && current != this) {
+            checkNotHandling();
+            return ThreadLocalContext.Snapshot.empty().supply(() -> Fluxzero.super.apply(function));
+        }
         return Fluxzero.super.apply(function);
     }
 
     @Override
     public void execute(ThrowingConsumer<Fluxzero> task) {
-        Fluxzero.super.execute(task);
+        apply(fc -> {
+            task.accept(fc);
+            return null;
+        });
     }
 }

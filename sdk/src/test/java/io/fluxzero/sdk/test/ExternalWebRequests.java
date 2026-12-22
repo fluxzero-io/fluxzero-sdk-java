@@ -36,8 +36,8 @@ import java.util.function.BiFunction;
  * <p>
  * The handler sees the body as an application endpoint behind the proxy would: without a type, as a JSON tree when the
  * request's {@code Content-Type} is {@code application/json} and as bytes otherwise. Typed body parameters are read
- * from that JSON. Metadata, headers, the sender and the published message (used by {@code expectWebRequests}) stay as
- * they are. An external URL is an absolute URL with any scheme, such as {@code https://} or {@code ws://}. Requests to
+ * from that JSON. Body conversion preserves the metadata and headers as dispatched, and leaves the published message
+ * used by {@code expectWebRequests} intact. An external URL can use any scheme, including {@code ws://}. Requests to
  * application routes (paths) and bodies that are already bytes, text or a stream are left untouched.
  */
 final class ExternalWebRequests {
@@ -106,6 +106,11 @@ final class ExternalWebRequests {
         String format = WebRequest.getHeader(message.getMetadata(), "Content-Type")
                 .orElse("application/octet-stream");
         return message.withData(new Data<>(body, null, 0, format));
+    }
+
+    static boolean isHttpUrl(String url) {
+        return url != null && (url.regionMatches(true, 0, "http://", 0, 7)
+                               || url.regionMatches(true, 0, "https://", 0, 8));
     }
 
     /*

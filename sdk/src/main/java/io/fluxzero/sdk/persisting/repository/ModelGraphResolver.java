@@ -220,6 +220,14 @@ public interface ModelGraphResolver {
 
         /** Returns the pinned revision without value reconstruction, or null for proven absence. */
         ModelHeadState head();
+
+        /**
+         * Reads the same pinned value through its original parent and relationship path. These are navigation hints
+         * for bounded read-ahead only: they must not alter the value or its boundary. A null parent means no child
+         * placement is known and the existing read-ahead policy applies; a null path with a parent denotes a
+         * pathless relationship. Custom suppliers retain their ordinary read behavior by default.
+         */
+        default Entity<?> get(String parentId, String path) { return get(); }
     }
 
     /** One resolved identity and lazy value at a shared boundary; absent identities must not be resolved again. */

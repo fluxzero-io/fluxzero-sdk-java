@@ -116,7 +116,7 @@ public final class ThreadLocalContext {
             this.values = values;
         }
 
-        /** Returns the shared empty snapshot. Activating it clears only participating thread locals. */
+        /** Returns a context with no participating values, for work independent of the calling application. */
         public static Snapshot empty() {
             return empty;
         }

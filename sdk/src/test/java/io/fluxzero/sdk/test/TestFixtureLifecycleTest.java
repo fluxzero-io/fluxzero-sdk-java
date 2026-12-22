@@ -238,12 +238,11 @@ class TestFixtureLifecycleTest {
     void failedStartupLeavesTheActiveFixtureUsable() {
         var failure = new IllegalArgumentException("Invalid configuration");
         var closed = new AtomicInteger();
+        var reject = new AtomicBoolean();
         var builder = new DefaultFluxzero.Builder() {
-            boolean reject;
-
             @Override
             public Fluxzero build(Client client) {
-                if (reject) {
+                if (reject.get()) {
                     client.beforeShutdown(closed::incrementAndGet);
                     throw failure;
                 }
@@ -251,7 +250,7 @@ class TestFixtureLifecycleTest {
             }
         };
         var fixture = TestFixture.create(builder);
-        builder.reject = true;
+        reject.set(true);
         assertSame(failure, assertThrows(IllegalArgumentException.class, fixture::async));
         assertSame(failure, assertThrows(IllegalArgumentException.class, () -> TestFixture.create(builder)));
 

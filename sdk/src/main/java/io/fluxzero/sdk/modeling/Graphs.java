@@ -306,7 +306,7 @@ public final class Graphs {
                 ? cast(lazy(id, repository, resolution == ModelIdResolution.FUNCTIONAL))
                 : inMutation(id, resolution.primaryId(id, type), resolution, type, repository);
         GraphView<?> view = (GraphView<?>) graph;
-        Entity<?> entity = view.node().data().entity();
+        Entity<?> entity = view.node().data().entity(view.node());
         CommitAttempt.graphValueRead(view);
         return castEntity(entity);
     }
@@ -1231,7 +1231,7 @@ final class GraphState {
         }
         return expansions.computeIfAbsent(node.data().id(), ignored -> {
             NodeData data = node.data();
-            data.entity();
+            data.entity(node);
             if (metadataNavigation()) {
                 navigation();
             }
@@ -1294,7 +1294,7 @@ final class GraphState {
         if (metadataNavigation()) {
             return navigation().parents(node, context);
         }
-        Object value = node.data().value();
+        Object value = node.data().value(node);
         if (value == null) {
             return List.of();
         }
@@ -1904,6 +1904,10 @@ final class GraphState {
             return resolver.entity(this);
         }
 
+        Entity<?> entity(Node placement) {
+            return resolver.entity(this, placement);
+        }
+
         /** Returns optional pinned head evidence without adding metadata-only state to ordinary value nodes. */
         synchronized ModelGraphResolver.HeadValue headValue() {
             if (type == null || entityResolved || hasDurableProjection()) {
@@ -1927,7 +1931,11 @@ final class GraphState {
         }
 
         Object value() {
-            return resolver.value(this);
+            return resolver.value(this, null);
+        }
+
+        Object value(Node placement) {
+            return resolver.value(this, placement);
         }
 
         Graph<?> durable() {
@@ -1975,6 +1983,10 @@ final class GraphState {
         }
 
         private Entity<?> entity(NodeData node) {
+            return entity(node, null);
+        }
+
+        private Entity<?> entity(NodeData node, Node placement) {
             if (node.type == null) {
                 throw node.unknownType();
             }
@@ -1986,14 +1998,14 @@ final class GraphState {
                 synchronized (node) {
                     if (!node.entityResolved) {
                         if (node.resolution instanceof NodeData.Metadata metadata) {
-                            node.entity = Objects.requireNonNull(metadata.node().entity().get(), "Resolved graph entity");
+                            node.entity = Objects.requireNonNull(resolve(metadata.node().entity(), placement), "Resolved graph entity");
                         } else if (node == state.root.data() && (state.identityRead != null
                                 || state.exactBoundary && !state.historicalValues
                                    && node.resolution instanceof NodeData.LazyIdentity identity && identity.exact())) {
                             node.entity = state.sourceValue(node);
                         } else if (state.navigation != null && state.navigation.boundary.stateIndex() != null) {
                             ModelGraphResolver.ModelNode metadata = state.navigation.model(node.id);
-                            node.entity = metadata != null ? metadata.entity().get()
+                            node.entity = metadata != null ? resolve(metadata.entity(), placement)
                                     : Graphs.adapt(repository.loadGraph(node.id, node.type, state.navigation.boundary,
                                                                      new Graph.Options(0, 1))).node().data().entity();
                         } else {
@@ -2011,8 +2023,14 @@ final class GraphState {
             return node.entity;
         }
 
-        private Object value(NodeData node) {
-            Entity<?> entity = entity(node);
+        private Entity<?> resolve(Supplier<Entity<?>> supplier, Node placement) {
+            return supplier instanceof ModelGraphResolver.HeadValue value && placement != null
+                    && placement.parent() != null
+                    ? value.get(placement.parent().data().id(), placement.path()) : supplier.get();
+        }
+
+        private Object value(NodeData node, Node placement) {
+            Entity<?> entity = entity(node, placement);
             if (entity != null) {
                 return entity.get();
             }
@@ -2134,7 +2152,7 @@ final class GraphState {
                 }
             }
             try {
-                return node.data().value();
+                return node.data().value(node);
             } catch (RuntimeException failure) {
                 if (!documentFallback || !state.historicalValues || node.data().type() == null || Entity.isLoading()
                     || CommitAttempt.currentReadContext(state.repository) != null
@@ -2491,8 +2509,8 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Collection<?> aliases() {
-        Entity<?> entity = node.data().entity();
-        Object value = node.data().value();
+        Entity<?> entity = node.data().entity(node);
+        Object value = node.data().value(node);
         CommitAttempt.graphValueRead(this);
         return entity != null ? entity.aliases()
                 : value == null ? List.of() : EntityMetadata.of(type()).aliases(value);
@@ -2530,7 +2548,7 @@ final class GraphView<T> implements Graph<T> {
             ModelHeadState head = revision.head();
             return head == null ? -1L : head.getStateIndex();
         }
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         return entity instanceof ModelRoot<?> root ? root.stateIndex()
                 : entity != null ? stateIndex() : node.data().durable().revisionStateIndex();
     }
@@ -2538,14 +2556,14 @@ final class GraphView<T> implements Graph<T> {
     @Override
     public String lastEventId() {
         CommitAttempt.graphValueRead(this);
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().lastEventId() : entity.lastEventId();
     }
 
     @Override
     public Long lastEventIndex() {
         CommitAttempt.graphValueRead(this);
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().lastEventIndex() : entity.lastEventIndex();
     }
 
@@ -2557,7 +2575,7 @@ final class GraphView<T> implements Graph<T> {
             ModelHeadState head = revision.head();
             return head == null ? -1L : head.getSequenceNumber();
         }
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().sequenceNumber() : entity.sequenceNumber();
     }
 
@@ -2566,7 +2584,7 @@ final class GraphView<T> implements Graph<T> {
         CommitAttempt.graphValueRead(this);
         Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> materialized = node.data().materializedDeadlines();
         if (materialized != null) { return materialized; }
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().deadlines()
                 : io.fluxzero.sdk.scheduling.DeadlineMetadata.get(entity);
     }
@@ -2574,7 +2592,7 @@ final class GraphView<T> implements Graph<T> {
     @Override
     public Instant timestamp() {
         CommitAttempt.graphValueRead(this);
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().timestamp() : entity.timestamp();
     }
 
@@ -2678,7 +2696,7 @@ final class GraphView<T> implements Graph<T> {
             if (resolved.isPresent()) {
                 return resolved.map(graph -> Graphs.cast(context.decorate(graph)));
             }
-            node.data().entity();
+            node.data().entity(node);
             String resolvedId = node.data().id();
             if (identity.detachedLookup()) {
                 resolved = resolveAncestor(resolver, resolvedId, identity.type(), ancestorType);
@@ -2940,7 +2958,7 @@ final class GraphView<T> implements Graph<T> {
         if (!staged && context.readContext() != null && context.readContext().owner().readsDurableStateOnly()) {
             throw new IllegalStateException("Atomic Graph callbacks support update() and delete(), not apply()");
         }
-        Entity<?> raw = node.data().entity();
+        Entity<?> raw = node.data().entity(node);
         CommitAttempt.graphAliasRead(this);
         CommitAttempt.GraphReadProof aliasProof = CommitAttempt.aliasReadProof(this);
         if (raw == null) {
@@ -2962,7 +2980,7 @@ final class GraphView<T> implements Graph<T> {
             Fluxzero.assertAndApply(this);
             return Graphs.cast(Fluxzero.loadGraph(id().toString()));
         }
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         Graph<T> result = entity == null ? Graphs.cast(node.data().durable().commit())
                 : state.replaceUnstaged(castEntity(entity).commit(), false);
         return Graphs.cast(context.decorate(result));
@@ -2970,7 +2988,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public <E extends Exception> Graph<T> assertLegal(Object update) throws E {
-        Entity<?> entity = node.data().entity();
+        Entity<?> entity = node.data().entity(node);
         if (entity == null) {
             node.data().durable().assertLegal(update);
         } else {
@@ -2990,7 +3008,7 @@ final class GraphView<T> implements Graph<T> {
             return metadata == null ? Fluxzero.assertAndApply(this, update)
                     : Fluxzero.assertAndApply(this, update, metadata);
         }
-        Entity<T> entity = castEntity(node.data().entity());
+        Entity<T> entity = castEntity(node.data().entity(node));
         Graph<T> result;
         if (entity == null) {
             Graph<T> durable = Graphs.cast(node.data().durable());
@@ -3074,7 +3092,7 @@ final class GraphView<T> implements Graph<T> {
             return CommitAttempt.historicalGraph(Graphs.cast(context.decorateHistorical(state.repository().loadGraphAt(
                     id().toString(), node.data().type(), node.data().previousStateIndex(), Graph.Options.DEFAULT))));
         }
-        Entity<T> entity = castEntity(node.data().entity());
+        Entity<T> entity = castEntity(node.data().entity(node));
         if (entity == null) {
             Graph<T> previous = Graphs.<T>cast(node.data().durable()).previous();
             return previous == null ? null : CommitAttempt.historicalGraph(Graphs.cast(context.decorateHistorical(previous)));
@@ -3127,7 +3145,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Optional<Graph<T>> playBackToEvent(Long eventIndex, String eventId) {
-        Entity<T> entity = castEntity(node.data().entity());
+        Entity<T> entity = castEntity(node.data().entity(node));
         Optional<Graph<T>> result = entity == null ? Graphs.<T>cast(node.data().durable())
                 .playBackToEvent(eventIndex, eventId) : entity.playBackToEvent(eventIndex, eventId)
                 .map(previous -> GraphState.entity(
