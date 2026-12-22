@@ -30,6 +30,29 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class FluxzeroLogbackAppenderShutdownTest {
 
     @Test
+    void synchronousPublicationLeavesTheAppenderAvailableToTheConnectionCallback() {
+        var logger = (Logger) LoggerFactory.getLogger(getClass().getName() + ".publication");
+        var additive = logger.isAdditive();
+        var appender = new FluxzeroLogbackAppender(false) {};
+        appender.start();
+        logger.setAdditive(false);
+        logger.addAppender(appender);
+        try (var app = DefaultFluxzero.builder().disableShutdownHook().makeApplicationInstance(false)
+                .build(LocalClient.newInstance())) {
+            List<Boolean> locks = new CopyOnWriteArrayList<>();
+            // A WebSocket opening the ERROR channel logs on another thread before the first append returns.
+            app.client().getGatewayClient(MessageType.ERROR).registerMonitor(
+                    messages -> locks.add(Thread.holdsLock(appender)));
+            app.execute(fc -> logger.error("first report"));
+            assertEquals(List.of(false), locks);
+        } finally {
+            logger.detachAppender(appender);
+            logger.setAdditive(additive);
+            appender.stop();
+        }
+    }
+
+    @Test
     void stopsReportingWhenFluxzeroStartsShuttingDown() {
         Logger logger = (Logger) LoggerFactory.getLogger(FluxzeroLogbackAppenderShutdownTest.class.getName() + ".probe");
         logger.setAdditive(false);
