@@ -23,6 +23,10 @@ import java.util.Objects;
 /**
  * Controls when an automatic independent-model commit starts and when its completion is awaited.
  * <p>
+ * Automatic means a command the SDK applies to a Model by itself. A write that application code makes
+ * ({@code Fluxzero.assertAndApply}, or a write on a {@link Graph} or on the entity of {@code Fluxzero.loadModel}) does
+ * not follow this policy: it is committed and awaited at the call, whatever policy its Model declares.
+ * <p>
  * One command produces one atomic model commit, even when it affects multiple models. The policy therefore applies to
  * the complete consistency boundary rather than to every affected model separately.
  * A validation rejection does not fail independent commands sharing the batch, including deferred commits.

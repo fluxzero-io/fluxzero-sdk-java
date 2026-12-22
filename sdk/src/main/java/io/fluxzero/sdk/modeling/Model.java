@@ -227,6 +227,11 @@ public @interface Model {
      * The default value resolves from {@code fluxzero.model.commitPolicy} when present and otherwise uses
      * {@link ModelCommitPolicy#ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH}. Independent models were introduced with this
      * default, so it does not depend on the active defaults version.
+     * <p>
+     * The policy applies to automatic handling only: a command the SDK applies to this Model by itself. A write that
+     * application code makes ({@link io.fluxzero.sdk.Fluxzero#assertAndApply(Object)}, or a write on a {@link Graph}
+     * or on the entity of {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)}) does not follow it: that write
+     * is committed and awaited at the call, so a conflict or storage failure is thrown there.
      */
     ModelCommitPolicy commitPolicy() default ModelCommitPolicy.DEFAULT;
 

@@ -649,6 +649,10 @@ public interface Fluxzero extends AutoCloseable {
      * the current commit from completing. Independent deferred commits keep their normal commit boundary.
      * When the current context has no pending Model changes, the method returns an already completed future and sends
      * nothing to the Runtime. Automatic committing remains active and observes the same completion.
+     * <p>
+     * A write that application code makes itself ({@link #assertAndApply(Object)}, or a write on a {@link Graph} or on
+     * the entity of {@link #loadModel(Object, Class)}) is already durable when that call returns and is never pending
+     * here.
      *
      * @return completion of the current durable Model commit, or completed completion when no changes are pending
      */
@@ -1165,6 +1169,10 @@ public interface Fluxzero extends AutoCloseable {
      * {@link Entity#assertAndApply(Object)} are each a durable Model commit that has completed when the call
      * returns, after which the entity shows the stored Model. No {@link Entity#commit()} is needed. This holds for
      * every {@code loadModel} and {@code loadModels} overload and for the Model's members.
+     * <p>
+     * The commit does not follow the Model's {@link Model#commitPolicy()}, which governs automatic handling only. A
+     * conflict or storage failure is thrown by the write itself, and a handler that fails afterwards does not undo a
+     * write that already returned.
      * <p>
      * {@link Entity#immutable()} returns the loaded revision, whose writes only compute a new revision in memory.
      * Inside a running Model commit attempt (an {@code @Apply}, an assertion or an {@code @InterceptApply}) the
