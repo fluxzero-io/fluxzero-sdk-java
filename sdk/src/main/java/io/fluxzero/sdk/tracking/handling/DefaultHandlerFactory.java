@@ -217,8 +217,17 @@ public class DefaultHandlerFactory implements HandlerFactory {
         HandlerDecorator handlerDecorator =
                 ObjectUtils.concat(extraInterceptors.stream(), Stream.of(defaultDecorator))
                         .reduce(HandlerDecorator::andThen).orElseThrow();
-        Optional<Handler<DeserializingMessage>> result = Optional.of(handlerAnnotation)
-                .map(a -> HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(a)
+        Optional<Handler<DeserializingMessage>> result = Optional.of(configuration(handlerFilter))
+                .filter(config -> isHandler(targetClass, config))
+                .map(config -> createHandler(target, config, handlerDecorator));
+        return result.isPresent() || fallbackFactory == null
+                ? result
+                : fallbackFactory.createHandler(
+                        target, handlerFilter, extraInterceptors);
+    }
+
+    private HandlerConfiguration<DeserializingMessage> configuration(HandlerFilter handlerFilter) {
+        return HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(handlerAnnotation)
                         .handlerFilter(handlerFilter).messageFilter(handlerFilter instanceof LocalDispatchFilter split
                                 ? split.restrict(messageFilter) : handlerFilter instanceof TrackedHandlerFilter tracked
                                 ? tracked.restrict(messageFilter) : messageFilter)
@@ -227,13 +236,16 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                 : AuthenticatingInterceptor::requiresResolvedInput)
                         .describeParameterRoles(method -> (messageType == MessageType.EVENT
                                 || messageType == MessageType.NOTIFICATION)
-                                && GraphChangeHandlerDecorator.describesParameters(method)).build())
-                .filter(config -> isHandler(targetClass, config))
-                .map(config -> createHandler(target, config, handlerDecorator));
-        return result.isPresent() || fallbackFactory == null
-                ? result
-                : fallbackFactory.createHandler(
-                        target, handlerFilter, extraInterceptors);
+                                && GraphChangeHandlerDecorator.describesParameters(method)).build();
+    }
+
+    /**
+     * Returns whether the handler of the given target comes from the fallback factory, because the target has no
+     * handler methods of its own for this message type. Such a handler, like the automatic handler of a command with
+     * an {@code @Apply} method, gives way to another handler of the same message.
+     */
+    public boolean usesFallback(Object target, HandlerFilter handlerFilter) {
+        return fallbackFactory != null && !isHandler(asClass(target), configuration(handlerFilter));
     }
 
     private Handler<DeserializingMessage> createHandler(Object target, HandlerConfiguration<DeserializingMessage> config,

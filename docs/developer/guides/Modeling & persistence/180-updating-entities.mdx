@@ -102,7 +102,8 @@ Your own interceptors and other hooks can check this scope too: `Graph.isApplyin
 
 ## Calling the model pipeline explicitly
 
-An explicit command handler can enter the same pipeline exactly once:
+A non-passive command handler takes the command over from automatic handling in the same application. It can enter
+the same pipeline exactly once:
 
 <Tabs>
 <TabItem label="Java">
