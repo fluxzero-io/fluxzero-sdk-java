@@ -17,6 +17,7 @@ package io.fluxzero.sdk.common.logging;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.fluxzero.common.FileWatcher;
@@ -64,6 +65,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -108,6 +111,16 @@ class FluxzeroLogbackAppenderTest {
         verify(fluxzero.client().getGatewayClient(MessageType.ERROR), timeout(1_000)).append(
                 any(Guarantee.class), argThat((ArgumentMatcher<SerializedMessage>) message ->
                         ConsoleError.class.getName().equals(message.getData().getType())));
+    }
+
+    @Test
+    void attachingTheAppenderPreservesTheExistingLoggingProvider() {
+        FluxzeroLogbackAppender.detach();
+        var provider = assertInstanceOf(LoggerContext.class, LoggerFactory.getILoggerFactory());
+
+        FluxzeroLogbackAppender.attach();
+
+        assertSame(provider, LoggerFactory.getILoggerFactory());
     }
 
     @Test
