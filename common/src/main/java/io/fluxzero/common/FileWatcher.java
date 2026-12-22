@@ -237,6 +237,9 @@ public final class FileWatcher implements AutoCloseable {
      * A rejected update leaves the last successful revision in place. A missing file is delivered
      * as {@link FileRemoved}, including on registration. Throw if absence should reject the update.
      * A later creation is delivered even if the bytes match the version before removal.
+     * <p>Registration returns even if the initial callback rejects the file. If startup requires
+     * an accepted value, check that {@link WatchedFile#lastUpdate()} is non-null and its
+     * {@link Update#appliedRevision()} is positive. Cancel the subscription on failure.
      */
     public WatchedFile watch(Path path, ThrowingConsumer<Change> onChange) {
         return register(path, onChange, null);

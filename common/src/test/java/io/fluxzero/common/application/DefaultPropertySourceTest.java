@@ -72,7 +72,13 @@ class DefaultPropertySourceTest {
     @Test
     void onlyStartupSettingsCanRelaxValidationOfWatchedPlaceholders() throws Exception {
         var contents = "fluxzero.config.failOnUnresolvedPlaceholders=false\nlabel=Hello ${customer}";
-        var file = "watch:" + writeSecrets(contents);
+        var path = writeSecrets(contents);
+        withSource(source -> {
+            assertEquals("Hello ${customer}", source.get("label"));
+            assertThrows(IllegalStateException.class, () -> source.substituteProperties("${label}"));
+        }, CONFIG_LOCATIONS_PROPERTY, path);
+
+        var file = "watch:" + path;
         var layers = new Properties[]{asProperties(contents)};
         withSource(source -> {
             var files = liveFiles(source);

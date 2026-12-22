@@ -817,9 +817,13 @@ class WatchedPropertiesTest {
             assertEquals("Region eu", getProperty("label"));
             assertEquals("${region}-$${unknown}", getProperty("text"));
             assertThrows(IllegalStateException.class, () -> substituteProperties("${text}"));
-            assertTrue(writeAndRefresh(live, "{\"text\":\"$${unknown}\",\"unknown\":\"eu\"}"));
+            assertTrue(writeAndRefresh(live, """
+                    {"region":"eu","customer":"Ada","text":"$${unknown}","unknown":"eu"}
+                    """));
+            assertEquals("Hello Ada from eu", getProperty("greeting"));
             assertEquals("$eu", getProperty("text"));
             assertTrue(writeAndRefresh(live, "{\"text\":\"$${unknown}\"}"));
+            assertEquals("Hello ${customer} from ${region}", getProperty("greeting"));
             assertEquals("$${unknown}", getProperty("text"));
             assertTrue(writeAndRefresh(templates, "customer=Ada\nunknown=known\ngreeting=Hello ${customer}"));
             assertEquals("Hello Ada", getProperty("greeting"));

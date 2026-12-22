@@ -241,9 +241,10 @@ With `region=eu`, both `label=$${region}` and `copy=${label}` yield `$eu`, with 
 Use `${region:local}` to supply a default. A second dollar sign preserves one dollar sign
 and still looks up the key.
 
-A missing property is allowed. By default, a watched file that references it without a
-fallback is rejected in full. At startup this stops the build. On refresh the previous
-version stays active. Static files can still contain unresolved placeholders.
+A missing property is allowed. A lookup in a static file preserves the original text if a
+placeholder has no value or fallback. By default, the same unresolved placeholder in a
+watched file rejects the entire file. This prevents the Fluxzero instance from starting
+or, during a refresh, keeps the previous version active.
 
 If a later step supplies a value such as `${customer}`, set
 `fluxzero.config.failOnUnresolvedPlaceholders=false`
@@ -253,7 +254,8 @@ A listed file cannot change its own validation policy.
 
 Substitution still runs. With `region=eu`, a lookup of `label=Region ${region}` returns
 `Region eu`. If `customer` is missing, `greeting=Hello ${customer} from ${region}` keeps the
-entire value `Hello ${customer} from ${region}` until both placeholders can be resolved.
+entire value `Hello ${customer} from ${region}`. Once another watched file supplies `customer=Ada`,
+the next lookup returns `Hello Ada from eu` without rewriting the template.
 
 Explicit `ApplicationProperties.substituteProperties(...)` still requires every placeholder
 to resolve. If you install `FluxzeroAdditionalPropertiesSource` directly, its lookups return
