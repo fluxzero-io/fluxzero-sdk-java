@@ -232,5 +232,11 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "Decorator",
+    "qualifiedName" : "io.fluxzero.common.application.PropertySource$Decorator",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "static" ],
+    "annotations" : [ ]
+  } ]
 }

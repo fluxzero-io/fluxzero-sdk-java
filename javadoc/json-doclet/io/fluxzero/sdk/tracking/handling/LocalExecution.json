@@ -581,6 +581,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Returns whether authorization skipped the current invocation without producing a result. "
+  }, {
+    "name" : "withoutCurrent",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalExecution#withoutCurrent",
+    "returnType" : "T",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "task",
+      "type" : "java.util.function.Supplier<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Run independent work without exposing or materializing the active payload-first invocation.\n @hidden\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

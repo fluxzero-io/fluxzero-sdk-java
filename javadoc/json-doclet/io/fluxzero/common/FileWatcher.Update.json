@@ -1,0 +1,273 @@
+{
+  "name" : "Update",
+  "qualifiedName" : "io.fluxzero.common.FileWatcher$Update",
+  "packageName" : "io.fluxzero.common",
+  "kind" : "record",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " Diagnostic snapshot for one registration. Times use the scheduler clock except for the\n filesystem timestamp. Neither file times nor clock differences establish ordering.\n\n @param status result of the check or change in notification availability\n @param revision local revision of the last distinct content or accepted removal\n @param appliedRevision last successfully delivered revision, initially zero\n @param modifiedAt filesystem modification time of the observed file, null when unavailable\n @param observedAt time of the check, before consumer validation, null before the first read\n @param appliedAt time the last successful callback returned, null until then\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "appliedAt",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update.appliedAt",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "appliedRevision",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update.appliedRevision",
+    "type" : "long",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "modifiedAt",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update.modifiedAt",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "observedAt",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update.observedAt",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "revision",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update.revision",
+    "type" : "long",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "status",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update.status",
+    "type" : "io.fluxzero.common.FileWatcher.Status",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "Update",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#Update",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "status",
+      "type" : "io.fluxzero.common.FileWatcher.Status",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "revision",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "appliedRevision",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modifiedAt",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "observedAt",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "appliedAt",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "appliedAt",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#appliedAt",
+    "returnType" : "java.time.Instant",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "appliedRevision",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#appliedRevision",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "level",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#level",
+    "returnType" : "org.slf4j.event.Level",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Default severity of this notification. "
+  }, {
+    "name" : "log",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#log",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Report a safe diagnostic. Only a persistent failure is eligible for error publication by default. "
+  }, {
+    "name" : "modifiedAt",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#modifiedAt",
+    "returnType" : "java.time.Instant",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "observedAt",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#observedAt",
+    "returnType" : "java.time.Instant",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "recordsOutcome",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#recordsOutcome",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether this outcome replaces the last delivery or failure for this file. "
+  }, {
+    "name" : "revision",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#revision",
+    "returnType" : "long",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "status",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#status",
+    "returnType" : "io.fluxzero.common.FileWatcher.Status",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "appliedAt",
+    "type" : "java.time.Instant",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "appliedRevision",
+    "type" : "long",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "modifiedAt",
+    "type" : "java.time.Instant",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "observedAt",
+    "type" : "java.time.Instant",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "revision",
+    "type" : "long",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "status",
+    "type" : "io.fluxzero.common.FileWatcher.Status",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

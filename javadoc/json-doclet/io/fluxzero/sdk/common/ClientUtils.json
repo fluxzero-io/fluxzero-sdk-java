@@ -34,7 +34,7 @@
     "type" : "org.slf4j.Marker",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : " A marker used to denote specific log entries that should be ignored or treated differently, typically to bypass\n error handling in logging frameworks.\n <p>\n This marker is created using the {@code MarkerFactory} with the identifier \"ignoreError\". It can be useful in\n scenarios where certain log messages need to be flagged for exclusion from error-reporting workflows.\n",
+    "documentation" : " Alias for {@link LogMarkers#ignoreError}. Marks a log entry for exclusion from error reporting.\n",
     "constantValue" : null
   }, {
     "name" : "localHandlerAnnotationCache",

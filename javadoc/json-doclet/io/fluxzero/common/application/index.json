@@ -25,6 +25,11 @@
     "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource",
     "kind" : "class"
   }, {
+    "file" : "DefaultPropertySource.FileLayer.json",
+    "name" : "DefaultPropertySource.FileLayer",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer",
+    "kind" : "record"
+  }, {
     "file" : "EnvironmentVariablesSource.json",
     "name" : "EnvironmentVariablesSource",
     "qualifiedName" : "io.fluxzero.common.application.EnvironmentVariablesSource",
@@ -45,6 +50,16 @@
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation",
     "kind" : "record"
   }, {
+    "file" : "FluxzeroAdditionalPropertiesSource.LiveFiles.json",
+    "name" : "FluxzeroAdditionalPropertiesSource.LiveFiles",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles",
+    "kind" : "class"
+  }, {
+    "file" : "FluxzeroAdditionalPropertiesSource.Settings.json",
+    "name" : "FluxzeroAdditionalPropertiesSource.Settings",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$Settings",
+    "kind" : "record"
+  }, {
     "file" : "FluxzeroPropertiesSource.json",
     "name" : "FluxzeroPropertiesSource",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroPropertiesSource",
@@ -63,6 +78,11 @@
     "file" : "PropertySource.json",
     "name" : "PropertySource",
     "qualifiedName" : "io.fluxzero.common.application.PropertySource",
+    "kind" : "interface"
+  }, {
+    "file" : "PropertySource.Decorator.json",
+    "name" : "PropertySource.Decorator",
+    "qualifiedName" : "io.fluxzero.common.application.PropertySource$Decorator",
     "kind" : "interface"
   }, {
     "file" : "SimplePropertySource.json",

@@ -10,6 +10,11 @@
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties",
     "kind" : "class"
   }, {
+    "file" : "ApplicationProperties.FixtureSource.json",
+    "name" : "ApplicationProperties.FixtureSource",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties$FixtureSource",
+    "kind" : "interface"
+  }, {
     "file" : "DefaultFluxzero.json",
     "name" : "DefaultFluxzero",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero",

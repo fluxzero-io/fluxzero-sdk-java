@@ -29,6 +29,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "completions",
+    "qualifiedName" : "io.fluxzero.common.InMemoryTaskScheduler.completions",
+    "type" : "java.lang.ScopedValue<java.util.List<java.util.concurrent.CompletableFuture<?>>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "defaultDelay",
     "qualifiedName" : "io.fluxzero.common.InMemoryTaskScheduler.defaultDelay",
     "type" : "int",
@@ -374,6 +382,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "awaitDuringClockAdvance",
+    "qualifiedName" : "io.fluxzero.common.InMemoryTaskScheduler#awaitDuringClockAdvance",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "task",
+      "type" : "java.util.concurrent.CompletableFuture<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "clock",
     "qualifiedName" : "io.fluxzero.common.InMemoryTaskScheduler#clock",
     "returnType" : "java.time.Clock",
@@ -382,6 +406,17 @@
       "annotationType" : "java.lang.Override",
       "values" : {}
     } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "clockChanged",
+    "qualifiedName" : "io.fluxzero.common.InMemoryTaskScheduler#clockChanged",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
     "thrownTypes" : [ ],

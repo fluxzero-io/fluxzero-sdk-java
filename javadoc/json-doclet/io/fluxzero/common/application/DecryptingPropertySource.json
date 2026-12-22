@@ -47,6 +47,14 @@
     } ],
     "documentation" : " Returns the {@link Encryption} instance used by this property source.\n",
     "constantValue" : null
+  }, {
+    "name" : "replacement",
+    "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource.replacement",
+    "type" : "java.lang.ScopedValue<io.fluxzero.common.application.PropertySource>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "DecryptingPropertySource",
@@ -86,6 +94,31 @@
   }, {
     "name" : "DecryptingPropertySource",
     "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#DecryptingPropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "delegate",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "encryption",
+      "type" : "io.fluxzero.common.encryption.Encryption",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "live",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "DecryptingPropertySource",
+    "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#DecryptingPropertySource",
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -105,6 +138,33 @@
     "documentation" : " Constructs a {@code DecryptingPropertySource} using the given encryption key.\n <p>If the provided key is invalid or unrecognized, a no-op encryption fallback is used.\n\n @param delegate      the property source to wrap\n @param encryptionKey the Base64-encoded encryption key in the form {@code algorithm|key}\n"
   } ],
   "methods" : [ {
+    "name" : "bind",
+    "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#bind",
+    "returnType" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "lookup",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "delegate",
+    "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#delegate",
+    "returnType" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "get",
     "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#get",
     "returnType" : "java.lang.String",
@@ -132,6 +192,43 @@
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "delegate",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "skipPlainText",
+    "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#skipPlainText",
+    "returnType" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "encryption",
+      "type" : "io.fluxzero.common.encryption.Encryption",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "decrypt",
+      "type" : "java.util.function.Function<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "withDelegate",
+    "qualifiedName" : "io.fluxzero.common.application.DecryptingPropertySource#withDelegate",
+    "returnType" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
       "type" : "io.fluxzero.common.application.PropertySource",
       "varArgs" : false,
       "annotations" : [ ]

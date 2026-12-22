@@ -1,0 +1,105 @@
+{
+  "name" : "Status",
+  "qualifiedName" : "io.fluxzero.common.FileWatcher$Status",
+  "packageName" : "io.fluxzero.common",
+  "kind" : "enum",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : "Outcome of a check or change of notification availability. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Enum<io.fluxzero.common.FileWatcher.Status>",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "Status",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status#Status",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "valueOf",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status#valueOf",
+    "returnType" : "io.fluxzero.common.FileWatcher.Status",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "values",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status#values",
+    "returnType" : "io.fluxzero.common.FileWatcher.Status[]",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ {
+    "name" : "APPLIED",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.APPLIED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "CHECK_FAILED",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.CHECK_FAILED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "POLLING",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.POLLING",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "RECOVERED",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.RECOVERED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "REJECTED",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.REJECTED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "REMOVED",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.REMOVED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "STALE",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.STALE",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "UNAVAILABLE",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.UNAVAILABLE",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "UNCHANGED",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.UNCHANGED",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "WATCHING",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status.WATCHING",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

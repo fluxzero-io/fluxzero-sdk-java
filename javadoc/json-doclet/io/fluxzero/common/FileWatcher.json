@@ -1,0 +1,544 @@
+{
+  "name" : "FileWatcher",
+  "qualifiedName" : "io.fluxzero.common.FileWatcher",
+  "packageName" : "io.fluxzero.common",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.extern.slf4j.Slf4j",
+    "values" : {
+      "topic" : "io.fluxzero.diagnostics.files"
+    }
+  } ],
+  "documentation" : " Watches local files. The default observer logs through SLF4J. Its provider controls error publication.\n Registrations may be added after startup, including for files that do not exist yet. Each\n filesystem shares one watch service across all active directories. Cancelling the last\n subscriber releases the corresponding directory key and any unused service.\n When directory notifications resume, all existing subscriptions in that directory are rechecked.\n This also applies when registering another file restores notifications.\n The caller owns the scheduler and closes the watcher before shutting it down.\n <p>\n Publish complete files by atomic replacement. Notifications are hints and may be coalesced.\n The configured parent and writer are trusted. Use FILE to avoid directory listing on platforms whose JDK\n implements notifications by polling directory entries. FILE still requires traversal permission.\n A relative link {@code name -> alias/name} can point through a second relative link\n {@code alias -> version} in that parent. Publish a complete, immutable version directory\n before atomically switching the alias. This requires secure relative directory access.\n A SHA-256 digest of the bytes detects changes even when modification times stay equal.\n <pre>{@code\n var watcher = new FileWatcher(scheduler);\n var subscription = watcher.watch(path, change -> {\n     if (change instanceof FileWatcher.FileRefreshed file) {\n         settings.set(parseAndValidate(file.contents()));\n     }\n });\n }</pre>\n Call {@link Registration#cancel()} to unsubscribe or {@link #close()} to release all registrations.\n No raw content is retained by the watcher between checks. Different registrations can deliver\n concurrently. Cancellation prevents further checks without waiting for user code already in progress.\n A callback already entered remains responsible for its own side effects. The first delivery runs on\n the registering thread. Later checks use virtual threads without inherited thread locals.\n By default up to eight reads can materialize bytes at once. A slow callback can retain one\n additional file per subscription.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ "java.lang.AutoCloseable" ],
+  "fields" : [ {
+    "name" : "DEFAULT_REFRESH_INTERVAL",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.DEFAULT_REFRESH_INTERVAL",
+    "type" : "java.time.Duration",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "LISTENERS",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.LISTENERS",
+    "type" : "java.util.concurrent.Executor",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "closed",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.closed",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "defaultObserver",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.defaultObserver",
+    "type" : "java.util.function.Consumer<io.fluxzero.common.FileWatcher.Update>",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "directories",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.directories",
+    "type" : "java.util.Map<java.nio.file.Path,io.fluxzero.common.FileWatcher.Directory>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "polling",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.polling",
+    "type" : "java.util.Set<io.fluxzero.common.FileWatcher.Directory>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "readers",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.readers",
+    "type" : "java.util.concurrent.Semaphore",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "scheduler",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.scheduler",
+    "type" : "io.fluxzero.common.TaskScheduler",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "services",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.services",
+    "type" : "java.util.Map<java.nio.file.FileSystem,io.fluxzero.common.FileWatcher.Service>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "settings",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.settings",
+    "type" : "io.fluxzero.common.FileWatcher.Settings",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "subscriptions",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.subscriptions",
+    "type" : "java.util.Set<io.fluxzero.common.WatchedFile>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "timer",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher.timer",
+    "type" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.Registration>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "FileWatcher",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#FileWatcher",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "scheduler",
+      "type" : "io.fluxzero.common.@lombok.NonNull TaskScheduler",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "settings",
+      "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Settings",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "defaultObserver",
+      "type" : "java.util.function.@lombok.NonNull Consumer<io.fluxzero.common.FileWatcher.Update>",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Set the local diagnostic sink for registrations without their own observer. "
+  }, {
+    "name" : "FileWatcher",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#FileWatcher",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "scheduler",
+      "type" : "io.fluxzero.common.TaskScheduler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Uses parent notifications without periodic verification while the registration works. "
+  }, {
+    "name" : "FileWatcher",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#FileWatcher",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "scheduler",
+      "type" : "io.fluxzero.common.TaskScheduler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "settings",
+      "type" : "io.fluxzero.common.FileWatcher.Settings",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "All registrations use the supplied settings and the caller's scheduler. "
+  } ],
+  "methods" : [ {
+    "name" : "cancel",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#cancel",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "registration",
+      "type" : "io.fluxzero.common.Registration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "check",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#check",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "reservation",
+      "type" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.Registration>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "close",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#close",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Releases every subscription, watch service and pending check. "
+  }, {
+    "name" : "dispatch",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#dispatch",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "files",
+      "type" : "java.util.Map<java.nio.file.Path,java.util.Set<T>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "links",
+      "type" : "java.util.Map<java.nio.file.Path,java.util.Set<T>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "events",
+      "type" : "java.util.List<java.nio.file.WatchEvent<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "check",
+      "type" : "java.util.function.Consumer<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "read",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#read",
+    "returnType" : "byte[]",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : " Reads a regular file or versioned entry using {@link Limits#DEFAULTS}. The parent directory must\n be trusted. The returned bytes are the input to both hashing and parsing.\n"
+  }, {
+    "name" : "read",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#read",
+    "returnType" : "byte[]",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "limits",
+      "type" : "io.fluxzero.common.FileWatcher.Limits",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : "Reads one file with the same byte limit as a subscription. Standalone reads do not share a watcher. "
+  }, {
+    "name" : "refresh",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#refresh",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Rechecks all registrations concurrently and waits for each check or its cancellation.\n Returns true if at least one change was applied. A recursive call from a callback or a\n call after close returns false.\n"
+  }, {
+    "name" : "register",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#register",
+    "returnType" : "io.fluxzero.common.WatchedFile",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onChange",
+      "type" : "io.fluxzero.common.@lombok.NonNull ThrowingConsumer<io.fluxzero.common.FileWatcher.Change>",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "onUpdate",
+      "type" : "java.util.function.Consumer<io.fluxzero.common.FileWatcher.Update>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "relink",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#relink",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "file",
+      "type" : "io.fluxzero.common.WatchedFile",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "parent",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "previous",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "next",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "remove",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#remove",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "file",
+      "type" : "io.fluxzero.common.WatchedFile",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "removeFrom",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#removeFrom",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "java.util.Map<java.nio.file.Path,java.util.Set<io.fluxzero.common.WatchedFile>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "name",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "file",
+      "type" : "io.fluxzero.common.WatchedFile",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "updateTimer",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#updateTimer",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "watch",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#watch",
+    "returnType" : "io.fluxzero.common.WatchedFile",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onChange",
+      "type" : "io.fluxzero.common.ThrowingConsumer<io.fluxzero.common.FileWatcher.Change>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Subscribes to one logical path and delivers its initial state before returning. Validate the\n candidate before replacing active state. An exception rejects the change. Cancelling the last\n subscriber releases the directory. Callbacks run serially per registration.\n A rejected update leaves the last successful revision in place. A missing file is delivered\n as {@link FileRemoved}, including on registration. Throw if absence should reject the update.\n A later creation is delivered even if the bytes match the version before removal.\n <p>Registration returns even if the initial callback rejects the file. If startup requires\n an accepted value, check that {@link WatchedFile#lastUpdate()} is non-null and its\n {@link Update#appliedRevision()} is positive. Cancel the subscription on failure.\n"
+  }, {
+    "name" : "watch",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher#watch",
+    "returnType" : "io.fluxzero.common.WatchedFile",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onChange",
+      "type" : "io.fluxzero.common.ThrowingConsumer<io.fluxzero.common.FileWatcher.Change>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onUpdate",
+      "type" : "java.util.function.@lombok.NonNull Consumer<io.fluxzero.common.FileWatcher.Update>",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Adds a diagnostic observer. No path, contents, digest or exception is included in updates.\n A broken projection is unavailable. Removal requires the named entry itself to be absent.\n If scheduling fails, CHECK_FAILED signals that callers can still use explicit refresh.\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ {
+    "name" : "Change",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Change",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "sealed", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Directory",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Directory",
+    "kind" : "class",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.RequiredArgsConstructor",
+      "values" : {}
+    } ]
+  }, {
+    "name" : "FileRefreshed",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$FileRefreshed",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "FileRemoved",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$FileRemoved",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Limits",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Limits",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Mode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode",
+    "kind" : "enum",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Service",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Service",
+    "kind" : "class",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Settings",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Status",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status",
+    "kind" : "enum",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "Update",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update",
+    "kind" : "record",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  } ]
+}

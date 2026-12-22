@@ -1,0 +1,65 @@
+{
+  "name" : "Mode",
+  "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode",
+  "packageName" : "io.fluxzero.common",
+  "kind" : "enum",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : "DIRECTORY registers the parent. FILE reads only the named path on a timer. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Enum<io.fluxzero.common.FileWatcher.Mode>",
+  "interfaces" : [ ],
+  "fields" : [ ],
+  "constructors" : [ {
+    "name" : "Mode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode#Mode",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "valueOf",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode#valueOf",
+    "returnType" : "io.fluxzero.common.FileWatcher.Mode",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "values",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode#values",
+    "returnType" : "io.fluxzero.common.FileWatcher.Mode[]",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ {
+    "name" : "DIRECTORY",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode.DIRECTORY",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "FILE",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode.FILE",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

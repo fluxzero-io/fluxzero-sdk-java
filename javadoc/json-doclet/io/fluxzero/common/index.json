@@ -85,6 +85,61 @@
     "qualifiedName" : "io.fluxzero.common.FileUtils",
     "kind" : "class"
   }, {
+    "file" : "FileWatcher.json",
+    "name" : "FileWatcher",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher",
+    "kind" : "class"
+  }, {
+    "file" : "FileWatcher.Change.json",
+    "name" : "FileWatcher.Change",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Change",
+    "kind" : "interface"
+  }, {
+    "file" : "FileWatcher.Directory.json",
+    "name" : "FileWatcher.Directory",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Directory",
+    "kind" : "class"
+  }, {
+    "file" : "FileWatcher.FileRefreshed.json",
+    "name" : "FileWatcher.FileRefreshed",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$FileRefreshed",
+    "kind" : "record"
+  }, {
+    "file" : "FileWatcher.FileRemoved.json",
+    "name" : "FileWatcher.FileRemoved",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$FileRemoved",
+    "kind" : "record"
+  }, {
+    "file" : "FileWatcher.Limits.json",
+    "name" : "FileWatcher.Limits",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Limits",
+    "kind" : "record"
+  }, {
+    "file" : "FileWatcher.Mode.json",
+    "name" : "FileWatcher.Mode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Mode",
+    "kind" : "enum"
+  }, {
+    "file" : "FileWatcher.Service.json",
+    "name" : "FileWatcher.Service",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Service",
+    "kind" : "class"
+  }, {
+    "file" : "FileWatcher.Settings.json",
+    "name" : "FileWatcher.Settings",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings",
+    "kind" : "record"
+  }, {
+    "file" : "FileWatcher.Status.json",
+    "name" : "FileWatcher.Status",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Status",
+    "kind" : "enum"
+  }, {
+    "file" : "FileWatcher.Update.json",
+    "name" : "FileWatcher.Update",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Update",
+    "kind" : "record"
+  }, {
     "file" : "Guarantee.json",
     "name" : "Guarantee",
     "qualifiedName" : "io.fluxzero.common.Guarantee",
@@ -114,6 +169,11 @@
     "name" : "Leaf",
     "qualifiedName" : "io.fluxzero.common.Leaf",
     "kind" : "interface"
+  }, {
+    "file" : "LogMarkers.json",
+    "name" : "LogMarkers",
+    "qualifiedName" : "io.fluxzero.common.LogMarkers",
+    "kind" : "class"
   }, {
     "file" : "MemoizingBiFunction.json",
     "name" : "MemoizingBiFunction",
@@ -253,6 +313,11 @@
     "file" : "TimingUtils.json",
     "name" : "TimingUtils",
     "qualifiedName" : "io.fluxzero.common.TimingUtils",
+    "kind" : "class"
+  }, {
+    "file" : "WatchedFile.json",
+    "name" : "WatchedFile",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile",
     "kind" : "class"
   } ],
   "subdirectories" : [ {

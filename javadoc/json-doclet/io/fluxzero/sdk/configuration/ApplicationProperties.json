@@ -77,6 +77,30 @@
     "documentation" : "Annotation-independent search profile; environment variable FLUXZERO_SEARCH_COLLECTION_VALUES. ",
     "constantValue" : "fluxzero.search.collectionValues"
   }, {
+    "name" : "CONFIG_REFRESH_INTERVAL_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.CONFIG_REFRESH_INTERVAL_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " ISO-8601 check interval ({@code FLUXZERO_CONFIG_REFRESH_INTERVAL}). In FILE mode and during\n fallback this sets the single polling interval (default PT10S). With directory notifications\n it enables an extra periodic check, disabled by default.\n",
+    "constantValue" : "fluxzero.config.refreshInterval"
+  }, {
+    "name" : "CONFIG_RELOAD_ERROR_AFTER_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.CONFIG_RELOAD_ERROR_AFTER_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Delay before reporting a persistent reload failure. PT10S by default, PT0S for WARN only.\n Environment variable FLUXZERO_CONFIG_RELOAD_ERROR_AFTER. The last accepted values never expire.\n",
+    "constantValue" : "fluxzero.config.reloadErrorAfter"
+  }, {
+    "name" : "CONFIG_WATCH_MODE_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.CONFIG_WATCH_MODE_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Parent notifications (DIRECTORY, default) or file-only checks (FILE). FLUXZERO_CONFIG_WATCH_MODE. ",
+    "constantValue" : "fluxzero.config.watchMode"
+  }, {
     "name" : "DEFAULTS_VERSION_FORMAT",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.DEFAULTS_VERSION_FORMAT",
     "type" : "java.time.format.DateTimeFormatter",
@@ -820,6 +844,22 @@
     "varArgs" : false,
     "documentation" : "Resolves Graph strictness from the application's own property source. "
   }, {
+    "name" : "liveSource",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#liveSource",
+    "returnType" : "io.fluxzero.common.application.DecryptingPropertySource",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "mapProperty",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#mapProperty",
     "returnType" : "T",
@@ -978,6 +1018,28 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "refresh",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#refresh",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Immediately checks the current application's watched files. Returns true if any change was\n applied, including removal of an optional layer. Each file is accepted as a unit. A failed\n consumer validation preserves the last accepted version of that entire file. Separate files\n and lookups do not form a transaction.\n"
+  }, {
+    "name" : "reloadMetrics",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#reloadMetrics",
+    "returnType" : "java.util.Map<java.lang.Integer,io.fluxzero.common.FileWatcher.Update>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the last content outcome for each watched file in this application, indexed from one\n in configured order. Fixed entries are skipped. The result is empty without live configuration.\n Unchanged checks and notification availability do not replace the last content outcome.\n <p>\n This local snapshot contains no paths, property values or hashes. Calling it never reads the\n filesystem, logs or publishes a metric. Here {@code appliedAt} records property activation.\n Initial files share one activation time after joint validation. Rejection preserves this time.\n A direct file subscription instead records when its own consumer accepted the delivery.\n\n @see #refresh()\n @see FileWatcher.Update\n"
+  }, {
     "name" : "replayActiveUserFallback",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#replayActiveUserFallback",
     "returnType" : "boolean",
@@ -1068,6 +1130,33 @@
     "varArgs" : false,
     "documentation" : " Substitutes placeholders in the properties using current property values.\n <p>Placeholders use the syntax {@code ${propertyName}}.\n"
   }, {
+    "name" : "watchSettings",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#watchSettings",
+    "returnType" : "io.fluxzero.common.FileWatcher.Settings",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "watchedProperties",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#watchedProperties",
+    "returnType" : "java.util.Optional<io.fluxzero.sdk.configuration.WatchedProperties>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "webForbiddenStatus",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#webForbiddenStatus",
     "returnType" : "boolean",
@@ -1097,5 +1186,11 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "FixtureSource",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties$FixtureSource",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "public", "static" ],
+    "annotations" : [ ]
+  } ]
 }

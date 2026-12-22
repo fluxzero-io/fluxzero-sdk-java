@@ -1,0 +1,145 @@
+{
+  "name" : "LiveFiles",
+  "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles",
+  "packageName" : "io.fluxzero.common.application",
+  "kind" : "class",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.RequiredArgsConstructor",
+    "values" : {
+      "access" : "PRIVATE"
+    }
+  } ],
+  "documentation" : "The selected local files and their position in this application's property chain. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "base",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles.base",
+    "type" : "io.fluxzero.common.application.DecryptingPropertySource",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "fileLayer",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles.fileLayer",
+    "type" : "io.fluxzero.common.application.DefaultPropertySource.FileLayer",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "locations",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles.locations",
+    "type" : "java.util.List<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.ConfigLocation>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "settings",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles.settings",
+    "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.Settings",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "LiveFiles",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles#LiveFiles",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "fixedLayers",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles#fixedLayers",
+    "returnType" : "java.util.Properties[]",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Startup snapshots in declaration order. Live slots are filled on first delivery. "
+  }, {
+    "name" : "limits",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles#limits",
+    "returnType" : "io.fluxzero.common.FileWatcher.Limits",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Retains the limits used by the initial read, even when the file defines these properties. "
+  }, {
+    "name" : "read",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles#read",
+    "returnType" : "java.util.Properties",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "change",
+      "type" : "io.fluxzero.common.FileWatcher.Change",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : "Parses the delivered bytes or removes an optional file's overrides. "
+  }, {
+    "name" : "resolve",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles#resolve",
+    "returnType" : "io.fluxzero.common.application.DecryptingPropertySource",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "layers",
+      "type" : "java.util.Properties[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "startup",
+      "type" : "java.util.Map<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Resolve every declaration of a live file, including values hidden by higher-priority sources.\n Validate each layer against the same effective snapshot, including references across files.\n Placeholders and direct lookups retain the supplied startup values, including absent settings\n represented by null. Reject the file if a value cannot be decrypted.\n For sources that substitute placeholders, a missing key without a default rejects a watched\n declaration unless {@value #CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY} is false.\n Each pass over a layer or the effective values allows 65,536 substitutions and 2,097,152 substituted UTF-16 code units.\n"
+  }, {
+    "name" : "watchedPath",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles#watchedPath",
+    "returnType" : "java.nio.file.Path",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "index",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Path at a zero-based position, or null for a fixed layer. "
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

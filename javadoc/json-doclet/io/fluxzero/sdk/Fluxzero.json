@@ -3723,6 +3723,53 @@
     "varArgs" : false,
     "documentation" : " Returns the UserProvider used by Fluxzero to authenticate users. May be {@code null} if user authentication is\n disabled.\n"
   }, {
+    "name" : "watchFile",
+    "qualifiedName" : "io.fluxzero.sdk.Fluxzero#watchFile",
+    "returnType" : "io.fluxzero.common.WatchedFile",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onChange",
+      "type" : "io.fluxzero.common.ThrowingConsumer<io.fluxzero.common.FileWatcher.Change>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Watch one local file until cancellation or SDK shutdown. The callback receives the initial\n state synchronously, including absence. Registration does not propagate the calling request's\n {@link ThreadLocalContext} to the callback. This instance is current during callbacks, including\n those on a background thread. Validate before changing application state. Throwing rejects the delivery.\n A rejected initial delivery still returns a handle. For a required file, reject removal in the\n callback and cancel the handle if {@link WatchedFile#lastUpdate()} is null or its\n {@link FileWatcher.Update#appliedRevision()} is zero before proceeding.\n\n @see FileWatcher#watch(Path, ThrowingConsumer)\n"
+  }, {
+    "name" : "watchFile",
+    "qualifiedName" : "io.fluxzero.sdk.Fluxzero#watchFile",
+    "returnType" : "io.fluxzero.common.WatchedFile",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "onChange",
+      "type" : "io.fluxzero.common.ThrowingConsumer<io.fluxzero.common.FileWatcher.Change>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "observer",
+      "type" : "java.util.function.Consumer<io.fluxzero.common.FileWatcher.Update>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Watch one file with a delivery observer. A null observer logs diagnostics through SLF4J.\n Custom clients can opt in by delegating to a {@link FileWatcher} that they own and close.\n"
+  }, {
     "name" : "webRequestGateway",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#webRequestGateway",
     "returnType" : "io.fluxzero.sdk.publishing.WebRequestGateway",

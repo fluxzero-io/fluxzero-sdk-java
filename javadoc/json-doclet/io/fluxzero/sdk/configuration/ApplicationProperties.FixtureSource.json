@@ -1,0 +1,18 @@
+{
+  "name" : "FixtureSource",
+  "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties$FixtureSource",
+  "packageName" : "io.fluxzero.sdk.configuration",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " Internal marker shared with the test JAR. Only the initial successful file loads of a\n {@code TestFixture} use DEBUG. Later changes and failures retain their usual levels.\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ "io.fluxzero.common.application.PropertySource.Decorator" ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

@@ -1,0 +1,673 @@
+{
+  "name" : "WatchedFile",
+  "qualifiedName" : "io.fluxzero.common.WatchedFile",
+  "packageName" : "io.fluxzero.common",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.RequiredArgsConstructor",
+    "values" : {
+      "access" : "PACKAGE"
+    }
+  } ],
+  "documentation" : " One subscription to a logical file. Checks are serialized per subscription. Cancelling it\n leaves other subscribers running, including subscribers to the same path.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ "io.fluxzero.common.Registration" ],
+  "fields" : [ {
+    "name" : "CHECKS",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.CHECKS",
+    "type" : "java.util.concurrent.Executor",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "alias",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.alias",
+    "type" : "java.nio.file.Path",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "applied",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.applied",
+    "type" : "byte[]",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "appliedAt",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.appliedAt",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "appliedRevision",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.appliedRevision",
+    "type" : "long",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "closed",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.closed",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "delivering",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.delivering",
+    "type" : "java.lang.ScopedValue<io.fluxzero.common.FileWatcher>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "escalation",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.escalation",
+    "type" : "io.fluxzero.common.Registration",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "escalationDue",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.escalationDue",
+    "type" : "long",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "failure",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.failure",
+    "type" : "io.fluxzero.common.FileWatcher.Status",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "failures",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.failures",
+    "type" : "long",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "lastUpdate",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.lastUpdate",
+    "type" : "io.fluxzero.common.FileWatcher.Update",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "missing",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.missing",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "modifiedAt",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.modifiedAt",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "notices",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.notices",
+    "type" : "java.util.EnumSet<io.fluxzero.common.FileWatcher.Status>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "notifyUnchanged",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.notifyUnchanged",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "observedAt",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.observedAt",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "onChange",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.onChange",
+    "type" : "io.fluxzero.common.ThrowingConsumer<io.fluxzero.common.FileWatcher.Change>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "onUpdate",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.onUpdate",
+    "type" : "java.util.function.Consumer<io.fluxzero.common.FileWatcher.Update>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "owner",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.owner",
+    "type" : "io.fluxzero.common.FileWatcher",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "path",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.path",
+    "type" : "java.nio.file.Path",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "pending",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.pending",
+    "type" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "received",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.received",
+    "type" : "byte[]",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "removed",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.removed",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "revision",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.revision",
+    "type" : "long",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "running",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile.running",
+    "type" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "WatchedFile",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#WatchedFile",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "aliasOf",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#aliasOf",
+    "returnType" : "java.nio.file.Path",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "cancel",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#cancel",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "check",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#check",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "notifyUnchanged",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "close",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#close",
+    "returnType" : "io.fluxzero.common.Registration",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "deliver",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#deliver",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "change",
+      "type" : "io.fluxzero.common.FileWatcher.Change",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "changed",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "digest",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#digest",
+    "returnType" : "byte[]",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.SneakyThrows",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "content",
+      "type" : "byte[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "enqueue",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#enqueue",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "wait",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "escalate",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#escalate",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "id",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "fail",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#fail",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "reason",
+      "type" : "io.fluxzero.common.FileWatcher.Status",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "changed",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "follow",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#follow",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "next",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "lastUpdate",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#lastUpdate",
+    "returnType" : "io.fluxzero.common.FileWatcher.Update",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " The latest delivery or failure, available as soon as registration returns. Unchanged checks and\n changes in notification availability do not displace the last content outcome. Returns null\n only if the watcher closed before the first delivery finished.\n"
+  }, {
+    "name" : "localName",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#localName",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "name",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "notice",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#notice",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "status",
+      "type" : "io.fluxzero.common.FileWatcher.Status",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "read",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#read",
+    "returnType" : "io.fluxzero.common.FileWatcher.FileRefreshed",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxBytes",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "subscription",
+      "type" : "io.fluxzero.common.WatchedFile",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "readBounded",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#readBounded",
+    "returnType" : "byte[]",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "java.io.InputStream",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxBytes",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "readProjection",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#readProjection",
+    "returnType" : "io.fluxzero.common.FileWatcher.FileRefreshed",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "alias",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxBytes",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "recover",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#recover",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "refresh",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#refresh",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Recheck this subscription and wait for delivery. Returns false after cancellation or for a recursive check. "
+  }, {
+    "name" : "refreshAll",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#refreshAll",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "files",
+      "type" : "java.util.Collection<io.fluxzero.common.WatchedFile>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Request all checks before waiting for any. Returns true if at least one delivery succeeded.\n Callbacks never wait on their own watcher or an already busy subscription on another watcher.\n Use {@link #requestRefresh()} to request a follow-up check in those cases.\n"
+  }, {
+    "name" : "report",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#report",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "status",
+      "type" : "io.fluxzero.common.FileWatcher.Status",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "report",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#report",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "status",
+      "type" : "io.fluxzero.common.FileWatcher.Status",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "notify",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "request",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#request",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Boolean>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "notify",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "requestRefresh",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#requestRefresh",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Queue one check without waiting. Safe from callbacks, repeated requests may coalesce. "
+  }, {
+    "name" : "run",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#run",
+    "returnType" : "void",
+    "modifiers" : [ "synchronized" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "unchanged",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#unchanged",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "notify",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "validate",
+    "qualifiedName" : "io.fluxzero.common.WatchedFile#validate",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "attributes",
+      "type" : "java.nio.file.attribute.BasicFileAttributes",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "maxBytes",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

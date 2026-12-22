@@ -28,7 +28,7 @@
     "name" : "flattenJsonProperties",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroPropertiesSource#flattenJsonProperties",
     "returnType" : "void",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ {
       "annotationType" : "lombok.SneakyThrows",
       "values" : {}
@@ -47,6 +47,11 @@
     }, {
       "name" : "node",
       "type" : "com.fasterxml.jackson.databind.JsonNode",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "strict",
+      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

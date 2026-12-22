@@ -3,9 +3,9 @@
   "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation",
   "packageName" : "io.fluxzero.common.application",
   "kind" : "record",
-  "modifiers" : [ "final", "private", "static" ],
+  "modifiers" : [ "final", "static" ],
   "annotations" : [ ],
-  "documentation" : null,
+  "documentation" : "One explicit file or classpath entry. Classpath entries are snapshots. ",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
@@ -25,15 +25,28 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "watched",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation.watched",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "ConfigLocation",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation#ConfigLocation",
-    "modifiers" : [ "private" ],
+    "modifiers" : [ ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
       "name" : "optional",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "watched",
       "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
@@ -102,6 +115,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "path",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation#path",
+    "returnType" : "java.nio.file.Path",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the local file, or null for a classpath entry. "
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation#toString",
     "returnType" : "java.lang.String",
@@ -123,6 +147,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "watched",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation#watched",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
@@ -133,6 +168,11 @@
   }, {
     "name" : "value",
     "type" : "java.lang.String",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "watched",
+    "type" : "boolean",
     "annotations" : [ ],
     "documentation" : null
   } ],

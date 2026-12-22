@@ -1,0 +1,242 @@
+{
+  "name" : "Settings",
+  "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings",
+  "packageName" : "io.fluxzero.common",
+  "kind" : "record",
+  "modifiers" : [ "final", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " @param mode whether parent directory notifications are allowed\n @param refreshInterval optional extra check, or the file-only polling interval. The latter defaults to 10 seconds.\n @param errorAfter delay before one error per outage. Timer rejection escalates immediately. Zero disables escalation.\n @param limits read limits shared by all subscriptions on this watcher\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "DEFAULTS",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings.DEFAULTS",
+    "type" : "io.fluxzero.common.FileWatcher.Settings",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Parent notifications only, with one error after ten seconds of continuous failure. ",
+    "constantValue" : null
+  }, {
+    "name" : "errorAfter",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings.errorAfter",
+    "type" : "java.time.@lombok.NonNull Duration",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "limits",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings.limits",
+    "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Limits",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "mode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings.mode",
+    "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Mode",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "refreshInterval",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings.refreshInterval",
+    "type" : "java.time.Duration",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "Settings",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#Settings",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "mode",
+      "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Mode",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "refreshInterval",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "errorAfter",
+      "type" : "java.time.@lombok.NonNull Duration",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "limits",
+      "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Limits",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "Settings",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#Settings",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "mode",
+      "type" : "io.fluxzero.common.FileWatcher.Mode",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "refreshInterval",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "errorAfter",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Uses the default read limits. "
+  } ],
+  "methods" : [ {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "errorAfter",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#errorAfter",
+    "returnType" : "java.time.@lombok.NonNull Duration",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "limits",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#limits",
+    "returnType" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Limits",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "mode",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#mode",
+    "returnType" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Mode",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "refreshInterval",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#refreshInterval",
+    "returnType" : "java.time.Duration",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.common.FileWatcher$Settings#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "errorAfter",
+    "type" : "java.time.@lombok.NonNull Duration",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "limits",
+    "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Limits",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "mode",
+    "type" : "io.fluxzero.common.FileWatcher.@lombok.NonNull Mode",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "refreshInterval",
+    "type" : "java.time.Duration",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

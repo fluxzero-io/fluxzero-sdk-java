@@ -1,0 +1,45 @@
+{
+  "name" : "Decorator",
+  "qualifiedName" : "io.fluxzero.common.application.PropertySource$Decorator",
+  "packageName" : "io.fluxzero.common.application",
+  "kind" : "interface",
+  "modifiers" : [ "abstract", "public", "static" ],
+  "annotations" : [ ],
+  "documentation" : " A wrapper that keeps its precedence and behavior when the SDK replaces the configured file layer.\n Implement this for custom wrappers around the default source. Ordinary lookup-only sources\n need no wrapper contract. Validation looks up declared names. A decorator that validates\n values should also handle the aliases it accepts, for example both {@code port} and {@code PORT}.\n",
+  "typeParameters" : [ ],
+  "superClass" : null,
+  "interfaces" : [ "io.fluxzero.common.application.PropertySource" ],
+  "fields" : [ ],
+  "constructors" : [ ],
+  "methods" : [ {
+    "name" : "base",
+    "qualifiedName" : "io.fluxzero.common.application.PropertySource$Decorator#base",
+    "returnType" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The wrapped source. Its position in the chain is fixed when the application starts. "
+  }, {
+    "name" : "withBase",
+    "qualifiedName" : "io.fluxzero.common.application.PropertySource$Decorator#withBase",
+    "returnType" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "base",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Recreates this wrapper around the specified snapshot, leaving the original unchanged. "
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

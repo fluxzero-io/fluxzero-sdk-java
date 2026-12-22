@@ -8,11 +8,19 @@
     "annotationType" : "lombok.extern.slf4j.Slf4j",
     "values" : {}
   } ],
-  "documentation" : " A {@link PropertySource} that loads extra configuration from locations declared through\n {@value #CONFIG_LOCATIONS_PROPERTY}.\n <p>\n The property can be set as an environment variable or JVM system property. Multiple locations can be separated with\n commas. Supported locations are {@code file:/path/to/config.properties}, plain file paths, and\n {@code classpath:config.properties}. Prefix a location with {@code optional:} to ignore it when it does not exist.\n Later locations override earlier locations. Property-style names can also be supplied using conventional environment\n variable names; for example, {@code FLUXZERO_API_TOKEN} can be read as {@code fluxzero.api.token}. An exact property\n name takes priority when both forms exist.\n",
+  "documentation" : " A {@link PropertySource} that loads extra configuration from locations declared through\n {@value #CONFIG_LOCATIONS_PROPERTY}.\n <p>\n The property can be set as an environment variable or JVM system property. Multiple locations can be separated with\n commas. Supported locations are {@code file:/path/to/config.properties}, plain file paths, and\n {@code classpath:config.properties}. Prefix a location with {@code optional:} to ignore it when it does not exist.\n For custom lookup behavior around a live file source, implement {@link PropertySource.Decorator}\n so the SDK can replace the file layer without changing precedence.\n Prefix a local path with {@code watch:} or {@code watch:optional:} to opt into SDK reload.\n The read limit (default 1 MiB) applies only to watched files, even in a list that also contains static files.\n One instance can follow multiple files in one list. Composing two independent live lists with\n {@link PropertySource#andThen(PropertySource)} fails at SDK startup. Fixed sources retain their position.\n Direct lookups return raw values. {@link DefaultPropertySource} resolves placeholders around this layer.\n Later locations override earlier locations. Property-style names can also be supplied using conventional environment\n variable names; for example, {@code FLUXZERO_API_TOKEN} can be read as {@code fluxzero.api.token}. An exact property\n name takes priority when both forms exist.\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.common.application.JavaPropertiesSource",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " By default, an unresolved placeholder rejects a watched declaration. To allow templates in all\n watched files in this list, set {@code FLUXZERO_CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS=false}\n before loading the files. Resolvable values still undergo substitution.\n",
+    "constantValue" : "fluxzero.config.failOnUnresolvedPlaceholders"
+  }, {
     "name" : "CONFIG_LOCATIONS_PROPERTY",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY",
     "type" : "java.lang.String",
@@ -28,6 +36,70 @@
     "annotations" : [ ],
     "documentation" : " Lower-case system property alias for {@link #CONFIG_LOCATIONS_PROPERTY}.\n",
     "constantValue" : "fluxzero.config.locations"
+  }, {
+    "name" : "CONFIG_MAX_CONCURRENT_READS_PROPERTY",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.CONFIG_MAX_CONCURRENT_READS_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Concurrent reads per watcher. Environment variable FLUXZERO_CONFIG_MAX_CONCURRENT_READS. ",
+    "constantValue" : "fluxzero.config.maxConcurrentReads"
+  }, {
+    "name" : "CONFIG_MAX_FILE_BYTES_PROPERTY",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.CONFIG_MAX_FILE_BYTES_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Maximum bytes per watched file. Environment variable FLUXZERO_CONFIG_MAX_FILE_BYTES. ",
+    "constantValue" : "fluxzero.config.maxFileBytes"
+  }, {
+    "name" : "fixed",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.fixed",
+    "type" : "java.util.Properties[]",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "live",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.live",
+    "type" : "boolean",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "locations",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.locations",
+    "type" : "java.util.List<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.ConfigLocation>",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "resolver",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.resolver",
+    "type" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "settings",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.settings",
+    "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.Settings",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "substituting",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.substituting",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "FluxzeroAdditionalPropertiesSource",
@@ -38,7 +110,82 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Creates a source backed by the configured additional locations.\n"
+    "documentation" : "Loads the configured sources in declaration order. "
+  }, {
+    "name" : "FluxzeroAdditionalPropertiesSource",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#FluxzeroAdditionalPropertiesSource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "resources",
+      "type" : "io.fluxzero.common.application.PropertySource[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "FluxzeroAdditionalPropertiesSource",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#FluxzeroAdditionalPropertiesSource",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "locations",
+      "type" : "java.util.List<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.ConfigLocation>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "properties",
+      "type" : "java.util.Properties",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resources",
+      "type" : "io.fluxzero.common.application.PropertySource[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "FluxzeroAdditionalPropertiesSource",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#FluxzeroAdditionalPropertiesSource",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "properties",
+      "type" : "java.util.Properties",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "FluxzeroAdditionalPropertiesSource",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#FluxzeroAdditionalPropertiesSource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "properties",
+      "type" : "java.util.Properties",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "startup",
+      "type" : "java.util.Map<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "methods" : [ {
     "name" : "filePath",
@@ -50,6 +197,54 @@
     "parameters" : [ {
       "name" : "location",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "liveFiles",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#liveFiles",
+    "returnType" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.LiveFiles",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Binds one live file layer to the supplied chain and its encryption. Returns null for static configuration. "
+  }, {
+    "name" : "liveLayer",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#liveLayer",
+    "returnType" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "liveLocations",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#liveLocations",
+    "returnType" : "java.util.List<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.ConfigLocation>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "original",
+      "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -75,17 +270,6 @@
       "annotations" : [ ]
     } ],
     "thrownTypes" : [ "java.lang.Exception" ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "loadAdditionalProperties",
-    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#loadAdditionalProperties",
-    "returnType" : "java.util.Properties",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ ],
-    "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
   }, {
@@ -124,22 +308,6 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "loadLocations",
-    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#loadLocations",
-    "returnType" : "java.util.Properties",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "locations",
-      "type" : "java.lang.String",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
     "name" : "loadRequiredLocation",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#loadRequiredLocation",
     "returnType" : "java.util.Properties",
@@ -156,32 +324,123 @@
     "varArgs" : false,
     "documentation" : null
   }, {
-    "name" : "putAll",
-    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#putAll",
-    "returnType" : "void",
+    "name" : "loadWatched",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#loadWatched",
+    "returnType" : "java.util.Properties",
     "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "result",
-      "type" : "java.util.Properties",
+      "name" : "location",
+      "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.ConfigLocation",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "properties",
-      "type" : "java.util.Properties",
+      "name" : "limits",
+      "type" : "io.fluxzero.common.FileWatcher.Limits",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "locations",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#locations",
+    "returnType" : "java.util.List<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource.ConfigLocation>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "locations",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Parses the same ordered, optionally prefixed locations as the startup source. "
+  }, {
+    "name" : "overlay",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#overlay",
+    "returnType" : "io.fluxzero.common.application.DecryptingPropertySource",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "base",
+      "type" : "io.fluxzero.common.application.DecryptingPropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "fileLayer",
+      "type" : "io.fluxzero.common.application.DefaultPropertySource.FileLayer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "parse",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#parse",
+    "returnType" : "java.util.Properties",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "path",
+      "type" : "java.nio.file.Path",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "contents",
+      "type" : "byte[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : " Parse one bounded file snapshot without reopening its path. A file can declare up to 16,384\n properties with at most 2,097,152 UTF-16 code units in flattened keys and values.\n Blank keys, duplicate declarations and JSON null properties are rejected.\n"
+  }, {
+    "name" : "readLimits",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource#readLimits",
+    "returnType" : "io.fluxzero.common.FileWatcher.Limits",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Resolves positive startup limits from the source that supplies the file list. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
     "name" : "ConfigLocation",
     "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$ConfigLocation",
+    "kind" : "record",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "LiveFiles",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$LiveFiles",
+    "kind" : "class",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.RequiredArgsConstructor",
+      "values" : {
+        "access" : "PRIVATE"
+      }
+    } ]
+  }, {
+    "name" : "Settings",
+    "qualifiedName" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource$Settings",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]

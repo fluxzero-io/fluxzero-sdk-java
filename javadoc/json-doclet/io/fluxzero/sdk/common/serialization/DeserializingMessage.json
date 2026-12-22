@@ -1307,6 +1307,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns this message after removing one framework context value using copy-on-write semantics. Other messages\n derived from the same source retain their context.\n"
+  }, {
+    "name" : "withoutRequest",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#withoutRequest",
+    "returnType" : "T",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "task",
+      "type" : "java.util.function.Supplier<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Run independent SDK work on this thread without inheriting or completing the caller's batch.\n @hidden\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

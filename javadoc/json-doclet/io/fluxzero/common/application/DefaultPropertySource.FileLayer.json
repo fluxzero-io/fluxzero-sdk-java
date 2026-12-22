@@ -1,0 +1,245 @@
+{
+  "name" : "FileLayer",
+  "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer",
+  "packageName" : "io.fluxzero.common.application",
+  "kind" : "record",
+  "modifiers" : [ "final", "static" ],
+  "annotations" : [ ],
+  "documentation" : "Locate the file layer once. Snapshots rebuild only its enclosing wrappers and joins. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "decrypt",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer.decrypt",
+    "type" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "direct",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer.direct",
+    "type" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "original",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer.original",
+    "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "snapshot",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer.snapshot",
+    "type" : "java.util.function.Function<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource,io.fluxzero.common.application.PropertySource>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "FileLayer",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#FileLayer",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "original",
+      "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "snapshot",
+      "type" : "java.util.function.Function<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource,io.fluxzero.common.application.PropertySource>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "FileLayer",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#FileLayer",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "original",
+      "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "snapshot",
+      "type" : "java.util.function.Function<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource,io.fluxzero.common.application.PropertySource>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "decrypt",
+      "type" : "java.util.function.Function<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "decrypt",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#decrypt",
+    "returnType" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "original",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#original",
+    "returnType" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "snapshot",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#snapshot",
+    "returnType" : "java.util.function.Function<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource,io.fluxzero.common.application.PropertySource>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "thenDecrypt",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#thenDecrypt",
+    "returnType" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "encryption",
+      "type" : "io.fluxzero.common.encryption.Encryption",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "validator",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#validator",
+    "returnType" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "encryption",
+      "type" : "io.fluxzero.common.encryption.Encryption",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "wrap",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#wrap",
+    "returnType" : "io.fluxzero.common.application.DefaultPropertySource.FileLayer",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.DecryptingPropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "wrap",
+    "qualifiedName" : "io.fluxzero.common.application.DefaultPropertySource$FileLayer#wrap",
+    "returnType" : "io.fluxzero.common.application.DefaultPropertySource.FileLayer",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "wrapper",
+      "type" : "java.util.function.UnaryOperator<io.fluxzero.common.application.PropertySource>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "decrypt",
+    "type" : "java.util.function.Function<java.lang.String,java.lang.String>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "original",
+    "type" : "io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "snapshot",
+    "type" : "java.util.function.Function<io.fluxzero.common.application.FluxzeroAdditionalPropertiesSource,io.fluxzero.common.application.PropertySource>",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}
