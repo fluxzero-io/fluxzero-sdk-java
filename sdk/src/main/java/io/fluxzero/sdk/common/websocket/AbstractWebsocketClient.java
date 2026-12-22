@@ -103,7 +103,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static com.fasterxml.jackson.databind.DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE;
@@ -524,9 +523,20 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         return sendRequest(request, resultContext, null);
     }
 
-    /** Creates a nonblocking selector for additional read-only sessions at this endpoint, once per client. */
-    protected final Supplier<WebsocketSession> additionalReadSessions(int count) {
-        return sessionPool.additionalSessions(count, connectOnce);
+    /**
+     * Select an established extra peer without waiting for a handshake. Keep its tracker claim alive until
+     * the supplied batch completion, independently of any outstanding wire requests.
+     */
+    protected final Function<CompletableFuture<Void>, WebsocketSession> additionalReadSessions(
+            int count, TaskScheduler idleScheduler) {
+        TaskScheduler scheduler = idleScheduler == null ? pingScheduler : idleScheduler;
+        var select = sessionPool.additionalSessions(count, connectOnce, scheduler, session ->
+                closeWithTimeout(session, new WebsocketCloseReason(WebsocketCloseReason.NORMAL_CLOSURE,
+                                                                  "Idle replay session")));
+        return completion -> {
+            WebsocketSession session = select.get();
+            return session != null && SessionPool.retainUntil(session, completion) ? session : null;
+        };
     }
 
     /** Prefer this established peer for the first read attempt. A disconnect uses normal request recovery. */
@@ -1482,6 +1492,10 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     protected void abort(WebsocketSession session, String reason) {
         WebsocketCloseReason closeReason = new WebsocketCloseReason(WebsocketCloseReason.UNEXPECTED_CONDITION, reason);
         log(Level.WARN, "Closing session {} due to {}", getNegotiatedSessionId(session), reason);
+        closeWithTimeout(session, closeReason);
+    }
+
+    private void closeWithTimeout(WebsocketSession session, WebsocketCloseReason closeReason) {
         CompletableFuture<Void> closeFuture;
         try {
             closeFuture = session.closeAsync(closeReason);
@@ -1912,7 +1926,8 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         private boolean enqueueSelected(SendAttempt attempt) {
             // Pair registration and queue admission with handleClose. Never open a connection under this lock.
             synchronized (sessionBacklogs) {
-                if (closed.get() || !attempt.session().isOpen()) {
+                if (closed.get() || !attempt.session().isOpen()
+                    || !SessionPool.retainUntil(attempt.session(), result)) {
                     return false;
                 }
                 register(attempt.session());

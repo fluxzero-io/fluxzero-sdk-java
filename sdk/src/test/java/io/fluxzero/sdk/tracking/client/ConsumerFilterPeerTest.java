@@ -15,7 +15,11 @@
 
 package io.fluxzero.sdk.tracking.client;
 
+import io.fluxzero.common.DelegatingClock;
+import io.fluxzero.common.DirectExecutorService;
 import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.InMemoryTaskScheduler;
+import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.Command;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.VoidResult;
@@ -46,6 +50,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URI;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
@@ -225,6 +232,72 @@ class ConsumerFilterPeerTest {
         } finally { owner.shutDown(); }
     }
 
+    @Test
+    void idleCloseWaitsForHandlerAndStoredPositionBeforeReleasingItsSegment() throws Exception {
+        var clock = new DelegatingClock();
+        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        var scheduler = new InMemoryTaskScheduler("replay", clock, DirectExecutorService.newInstance(), false);
+        var owner = owner(1, 1);
+        var handling = new CountDownLatch(1);
+        var resume = new CompletableFuture<Void>();
+        try (var client = new PeerClient(owner, List.of(true, true), scheduler)) {
+            var ordinary = client.peers.getFirst();
+            var replay = client.peers.getLast();
+            when(replay.session.closeAsync(any())).thenReturn(CompletableFuture.completedFuture(null));
+            var config = ConsumerConfiguration.builder().name("slow").threads(1).build();
+            var worker = DefaultTracker.start(messages -> {
+                if (resume.isDone()) {
+                    DefaultTracker.currentTracker().orElseThrow().cancel();
+                } else {
+                    handling.countDown();
+                    resume.join();
+                }
+            }, config, client);
+            try {
+                ordinary.acknowledge(ordinary.nextRead(), progress(10, false));
+                ordinary.confirm(ordinary.nextStore(10));
+                Read fallback = ordinary.nextRead();
+                client.awaitPeers(2);
+                ordinary.acknowledge(fallback, progress(20, false));
+                ordinary.confirm(ordinary.nextStore(20));
+                var message = new SerializedMessage(new Data<>(new byte[0], "Hit", 0, Data.JSON_FORMAT),
+                                                    Metadata.empty(), "slow", 0L);
+                message.setIndex(21L);
+                // Complete all wire callbacks before advancing time. Only the handler should keep the peer alive.
+                client.completeReplay(replay.nextRead(), new MessageBatch(new int[]{0, 128}, List.of(message), 21L,
+                                                                         Position.newPosition(), true));
+                assertTrue(handling.await(2, TimeUnit.SECONDS));
+                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(301), ZoneOffset.UTC));
+                verify(replay.session, never()).closeAsync(any());
+                resume.complete(null);
+                var store = ordinary.nextStore(21);
+                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(602), ZoneOffset.UTC));
+                verify(replay.session, never()).closeAsync(any());
+                ordinary.confirm(store);
+                Read live = ordinary.nextRead();
+                assertEquals(21L, live.getLastIndex());
+                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(901), ZoneOffset.UTC));
+                verify(replay.session, never()).closeAsync(any());
+                clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(902), ZoneOffset.UTC));
+                verify(replay.session).closeAsync(any());
+                assertEquals(2, client.connections.get());
+                verify(ordinary.session, never()).closeAsync(any());
+                message.setIndex(22L);
+                ordinary.acknowledge(live, new MessageBatch(new int[]{0, 128}, List.of(message), 22L,
+                                                            Position.newPosition(), true));
+                ordinary.confirm(ordinary.nextStore(22));
+                var disconnect = ordinary.commands.poll(2, TimeUnit.SECONDS);
+                ordinary.confirm(assertInstanceOf(DisconnectTracker.class, disconnect));
+            } finally {
+                resume.complete(null);
+                worker.cancel();
+            }
+        } finally {
+            scheduler.shutdown();
+            owner.shutDown();
+        }
+    }
+
     private static MessageBatch progress(long index, boolean caughtUp) {
         return new MessageBatch(new int[]{0, 128}, List.of(), index, Position.newPosition(), caughtUp);
     }
@@ -331,7 +404,11 @@ class ConsumerFilterPeerTest {
         volatile boolean delayConnection;
 
         PeerClient(WebSocketClient owner, List<Boolean> support) {
-            super(URI.create("ws://localhost:1/tracking"), owner, EVENT, null, false);
+            this(owner, support, null);
+        }
+
+        PeerClient(WebSocketClient owner, List<Boolean> support, TaskScheduler scheduler) {
+            super(URI.create("ws://localhost:1/tracking"), owner, EVENT, null, false, scheduler);
             peers = support.stream().map(supported -> new Peer(this, supported)).toList();
         }
 
@@ -366,6 +443,10 @@ class ConsumerFilterPeerTest {
                 closePeer(peers.getLast());
             }
             return adapted;
+        }
+
+        void completeReplay(Read read, MessageBatch batch) {
+            handleResult(new ReadResult(read.getRequestId(), batch), null, "peer-1");
         }
 
         void closePeer(Peer peer) {

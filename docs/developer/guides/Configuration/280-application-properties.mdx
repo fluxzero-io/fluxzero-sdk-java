@@ -474,7 +474,8 @@ Override it with `fluxzero.proxy.http2MaxResponseHeaderSize`
 The dedicated search override uses environment variable `FLUXZERO_SEARCH_COLLECTION_VALUES`. It wins in both directions:
 `true` enables the profile on older defaults, and `false` retains compatibility behavior on newer defaults.
 
-Settings that are independent of this date, such as [delivery guarantees](/docs/guides/messaging/sending-messages/#delivery-defaults-and-completion)
+Settings that are independent of this date, such as [delivery guarantees](/docs/guides/messaging/sending-messages/#delivery-defaults-and-completion),
+[EVENT replay isolation](/docs/guides/configuration/configuring-websocket-client/#isolate-catch-up-reads)
 and [Model conflict policy](/docs/guides/modeling-and-persistence/model-persistence/#conflict-policies), are described
 in their own guides.
 

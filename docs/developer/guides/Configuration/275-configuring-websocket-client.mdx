@@ -223,8 +223,13 @@ Runtime and can significantly boost performance in high-fanout projections or ha
 
 ### Isolate catch-up reads
 
-If a replay delays live handlers on the same connection, start with one extra session for the affected message type.
-Keep the other settings from your existing client configuration.
+A large replay can delay live handlers that share the connection. By default, EVENT trackers share one extra
+WebSocket for catch-up reads, even when `fluxzero.defaults.version` is unset. The SDK opens the connection only
+when needed. Other message types use zero extra sessions by default.
+
+Set `fluxzero.tracking.event.replaySessions` (`FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS`) to `0` to disable EVENT
+isolation, `1` for the default, or `2` to allow a second replay connection. To override a specific
+message type in code, start from its existing configuration.
 
 <Tabs>
   <TabItem label="Java">
@@ -249,16 +254,22 @@ Keep the other settings from your existing client configuration.
   </TabItem>
 </Tabs>
 
-Use `isolated` when creating the client. The default `replaySessions(0)` keeps all reads on ordinary sessions.
-Values 1 and 2 allow that many additional connections per message type and topic in each namespace. Trackers
-share them. Each connection has its own inbound message and byte limits, so allow for additional memory.
+Use `isolated` when creating the client. A fresh `TrackingClientConfig.builder()` starts at zero extra sessions.
+Replacing a per-type configuration replaces its defaults too. The ordinary `sessions` count controls both
+round-robin reads and keyed commands. Extra sessions are shared per message type and topic in each namespace.
+Each connection has its own inbound message and byte limits, so allow for additional memory.
 
 The first read uses an ordinary session. When a batch indicates more work and the Runtime has confirmed the
 position, the default tracker can use an extra session for its next read. The connection opens in the background.
 After a confirmed live batch, the tracker gives a sudden burst one more ordinary read to drain. If that read
-also shows a backlog, the tracker can switch again.
+also shows a backlog, the tracker can switch again. This decision uses `caughtUp` and the confirmed cursor.
+There is no minimum message age. The scan limit for filtered reads is independent of session selection.
 Reads continue on ordinary sessions during setup, after a disconnect or when the tracker catches up. The Runtime
 assigns segments on each read. Position updates, resets and disconnects keep their existing routes.
+
+An extra connection closes after five idle minutes. Pending reads, filter updates, batch processing and waiting
+for the position acknowledgement all keep it open. Transport pings do not extend its lifetime. A later replay
+can open it again.
 
 This option applies to automatic trackers using the WebSocket client directly. Local tracking caches, manually
 stored positions, client-controlled cursors and direct calls to `TrackingClient.read` keep their usual behavior.

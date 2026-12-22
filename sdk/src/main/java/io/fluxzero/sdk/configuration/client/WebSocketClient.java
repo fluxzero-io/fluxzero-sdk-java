@@ -306,6 +306,7 @@ public class WebSocketClient extends AbstractClient {
         static final long DEFAULT_AGGREGATE_HISTORY_MAX_FETCH_BYTES = 100L * 1024 * 1024;
         static final String AGGREGATE_HISTORY_MAX_FETCH_BYTES_PROPERTY =
                 "fluxzero.eventsourcing.maxFetchBytes";
+        static final String EVENT_REPLAY_SESSIONS_PROPERTY = "fluxzero.tracking.event.replaySessions";
         static final LocalDate AGGREGATE_HISTORY_MAX_FETCH_BYTES_DEFAULTS_VERSION = LocalDate.of(2026, 9, 10);
         static final String MAX_CONCURRENT_RUNTIME_MESSAGES_PROPERTY =
                 "fluxzero.runtime.ingress.maxConcurrency";
@@ -372,6 +373,7 @@ public class WebSocketClient extends AbstractClient {
                             MAX_CONCURRENT_RUNTIME_RESULT_COMPLETIONS_PROPERTY))
                     .runtimeIngressStallCloseTimeout(firstDurationProperty(
                             source, Duration.ZERO, RUNTIME_INGRESS_STALL_CLOSE_TIMEOUT_PROPERTY))
+                    .trackingConfigs(defaultTrackingSessions(source))
                     .aggregateHistoryMaxFetchBytes(defaultAggregateHistoryMaxFetchBytes(source))
                     .namespace(firstProperty(source, "fluxzero.namespace", "FLUXZERO_NAMESPACE", "fluxzero.project.id",
                             "FLUXZERO_PROJECT_ID", "flux.project.id", "FLUX_PROJECT_ID"))
@@ -550,11 +552,14 @@ public class WebSocketClient extends AbstractClient {
         Map<MessageType, Integer> gatewaySessions = defaultGatewaySessions();
 
         /**
-         * Configuration map for tracking clients per {@link MessageType}. Defaults to
-         * {@link #defaultTrackingSessions()}.
+         * Configuration map for tracking clients per {@link MessageType}. By default EVENT allows one
+         * additional connection for catch-up reads regardless of the defaults version. Other types allow none.
+         * Override the EVENT count with
+         * {@code fluxzero.tracking.event.replaySessions} ({@code FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS})
+         * or replace the per-type configuration with {@link #withTrackingConfig}.
          */
         @Default
-        Map<MessageType, TrackingClientConfig> trackingConfigs = defaultTrackingSessions();
+        Map<MessageType, TrackingClientConfig> trackingConfigs = defaultTrackingSessions(ApplicationProperties::getProperty);
 
         /**
          * How long to wait for a ping response before timing out. Defaults to {@code 15 seconds}.
@@ -693,9 +698,14 @@ public class WebSocketClient extends AbstractClient {
             return Arrays.stream(MessageType.values()).collect(toMap(Function.identity(), t -> 1));
         }
 
-        private static Map<MessageType, TrackingClientConfig> defaultTrackingSessions() {
-            return Arrays.stream(MessageType.values()).collect(toMap(Function.identity(), t -> t == MessageType.RESULT
-                    ? TrackingClientConfig.builder().cacheSize(0).build() : TrackingClientConfig.builder().build()));
+        private static Map<MessageType, TrackingClientConfig> defaultTrackingSessions(PropertySource source) {
+            int count = firstIntegerProperty(source, 1, EVENT_REPLAY_SESSIONS_PROPERTY,
+                                             "FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS");
+            if (count < 0 || count > 2) {
+                throw new IllegalArgumentException(EVENT_REPLAY_SESSIONS_PROPERTY + " must be 0, 1 or 2");
+            }
+            return Arrays.stream(MessageType.values()).collect(toMap(Function.identity(), type ->
+                    TrackingClientConfig.builder().replaySessions(type == MessageType.EVENT ? count : 0).build()));
         }
     }
 
@@ -717,8 +727,10 @@ public class WebSocketClient extends AbstractClient {
         int sessions = 1;
 
         /**
-         * Additional WebSocket connections for automatic trackers reading a backlog. Zero (default) disables
-         * isolation. One or two extra sessions are shared by all eligible trackers of this type and topic.
+         * Additional WebSocket connections for automatic trackers reading a backlog. A standalone tracking
+         * builder starts at zero (disabled). See {@link ClientConfig#getTrackingConfigs()} for EVENT defaults.
+         * One or two extra sessions are shared by all eligible trackers of this type and topic.
+         * Each closes after five idle minutes. Active reads, filter updates and batch processing keep it open.
          * Connections open on demand after a stored batch signals more work. While a connection is unavailable,
          * reads continue on ordinary sessions. Commands always use the original session count for routing.
          * Local caching, manual position storage and client-controlled cursors use ordinary sessions.

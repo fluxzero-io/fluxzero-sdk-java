@@ -124,6 +124,7 @@ public class DefaultTracker implements Runnable, Registration {
     private final boolean isolateReplay;
     private Long replayIndex;
     private boolean fetchingReplay;
+    private CompletableFuture<Void> replayCompletion;
     private boolean lastStoredBatchCaughtUp;
 
     private volatile boolean processing;
@@ -393,7 +394,11 @@ public class DefaultTracker implements Runnable, Registration {
                     }
                     pauseFetchIfNeeded();
                     if (running.get()) {
-                        processFetchedBatch(replayIndex == null ? fetch(lastProcessedIndex) : fetchReplay());
+                        if (replayIndex == null) {
+                            processFetchedBatch(fetch(lastProcessedIndex));
+                        } else {
+                            processReplay();
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -418,21 +423,42 @@ public class DefaultTracker implements Runnable, Registration {
         }
     }
 
-    static boolean isReplayRead(WebsocketTrackingClient client, Read read) {
+    static CompletableFuture<Void> replayCompletion(WebsocketTrackingClient client, Read read) {
         DefaultTracker worker = currentWorker.get();
-        return worker != null && worker.fetchingReplay && worker.trackingClient == client
-               && worker.replayIndex.equals(read.getLastIndex()) && read.getMaxSize() > 0
-               && !read.isClientControlledIndex() && worker.tracker.getTrackerId().equals(read.getTrackerId())
-               && worker.tracker.getName().equals(read.getConsumer());
+        if (worker == null || !worker.fetchingReplay || worker.trackingClient != client
+            || !worker.replayIndex.equals(read.getLastIndex()) || read.getMaxSize() <= 0
+            || read.isClientControlledIndex() || !worker.tracker.getTrackerId().equals(read.getTrackerId())
+            || !worker.tracker.getName().equals(read.getConsumer())) {
+            return null;
+        }
+        if (worker.replayCompletion == null) {
+            worker.replayCompletion = new CompletableFuture<>();
+        }
+        return worker.replayCompletion;
     }
 
-    private MessageBatch fetchReplay() {
-        fetchingReplay = true;
+    private void processReplay() {
         try {
-            return fetch(lastProcessedIndex);
+            MessageBatch batch;
+            fetchingReplay = true;
+            try {
+                batch = fetch(lastProcessedIndex);
+            } finally {
+                fetchingReplay = false;
+                replayIndex = null;
+            }
+            processFetchedBatch(batch);
         } finally {
-            fetchingReplay = false;
-            replayIndex = null;
+            // Closing the peer can release a segment on the server. Keep it through the handler,
+            // interceptor unwind and synchronous position acknowledgement, even for an empty batch.
+            releaseReplaySession();
+        }
+    }
+
+    private void releaseReplaySession() {
+        if (replayCompletion != null) {
+            replayCompletion.complete(null);
+            replayCompletion = null;
         }
     }
 
@@ -477,6 +503,7 @@ public class DefaultTracker implements Runnable, Registration {
         try {
             processing = false;
             trackingClient.disconnectTracker(tracker.getName(), tracker.getTrackerId(), false, disconnectGuarantee);
+            releaseReplaySession();
             while (running.get()) {
                 Long storedLowestIndex = currentStoredLowestIndex();
                 Long minLastProcessedIndex = ofNullable(minIndex).map(i -> i - 1).orElse(null);
@@ -532,6 +559,7 @@ public class DefaultTracker implements Runnable, Registration {
                     try {
                         return trackingClient.readAndWait(tracker.getTrackerId(), lastIndex, tracker.getConfiguration());
                     } catch (Throwable e) {
+                        releaseReplaySession();
                         if (!running.get()) {
                             if (causedByInterruption(e)) {
                                 currentThread().interrupt();

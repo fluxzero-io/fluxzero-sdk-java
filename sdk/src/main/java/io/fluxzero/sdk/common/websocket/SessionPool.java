@@ -15,11 +15,14 @@
 package io.fluxzero.sdk.common.websocket;
 
 import io.fluxzero.common.ConsistentHashing;
+import io.fluxzero.common.Registration;
+import io.fluxzero.common.TaskScheduler;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -66,7 +69,9 @@ public class SessionPool implements AutoCloseable {
     /** One permit per slot serializes its connection attempts; {@link #close()} adds a permit to release waiters. */
     private final Semaphore[] sessionLocks;
     private final int size;
-    private boolean additionalSlotsAssigned;
+    private static final String EXTRA_SLOT = SessionPool.class.getName() + ".extraSlot";
+    private static final long IDLE_MILLIS = TimeUnit.MINUTES.toMillis(5);
+    private List<AdditionalSlot> additionalSlots = List.of();
     private volatile SessionObservations observations;
     private final AtomicInteger counter = new AtomicInteger();
     private final Function<WebsocketSession, WebsocketSession> sessionFactory;
@@ -164,14 +169,23 @@ public class SessionPool implements AutoCloseable {
      * Extra slots join lifecycle and broadcast snapshots, never round-robin, keyed routing or availability
      * monitoring. A cold slot starts one bounded connection attempt and immediately yields to the ordinary path.
      */
-    synchronized Supplier<WebsocketSession> additionalSessions(int count, ConnectionAttempt connect) {
-        if (additionalSlotsAssigned || count <= 0) {
-            throw new IllegalStateException("Expected a single reservation of additional session slots");
+    Supplier<WebsocketSession> additionalSessions(int count, ConnectionAttempt connect, TaskScheduler scheduler,
+                                                 Consumer<WebsocketSession> closeIdle) {
+        synchronized (shuttingDown) {
+            if (shuttingDown.get() || !additionalSlots.isEmpty() || count <= 0) {
+                throw new IllegalStateException("Expected a single reservation of additional session slots");
+            }
+            additionalSlots = IntStream.range(0, count)
+                    .mapToObj(i -> new AdditionalSlot(size + i, connect, scheduler, closeIdle)).toList();
+            var cursor = new AtomicInteger();
+            return () -> additionalSlots.get(Math.floorMod(cursor.getAndIncrement(), count)).readySession();
         }
-        additionalSlotsAssigned = true;
-        var slots = IntStream.range(0, count).mapToObj(i -> new AdditionalSlot(size + i, connect)).toList();
-        var cursor = new AtomicInteger();
-        return () -> slots.get(Math.floorMod(cursor.getAndIncrement(), count)).readySession();
+    }
+
+    /** Pin a selected extra peer through the actual wire response, including broadcast filter updates. */
+    static boolean retainUntil(WebsocketSession session, CompletableFuture<?> response) {
+        return !(session.getUserProperties().get(EXTRA_SLOT) instanceof AdditionalSlot slot)
+               || slot.retainUntil(session, response);
     }
 
     interface ConnectionAttempt {
@@ -184,9 +198,61 @@ public class SessionPool implements AutoCloseable {
         private boolean opening;
         private long retryAfter;
 
-        AdditionalSlot(int index, ConnectionAttempt connect) {
+        private final TaskScheduler scheduler;
+        private final Consumer<WebsocketSession> closeIdle;
+        // Protected by shuttingDown together with publication, replacement and retirement of this slot.
+        private Registration timer;
+        private long deadline;
+        private int pending;
+
+        AdditionalSlot(int index, ConnectionAttempt connect, TaskScheduler scheduler,
+                       Consumer<WebsocketSession> closeIdle) {
             this.index = index;
             this.connect = connect;
+            this.scheduler = scheduler;
+            this.closeIdle = closeIdle;
+        }
+
+        boolean retainUntil(WebsocketSession session, CompletableFuture<?> response) {
+            synchronized (shuttingDown) {
+                if (sessionMap.get(index) != session || shuttingDown.get()) {
+                    return false;
+                }
+                pending++;
+            }
+            response.whenComplete((ignored, failure) -> {
+                synchronized (shuttingDown) {
+                    if (sessionMap.get(index) == session && --pending == 0 && timer != null) {
+                        deadline = scheduler.clock().millis() + IDLE_MILLIS;
+                    }
+                }
+            });
+            return true;
+        }
+
+        // One timer per connected slot. Busy reads only update a timestamp when the last response completes.
+        private void checkIdle(WebsocketSession session) {
+            synchronized (shuttingDown) {
+                if (timer == null || sessionMap.get(index) != session || shuttingDown.get()) {
+                    return;
+                }
+                long now = scheduler.clock().millis();
+                if (pending > 0 || deadline > now) {
+                    timer = scheduler.schedule(pending > 0 ? now + IDLE_MILLIS : deadline, () -> checkIdle(session));
+                    return;
+                }
+                timer = null;
+                retryAfter = 0;
+                sessionMap.remove(index);
+            }
+            closeIdle.accept(session);
+        }
+
+        private void cancelTimer() {
+            if (timer != null) {
+                timer.cancel();
+                timer = null;
+            }
         }
 
         WebsocketSession readySession() {
@@ -194,7 +260,7 @@ public class SessionPool implements AutoCloseable {
             if (!isClosed(current)) {
                 return current;
             }
-            synchronized (this) {
+            synchronized (shuttingDown) {
                 if (!shuttingDown.get() && !opening && sessionMap.get(index) == current
                         && (retryAfter == 0 || System.nanoTime() - retryAfter >= 0)) {
                     opening = true;
@@ -206,26 +272,37 @@ public class SessionPool implements AutoCloseable {
         }
 
         private void open(WebsocketSession previous) {
+            WebsocketSession candidate = null;
+            boolean published = false;
             try {
                 if (shuttingDown.get()) {
                     return;
                 }
-                WebsocketSession session = connect.open(previous);
+                WebsocketSession session = candidate = connect.open(previous);
                 synchronized (shuttingDown) {
                     if (!shuttingDown.get() && !isClosed(session)) {
+                        session.getUserProperties().put(EXTRA_SLOT, this);
+                        cancelTimer();
+                        pending = 0;
+                        deadline = scheduler.clock().millis() + IDLE_MILLIS;
+                        timer = scheduler.schedule(deadline, () -> checkIdle(session));
+                        retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                        opening = false;
                         sessionMap.put(index, session);
-                        return;
+                        published = true;
                     }
                 }
-                closeSession(session);
             } catch (Exception e) {
                 if (!shuttingDown.get()) {
                     log.debug("Could not open additional websocket session", e);
                 }
             } finally {
-                synchronized (this) {
-                    retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-                    opening = false;
+                if (!published) {
+                    synchronized (shuttingDown) {
+                        retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                        opening = false;
+                    }
+                    closeSession(candidate);
                 }
             }
         }
@@ -250,6 +327,13 @@ public class SessionPool implements AutoCloseable {
     }
 
     void disconnected(WebsocketSession session) {
+        synchronized (shuttingDown) {
+            for (AdditionalSlot slot : additionalSlots) {
+                if (sessionMap.get(slot.index) == session) {
+                    slot.cancelTimer();
+                }
+            }
+        }
         SessionObservations active = observations;
         if (active != null) {
             sessionMap.forEach((index, current) -> {
@@ -274,6 +358,7 @@ public class SessionPool implements AutoCloseable {
                 observations.close();
                 observations = null;
             }
+            additionalSlots.forEach(AdditionalSlot::cancelTimer);
             sessions = List.copyOf(sessionMap.values());
             sessionMap.clear();
         }

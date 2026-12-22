@@ -17,6 +17,7 @@ package io.fluxzero.sdk.tracking.client;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.RequestResult;
@@ -53,7 +54,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import static io.fluxzero.common.MessageType.METRICS;
 import static io.fluxzero.sdk.common.ClientUtils.waitForResults;
@@ -81,7 +82,7 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
     private final ConsumerFilterUpdates consumerFilters = new ConsumerFilterUpdates(true, this::refreshPendingReadFilters);
     private final Metadata metricsMetadata;
     @Getter(lombok.AccessLevel.NONE)
-    private final Supplier<WebsocketSession> replaySession;
+    private final Function<CompletableFuture<Void>, WebsocketSession> replaySession;
     @Getter(lombok.AccessLevel.NONE)
     private final Set<CompletableFuture<Void>> pendingDisconnects = ConcurrentHashMap.newKeySet();
     @Getter(lombok.AccessLevel.NONE)
@@ -97,10 +98,15 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
     }
 
     public WebsocketTrackingClient(URI endPointUri, WebSocketClient client, MessageType type, String topic, boolean sendMetrics) {
+        this(endPointUri, client, type, topic, sendMetrics, null);
+    }
+
+    WebsocketTrackingClient(URI endPointUri, WebSocketClient client, MessageType type, String topic,
+                            boolean sendMetrics, TaskScheduler idleScheduler) {
         super(endPointUri, client, sendMetrics, client.getClientConfig().getTrackingConfigs().get(type).getSessions());
         var config = client.getClientConfig().getTrackingConfigs().get(type);
         this.replaySession = config.getReplaySessions() > 0 && config.getCacheSize() == 0
-                ? additionalReadSessions(config.getReplaySessions()) : null;
+                ? additionalReadSessions(config.getReplaySessions(), idleScheduler) : null;
         this.messageType = type;
         this.topic = topic;
         this.metricsMetadata = Metadata.of("messageType", type).with("topic", topic);
@@ -181,8 +187,8 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
                 return update;
             }).thenApply(ignored -> new MessageBatch(new int[]{0, 0}, List.of(), null, Position.newPosition(), false));
         }
-        WebsocketSession peer = replaySession != null && DefaultTracker.isReplayRead(this, read)
-                ? replaySession.get() : null;
+        var completion = replaySession == null ? null : DefaultTracker.replayCompletion(this, read);
+        WebsocketSession peer = completion == null ? null : replaySession.apply(completion);
         if (read.getConsumerFilter() == null) {
             return sendReadOnSession(read, peer).thenApply(ReadResult::getMessageBatch);
         }
