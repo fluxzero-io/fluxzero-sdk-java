@@ -7738,48 +7738,42 @@
     },
     {
       "path": "/docs/sdk/models/conflicts",
-      "title": "Model and Graph read conflicts",
-      "summary": "Choose membership versus value reads, follow staged actions and whole-operation rollback/retry, and configure conflict policy and routing.",
+      "title": "Two commands on the same Model at the same time",
+      "summary": "What happens when two commands read the same Model, the three conflict policies, and which reads make a command run again.",
       "source": "articles/sdk/models/conflicts.md",
       "symbols": [
         "ModelConflictPolicy",
         "RETRY",
         "ACCEPT",
         "FAIL",
+        "Apply#conflictPolicy",
+        "Model#conflictPolicy",
+        "ModelCommitConflictException",
         "fluxzero.model.conflictPolicy",
-        "Graph<Ancestor>",
-        "relationship read dependencies",
+        "fluxzero.model.maxConflictRetries",
         "Graph.children",
-        "Graph.childModels",
-        "namedChildren",
-        "staged membership",
-        "composed operation rollback",
-        "empty child collection",
-        "lazy loading",
-        "fluxzero.model.automaticRouting",
-        "2026.09.09",
-        "2026.09.10"
+        "Graph.childModels"
       ],
       "links": [
         {
-          "description": "Choose a Model topic and language",
-          "path": "/docs/sdk/models"
+          "path": "/docs/sdk/manuals/apply",
+          "description": "Change a Model from a command"
         },
         {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Compose Java actions and register their command ownership"
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "Rules that refuse a command"
         },
         {
-          "path": "/docs/sdk/models/actions-kotlin",
-          "description": "Compose Kotlin actions and register their command ownership"
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Read the children of a Model"
         },
         {
-          "path": "/docs/sdk/models/graphs-java",
-          "description": "Select typed or metadata-only Graph reads across Java applications"
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Effects after a change, in an event handler"
         },
         {
-          "path": "/docs/sdk/models/graphs-kotlin",
-          "description": "Select typed or metadata-only Graph reads across Kotlin applications"
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Handle messages about the same thing in order"
         }
       ]
     },
