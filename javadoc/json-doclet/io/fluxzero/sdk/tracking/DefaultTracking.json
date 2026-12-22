@@ -228,6 +228,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "unconfiguredConsumerPrefix",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.unconfiguredConsumerPrefix",
+    "type" : "java.util.function.Function<java.lang.Class<?>,java.lang.String>",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "DefaultTracking",
@@ -607,6 +615,11 @@
       "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "prefix",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -659,6 +672,11 @@
       "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "prefix",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -667,7 +685,7 @@
     "name" : "defaultPackageConsumerConfigurations",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#defaultPackageConsumerConfigurations",
     "returnType" : "java.util.stream.Stream<io.fluxzero.sdk.tracking.ConsumerConfiguration>",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -1893,6 +1911,38 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "setUnconfiguredConsumerPrefix",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#setUnconfiguredConsumerPrefix",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "prefix",
+      "type" : "java.util.function.Function<java.lang.Class<?>,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Sets a prefix for the name of the default consumer of a handler type that has no consumer configuration of its\n own. Handler types with different prefixes never share a default consumer. The function returns an empty string\n for a handler type that keeps its ordinary default consumer.\n <p>\n This exists for test harnesses, which use it to keep handlers that only exist in a test apart from the handlers\n of the application. It applies to handlers that are registered afterwards. Explicit consumer configurations are\n not affected.\n\n @param prefix the prefix per handler type, or {@code null} to remove it\n"
+  }, {
+    "name" : "sharedDefaultConsumerConfigurations",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#sharedDefaultConsumerConfigurations",
+    "returnType" : "java.util.stream.Stream<io.fluxzero.sdk.tracking.ConsumerConfiguration>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handlers",
+      "type" : "java.util.List<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "shouldHandleOnWorker",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#shouldHandleOnWorker",
     "returnType" : "boolean",
@@ -2268,6 +2318,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Captures how to stop after a failure that no batch awaits: only the tracker that handles the current message.\n Outside a tracker thread there is no tracker to stop, so tracking as a whole is closed.\n"
+  }, {
+    "name" : "unconfiguredConsumerPrefix",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#unconfiguredConsumerPrefix",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "unconfiguredHandlerConsumerMode",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#unconfiguredHandlerConsumerMode",
