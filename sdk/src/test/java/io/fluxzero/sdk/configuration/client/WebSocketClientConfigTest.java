@@ -38,6 +38,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebSocketClientConfigTest {
     @Test
+    void replaySessionsAreOptInAndDoNotResizeOrdinarySessions() {
+        var config = WebSocketClient.ClientConfig.builder().name("test").runtimeBaseUrl("ws://localhost:1").build();
+        var original = config.getTrackingConfigs().get(CUSTOM);
+        assertEquals(0, original.getReplaySessions());
+        var changed = config.withTrackingConfig(CUSTOM, original.toBuilder().replaySessions(2).build());
+        assertEquals(2, changed.getTrackingConfigs().get(CUSTOM).getReplaySessions());
+        assertEquals(original.getSessions(), changed.getTrackingConfigs().get(CUSTOM).getSessions());
+        assertEquals(0, config.getTrackingConfigs().get(CUSTOM).getReplaySessions());
+        for (int count : new int[]{-1, 3}) {
+            assertThrows(IllegalArgumentException.class,
+                         () -> WebSocketClient.newInstance(config.withTrackingConfig(
+                                 CUSTOM, original.toBuilder().replaySessions(count).build())));
+        }
+    }
+
+    @Test
     void preferredNamespaceStillWinsOverLegacyNameInHigherPrioritySource() {
         var preferred = new SimplePropertySource(Map.of(
                 "fluxzero.base-url", "ws://localhost:8080", "fluxzero.application.name", "app",

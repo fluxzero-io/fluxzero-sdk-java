@@ -53,6 +53,69 @@ import static org.mockito.Mockito.when;
 class SessionPoolTest {
 
     @Test
+    void extraConnectionsNeverBlockKeyedRoutingAndCloseLateHandshakes() throws Exception {
+        var started = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var closed = new CountDownLatch(1);
+        var late = openSession();
+        doAnswer(i -> { closed.countDown(); return null; }).when(late).close();
+        var pool = new SessionPool(2, SessionPoolTest::openSession);
+        var calls = new AtomicInteger();
+        var extra = pool.additionalSessions(1, previous -> {
+            calls.incrementAndGet();
+            started.countDown();
+            assertTrue(resume.await(3, TimeUnit.SECONDS));
+            return late;
+        });
+        try {
+            var owner = pool.get("EVENT_consumer");
+            assertNull(extra.get());
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 128; i++) {
+                assertNull(extra.get());
+                assertSame(owner, pool.get("EVENT_consumer"));
+            }
+            assertEquals(1, calls.get());
+            assertEquals(1, pool.activeSessions().size());
+            pool.close();
+            resume.countDown();
+            assertTrue(closed.await(2, TimeUnit.SECONDS));
+            assertTrue(pool.activeSessions().isEmpty());
+            assertNull(extra.get());
+            verify(late).close();
+        } finally {
+            resume.countDown();
+            pool.close();
+        }
+    }
+
+    @Test
+    void additionalSessionsJoinBroadcastsButNeverOrdinaryRoutingOrConnectionMonitoring() throws Exception {
+        try (var pool = new SessionPool(2, SessionPoolTest::openSession)) {
+            var first = pool.get();
+            var second = pool.get();
+            var key = pool.get("EVENT_consumer");
+            var monitor = pool.maintain(null, ignored -> {});
+            var extra = pool.additionalSessions(2, ignored -> openSession());
+            assertNull(extra.get());
+            assertNull(extra.get());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (pool.activeSessions().size() < 4 && System.nanoTime() < deadline) Thread.yield();
+            var a = extra.get();
+            var b = extra.get();
+            assertNotSame(a, b);
+            assertTrue(pool.activeSessions().containsAll(java.util.List.of(first, second, a, b)));
+            assertSame(first, pool.get());
+            assertSame(second, pool.get());
+            assertSame(key, pool.get("EVENT_consumer"));
+            when(a.isOpen()).thenReturn(false);
+            pool.disconnected(a);
+            assertTrue(monitor.isConnected());
+            monitor.cancel();
+        }
+    }
+
+    @Test
     void monitorReadsLocalStateBeforeCloseNotification() throws Exception {
         var open = new AtomicBoolean(true);
         var session = mock(WebsocketSession.class);

@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -65,6 +66,7 @@ public class SessionPool implements AutoCloseable {
     /** One permit per slot serializes its connection attempts; {@link #close()} adds a permit to release waiters. */
     private final Semaphore[] sessionLocks;
     private final int size;
+    private boolean additionalSlotsAssigned;
     private volatile SessionObservations observations;
     private final AtomicInteger counter = new AtomicInteger();
     private final Function<WebsocketSession, WebsocketSession> sessionFactory;
@@ -158,6 +160,77 @@ public class SessionPool implements AutoCloseable {
         }
     }
 
+    /**
+     * Extra slots join lifecycle and broadcast snapshots, never round-robin, keyed routing or availability
+     * monitoring. A cold slot starts one bounded connection attempt and immediately yields to the ordinary path.
+     */
+    synchronized Supplier<WebsocketSession> additionalSessions(int count, ConnectionAttempt connect) {
+        if (additionalSlotsAssigned || count <= 0) {
+            throw new IllegalStateException("Expected a single reservation of additional session slots");
+        }
+        additionalSlotsAssigned = true;
+        var slots = IntStream.range(0, count).mapToObj(i -> new AdditionalSlot(size + i, connect)).toList();
+        var cursor = new AtomicInteger();
+        return () -> slots.get(Math.floorMod(cursor.getAndIncrement(), count)).readySession();
+    }
+
+    interface ConnectionAttempt {
+        WebsocketSession open(WebsocketSession previous) throws Exception;
+    }
+
+    private final class AdditionalSlot {
+        private final int index;
+        private final ConnectionAttempt connect;
+        private boolean opening;
+        private long retryAfter;
+
+        AdditionalSlot(int index, ConnectionAttempt connect) {
+            this.index = index;
+            this.connect = connect;
+        }
+
+        WebsocketSession readySession() {
+            WebsocketSession current = sessionMap.get(index);
+            if (!isClosed(current)) {
+                return current;
+            }
+            synchronized (this) {
+                if (!shuttingDown.get() && !opening && sessionMap.get(index) == current
+                        && (retryAfter == 0 || System.nanoTime() - retryAfter >= 0)) {
+                    opening = true;
+                    Thread.ofVirtual().inheritInheritableThreadLocals(false).name("fluxzero-replay-connect")
+                            .start(() -> open(current));
+                }
+            }
+            return null;
+        }
+
+        private void open(WebsocketSession previous) {
+            try {
+                if (shuttingDown.get()) {
+                    return;
+                }
+                WebsocketSession session = connect.open(previous);
+                synchronized (shuttingDown) {
+                    if (!shuttingDown.get() && !isClosed(session)) {
+                        sessionMap.put(index, session);
+                        return;
+                    }
+                }
+                closeSession(session);
+            } catch (Exception e) {
+                if (!shuttingDown.get()) {
+                    log.debug("Could not open additional websocket session", e);
+                }
+            } finally {
+                synchronized (this) {
+                    retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                    opening = false;
+                }
+            }
+        }
+    }
+
     private boolean hasObserverDemand(int slot) {
         SessionObservations active = observations;
         return active != null && active.ownsConnectionAttempt(slot);
@@ -180,7 +253,7 @@ public class SessionPool implements AutoCloseable {
         SessionObservations active = observations;
         if (active != null) {
             sessionMap.forEach((index, current) -> {
-                if (current == session) { active.changed(index); }
+                if (index < size && current == session) { active.changed(index); }
             });
         }
     }

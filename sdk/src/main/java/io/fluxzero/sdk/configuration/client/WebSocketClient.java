@@ -224,7 +224,8 @@ public class WebSocketClient extends AbstractClient {
 
     /**
      * Keeps all slots used by round-robin tracking reads connected and reports true when all are available.
-     * Includes cached tracking clients. Topic selection, callback delivery and cancellation follow {@link #monitorPublishing}.
+     * Includes cached tracking clients. Optional replay sessions are excluded.
+     * Topic selection, callback delivery and cancellation follow {@link #monitorPublishing}.
      */
     public ConnectionMonitor monitorTracking(MessageType type, String topic, Consumer<Boolean> listener) {
         synchronized (shutdownStarted) {
@@ -615,6 +616,10 @@ public class WebSocketClient extends AbstractClient {
             if (defaultGuarantee == null || defaultGuarantee == Guarantee.DEFAULT) {
                 throw new IllegalArgumentException("The default delivery guarantee must be concrete");
             }
+            if (trackingConfigs != null && trackingConfigs.values().stream().filter(Objects::nonNull)
+                    .anyMatch(c -> c.replaySessions < 0 || c.replaySessions > 2)) {
+                throw new IllegalArgumentException("replaySessions must be 0, 1 or 2");
+            }
             if (maxConcurrentRuntimeWebSocketMessages < 1) {
                 throw new IllegalArgumentException("maxConcurrentRuntimeWebSocketMessages must be at least 1");
             }
@@ -710,6 +715,15 @@ public class WebSocketClient extends AbstractClient {
          */
         @Default
         int sessions = 1;
+
+        /**
+         * Additional WebSocket connections for automatic trackers reading a backlog. Zero (default) disables
+         * isolation. One or two extra sessions are shared by all eligible trackers of this type and topic.
+         * Connections open on demand after a stored batch signals more work. While a connection is unavailable,
+         * reads continue on ordinary sessions. Commands always use the original session count for routing.
+         * Local caching, manual position storage and client-controlled cursors use ordinary sessions.
+         */
+        int replaySessions;
 
         /**
          * The size of the local message cache, used to improve tracking efficiency when multiple trackers are active on

@@ -36,6 +36,8 @@ import io.fluxzero.common.api.RequestResult;
 import io.fluxzero.common.api.RetryAwareRequest;
 import io.fluxzero.common.api.ResultBatch;
 import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
+import io.fluxzero.common.api.tracking.Read;
+import io.fluxzero.common.api.tracking.ReadResult;
 import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.jfr.FluxzeroJfr;
@@ -101,6 +103,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static com.fasterxml.jackson.databind.DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE;
@@ -249,6 +252,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     }
 
     private final SessionPool sessionPool;
+    private final SessionPool.ConnectionAttempt connectOnce;
     private final WebSocketClient client;
     private final ClientConfig clientConfig;
     private final ObjectMapper objectMapper;
@@ -353,8 +357,9 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 resultExecutor, clientConfig.getMaxConcurrentRuntimeResultCompletions());
         this.reconnectExecutor = newWorkerPool(this + "-reconnect", Math.max(1, numberOfSessions));
         this.transportMetricExecutor = transportMetricsEnabled ? newTransportMetricExecutor(this) : null;
+        this.connectOnce = previous -> connectToServer(connector, endpointUri, previous);
         this.sessionPool = new SessionPool(numberOfSessions, previousSession -> retryOnFailure(
-                () -> connectToServer(connector, endpointUri, previousSession),
+                () -> connectOnce.open(previousSession),
                 createConnectionRetryConfiguration(endpointUri, reconnectDelay)));
     }
 
@@ -517,6 +522,16 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
 
     private <R extends RequestResult> CompletableFuture<R> sendRequest(Request request, Object resultContext) {
         return sendRequest(request, resultContext, null);
+    }
+
+    /** Creates a nonblocking selector for additional read-only sessions at this endpoint, once per client. */
+    protected final Supplier<WebsocketSession> additionalReadSessions(int count) {
+        return sessionPool.additionalSessions(count, connectOnce);
+    }
+
+    /** Prefer this established peer for the first read attempt. A disconnect uses normal request recovery. */
+    protected final CompletableFuture<ReadResult> sendReadOnSession(Read read, WebsocketSession peer) {
+        return peer == null ? send(read) : sendRequest(read, null, peer);
     }
 
     /** Sends one independently correlated request to each established peer, awaiting every acknowledgement. */
@@ -1518,7 +1533,10 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                        closeReason, getNegotiatedSessionId(session));
         }
         String sessionId = getNegotiatedSessionId(session);
-        Backlog<Request> backlog = sessionBacklogs.remove(sessionId);
+        Backlog<Request> backlog;
+        synchronized (sessionBacklogs) {
+            backlog = sessionBacklogs.remove(sessionId);
+        }
         ofNullable(backlog).ifPresent(Backlog::shutDown);
         ofNullable(pingDeadlines.remove(sessionId)).ifPresent(PingRegistration::cancel);
         runtimeIngressBackpressured.remove(sessionId);
@@ -1876,11 +1894,32 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 return (CompletableFuture<T>) result;
             }
             try {
-                AbstractWebsocketClient.this.sendUntracked(attempt.request(), correlationData, attempt.session());
+                if (initialSession == null) {
+                    AbstractWebsocketClient.this.sendUntracked(attempt.request(), correlationData, attempt.session());
+                } else if (!enqueueSelected(attempt)) {
+                    // The peer disappeared before admission. Re-adapt once on an ordinary session.
+                    SendAttempt fallback = prepareSend();
+                    if (fallback != null && !enqueueSelected(fallback)) {
+                        failSend(new IllegalStateException("Websocket closed before read admission"));
+                    }
+                }
             } catch (Exception e) {
                 failSend(e);
             }
             return (CompletableFuture<T>) result;
+        }
+
+        private boolean enqueueSelected(SendAttempt attempt) {
+            // Pair registration and queue admission with handleClose. Never open a connection under this lock.
+            synchronized (sessionBacklogs) {
+                if (closed.get() || !attempt.session().isOpen()) {
+                    return false;
+                }
+                register(attempt.session());
+                requestBacklog(sessionId, attempt.session()).addUntracked(attempt.request());
+            }
+            publishRequestMetrics(attempt.request(), correlationData, sessionId);
+            return true;
         }
 
         private SendAttempt prepareSend() {
@@ -1915,10 +1954,16 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 failSend(failure);
                 return null;
             }
+            if (initialSession == null) {
+                register(session);
+            }
+            return new SendAttempt(session, sessionRequest);
+        }
+
+        private void register(WebsocketSession session) {
             this.sessionId = getNegotiatedSessionId(session);
             requests.put(request.getRequestId(), this);
             sendTimestamp = System.currentTimeMillis();
-            return new SendAttempt(session, sessionRequest);
         }
 
         private void failSend(Throwable failure) {
