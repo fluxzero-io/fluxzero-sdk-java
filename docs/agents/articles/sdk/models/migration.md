@@ -13,6 +13,10 @@ This contract applies to both Java and Kotlin applications.
   the last referencing Model also releases newly managed event values. Older unmarked values remain.
 - Physical descendant erasure remains a separate destructive operation and requires `planDeletion(...)` followed by
   confirmation/execution of that exact plan.
+- A `DESCENDANTS` plan follows every `@Parent` relation, also one with `deleteOnParentDeletion = false`; that policy
+  applies to logical deletion only. `plan.getExternallySharedModelCount()` counts selected Models that also have a
+  parent outside the selection. To keep such a child, set its parent reference to `null` before planning, or delete
+  the other Models one by one with `NONE`.
 - Erasure fences prevent delayed document, snapshot or projection writes from resurrecting deleted data.
 - Relations closed by parent deletion remain discoverable for later descendant erasure, including nested logical
   cascades. Earlier ordinary detachments or moves are not added back to the deleted tree.
