@@ -17,8 +17,17 @@ package io.fluxzero.sdk.test;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.modeling.AssertLegal;
+import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Model;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Instant;
 import java.util.Map;
@@ -81,6 +90,66 @@ class TestFixturePropertyTest {
         assertEquals("first", first.getFluxzero().propertySource().get("fixture.private"));
         assertNull(second.getFluxzero().propertySource().get("fixture.private"));
         assertEquals("base", second.getFluxzero().propertySource().get("fixture.base"));
+    }
+
+    @Nested
+    class VersionedDefaults {
+        @ParameterizedTest
+        @CsvSource({"2026.08.04, false", "2026.12.21, true"})
+        void configurationBeforeConstructionControlsSuppressedInputChecks(String defaults, boolean checked) {
+            var fixture = fixture(defaults);
+            assertEquals(checked, ApplicationProperties.assertCurrent(fixture.getFluxzero().propertySource()));
+            verifySuppressedInput(fixture, checked);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"2026.08.04, 2026.12.21, true", "2026.12.21, 2026.08.04, false"})
+        void lateDefaultsOverrideShouldAgreeWithReportedInputChecks(
+                String initialDefaults, String changedDefaults, boolean checked) {
+            var fixture = fixture(initialDefaults).withProperty("fluxzero.defaults.version", changedDefaults);
+            assertEquals(changedDefaults, fixture.getFluxzero().propertySource().get("fluxzero.defaults.version"));
+            assertEquals(checked, ApplicationProperties.assertCurrent(fixture.getFluxzero().propertySource()));
+            verifySuppressedInput(fixture, checked);
+        }
+
+        private TestFixture fixture(String defaults) {
+            return TestFixture.create(DefaultFluxzero.builder().replacePropertySource(
+                            ignored -> new SimplePropertySource(Map.of("fluxzero.defaults.version", defaults))))
+                    .givenCommands(new SeedDefaultsState("state"));
+        }
+
+        private void verifySuppressedInput(TestFixture fixture, boolean checked) {
+            var result = fixture.whenCommand(new SuppressedDefaultsUpdate("state"));
+            if (checked) {
+                result.expectExceptionalResult(IllegalCommandException.class);
+            } else {
+                result.expectSuccessfulResult();
+            }
+            result.expectNoEvents();
+        }
+    }
+
+    @Model(searchable = false)
+    private record DefaultsState(@EntityId String stateId) {
+    }
+
+    private record SeedDefaultsState(String stateId) {
+        @Apply
+        DefaultsState apply() {
+            return new DefaultsState(stateId);
+        }
+    }
+
+    private record SuppressedDefaultsUpdate(String stateId) {
+        @AssertLegal
+        void reject(DefaultsState current) {
+            throw new IllegalCommandException("Rejected input");
+        }
+
+        @InterceptApply
+        Object suppress(DefaultsState current) {
+            return null;
+        }
     }
 
     private static class PropertyHandler {
