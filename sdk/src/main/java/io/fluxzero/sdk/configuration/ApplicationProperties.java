@@ -15,6 +15,7 @@
 
 package io.fluxzero.sdk.configuration;
 
+import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.application.ApplicationEnvironmentPropertiesSource;
 import io.fluxzero.common.application.ApplicationPropertiesSource;
@@ -30,10 +31,13 @@ import io.fluxzero.common.encryption.NoOpEncryption;
 import io.fluxzero.sdk.Fluxzero;
 import lombok.extern.slf4j.Slf4j;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
@@ -619,8 +623,9 @@ public class ApplicationProperties {
      * returns an empty {@link Optional}.
      */
     public static String getFirstAvailableProperty(String... propertyNames) {
+        var source = getPropertySource();
         return Arrays.stream(propertyNames)
-                .map(ApplicationProperties::getProperty).filter(Objects::nonNull).findFirst().orElse(null);
+                .map(source::get).filter(Objects::nonNull).findFirst().orElse(null);
     }
 
     /**
@@ -806,9 +811,94 @@ public class ApplicationProperties {
         return getEncryption().decrypt(encryptedValue);
     }
 
-    static DecryptingPropertySource getPropertySource() {
+    /** Parent notifications (DIRECTORY, default) or file-only checks (FILE). FLUXZERO_CONFIG_WATCH_MODE. */
+    public static final String CONFIG_WATCH_MODE_PROPERTY = "fluxzero.config.watchMode";
+
+    /**
+     * ISO-8601 check interval ({@code FLUXZERO_CONFIG_REFRESH_INTERVAL}). In FILE mode and during
+     * fallback this sets the single polling interval (default PT10S). With directory notifications
+     * it enables an extra periodic check, disabled by default.
+     */
+    public static final String CONFIG_REFRESH_INTERVAL_PROPERTY = "fluxzero.config.refreshInterval";
+
+    /**
+     * Delay before reporting a persistent reload failure. PT10S by default, PT0S for WARN only.
+     * Environment variable FLUXZERO_CONFIG_RELOAD_ERROR_AFTER. The last accepted values never expire.
+     */
+    public static final String CONFIG_RELOAD_ERROR_AFTER_PROPERTY = "fluxzero.config.reloadErrorAfter";
+
+    /**
+     * Immediately checks the current application's watched files. Returns true if any change was
+     * applied, including removal of an optional layer. Each file is accepted as a unit. A failed
+     * consumer validation preserves the last accepted version of that entire file. Separate files
+     * and lookups do not form a transaction.
+     */
+    public static boolean refresh() {
+        return watchedProperties().map(WatchedProperties::refresh).orElse(false);
+    }
+
+    /**
+     * Returns the last content outcome for each watched file in this application, indexed from one
+     * in configured order. Fixed entries are skipped. The result is empty without live configuration.
+     * Unchanged checks and notification availability do not replace the last content outcome.
+     * <p>
+     * This local snapshot contains no paths, property values or hashes. Calling it never reads the
+     * filesystem, logs or publishes a metric. Here {@code appliedAt} records property activation.
+     * Initial files share one activation time after joint validation. Rejection preserves this time.
+     * A direct file subscription instead records when its own consumer accepted the delivery.
+     *
+     * @see #refresh()
+     * @see FileWatcher.Update
+     */
+    public static Map<Integer, FileWatcher.Update> reloadMetrics() {
+        return watchedProperties().map(WatchedProperties::metrics).orElseGet(Map::of);
+    }
+
+    private static Optional<WatchedProperties> watchedProperties() {
         return Fluxzero.getOptionally().map(Fluxzero::propertySource)
-                .map(p -> p instanceof DecryptingPropertySource dps ? dps : new DecryptingPropertySource(p))
-                .orElseGet(() -> new DecryptingPropertySource(DefaultPropertySource.getInstance()));
+                .filter(WatchedProperties.class::isInstance).map(WatchedProperties.class::cast);
+    }
+
+    /**
+     * Internal marker shared with the test JAR. Only the initial successful file loads of a
+     * {@code TestFixture} use DEBUG. Later changes and failures retain their usual levels.
+     */
+    public interface FixtureSource extends PropertySource.Decorator {}
+
+    static DecryptingPropertySource liveSource(PropertySource source) {
+        var base = source instanceof DecryptingPropertySource dps ? dps : new DecryptingPropertySource(source);
+        try {
+            var sources = FluxzeroAdditionalPropertiesSource.liveFiles(base);
+            return sources == null ? base : new WatchedProperties(sources, base, source instanceof FixtureSource);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Invalid watched configuration. Expected one list of distinct files per instance");
+        }
+    }
+
+    static FileWatcher.Settings watchSettings(PropertySource source) {
+        var limits = source instanceof WatchedProperties watched ? watched.limits()
+                : FluxzeroAdditionalPropertiesSource.readLimits(source);
+        var defaults = FileWatcher.Settings.DEFAULTS;
+        try {
+            var mode = source.get(CONFIG_WATCH_MODE_PROPERTY, defaults.mode().name()).trim().toUpperCase(Locale.ROOT);
+            String interval = source.get(CONFIG_REFRESH_INTERVAL_PROPERTY);
+            String errorAfter = source.get(CONFIG_RELOAD_ERROR_AFTER_PROPERTY, defaults.errorAfter().toString());
+            return new FileWatcher.Settings(FileWatcher.Mode.valueOf(mode),
+                                            interval == null ? null : Duration.parse(interval.trim()),
+                                            Duration.parse(errorAfter.trim()), limits);
+        } catch (RuntimeException e) {
+            ConfigurationDiagnostics.warn("Invalid file watch settings, using FILE mode every 10 seconds");
+            return new FileWatcher.Settings(FileWatcher.Mode.FILE, null, defaults.errorAfter(), limits);
+        }
+    }
+
+    static DecryptingPropertySource getPropertySource() {
+        PropertySource source = Fluxzero.getOptionally().map(Fluxzero::propertySource)
+                .orElseGet(DefaultPropertySource::getInstance);
+        return switch (source) {
+            case WatchedProperties watched -> watched.snapshot();
+            case DecryptingPropertySource decrypted -> decrypted;
+            default -> new DecryptingPropertySource(source);
+        };
     }
 }

@@ -247,6 +247,24 @@ public class DeserializingMessage implements HasMessage {
     }
 
     /**
+     * Run independent SDK work on this thread without inheriting or completing the caller's batch.
+     * @hidden
+     */
+    public static <T> T withoutRequest(Supplier<T> task) {
+        // Batch state and payload-first invocations deliberately do not participate in captured snapshots.
+        var handlers = batchCompletionHandlers.get();
+        var resources = batchResources.get();
+        batchCompletionHandlers.remove();
+        batchResources.remove();
+        try {
+            return LocalExecution.withoutCurrent(() -> ThreadLocalContext.Snapshot.empty().supply(task));
+        } finally {
+            batchCompletionHandlers.set(handlers);
+            batchResources.set(resources);
+        }
+    }
+
+    /**
      * Runs a deferred local invocation in its own batch. A captured message context does not own
      * the completing thread's batch resources or its pending callbacks.
      * @hidden

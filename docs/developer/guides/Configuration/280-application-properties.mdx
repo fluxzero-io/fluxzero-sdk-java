@@ -98,6 +98,326 @@ the exact property name takes priority.
 
 ---
 
+## Refreshing a local file
+
+To change the page size while the application runs, create `/etc/fluxzero/page.json`.
+
+```json
+{"page.size":50}
+```
+
+Set `FLUXZERO_CONFIG_LOCATIONS=watch:/etc/fluxzero/page.json` or start the JVM with
+`-Dfluxzero.config.locations=watch:/etc/fluxzero/page.json`. Leave `PAGE_SIZE` unset for this example.
+In a handler the lookup above now returns 50. For code outside a handler, such as a background job,
+use the instance's `app.execute` or `app.apply` to select its live properties and diagnostics.
+Replace the file with `{"page.size":25}`. After
+`Configuration applied`, the next lookup returns 25. Replacing the file with `{}` restores 20.
+
+Keep settings that must change together in one file. Each file is accepted as a unit.
+Have a trusted writer create a temporary file in the same trusted directory and rename it atomically.
+A valid intermediate write can look like a complete document. The SDK may validate simultaneous
+changes together and retry them separately if one fails.
+
+### Which files are live?
+
+A single list can combine fixed and live files.
+
+```properties
+fluxzero.config.locations=/config/secrets.properties,watch:/config/app.json,watch:optional:/config/site.json
+```
+
+Later files override earlier files. Environment and JVM overrides keep their priority.
+Here `secrets.properties` is read once. The SDK follows both JSON files.
+
+| Prefix | At startup | When the file disappears |
+| --- | --- | --- |
+| None | Required | Keep the startup snapshot |
+| `optional:` | May be absent | Keep the startup snapshot |
+| `watch:` | Required | Keep the last accepted version |
+| `watch:optional:` | May be absent | Reveal lower layers until the file returns |
+
+An optional watched file needs an accessible parent. Loss of the directory or a broken volume
+projection keeps the last accepted version. An invalid watched file at startup fails the build of
+the Fluxzero instance. A new process reads the current files. Classpath entries are always snapshots.
+Use distinct paths when watching files. Put all watched property files for one SDK instance in one
+location list. When you compose a `DefaultPropertySource` or `FluxzeroAdditionalPropertiesSource`
+with `andThen`, fixed sources before it keep their priority and those after it remain fallbacks.
+When a custom map supplies `fluxzero.config.locations` without a file layer, the files precede the
+map. The SDK respects the sources you selected, including any decision to exclude JVM properties
+or environment variables. Combining two independently constructed live lists fails at startup.
+
+The builder validates the watched files together before configuring SDK components. For example,
+`fluxzero.tracking.defaultHandlingMode=ASYNC` in a watched file starts consumers in asynchronous
+mode. If you change it to `SYNC`, the next `ApplicationProperties` lookup sees `SYNC`. Existing
+consumers keep their startup mode. The SDK pins `fluxzero.defaults.version` from the initial
+configuration for both lookups and placeholders. Restart to change it.
+
+A fixed file can reference a live property. Its expression stays fixed, and the next lookup
+resolves the current value. Spring bindings, connection settings, encryption key selection and
+watch settings retain their startup behavior.
+
+Before enabling `watch:` on an existing file, check its size and validate it with the target SDK.
+An older SDK can interpret the prefix as part of the path and fail at startup. If processes share
+`FLUXZERO_CONFIG_LOCATIONS`, upgrade every reader first or give each process its own list. Restore
+plain locations before rolling back to an older SDK. Changing this variable requires a restart.
+
+When wrapping the default property source, implement `PropertySource.Decorator` to preserve custom
+lookup precedence as the SDK replaces the file layer.
+
+### How changes are detected
+
+The SDK registers the parent directory before the initial live read. It reopens the configured path on
+creation, modification or deletion. A notification overflow rechecks only registered files.
+By default a working directory watch schedules no periodic SDK checks. No watch is created without
+an opt-in. The JDK may poll directory metadata internally, including on macOS.
+
+Use a trusted writer and a stable, trusted parent directory. Replace regular files atomically.
+For versioned directories, `config.json` can link to `current/config.json` with `current` itself
+linking to a sibling directory such as `v2`. Write the entire version first, then atomically replace
+the `current` link. The watcher detects the link name and rechecks only files that depend on it.
+Editing a file inside the version directory may produce no notification in the parent.
+
+Both links must be relative. The directory names must each be a single local name, the final file
+must be regular and keep its original name, and the filesystem must support secure relative access.
+Other symbolic link layouts are rejected.
+A broken link keeps the last accepted values. Each file still activates independently.
+
+Choose `fluxzero.config.watchMode` (`FLUXZERO_CONFIG_WATCH_MODE`) according to the available
+permissions. A single `fluxzero.config.refreshInterval` (`FLUXZERO_CONFIG_REFRESH_INTERVAL`) controls
+the frequency of timed checks.
+
+| Mode | Interval omitted | With `refreshInterval=PT30S` |
+| --- | --- | --- |
+| `DIRECTORY` (default) | Notifications only | Notifications and one check every 30 seconds |
+| `FILE` | Check named files every 10 seconds | Check named files every 30 seconds |
+| Directory registration unavailable | Check files and retry registration every 10 seconds | Check files and retry registration every 30 seconds |
+
+The interval schedules a check. Scheduler timing and validation affect when a change becomes visible.
+If several versions arrive between checks, the SDK can skip intermediate versions.
+
+When directory notifications resume, the SDK rechecks all registered files in that directory,
+including when a new registration restores notifications.
+Use an explicit interval if the mount itself can change or the filesystem can miss events.
+Replacing the parent directory may leave a valid notification key pointing to its old location.
+If a mode or duration is invalid, the SDK warns and uses `FILE` with the default intervals.
+If the scheduler rejects a check, initial delivery and manual refresh remain available.
+The SDK closes its subscriptions and cancels pending checks before the scheduler stops.
+
+Call `ApplicationProperties.refresh()` to recheck only this instance’s watched property files. It returns true if
+the call applies a change. Identical bytes skip reconfiguration. With `io.fluxzero.diagnostics.configuration`
+at DEBUG, an explicit check or repeated notification can show `Configuration unchanged`.
+
+### How much can the watcher read?
+
+The defaults allow eight simultaneous reads of up to 1 MiB each per SDK instance. For a larger document
+you can raise the byte limit and lower concurrency together. For example, these settings allow two
+concurrent reads of up to 4 MiB each.
+
+```properties
+fluxzero.config.maxFileBytes=4194304
+fluxzero.config.maxConcurrentReads=2
+```
+
+Set positive integers in the environment (`FLUXZERO_CONFIG_MAX_FILE_BYTES` and
+`FLUXZERO_CONFIG_MAX_CONCURRENT_READS`), as JVM properties or in classpath application properties.
+A custom property source that supplies the location list directly can also supply both limits.
+The SDK resolves the limits before reading the listed files. A file in that list cannot change its own
+budget. Invalid limits fail initialization when watching is requested. Restart to change the limits.
+
+The byte limit covers the first read and every refresh, including `watchFile` subscriptions.
+Static property files keep their existing read behavior. Concurrency covers reading and hashing.
+Callbacks can hold additional data after the read completes. Property validation has separate limits.
+
+### What happens if a change is invalid?
+
+Each file is accepted or rejected as a whole. A duplicate property, a JSON property with a
+`null` value or a decryption failure leaves the previous version active. Remove a key to clear
+an override. Even a value masked by another file must be valid. Check domain constraints when
+converting text to application settings. Separate reads can span a refresh.
+
+### What if a placeholder has no value?
+
+With `region=eu`, both `label=$${region}` and `copy=${label}` yield `$eu`, with or without watching.
+Use `${region:local}` to supply a default. A second dollar sign preserves one dollar sign
+and still looks up the key.
+
+A missing property is allowed. A lookup in a static file preserves the original text if a
+placeholder has no value or fallback. By default, the same unresolved placeholder in a
+watched file rejects the entire file. This prevents the Fluxzero instance from starting
+or, during a refresh, keeps the previous version active.
+
+If a later step supplies a value such as `${customer}`, set
+`fluxzero.config.failOnUnresolvedPlaceholders=false`
+(`FLUXZERO_CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS=false`) in the configuration that supplies
+`fluxzero.config.locations`. This relaxes validation for every watched file in that list.
+A listed file cannot change its own validation policy.
+
+Substitution still runs. With `region=eu`, a lookup of `label=Region ${region}` returns
+`Region eu`. If `customer` is missing, `greeting=Hello ${customer} from ${region}` keeps the
+entire value `Hello ${customer} from ${region}`. Once another watched file supplies `customer=Ada`,
+the next lookup returns `Hello Ada from eu` without rewriting the template.
+
+Explicit `ApplicationProperties.substituteProperties(...)` still requires every placeholder
+to resolve. If you install `FluxzeroAdditionalPropertiesSource` directly, its lookups return
+raw text as before. Use explicit substitution when needed.
+
+### How are failures reported?
+
+A missing required file or a rejected change keeps the last accepted version active indefinitely.
+The first WARN identifies the failed revision when available and carries the `ignoreError` marker.
+After `fluxzero.config.reloadErrorAfter` (`FLUXZERO_CONFIG_RELOAD_ERROR_AFTER`, default `PT10S`),
+the SDK checks again. If the failure persists, it logs one unmarked ERROR for that file until
+recovery. If the scheduler cannot schedule this check, the SDK logs the ERROR immediately.
+Set `PT0S` to disable escalation. Your logging provider decides which events reach Fluxzero and
+whether it honors the marker.
+
+### Inspecting the last change
+
+`ApplicationProperties.reloadMetrics()` gives a local snapshot keyed by each watched file's
+one-based position in the location list. Compare `revision` with `appliedRevision` for that file
+and check the status. The file's `modifiedAt` comes from
+the filesystem. The scheduler clock supplies `observedAt` at the check and `appliedAt` after successful
+activation. A rejection keeps the previous activation time. Identical bytes skip activation even
+if the file's timestamp changed. Reading the snapshot sends no messages and exposes no paths or values.
+
+To see which watched files a `TestFixture` loaded at startup, enable DEBUG for
+`io.fluxzero.diagnostics.configuration`. Regular applications log successful initial loads at INFO.
+Both log later changes and recovery at INFO and rejected changes at WARN.
+
+### Watching a file directly
+
+Use `app.watchFile` for a document with its own validation rules. For example, a default page size
+must stay within the maximum from the same revision. Put both integers in a single JSON file.
+
+```json
+{"defaultSize":25,"maxSize":100}
+```
+
+Pass the running `Fluxzero` instance and the file path to `PageSettings`. It parses the delivered
+bytes with Jackson and keeps both values in one immutable object. If the file is missing or
+invalid at startup, it uses a default of 10 and a maximum of 50.
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+final class PageSettings {
+    record PageSizes(int defaultSize, int maxSize) {}
+
+    private final AtomicReference<PageSizes> active;
+    final WatchedFile subscription;
+
+    PageSettings(Fluxzero app, Path path) {
+        var fallback = new PageSizes(10, 50);
+        active = new AtomicReference<>(fallback);
+        var reader = JsonMapper.builder()
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .build().readerFor(PageSizes.class);
+
+        subscription = app.watchFile(path, change -> {
+            PageSizes next = change instanceof FileWatcher.FileRefreshed file
+                    ? reader.readValue(file.contents()) : fallback;
+            if (next == null || next.defaultSize() < 1 || next.defaultSize() > next.maxSize()
+                    || next.maxSize() > 500) {
+                throw new IllegalArgumentException("Invalid page sizes");
+            }
+            active.set(next);
+        });
+    }
+
+    PageSizes current() {
+        return active.get();
+    }
+}
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+class PageSettings(app: Fluxzero, path: Path) {
+    @JvmRecord
+    data class PageSizes(val defaultSize: Int, val maxSize: Int)
+
+    private val fallback = PageSizes(10, 50)
+    private val active = AtomicReference(fallback)
+    private val reader = JsonMapper.builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+        .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+        .build().readerFor(PageSizes::class.java)
+
+    val subscription = app.watchFile(path) { change ->
+        val next: PageSizes? = if (change is FileWatcher.FileRefreshed) {
+            reader.readValue(change.contents())
+        } else {
+            fallback
+        }
+        require(next != null && next.defaultSize in 1..next.maxSize && next.maxSize <= 500)
+        active.set(next)
+    }
+
+    fun current() = active.get()
+}
+```
+
+  </TabItem>
+</Tabs>
+
+Create one `PageSettings` per Fluxzero instance and call `current()` once per request. With the file
+above you get 25 and 100. If you replace it with `{"defaultSize":120,"maxSize":100}`, validation
+fails before `active.set`, so both values stay in effect. Removing the file restores 10 and 50.
+
+The watcher records a callback exception as a failed delivery. Its default logger
+`io.fluxzero.diagnostics.files` follows the same WARN and ERROR policy as watched properties.
+For a required file, throw on `FileWatcher.FileRemoved` instead of installing the fallback.
+Throwing inside the callback rejects the delivery. Registration still returns, so check for an
+accepted revision immediately after `watchFile` returns and before using the settings.
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+var initial = subscription.lastUpdate();
+if (initial == null || initial.appliedRevision() == 0) {
+    subscription.cancel();
+    throw new IllegalStateException("No valid page settings at startup");
+}
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+val initial = subscription.lastUpdate()
+if (initial == null || initial.appliedRevision() == 0L) {
+    subscription.cancel()
+    error("No valid page settings at startup")
+}
+```
+
+  </TabItem>
+</Tabs>
+
+The first callback runs on the registering thread. Later callbacks run on virtual threads.
+Both run with the owning Fluxzero instance and without the caller's SDK request context.
+Prefer `app.watchFile` when an application hosts multiple SDK instances. A standalone `FileWatcher`
+has no owner. Its default observer uses the normal SLF4J routing on the current thread.
+Each subscription delivers changes in order. Other subscriptions may run concurrently.
+
+Use `subscription.refresh()` to check just this file and wait for the result. Inside a callback,
+use `subscription.requestRefresh()` to queue a check without waiting. `subscription.lastUpdate()`
+describes the last delivery or failure. Its `appliedAt` records when the callback returned successfully.
+For property files, use `ApplicationProperties.reloadMetrics()` to see when the SDK activated the values
+after validating the complete set of initial files.
+
+Call `subscription.cancel()` to stop watching this file. The SDK closes the shared watcher on shutdown.
+Cancellation discards queued checks without waiting for a running callback or undoing its side effects.
+
 ## Serialization type aliases
 
 For class or package renames in stored data, configure `fluxzero.serialization.typeAliases`

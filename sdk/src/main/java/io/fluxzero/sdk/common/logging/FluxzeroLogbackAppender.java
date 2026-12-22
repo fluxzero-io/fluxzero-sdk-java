@@ -58,6 +58,8 @@ import static io.fluxzero.common.ObjectUtils.stackTrace;
  * or {@link ConsoleError} messages to the Fluxzero error gateway, along with detailed metadata such as stack traces, logger
  * name, and message content. Web request metadata is limited to its method and bounded path without the origin,
  * query or fragment. Correlation data and explicit application diagnostics remain available.
+ * Events excluded by {@link #ignoreEvent(ILoggingEvent)} remain visible to other appenders without a second
+ * log entry from this appender.
  * <p>
  * Reporting to a Fluxzero instance stops when that instance starts shutting down: the appender registers a
  * {@link Fluxzero#beforeShutdown(Runnable)} task the first time it reports to an instance. Warnings and errors that
@@ -151,16 +153,11 @@ public class FluxzeroLogbackAppender extends AppenderBase<ILoggingEvent> {
     @Override
     protected void append(ILoggingEvent event) {
         try {
-            if (!event.getLevel().isGreaterOrEqual(Level.WARN)) {
+            if (!event.getLevel().isGreaterOrEqual(Level.WARN) || ignoreEvent(event)) {
                 return;
             }
             Optional<Throwable> throwable =
                     ofNullable((ThrowableProxy) event.getThrowableProxy()).map(ThrowableProxy::getThrowable);
-            if (ignoreEvent(event)) {
-                throwable.ifPresentOrElse(e -> log.info("Ignoring error: {}", event.getFormattedMessage(), e),
-                                          () -> log.info("Ignoring error: {}", event.getFormattedMessage()));
-                return;
-            }
             Optional<Fluxzero> fluxzero = Fluxzero.getOptionally();
             if (fluxzero.isEmpty()) {
                 log.debug(ClientUtils.ignoreMarker, "Skipping console error publication because Fluxzero is not set");

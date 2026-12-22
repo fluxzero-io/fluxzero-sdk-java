@@ -74,19 +74,25 @@ public class FluxzeroPropertiesSource extends JavaPropertiesSource {
     @SneakyThrows
     static Properties loadJsonProperties(InputStream inputStream) {
         Properties result = new Properties();
-        flattenJsonProperties(result, "", JsonUtils.writer.readTree(inputStream));
+        flattenJsonProperties(result, "", JsonUtils.writer.readTree(inputStream), false);
         return result;
     }
 
     @SneakyThrows
-    private static void flattenJsonProperties(Properties result, String prefix, JsonNode node) {
+    static void flattenJsonProperties(Properties result, String prefix, JsonNode node, boolean strict) {
         if (node == null || node.isNull()) {
+            if (strict) {
+                throw new IllegalArgumentException("Expected a non-null property value");
+            }
             return;
         }
         if (node.isObject()) {
             for (Map.Entry<String, JsonNode> field : node.properties()) {
                 String name = prefix.isBlank() ? field.getKey() : prefix + "." + field.getKey();
-                flattenJsonProperties(result, name, field.getValue());
+                if (strict && (field.getKey().isBlank() || name.length() > 4096)) {
+                    throw new IllegalArgumentException("Invalid live property name");
+                }
+                flattenJsonProperties(result, name, field.getValue(), strict);
             }
             return;
         }

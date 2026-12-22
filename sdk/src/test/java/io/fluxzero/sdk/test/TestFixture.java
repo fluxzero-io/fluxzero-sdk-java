@@ -330,7 +330,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture create(Function<Fluxzero, List<?>> handlersFactory) {
-        return new TestFixture(DefaultFluxzero::builder, handlersFactory, LocalClient.newInstance(null),
+        return new TestFixture(DefaultFluxzero::builder, handlersFactory, null,
                                true, false, false, null);
     }
 
@@ -343,7 +343,7 @@ public class TestFixture implements Given<TestFixture>, When {
      */
     public static TestFixture create(FluxzeroBuilder fluxzeroBuilder,
                                      Function<Fluxzero, List<?>> handlersFactory) {
-        return new TestFixture(fluxzeroBuilder, handlersFactory, LocalClient.newInstance(null), true);
+        return new TestFixture(fluxzeroBuilder, handlersFactory, null, true);
     }
 
     /**
@@ -378,7 +378,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * @return a new {@code TestFixture}
      */
     public static TestFixture createAsync(Function<Fluxzero, List<?>> handlersFactory) {
-        return new TestFixture(DefaultFluxzero::builder, handlersFactory, LocalClient.newInstance(null),
+        return new TestFixture(DefaultFluxzero::builder, handlersFactory, null,
                                false, false, false, null);
     }
 
@@ -392,7 +392,7 @@ public class TestFixture implements Given<TestFixture>, When {
      */
     public static TestFixture createAsync(FluxzeroBuilder fluxzeroBuilder,
                                           Function<Fluxzero, List<?>> handlersFactory) {
-        return new TestFixture(fluxzeroBuilder, handlersFactory, LocalClient.newInstance(null), false);
+        return new TestFixture(fluxzeroBuilder, handlersFactory, null, false);
     }
 
     /**
@@ -402,7 +402,8 @@ public class TestFixture implements Given<TestFixture>, When {
      * This variant allows more control over the test environment—for example, injecting a customized local or remote
      * client implementation. The fixture owns and closes this client. Use a fresh client for each fixture.
      * Only local clients can be copied automatically. For a remote fixture, create a separate fixture with
-     * an independent client and namespace.
+     * an independent client and namespace. If a custom builder rejects the client before taking ownership,
+     * the fixture removes its monitors and leaves the supplied client open.
      *
      * @param fluxzeroBuilder builder for configuring the Fluxzero instance
      * @param client          the client to use in the test fixture
@@ -503,7 +504,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     protected TestFixture(TestFixture currentFixture, boolean synchronous, boolean spying,
                           boolean productionUserProvider) {
-        this(currentFixture.builderFactory, null, copyClient(currentFixture), synchronous, spying,
+        this(currentFixture.builderFactory, null, null, synchronous, spying,
              productionUserProvider, currentFixture);
     }
 
@@ -518,9 +519,11 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private TestFixture(Supplier<FluxzeroBuilder> builderFactory, Function<Fluxzero, List<?>> handlerFactory,
-                        Client client, boolean synchronous, boolean spying, boolean productionUserProvider,
+                        Client suppliedClient, boolean synchronous, boolean spying, boolean productionUserProvider,
                         TestFixture source) {
         FixtureFluxzero.checkNotHandling();
+        Client client = suppliedClient != null ? suppliedClient
+                : source == null ? LocalClient.newInstance(null) : copyClient(source);
         TestFixtureLifecycle.claim(client.unwrap(), "client");
         this.builderFactory = builderFactory;
         this.observationTestId = source == null
@@ -545,7 +548,7 @@ public class TestFixture implements Given<TestFixture>, When {
         this.interceptor = new GivenWhenThenInterceptor(this);
         var dispatchInterceptor = new LowPriorityDispatchInterceptor(interceptor);
         client = trackRemoteDocumentUpdates(client);
-        monitorClientDispatch(client, dispatchInterceptor);
+        var monitors = monitorClientDispatch(client, dispatchInterceptor);
         Clock fixtureClock = Clock.fixed(Instant.now().truncatedTo(ChronoUnit.MILLIS), ZoneId.systemDefault());
         var configured = fluxzeroBuilder.makeApplicationInstance(false)
                 .disableShutdownHook()
@@ -567,7 +570,21 @@ public class TestFixture implements Given<TestFixture>, When {
                 .addBatchInterceptor(new HighPriorityBatchInterceptor(interceptor))
                 .addHandlerInterceptor(new HighPriorityHandlerInterceptor(interceptor));
         Client fixtureClient = spying ? new SpyingClient(client) : client;
-        Fluxzero built = ThreadLocalContext.Snapshot.empty().supply(() -> configured.build(fixtureClient));
+        Fluxzero built;
+        try {
+            built = ThreadLocalContext.Snapshot.empty().supply(() -> configured.build(fixtureClient));
+        } catch (RuntimeException | Error failure) {
+            try {
+                if (suppliedClient == null) {
+                    client.shutDown();
+                } else {
+                    monitors.cancel();
+                }
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
         this.fluxzero = new FixtureFluxzero(spying ? new SpyingFluxzero(built) : built);
         TestFixtureLifecycle.register(this);
         if (synchronous) {
@@ -604,26 +621,17 @@ public class TestFixture implements Given<TestFixture>, When {
         Modifications
      */
 
-    private void monitorClientDispatch(Client client, LowPriorityDispatchInterceptor dispatchInterceptor) {
-        if (client.getSchedulingClient() instanceof LocalSchedulingClient local) {
-            // Register directly: a caller-supplied client may already have created its scheduling gateway.
-            // Client-wide monitors only attach while a gateway is first initialized.
-            client.monitorDispatch(dispatchInterceptor::interceptClientDispatch,
-                                   Arrays.stream(MessageType.values()).filter(t -> t != SCHEDULE)
-                                           .toArray(MessageType[]::new));
-            interceptor.schedulingMonitors.computeIfAbsent(local, schedulingClient -> {
-                Registration schedules = schedulingClient.registerMonitor(
-                        messages -> dispatchInterceptor.interceptClientDispatch(
-                                SCHEDULE, null, client.namespace(), messages));
-                client.beforeShutdown(() -> {
-                    schedules.cancel();
-                    interceptor.schedulingMonitors.remove(schedulingClient, schedules);
-                });
-                return schedules;
-            });
-        } else {
-            client.monitorDispatch(dispatchInterceptor::interceptClientDispatch);
+    private Registration monitorClientDispatch(Client client, LowPriorityDispatchInterceptor dispatchInterceptor) {
+        if (!(client.getSchedulingClient() instanceof LocalSchedulingClient local)) {
+            return client.monitorDispatch(dispatchInterceptor::interceptClientDispatch);
         }
+        // A supplied client may have created its scheduling gateway before the fixture registered monitors.
+        var dispatch = client.monitorDispatch(dispatchInterceptor::interceptClientDispatch,
+                                              Arrays.stream(MessageType.values()).filter(t -> t != SCHEDULE)
+                                                      .toArray(MessageType[]::new));
+        var schedules = local.registerMonitor(messages -> dispatchInterceptor.interceptClientDispatch(
+                SCHEDULE, null, client.namespace(), messages));
+        return dispatch.merge(client.beforeShutdown(schedules::cancel)).merge(schedules);
     }
 
     private Client trackRemoteDocumentUpdates(Client client) {
@@ -640,7 +648,12 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private record FixturePropertySource(Map<String, String> properties, PropertySource base, AtomicBoolean cleaningUp)
-            implements PropertySource {
+            implements ApplicationProperties.FixtureSource {
+        @Override
+        public PropertySource withBase(PropertySource base) {
+            return new FixturePropertySource(properties, base, cleaningUp);
+        }
+
         @Override
         public String get(String name) {
             return ofNullable(properties.get(name)).or(() -> ofNullable(base.get(name)))
@@ -2727,7 +2740,6 @@ public class TestFixture implements Given<TestFixture>, When {
         private final Map<ScheduleInputKey, SerializedMessage> scheduleInputs = new ConcurrentHashMap<>();
 
         private record ScheduleInputKey(String namespace, String scheduleId) {}
-        private final Map<LocalSchedulingClient, Registration> schedulingMonitors = new ConcurrentHashMap<>();
         private final Map<InterceptedMessage, DispatchOrigin> dispatchOrigins = new ConcurrentHashMap<>();
         /*
             A message that local handling kept local is never published, so no consumer will handle it. Stop waiting

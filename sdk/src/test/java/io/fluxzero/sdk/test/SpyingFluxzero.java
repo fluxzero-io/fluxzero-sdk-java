@@ -14,9 +14,12 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.TaskScheduler;
+import io.fluxzero.common.ThrowingConsumer;
+import io.fluxzero.common.WatchedFile;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.sdk.Fluxzero;
@@ -47,11 +50,13 @@ import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
 import lombok.AllArgsConstructor;
 import org.mockito.Mockito;
 
+import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * A {@link Fluxzero} implementation that wraps another instance and spies on its major components using Mockito.
@@ -188,6 +193,13 @@ public class SpyingFluxzero implements Fluxzero {
     @Override
     public Cache cache() {
         return decorate(delegate.cache());
+    }
+
+    @Override
+    public WatchedFile watchFile(Path path, ThrowingConsumer<FileWatcher.Change> onChange,
+                                 Consumer<FileWatcher.Update> observer) {
+        return delegate.watchFile(path, change -> execute(f -> onChange.accept(change)),
+                                  observer == null ? null : update -> execute(f -> observer.accept(update)));
     }
 
     @Override

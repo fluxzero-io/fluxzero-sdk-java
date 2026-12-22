@@ -37,6 +37,23 @@ class InMemoryTaskSchedulerTest {
     }
 
     @Test
+    void drainsCustomDeadlinesEvenWhenTheBuiltInQueueIsEmpty() {
+        var checks = new AtomicInteger();
+        var scheduler = new InMemoryTaskScheduler("custom", Clock.systemUTC(), DirectExecutorService.newInstance(), false) {
+            @Override
+            protected boolean executeExpiredTasksOnce() {
+                return checks.incrementAndGet() == 1;
+            }
+        };
+        try {
+            scheduler.executeExpiredTasks();
+            assertEquals(2, checks.get());
+        } finally {
+            scheduler.shutdown();
+        }
+    }
+
+    @Test
     void submitExpiredTasksDelegatesExpiredTasksToWorkerPool() {
         RecordingExecutorService workerPool = new RecordingExecutorService();
         InMemoryTaskScheduler scheduler = new InMemoryTaskScheduler(

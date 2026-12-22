@@ -15,6 +15,8 @@
 
 package io.fluxzero.common.application;
 
+import lombok.RequiredArgsConstructor;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -192,6 +194,20 @@ public interface PropertySource {
     }
 
     /**
+     * A wrapper that keeps its precedence and behavior when the SDK replaces the configured file layer.
+     * Implement this for custom wrappers around the default source. Ordinary lookup-only sources
+     * need no wrapper contract. Validation looks up declared names. A decorator that validates
+     * values should also handle the aliases it accepts, for example both {@code port} and {@code PORT}.
+     */
+    interface Decorator extends PropertySource {
+        /** The wrapped source. Its position in the chain is fixed when the application starts. */
+        PropertySource base();
+
+        /** Recreates this wrapper around the specified snapshot, leaving the original unchanged. */
+        PropertySource withBase(PropertySource base);
+    }
+
+    /**
      * Combines this property source with another, returning the first non-null value found between the two.
      * <p>
      * If a property is not present in this source, it will delegate to the next.
@@ -200,7 +216,7 @@ public interface PropertySource {
      * @return a chained property source
      */
     default PropertySource andThen(PropertySource next) {
-        return name -> Optional.ofNullable(PropertySource.this.get(name)).orElseGet(() -> next.get(name));
+        return new JoinedPropertySource(this, next);
     }
 
     /**
@@ -213,5 +229,18 @@ public interface PropertySource {
      */
     static PropertySource join(PropertySource... propertySources) {
         return Arrays.stream(propertySources).reduce(PropertySource::andThen).orElse(NoOpPropertySource.INSTANCE);
+    }
+}
+
+/** Preserve the composition when replacing an additional-location snapshot for one application. */
+@RequiredArgsConstructor
+final class JoinedPropertySource implements PropertySource {
+    final PropertySource first;
+    final PropertySource next;
+
+    @Override
+    public String get(String name) {
+        String value = first.get(name);
+        return value == null ? next.get(name) : value;
     }
 }
