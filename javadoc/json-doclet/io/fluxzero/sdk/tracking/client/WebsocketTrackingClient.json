@@ -8,7 +8,7 @@
     "annotationType" : "lombok.Getter",
     "values" : {}
   } ],
-  "documentation" : " WebSocket-based implementation of the {@link TrackingClient} that connects to the Fluxzero Runtime.\n <p>\n All tracking-related operations—including reading messages, claiming segments, storing/resetting positions, and\n disconnecting trackers—are performed via a standardized WebSocket protocol with the Fluxzero Runtime.\n <p>\n This is the default production implementation used in deployed applications to track message streams such as\n commands, queries, events, and other custom message types.\n <p>\n Requires an active WebSocket connection to the Fluxzero Runtime’s tracking service.\n\n @see WebSocketClient\n",
+  "documentation" : " WebSocket-based implementation of the {@link TrackingClient} that connects to the Fluxzero Runtime.\n <p>\n All tracking-related operations—including reading messages, claiming segments, storing/resetting positions, and\n disconnecting trackers—are performed via a standardized WebSocket protocol with the Fluxzero Runtime.\n <p>\n This is the default production implementation used in deployed applications to track message streams such as\n commands, queries, events, and other custom message types.\n <p>\n Requires an active WebSocket connection to the Fluxzero Runtime’s tracking service.\n Subclasses overriding either request {@code send} method retain their own read transport and do not\n automatically open replay sessions.\n\n @see WebSocketClient\n",
   "typeParameters" : [ ],
   "superClass" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient",
   "interfaces" : [ "io.fluxzero.sdk.tracking.client.TrackingClient" ],
@@ -61,6 +61,19 @@
     "name" : "pendingReads",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient.pendingReads",
     "type" : "java.util.Set<io.fluxzero.sdk.tracking.client.WebsocketTrackingClient.PendingRead>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "replaySession",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient.replaySession",
+    "type" : "java.util.function.Function<java.util.concurrent.CompletableFuture<java.lang.Void>,io.fluxzero.sdk.common.websocket.WebsocketSession>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ {
       "annotationType" : "lombok.Getter",
@@ -138,6 +151,46 @@
     }, {
       "name" : "sendMetrics",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "WebsocketTrackingClient",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient#WebsocketTrackingClient",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "endPointUri",
+      "type" : "java.net.URI",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.configuration.client.WebSocketClient",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "io.fluxzero.common.MessageType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "topic",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "sendMetrics",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "idleScheduler",
+      "type" : "io.fluxzero.common.TaskScheduler",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -299,6 +352,17 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hasReplaySessions",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient#hasReplaySessions",
+    "returnType" : "boolean",
+    "modifiers" : [ "final" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -528,6 +592,11 @@
       "type" : "io.fluxzero.common.api.tracking.Read",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "peer",
+      "type" : "io.fluxzero.sdk.common.websocket.WebsocketSession",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -605,6 +674,17 @@
       "annotationType" : "java.lang.Override",
       "values" : {}
     } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "usesStandardSend",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient#usesStandardSend",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
     "thrownTypes" : [ ],

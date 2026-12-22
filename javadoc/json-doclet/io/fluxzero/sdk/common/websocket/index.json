@@ -105,10 +105,20 @@
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool",
     "kind" : "class"
   }, {
+    "file" : "SessionPool.AdditionalSlot.json",
+    "name" : "SessionPool.AdditionalSlot",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool$AdditionalSlot",
+    "kind" : "class"
+  }, {
     "file" : "SessionPool.ClientClosedException.json",
     "name" : "SessionPool.ClientClosedException",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool$ClientClosedException",
     "kind" : "class"
+  }, {
+    "file" : "SessionPool.ConnectionAttempt.json",
+    "name" : "SessionPool.ConnectionAttempt",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool$ConnectionAttempt",
+    "kind" : "interface"
   }, {
     "file" : "WebsocketCloseReason.json",
     "name" : "WebsocketCloseReason",

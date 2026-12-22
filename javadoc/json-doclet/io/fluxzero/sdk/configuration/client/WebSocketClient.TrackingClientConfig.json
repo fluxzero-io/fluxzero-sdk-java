@@ -29,6 +29,14 @@
     "documentation" : " The size of the local message cache, used to improve tracking efficiency when multiple trackers are active on\n the same message type and topic.\n <p>\n When {@code cacheSize > 0}, a single central tracker will be responsible for reading the latest messages from\n the Fluxzero Runtime for a given topic. These messages are cached locally and can be reused by other\n trackers, significantly reducing round-trips and load on the Fluxzero Runtime.\n <p>\n If set to 0, each tracker reads directly from the Fluxzero Runtime independently.\n <p>\n This setting is especially useful when many handlers are listening to the same topic concurrently.\n",
     "constantValue" : null
   }, {
+    "name" : "replaySessions",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.client.WebSocketClient$TrackingClientConfig.replaySessions",
+    "type" : "int",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : " Additional WebSocket connections for automatic trackers reading a backlog. A standalone tracking\n builder starts at zero (disabled). See {@link ClientConfig#getTrackingConfigs()} for EVENT defaults.\n One or two extra sessions are shared by all eligible trackers of this type and topic.\n Each closes after five idle minutes. Active reads, filter updates and batch processing keep it open.\n Connections open on demand after a stored batch signals more work. While a connection is unavailable,\n reads continue on ordinary sessions. Commands always use the original session count for routing.\n Local caching, manual position storage and client-controlled cursors use ordinary sessions.\n",
+    "constantValue" : null
+  }, {
     "name" : "sessions",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.WebSocketClient$TrackingClientConfig.sessions",
     "type" : "int",

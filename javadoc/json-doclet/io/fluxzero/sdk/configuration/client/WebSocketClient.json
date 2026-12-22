@@ -314,7 +314,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Keeps all slots used by round-robin tracking reads connected and reports true when all are available.\n Includes cached tracking clients. Topic selection, callback delivery and cancellation follow {@link #monitorPublishing}.\n"
+    "documentation" : " Keeps all slots used by round-robin tracking reads connected and reports true when all are available.\n Includes cached tracking clients. Optional replay sessions are excluded.\n Topic selection, callback delivery and cancellation follow {@link #monitorPublishing}.\n"
   }, {
     "name" : "name",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.WebSocketClient#name",

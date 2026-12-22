@@ -93,9 +93,25 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "fetchingReplay",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.fetchingReplay",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "flowRegulator",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.flowRegulator",
     "type" : "io.fluxzero.sdk.tracking.FlowRegulator",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "isolateReplay",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.isolateReplay",
+    "type" : "boolean",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -105,6 +121,14 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.lastProcessedIndex",
     "type" : "java.lang.Long",
     "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "lastStoredBatchCaughtUp",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.lastStoredBatchCaughtUp",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -145,6 +169,22 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.processor",
     "type" : "java.util.function.Consumer<io.fluxzero.common.api.tracking.MessageBatch>",
     "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "replayCompletion",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.replayCompletion",
+    "type" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "replayIndex",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.replayIndex",
+    "type" : "java.lang.Long",
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -548,6 +588,49 @@
     "parameters" : [ {
       "name" : "batch",
       "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "processReplay",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#processReplay",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "releaseReplaySession",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#releaseReplaySession",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "replayCompletion",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#replayCompletion",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "read",
+      "type" : "io.fluxzero.common.api.tracking.Read",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

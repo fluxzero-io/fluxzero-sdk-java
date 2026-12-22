@@ -82,6 +82,14 @@
     "documentation" : null,
     "constantValue" : 128
   }, {
+    "name" : "EVENT_REPLAY_SESSIONS_PROPERTY",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.client.WebSocketClient$ClientConfig.EVENT_REPLAY_SESSIONS_PROPERTY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : "fluxzero.tracking.event.replaySessions"
+  }, {
     "name" : "MAX_CONCURRENT_RUNTIME_MESSAGES_PROPERTY",
     "qualifiedName" : "io.fluxzero.sdk.configuration.client.WebSocketClient$ClientConfig.MAX_CONCURRENT_RUNTIME_MESSAGES_PROPERTY",
     "type" : "java.lang.String",
@@ -456,7 +464,7 @@
       "annotationType" : "lombok.Builder.Default",
       "values" : {}
     } ],
-    "documentation" : " Configuration map for tracking clients per {@link MessageType}. Defaults to\n {@link #defaultTrackingSessions()}.\n",
+    "documentation" : " Configuration map for tracking clients per {@link MessageType}. By default EVENT allows one\n additional connection for catch-up reads regardless of the defaults version. Other types allow none.\n Override the EVENT count with\n {@code fluxzero.tracking.event.replaySessions} ({@code FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS})\n or replace the per-type configuration with {@link #withTrackingConfig}.\n",
     "constantValue" : null
   }, {
     "name" : "typeFilter",
@@ -534,7 +542,12 @@
     "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

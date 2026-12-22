@@ -239,6 +239,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "connectOnce",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.connectOnce",
+    "type" : "io.fluxzero.sdk.common.websocket.SessionPool.ConnectionAttempt",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "defaultGuarantee",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.defaultGuarantee",
     "type" : "io.fluxzero.common.Guarantee",
@@ -711,6 +719,27 @@
     "varArgs" : false,
     "documentation" : "Adapts an outgoing request to the selected peer on every attempt, including reconnect replay. "
   }, {
+    "name" : "additionalReadSessions",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#additionalReadSessions",
+    "returnType" : "java.util.function.Function<java.util.concurrent.CompletableFuture<java.lang.Void>,io.fluxzero.sdk.common.websocket.WebsocketSession>",
+    "modifiers" : [ "final", "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "count",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "idleScheduler",
+      "type" : "io.fluxzero.common.TaskScheduler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Select an established extra peer without waiting for a handshake. Keep its tracker claim alive until\n the supplied batch completion, independently of any outstanding wire requests.\n"
+  }, {
     "name" : "applyCorrelationData",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#applyCorrelationData",
     "returnType" : "io.fluxzero.common.api.Metadata",
@@ -812,6 +841,27 @@
     "parameters" : [ {
       "name" : "clearOutstandingRequests",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "closeWithTimeout",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#closeWithTimeout",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "session",
+      "type" : "io.fluxzero.sdk.common.websocket.WebsocketSession",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "closeReason",
+      "type" : "io.fluxzero.sdk.common.websocket.WebsocketCloseReason",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -2963,6 +3013,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Releases prepared requests per selected session in one queue operation. "
+  }, {
+    "name" : "sendReadOnSession",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#sendReadOnSession",
+    "returnType" : "java.util.concurrent.CompletableFuture<io.fluxzero.common.api.tracking.ReadResult>",
+    "modifiers" : [ "final", "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "read",
+      "type" : "io.fluxzero.common.api.tracking.Read",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "peer",
+      "type" : "io.fluxzero.sdk.common.websocket.WebsocketSession",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Prefer this established peer for the first read attempt. A disconnect uses normal request recovery. "
   }, {
     "name" : "sendRequest",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#sendRequest",

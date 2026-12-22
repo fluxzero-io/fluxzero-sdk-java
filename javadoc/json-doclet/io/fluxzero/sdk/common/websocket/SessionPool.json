@@ -13,6 +13,30 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "java.lang.AutoCloseable" ],
   "fields" : [ {
+    "name" : "EXTRA_SLOT",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool.EXTRA_SLOT",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "IDLE_MILLIS",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool.IDLE_MILLIS",
+    "type" : "long",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "additionalSlots",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool.additionalSlots",
+    "type" : "java.util.List<io.fluxzero.sdk.common.websocket.SessionPool.AdditionalSlot>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "counter",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool.counter",
     "type" : "java.util.concurrent.atomic.AtomicInteger",
@@ -121,6 +145,37 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Snapshots established open peers without opening unused pool slots. "
+  }, {
+    "name" : "additionalSessions",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool#additionalSessions",
+    "returnType" : "java.util.function.Supplier<io.fluxzero.sdk.common.websocket.WebsocketSession>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "count",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "connect",
+      "type" : "io.fluxzero.sdk.common.websocket.SessionPool.ConnectionAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "scheduler",
+      "type" : "io.fluxzero.common.TaskScheduler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "closeIdle",
+      "type" : "java.util.function.Consumer<io.fluxzero.sdk.common.websocket.WebsocketSession>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Extra slots join lifecycle and broadcast snapshots, never round-robin, keyed routing or availability\n monitoring. A cold slot starts one bounded connection attempt and immediately yields to the ordinary path.\n"
   }, {
     "name" : "close",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool#close",
@@ -284,14 +339,47 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "retainUntil",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool#retainUntil",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "session",
+      "type" : "io.fluxzero.sdk.common.websocket.WebsocketSession",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "response",
+      "type" : "java.util.concurrent.CompletableFuture<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Pin a selected extra peer through the actual wire response, including broadcast filter updates. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "AdditionalSlot",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool$AdditionalSlot",
+    "kind" : "class",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ]
+  }, {
     "name" : "ClientClosedException",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool$ClientClosedException",
     "kind" : "class",
     "modifiers" : [ "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "ConnectionAttempt",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.SessionPool$ConnectionAttempt",
+    "kind" : "interface",
+    "modifiers" : [ "abstract", "static" ],
     "annotations" : [ ]
   } ]
 }
