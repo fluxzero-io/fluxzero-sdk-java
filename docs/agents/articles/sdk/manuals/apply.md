@@ -20,7 +20,7 @@ The parameters and the return value decide what the method does.
 | Purpose | Signature | When the Model |
 | --- | --- | --- |
 | Create | `Order apply()` | does not exist yet; otherwise `ModelErrors.ALREADY_EXISTS_EXCEPTION` |
-| Update | `Order apply(Order order)` | exists; otherwise `ModelErrors.NOT_FOUND_EXCEPTION` |
+| Update | `Order apply(Order order)` | exists; otherwise a `NotFoundException` |
 | Delete | `Order apply(Order order)` that returns `null` | exists |
 | Create or update | `Stock apply(@Nullable Stock stock)` | either |
 
@@ -80,7 +80,7 @@ The method takes what it needs as parameters. Nothing is loaded by hand.
 | Parameter | Gives |
 | --- | --- |
 | The Model that is changed, such as `Order` | Its current state |
-| Another Model | A Model that an ID in the command points to. The command only reads it. It must exist; otherwise `ModelErrors.NOT_FOUND_EXCEPTION` |
+| Another Model | A Model that an ID in the command points to. The command only reads it. It must exist; otherwise a `NotFoundException` |
 | A parent or other ancestor | Found through the `@Parent` fields of the Model that is changed. It must exist |
 | `@Nullable` Model | The same, or `null` when the Model does not exist or the ID in the command is `null` |
 | `UserId` | The ID of the sender; the ID class carries `@SenderId` |

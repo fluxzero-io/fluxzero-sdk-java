@@ -143,7 +143,7 @@ public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails 
 ```
 
 A second `PlaceOrder` for the same `orderId` is rejected with `ModelErrors.ALREADY_EXISTS_EXCEPTION`, and an update
-of a missing Model with `ModelErrors.NOT_FOUND_EXCEPTION`. Do not write an `@AssertLegal` for either.
+of a missing Model with a `NotFoundException`. Do not write an `@AssertLegal` for either.
 
 Update: the current Model is a parameter. `@AssertLegal` refuses the command, one rule per method. The errors of a
 domain are constants in one interface, so the rule and its test use the same value. Use a static method there when

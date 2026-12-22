@@ -39,7 +39,7 @@ details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists 
 | Move a Model to another owner | Change its `@Parent` ID in an `@Apply` | `/docs/sdk/manuals/parent` |
 | Descriptive data of one Model, such as a name and address | A plain value record as a field of the Model, without annotation | `/docs/sdk/manuals/model` |
 | Create, change or delete a Model | `@Apply` in the command; no command handler | `/docs/sdk/manuals/apply` |
-| Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with `ModelErrors.NOT_FOUND_EXCEPTION` when it does not | `/docs/sdk/manuals/apply` |
+| Refuse a create of a Model that exists, or a change of one that does not | Nothing; an `@Apply` without the Model as parameter fails with `ModelErrors.ALREADY_EXISTS_EXCEPTION` when it exists, and one with the Model as parameter fails with a `NotFoundException` when it does not | `/docs/sdk/manuals/apply` |
 | Create or update with one command, or use a Model that may not exist | `@Nullable` on the Model parameter | `/docs/sdk/manuals/apply` |
 | Change several Models in one atomic step | Several `@Apply` methods in the same command | `/docs/sdk/manuals/apply` |
 | Refuse a command because of the Model's current state | `@AssertLegal` in the command, with the Model as parameter; one method per rule, each throwing its own error | `/docs/sdk/manuals/assert-legal` |

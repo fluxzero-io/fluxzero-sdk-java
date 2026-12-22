@@ -140,7 +140,7 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
 
 Without `assertCouponExists` a command with an unknown coupon would pass. When the reference is optional, leave that
 rule out and take the Model as `@Nullable` in the rules that use it. When `@Apply` takes the Model as parameter
-without `@Nullable`, it must exist anyway and the command is refused with `ModelErrors.NOT_FOUND_EXCEPTION`.
+without `@Nullable`, it must exist anyway and the command is refused with a `NotFoundException`.
 
 ## A rule that several commands share
 
@@ -290,7 +290,7 @@ void assertCouponExists(@Nullable Coupon coupon) {
 
 ## Edge cases
 
-- **Existence.** `@Apply` refuses a command on a missing Model with `ModelErrors.NOT_FOUND_EXCEPTION`, and a create
+- **Existence.** `@Apply` refuses a command on a missing Model with a `NotFoundException`, and a create
   of an existing Model with `ModelErrors.ALREADY_EXISTS_EXCEPTION`; no rule is needed for the Model that the command
   changes. For a Model that the command only reads, see "A rule about another Model".
 - **Another Model that is not there.** A rule that takes another Model without `@Nullable` is skipped when the ID
