@@ -251,7 +251,7 @@ does ask for one.
 | Use `Instant.now()` | `Fluxzero.currentTime()` |
 | Mock Fluxzero with Mockito | `TestFixture` |
 | Check the stored state of a Model in a test, for example with `Fluxzero.loadModel` | Expect what a caller can observe: the events, the result of a query or the response of an endpoint |
-| Build commands, events or expected results with constructors in a test | A JSON file; a small query may use its constructor |
+| Build commands, events or expected results with constructors in a test | A JSON file; only a query uses its constructor. A guide may use constructors to keep an example short |
 | Build a technical construct of your own, such as idempotency handling, a workflow engine, a retry mechanism or a cache | Keep it simple: the nearest standard construct, and an issue in the SDK repository for what is missing |
 
 ## Guides

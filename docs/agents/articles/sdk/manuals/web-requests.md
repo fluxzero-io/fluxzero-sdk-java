@@ -68,6 +68,9 @@ test a failure.
 
 ## Edge cases
 
+- **A stub in a test that goes through an endpoint.** The endpoint waits for the request that the stub answers,
+  and both are web handlers, so the fixture reports a deadlock. Give the stub a consumer of its own:
+  `@Consumer(name = "partner-stub")` on the stub class.
 - **No stub in a test.** The request waits for a response that never comes and fails with a timeout.
 - **A failing call.** Throw when the status is not what was expected. The command or query then fails with a
   technical error, and an `@HandleError` method can react; see `/docs/sdk/manuals/errors`.

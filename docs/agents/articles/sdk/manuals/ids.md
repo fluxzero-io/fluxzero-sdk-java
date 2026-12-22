@@ -73,9 +73,9 @@ public class CustomerId extends Id<Customer> {
 A second `RegisterCustomer` for `alice@example.com` is then refused with `ModelErrors.ALREADY_EXISTS_EXCEPTION`,
 also when the first one was for `Alice@Example.com`.
 
-A value with a meaning can also occur as the ID of another Model type, such as invoice 7 and order 7. That gives a
-technical error. Give such an ID class a prefix; it is used for storing only, and the value in commands and JSON
-stays `7`:
+A value with a meaning can also occur as the ID of another Model type, such as invoice 7 and order 7. The second
+one is then refused, as above. Give such an ID class a prefix; it is used for storing only, and the value in
+commands and JSON stays `7`:
 
 ```java
 public class InvoiceId extends Id<Invoice> {
@@ -146,8 +146,8 @@ public class UserId extends Id<UserProfile> {
 
 ## Edge cases
 
-- **A command that names the Model by its alias.** By default a command finds its Model by the ID. Finding it by
-  an alias property is a setting; see the Javadoc of `Alias`.
+- **A command that names the Model by its alias.** A command with a property that holds the alias finds the
+  Model, as one with the ID does: `UseVoucher(String code)` finds the voucher whose `@Alias` field has that code.
 - **A `String` as ID.** The type of the ID is what finds the Model for a command and its rules. Use a typed ID,
   also for a Model that is never referred to by another.
 - **A Model with exactly one companion.** A Model that uses the ID of its owner as its own ID, such as the status of

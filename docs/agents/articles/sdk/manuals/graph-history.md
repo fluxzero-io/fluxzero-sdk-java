@@ -57,10 +57,11 @@ alone is left out.
 
 ## Edge cases
 
-- **The creation counts as a change.** It is compared with nothing, so `hasChanged` is true for the first state.
-  `previous()` and `previousValue` are `null` there.
-- **A deletion is a state too.** Its value is `null`, and `hasChanged` is true for it. Keep or skip it on purpose;
-  in the history above it gives a price of `null`.
+- **The creation counts as a change.** The value is compared with `null`, so `hasChanged` is true for every
+  property that has a value in the first state and false for one that is `null`. `previous()` and `previousValue`
+  are `null` there.
+- **A deletion is a state too.** Its value is `null`, and `hasChanged` is true for every property that had a
+  value. Keep or skip it on purpose; in the history above it gives a price of `null`.
 - **Save `revisionStateIndex()`, not `stateIndex()`.** `revisionStateIndex()` is the moment this state began.
   `stateIndex()` is the moment the whole Graph is read at. In an event handler it is the moment of the event, for
   a `Graph<T>` parameter and for `Fluxzero.loadGraph(...)` alike. Anywhere else it is `-1` after

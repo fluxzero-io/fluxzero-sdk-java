@@ -104,7 +104,8 @@ With `orders` first, `orders` keeps the handler and nothing moves.
 
 ## Test it
 
-Use the asynchronous fixture; the synchronous one has no consumers. An index follows the time of the fixture:
+Use the asynchronous fixture; the synchronous one gives each message to its handlers directly and reads nothing
+again. An index follows the time of the fixture:
 
 ```java
 TestFixture fixture = TestFixture.createAsync(new OrderIndex(), new CustomerIndex())

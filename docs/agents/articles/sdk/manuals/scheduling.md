@@ -143,7 +143,7 @@ not come after the change that cancels it.
 | Schedule in `@Apply` | `@Deadline`; `@Apply` only returns the new state |
 | Cancel a deadline by hand when the state changes | Let the deadline method return `null` for that state |
 | Handle the payload of a deadline with `@HandleSchedule` | `@Apply` in the payload; it arrives as a command |
-| Assume cancellation recalls a delivered command | Keep the state-dependent `@AssertLegal` rule on the deadline command |
+| Leave the deadline's command without a rule for the state it needs | `@AssertLegal` in the command, such as "not paid yet". A deadline is cancelled when the Model changes, but one that was already sent still arrives |
 | Use a thread, a timer or `sleep` | One of the ways above |
 | Read the clock in a deadline method | `delay`, `cron` or a `Schedule` with a time from the Model |
 

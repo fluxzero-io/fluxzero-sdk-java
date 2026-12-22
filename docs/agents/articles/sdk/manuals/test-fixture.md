@@ -143,8 +143,8 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 | Test a rule only for the case that it refuses | Also the case that it passes |
 | Expect an error by its message text | The error constant, such as `OrderErrors.cancelled` |
 | Wait or sleep for something that happens later | `whenTimeElapses` |
-| Build commands or expected payloads with constructors | A JSON file; constructors are for small queries |
-| Require an exact message set when extra messages are irrelevant | `expectEvents(...)`; use `expectOnlyEvents(...)` when the exact set is the contract |
+| Build a large payload in Java | A JSON file |
+| Expect only these messages, such as `expectOnlyEvents(...)` | `expectEvents(...)`: a test that fails when a later change adds a message breaks without reason. The exception is `expectOnlyActiveScheduledCommands()` without arguments, which shows that no deadline is left |
 
 ## Types
 

@@ -58,9 +58,9 @@ how a changed handler is run again: give it a new name. `maxIndexExclusive` ends
 | `errorHandler` | What it does |
 | --- | --- |
 | `LoggingErrorHandler` (the standard) | Logs the failure and goes on with the next message |
-| `RetryingErrorHandler` | Makes up to five retries after an eligible failure, then goes on; an initial functional error is excluded |
-| `ForeverRetryingErrorHandler` | Keeps retrying eligible failures; the affected tracker/batch waits |
-| `ThrowingErrorHandler` | Stops the affected tracker until explicit restart; other trackers may continue |
+| `RetryingErrorHandler` | Tries a technical error up to five times, then goes on; a functional error is not tried again |
+| `ForeverRetryingErrorHandler` | Keeps trying a technical error; nothing else of this consumer is handled meanwhile |
+| `ThrowingErrorHandler` | Stops the tracker that got the error until the application restarts; other instances go on |
 
 The standard is right for most handlers: a failure is logged, an `@HandleError` method can react, and the work
 can be repaired later; see `/docs/sdk/manuals/errors`.
@@ -79,9 +79,9 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
   are handled in order. Messages about different things are not.
 - **A returned future.** The consumer goes on with the next messages before the future is done.
   `awaitAsyncResults = true` makes it wait.
-- **In a test.** Use the asynchronous fixture for consumer behavior. Fixture registration and synthetic Given
-  data do not prove a later deployment's historical positions; qualify those with retained logs and a fresh
-  consumer when that is the claim.
+- **In a test.** The asynchronous fixture runs every consumer, and a consumer that is registered later reads the
+  test's log from the beginning, with or without `minIndex`. The synchronous fixture gives each message to its
+  handlers directly: a handler that is registered later gets nothing of what came before.
 
 ## Do not
 

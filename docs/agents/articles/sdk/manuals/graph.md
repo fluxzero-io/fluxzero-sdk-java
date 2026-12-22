@@ -132,7 +132,7 @@ public class OrderProjector {
 
 An `@HandleEvent` method whose only payload parameter is a `Graph<T>` is called for every change of that Model
 and of the Models below it, whatever command made the change. Use it for what has to follow every change, such as
-keeping a copy elsewhere up to date. `previous()` is the Graph before the change; it is `null` when the change
+keeping a copy elsewhere up to date. `previous()` is the graph before the change; it is `null` when the change
 created the Model. More is in `/docs/sdk/entities/graph-events`.
 
 ## Edge cases

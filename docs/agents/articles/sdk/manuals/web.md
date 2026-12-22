@@ -19,7 +19,7 @@ than one application can read the same requests.
 
 ```java
 @Component
-@Path("/orders")
+@Path("/api/orders")
 public class OrderEndpoint {
     @HandlePost
     OrderId place(OrderDetails details) {
@@ -47,7 +47,7 @@ public class OrderEndpoint {
 
 | Part | What it does |
 | --- | --- |
-| `@Path` on the class | The start of the path of every method |
+| `@Path` on the class | The start of the path of every method. A value that starts with `/` is the whole path; one without it comes after the `@Path` of the package |
 | `@HandleGet`, `@HandlePost`, `@HandlePut`, `@HandlePatch`, `@HandleDelete` | The method and the rest of the path |
 | A parameter without annotation | The body, read from JSON into that type |
 | `@PathParam`, `@QueryParam` | A value from the path or the query string, converted to the type of the parameter, also an ID or an enum |
@@ -81,7 +81,7 @@ A technical error gives only `An unexpected error occurred.`, so nothing of the 
 | A header, a cookie, a form field | `@HeaderParam`, `@CookieParam`, `@FormParam` on a parameter |
 | One field of a JSON body | `@BodyParam` on a parameter with the name of the field; `null` when the field is missing |
 | An endpoint without a user, such as a health check | `@NoUserRequired` on the method |
-| An open connection to the browser | `@SocketEndpoint`; see `/docs/sdk/web` |
+| An open connection to the browser | `@SocketEndpoint`; see `/docs/sdk/manuals/websocket` |
 | A parameter that must be there or have a form | A constraint on it: `@QueryParam @NotBlank String term` |
 
 ## In a test
@@ -92,7 +92,7 @@ TestFixture.create(new OrderEndpoint())
         .expectCommands(PlaceOrder.class);
 
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
-        .whenGet("/orders/o1")
+        .whenGet("/api/orders/o1")
         .expectResult(Order.class);
 ```
 

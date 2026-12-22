@@ -90,7 +90,7 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
   `ProductDetails` changes, every stored type that holds it gets a new revision and an upcaster.
 - **The Model itself.** The state of a Model is rebuilt from its events, so the events get the upcasters. The
   Model class needs a revision only when its stored state or its searchable document must be read in the old
-  shape; see `/docs/sdk/models/migration`.
+  shape; see `/docs/sdk/models/migration-testing`.
 - **Is there old data?** An application that has never run in production has none. Then change the class and
   write no upcaster.
 

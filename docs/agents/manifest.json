@@ -9489,6 +9489,10 @@
         {
           "path": "/docs/sdk/guides/receive-webhooks",
           "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/manuals/websocket",
+          "description": "WebSocket"
         }
       ]
     },
@@ -9647,6 +9651,10 @@
         {
           "path": "/docs/sdk/testing/http-stubs",
           "description": "HTTP stubs"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
         }
       ]
     },
@@ -9747,6 +9755,10 @@
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
           "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/models/migration-testing",
+          "description": "Testing Model migrations and retained storage"
         }
       ]
     },

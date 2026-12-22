@@ -23,7 +23,7 @@ The payload is sent as a command at `expiresAt`. Handle it like any other comman
 ```java
 public record ExpireBookingHold(HoldId holdId) {
     @AssertLegal
-    void assertUnconfirmed(BookingHold hold) {
+    void assertNotConfirmed(BookingHold hold) {
         if (hold.confirmed()) {
             throw BookingErrors.alreadyConfirmed;
         }
@@ -36,8 +36,8 @@ public record ExpireBookingHold(HoldId holdId) {
 }
 ```
 
-`BookingErrors.alreadyConfirmed` is the domain's `IllegalCommandException` constant. Cancellation stops pending
-work; this rule also protects a confirmed hold from an expiry command that has already been delivered.
+The rule is needed. A confirmation cancels the deadline, but a command that was already sent at that moment still
+arrives, and without the rule it would expire a confirmed hold.
 
 ## What changes the schedule
 
@@ -83,8 +83,8 @@ Assert the complete set of active scheduled commands after creation, after a cha
 ## Keep in mind
 
 - The method must be pure: derive the time from Model state, not from the clock.
-- The handler of the deadline command must still check the Model's state. A deadline that has already been delivered
-  cannot be recalled.
+- Give the deadline command an `@AssertLegal` rule for the state it needs, as above. Fluxzero does not check that
+  for you.
 - A deadline whose time has passed is not rescheduled by a later change. Return `null` first and a payload later to
   start a new one.
 
