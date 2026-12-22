@@ -1417,6 +1417,15 @@ final class ModelReplayCursor {
         }
     }
 
+    /**
+     * Whether a mutation targets an ID that is no primary ID yet and only equals an alias of a Model of another type.
+     * Such an alias does not occupy the ID: the target is absent, whether or not the owner of the alias was read.
+     */
+    private boolean aliasOfOtherModel(MutationPlan.ResolvedModel target, String requestedId, ModelHeadState head) {
+        return head != null && !requestedId.equals(head.getModelId()) && target.access().writes()
+               && otherModelType(target, head);
+    }
+
     /** The stored concrete type when the target declares a supertype of it, otherwise {@code null}. */
     private Class<?> storedSubtype(MutationPlan.ResolvedModel target, ModelHeadState head) {
         if (head.getModelType() == null || head.getModelType().isBlank() || modelTypeResolver == null
@@ -3574,8 +3583,9 @@ final class ModelReplayCursor {
                     new LinkedHashMap<>(Math.min(16, targets.size()));
             LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>(targets.size());
             for (MutationPlan.ResolvedModel target : targets) {
-                ModelHeadState head = loaded.heads().get(target.modelId());
                 MutableReconstruction state = states.get(target.modelId());
+                ModelHeadState storedHead = loaded.heads().get(target.modelId());
+                ModelHeadState head = aliasOfOtherModel(state.target, target.modelId(), storedHead) ? null : storedHead;
                 Entity<?> entity = window.prefix()
                         ? state.current
                         : head == null ? empty(target) : withHead(state.current, head);
@@ -3849,7 +3859,8 @@ final class ModelReplayCursor {
                 }
                 // An unchanged cached revision still needs head/alias validation and publication fencing,
                 // but has no replay work and must not copy or activate entity-loading context caches.
-                if (stream.getMemberships().isEmpty()) {
+                if (stream.getMemberships().isEmpty()
+                    || aliasOfOtherModel(state.target, stream.getModelId(), stream.getHead())) {
                     return;
                 }
                 rejectWriteToOtherModelType(state.target, stream.getHead());
@@ -3955,6 +3966,9 @@ final class ModelReplayCursor {
                 throw new EventSourcingException(
                         "Model alias response returned unrelated stream "
                         + requestedId);
+            }
+            if (aliasOfOtherModel(state.target, requestedId, head)) {
+                return;
             }
             state.resolve(head.getModelId());
         }
