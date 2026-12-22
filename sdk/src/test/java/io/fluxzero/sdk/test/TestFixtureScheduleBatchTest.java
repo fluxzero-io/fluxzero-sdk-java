@@ -20,10 +20,12 @@ import io.fluxzero.common.TestTask;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.scheduling.SerializedSchedule;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
+import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.BatchInterceptor;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.IndexUtils;
@@ -44,6 +46,8 @@ import static io.fluxzero.common.MessageType.SCHEDULE;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -215,6 +219,57 @@ class TestFixtureScheduleBatchTest {
         consumer.accept(batch(List.of(), null));
         assertEquals(1, fixture.checks);
         assertTrue(fixture.ready, "The check should observe the completed batch");
+
+        fixture.checks = 0;
+        consumer.accept(batch(List.of(message(1)), 1L));
+        assertEquals(1, fixture.checks);
+        assertTrue(fixture.ready, "The check should observe the completed non-empty batch");
+    }
+
+    @Test
+    void stoppingTheLastWorkerFromInsideItsBatchWaitsForThatBatch() {
+        var fixture = TestFixture.createAsync();
+        var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
+        var config = ConsumerConfiguration.builder().name(CONSUMER).build();
+        var tracker = new Tracker("worker", SCHEDULE, null, config, null);
+        var consumer = interceptor.intercept(input -> {
+            interceptor.shutdown(tracker);
+            assertFalse(fixture.checkConsumers());
+        }, tracker);
+
+        consumer.accept(batch(List.of(), null));
+        assertTrue(fixture.checkConsumers());
+    }
+
+    @Test
+    void failedAttemptRemainsPendingForTheSurvivingWorker() {
+        var fixture = new TestFixture(DefaultFluxzero.builder(), fc -> List.of(), LocalClient.newInstance(), false) {
+            @Override
+            protected SerializedSchedule getSchedule(String scheduleId) {
+                return new SerializedSchedule(scheduleId, 0L, message(1), false);
+            }
+        };
+        var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
+        var config = ConsumerConfiguration.builder().name(CONSUMER).namespace("other").threads(2).build();
+        var first = new Tracker("first", SCHEDULE, null, config, null);
+        var second = new Tracker("second", SCHEDULE, null, config, null);
+        var failure = new IllegalStateException("failed attempt");
+        var failing = interceptor.intercept(input -> {
+            throw failure;
+        }, first);
+        var retry = interceptor.intercept(input -> {}, second);
+        var attempt = new Schedule("value", Metadata.empty(), "attempt-1", Instant.EPOCH, "retry", Instant.EPOCH);
+        var batch = batch(List.of(message(1)), 1L);
+        interceptor.monitorDispatch(attempt, SCHEDULE, null, "other", false);
+        assertFalse(fixture.checkConsumers());
+
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> failing.accept(batch)));
+        assertFalse(fixture.checkConsumers(), "Failure must not acknowledge the message");
+        interceptor.shutdown(first);
+        assertFalse(fixture.checkConsumers(), "The other worker can still retry the message");
+        retry.accept(batch);
+        assertTrue(fixture.checkConsumers());
+        interceptor.shutdown(second);
     }
 
     private static TrackingClient trackingClient() {

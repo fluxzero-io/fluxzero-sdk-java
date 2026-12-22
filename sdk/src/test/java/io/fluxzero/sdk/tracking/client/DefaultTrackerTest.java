@@ -272,6 +272,48 @@ class DefaultTrackerTest {
     }
 
     @Test
+    void suspendsOnlyAfterInterceptorsFinishTheBatchThatReachedTheLimit() throws Exception {
+        var client = trackingClient();
+        long limit = IndexUtils.indexFromTimestamp(Instant.parse("2999-01-01T00:00:00Z"));
+        var atLimit = new MessageBatch(new int[]{0, 128}, List.of(), limit, Position.newPosition(), true);
+        var input = new MessageBatch(atLimit.getSegment(), List.of(), limit - 1, Position.newPosition(), true);
+        var finished = new AtomicBoolean();
+        var config = ConsumerConfiguration.builder().name("consumer").threads(1).maxIndexExclusive(limit)
+                .batchInterceptor((next, tracker) -> batch -> {
+                    if (batch == input) {
+                        // Only the mapped batch reaches the processor.
+                        next.accept(atLimit);
+                        finished.set(Tracker.current.get().getMessageBatch() == input);
+                    }
+                }).build();
+        var finishedAtReset = new CompletableFuture<Boolean>();
+        var resumedAt = new CompletableFuture<Long>();
+        var release = new CountDownLatch(1);
+        when(client.getMessageType()).thenReturn(MessageType.EVENT);
+        when(client.readAndWait(anyString(), any(), same(config))).thenReturn(atLimit, input).thenAnswer(call -> {
+            resumedAt.complete(call.getArgument(1));
+            release.await();
+            return null;
+        });
+        when(client.storePosition(eq("consumer"), any(), eq(limit))).thenReturn(CompletableFuture.completedFuture(null));
+        when(client.getPosition("consumer")).thenAnswer(call -> {
+            finishedAtReset.complete(finished.get());
+            return new Position(limit - 2);
+        });
+
+        var registration = DefaultTracker.start(messages -> {}, config, client);
+        try {
+            assertTrue(finishedAtReset.get(5, TimeUnit.SECONDS));
+            assertEquals(limit - 2, resumedAt.get(5, TimeUnit.SECONDS));
+            verify(client).getPosition("consumer");
+            verify(client).storePosition(eq("consumer"), any(), eq(limit));
+        } finally {
+            registration.cancel();
+            release.countDown();
+        }
+    }
+
+    @Test
     void resetPositionRevivesTrackerAfterMaxIndexWasReached() {
         TrackingClient trackingClient = trackingClient();
         ConsumerConfiguration config = ConsumerConfiguration.builder()
