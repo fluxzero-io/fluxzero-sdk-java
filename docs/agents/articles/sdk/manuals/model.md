@@ -134,6 +134,12 @@ Leave these at their defaults unless a requirement names them.
   application from the starter app has this switched on.
 - **A list inside a Model.** A list of values without identity of their own, such as tags, is a normal field. A list
   of things that are changed one by one is a Model per element with a `@Parent`.
+- **`@Member`.** Existing code may keep such a list inside the owner, as `@Member List<OrderLine> lines`. It is
+  supported, and not the way to write new state. A command that adds, changes or removes a member needs a handler
+  that calls `Fluxzero.loadGraph(orderId).assertAndApply(command)`; whether such a command is handled without a
+  handler depends on where its `@Apply` is declared.
+- **`assertAndApply` after `Fluxzero.loadModel`.** It returns the new state and stores nothing. Only
+  `Fluxzero.loadGraph(id).assertAndApply(command)` stores the change.
 
 ## Do not
 
