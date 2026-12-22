@@ -1004,10 +1004,20 @@ final class ModelReplayCursor {
                                              Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker,
                                              boolean requireBoundary, boolean migration, boolean forceStorageBoundary,
                                              HeadProbe probe) {
+        boolean storedWriteTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
                 return contextAtBoundary(resolution, boundary, stagedValues, pendingAncestor, cacheTracker,
                         requireBoundary, migration, forceStorageBoundary, probe, false);
+            } catch (StoredSubtypeException failure) {
+                // The command declares a supertype of the stored Model. Prepare it once more as a write to the
+                // stored type, which is what replay and the cache hold. Only this failing case reads the heads.
+                MutationPlan.Resolution resolved = storedWriteTypes ? resolution
+                        : withStoredWriteTypes(resolution, boundary);
+                if (resolved == resolution) { throw failure.original(); }
+                resolution = resolved;
+                storedWriteTypes = true;
+                attempt--;
             } catch (DocumentPreparationMovedException failure) {
                 // A concrete DOCUMENT type can be discovered by an abstract current read. Select all types again
                 // when its materialized value has moved; historical and mutation callers retain their own policy.
@@ -1211,8 +1221,10 @@ final class ModelReplayCursor {
                     ? resolvedTypeReads == null ? guarded.beginRead(target.modelId())
                             : resolvedTypeReads.get(target.modelId()) : null;
             try {
+            // A declared supertype has no document of its own: read the one of the stored concrete type.
+            Class<?> storedType = namespaceHead == null || ownedByAlias ? null : storedSubtype(target, namespaceHead);
             DocumentVersion document = documentReader.load(
-                    target.modelId(), target.modelType(), migration);
+                    target.modelId(), storedType == null ? target.modelType() : storedType, migration);
             Entity<?> entity = document.entity();
             ModelHeadState historicalHead = incompleteHistoricalDocumentHeads.get(
                     target.modelId());
@@ -1248,14 +1260,6 @@ final class ModelReplayCursor {
                     }
                     document = documentReader.load(
                             resolvedId, target.modelType(), migration);
-                    entity = document.entity();
-                }
-            }
-            if (document.head() == null && namespaceHead != null && !ownedByAlias) {
-                Class<?> storedType = storedSubtype(target, namespaceHead);
-                if (storedType != null) {
-                    // A declared supertype has no document of its own: read the one of the stored concrete type.
-                    document = documentReader.load(target.modelId(), storedType, migration);
                     entity = document.entity();
                 }
             }
@@ -1450,6 +1454,43 @@ final class ModelReplayCursor {
     private static boolean requiresStoredReadType(MutationPlan.ResolvedModel target) {
         return !target.access().writes() && Modifier.isAbstract(target.modelType().getModifiers())
                 && EntityMetadata.of(target.modelType()).rootConfiguration().orElseThrow().eventSourced();
+    }
+
+    /** Replaces the declared type of each write target by the stored subtype that its head names. */
+    private MutationPlan.Resolution withStoredWriteTypes(MutationPlan.Resolution resolution,
+                                                         ModelReadBoundary boundary) {
+        List<String> ids = resolution.models().stream().filter(target -> target.access().writes())
+                .map(MutationPlan.ResolvedModel::modelId).toList();
+        if (ids.isEmpty()) { return resolution; }
+        Map<String, ModelHeadState> heads = loadHeads(ids, boundary).heads();
+        boolean changed = false;
+        List<MutationPlan.ResolvedModel> models = new ArrayList<>(resolution.models().size());
+        for (MutationPlan.ResolvedModel target : resolution.models()) {
+            ModelHeadState head = target.access().writes() ? heads.get(target.modelId()) : null;
+            Class<?> storedType = head == null || !target.modelId().equals(head.getModelId()) ? null
+                    : storedSubtype(target, head);
+            if (storedType != null) {
+                target = new MutationPlan.ResolvedModel(target.modelId(), storedType, target.access(),
+                        target.sourceProperties());
+                changed = true;
+            }
+            models.add(target);
+        }
+        return !changed ? resolution : new MutationPlan.Resolution(models, resolution.deferredWrites(),
+                resolution.ancestorDependencies(), resolution.references(), resolution.aliasTargets(),
+                resolution.primaryOnly());
+    }
+
+    /** A write target declares a supertype of the Model that the cache or the stored events hold. */
+    private static final class StoredSubtypeException extends EventSourcingException {
+        private final RuntimeException original;
+
+        private StoredSubtypeException(String modelId, RuntimeException original) {
+            super("Model '%s' is stored as a subtype of its write target".formatted(modelId), original);
+            this.original = original;
+        }
+
+        private RuntimeException original() { return original; }
     }
 
     private static final class DocumentPreparationMovedException extends EventSourcingException {
@@ -3633,13 +3674,7 @@ final class ModelReplayCursor {
                            <= maxStateIndex)) {
                     if (!target.modelType()
                             .equals(cached.type())) {
-                        modelCache.remove(
-                                target.modelId());
-                        if (target.access().writes() && cached.type() != null
-                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
-                            throw ModelErrors.idUsedByOtherModel(target.modelId(), cached.type().getSimpleName());
-                        }
-                        throw new EventSourcingException(
+                        EventSourcingException mismatch = new EventSourcingException(
                                 "Cached model '%s' has type %s instead of %s"
                                         .formatted(
                                                 target.modelId(),
@@ -3647,6 +3682,18 @@ final class ModelReplayCursor {
                                                         .getName(),
                                                 target.modelType()
                                                         .getName()));
+                        if (target.access().writes() && cached.type() != null
+                            && target.modelType().isAssignableFrom(cached.type())) {
+                            // The cached value is valid for its own type: keep it for the retry with that type.
+                            throw new StoredSubtypeException(target.modelId(), mismatch);
+                        }
+                        modelCache.remove(
+                                target.modelId());
+                        if (target.access().writes() && cached.type() != null
+                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
+                            throw ModelErrors.idUsedByOtherModel(target.modelId(), cached.type().getSimpleName());
+                        }
+                        throw mismatch;
                     }
                     return cached;
                 }
@@ -3769,11 +3816,18 @@ final class ModelReplayCursor {
                                     current.applyCompiled(storedEvent, directDefinition);
                                 }
                             } catch (RuntimeException failure) {
-                                throw ModelReadException.failure(ModelReadException.Kind.DECODING_FAILURE,
+                                RuntimeException readFailure = ModelReadException.failure(
+                                        ModelReadException.Kind.DECODING_FAILURE,
                                         ModelReadException.Operation.READ_EVENT, current.target.modelId(),
                                         stream.getHead() == null ? null : stream.getHead().getModelType(),
                                         current.target.modelType(), storedEvent.event().getData(), serializer, failure,
                                         membership.getStateIndex());
+                                if (current.target.access().writes() && stream.getHead() != null
+                                    && current.target.modelId().equals(stream.getHead().getModelId())
+                                    && storedSubtype(current.target, stream.getHead()) != null) {
+                                    throw new StoredSubtypeException(current.target.modelId(), readFailure);
+                                }
+                                throw readFailure;
                             }
                             return current;
                         },
