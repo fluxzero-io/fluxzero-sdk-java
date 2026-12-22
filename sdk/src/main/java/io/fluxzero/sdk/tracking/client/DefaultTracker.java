@@ -82,9 +82,9 @@ import static java.util.stream.Collectors.toList;
  * batch size the tracker uses to fetch messages from Fluxzero. Each time the consumer has finished consuming a
  * batch the tracker will update its position with Fluxzero.
  * <p>
- * Trackers can be configured to use batch interceptors. A batch interceptor manages the invocation of the message
- * consumer. It is therefore typically used to manage a database transaction around the invocation of the consumer. Note
- * that if the interceptor gives rise to an exception the tracker will be stopped.
+ * Batch interceptors can manage resources such as a database transaction around the message consumer.
+ * When a batch reaches the exclusive upper index, the interceptors finish before the tracker waits for a position
+ * reset. An exception escaping the interceptor chain stops the tracker.
  */
 @Slf4j
 public class DefaultTracker implements Runnable, Registration {
@@ -116,6 +116,7 @@ public class DefaultTracker implements Runnable, Registration {
     private final AtomicBoolean cancellationCompleted = new AtomicBoolean();
     private final AtomicBoolean disconnectRequested = new AtomicBoolean();
     private final CompletableFuture<Void> termination = new CompletableFuture<>();
+    private boolean suspendAfterBatch;
     private volatile Long lastProcessedIndex;
     private volatile boolean processing;
     /** Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. */
@@ -374,6 +375,12 @@ public class DefaultTracker implements Runnable, Registration {
                     }
                 }
                 while (running.get()) {
+                    // Let batch interceptors finish before waiting (possibly indefinitely) for a position reset.
+                    if (suspendAfterBatch) {
+                        suspendAfterBatch = false;
+                        suspendUntilReset(lastProcessedIndex);
+                        continue;
+                    }
                     pauseFetchIfNeeded();
                     if (running.get()) {
                         processFetchedBatch(fetch(lastProcessedIndex));
@@ -534,7 +541,7 @@ public class DefaultTracker implements Runnable, Registration {
         } finally {
             processing = false;
             if (isMaxIndexReached(lastIndex)) {
-                suspendUntilReset(lastProcessedIndex);
+                suspendAfterBatch = true;
             }
         }
     }
