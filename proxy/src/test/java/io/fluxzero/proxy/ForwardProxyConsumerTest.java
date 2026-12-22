@@ -17,6 +17,7 @@ package io.fluxzero.proxy;
 
 import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpServer;
+import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MemoizingSupplier;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
@@ -564,7 +565,18 @@ class ForwardProxyConsumerTest {
 
     @Test
     void retriesTransportFailuresWithinRequestTimeout() throws Exception {
+        verifyTransportRetries(false);
+    }
+
+    @Test
+    void reportsOneHandlingMetricAcrossTransportRetries() throws Exception {
+        verifyTransportRetries(true);
+    }
+
+    private void verifyTransportRetries(boolean reportMetrics) throws Exception {
         Client client = mock(Client.class);
+        GatewayClient metrics = mock(GatewayClient.class);
+        when(client.getGatewayClient(MessageType.METRICS)).thenReturn(metrics);
         GatewayClient responseGateway = mock(GatewayClient.class);
         HttpClient httpClient = mock(HttpClient.class);
         HttpResponse<byte[]> httpResponse = mock(HttpResponse.class);
@@ -581,7 +593,7 @@ class ForwardProxyConsumerTest {
                 .thenReturn(CompletableFuture.failedFuture(new IOException("second")))
                 .thenReturn(CompletableFuture.completedFuture(httpResponse));
         ForwardProxyConsumer consumer = new ForwardProxyConsumer(
-                client, CONSUMER_NAME, 0L, true, false, httpClient, new AtomicBoolean());
+                client, CONSUMER_NAME, 0L, true, reportMetrics, httpClient, new AtomicBoolean());
         WebRequestSettings settings = WebRequestSettings.builder().consumer(CONSUMER_NAME)
                 .timeout(Duration.ofSeconds(5)).maxRetries(2).retryDelay(Duration.ZERO).build();
         WebRequest request = WebRequest.get("https://example.com").metadata(
@@ -597,6 +609,13 @@ class ForwardProxyConsumerTest {
         assertEquals(2, deserializedSettings.getMaxRetries());
         verify(httpClient, times(3)).sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
         verify(responseGateway).append(eq(STORED), any(SerializedMessage.class));
+        if (reportMetrics) {
+            var reported = ArgumentCaptor.forClass(SerializedMessage.class);
+            verify(metrics).append(eq(Guarantee.NONE), reported.capture());
+            assertTrue(reported.getValue().getData().getType().endsWith("HandleMessageEvent"));
+        } else {
+            verifyNoInteractions(metrics);
+        }
     }
 
     @ParameterizedTest
