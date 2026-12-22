@@ -1197,6 +1197,11 @@ final class ModelReplayCursor {
         for (MutationPlan.ResolvedModel target : documentTargets) {
             EntityMetadata metadata = EntityMetadata.validate(
                     target.modelType());
+            if (currentDocumentHeads != null) {
+                // The document of this type can never match a head that another Model type owns. Refuse the write
+                // as replay does, instead of retrying the preparation as if the document had moved.
+                rejectWriteToOtherModelType(target, currentDocumentHeads.heads().get(target.modelId()));
+            }
             ModelCache.ReadToken readToken = documentCacheBoundary != null && modelCache instanceof ModelCache guarded
                     ? resolvedTypeReads == null ? guarded.beginRead(target.modelId())
                             : resolvedTypeReads.get(target.modelId()) : null;
@@ -1369,7 +1374,8 @@ final class ModelReplayCursor {
 
     /**
      * A mutation that targets an ID under which another Model type is stored would otherwise fail while replaying
-     * that Model's events. Reads keep their technical failure: a wrong type there is a programming error.
+     * that Model's events, or while matching its head to a document of the targeted type. Reads keep their technical
+     * failure: a wrong type there is a programming error.
      */
     private void rejectWriteToOtherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
         if (!target.access().writes() || head == null || head.getModelType() == null || modelTypeResolver == null
