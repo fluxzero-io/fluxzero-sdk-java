@@ -41,7 +41,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
-import java.util.Set;
 
 /**
  * A {@link PropertySource} that loads extra configuration from locations declared through
@@ -56,6 +55,7 @@ import java.util.Set;
  * The read limit (default 1 MiB) applies only to watched files, even in a list that also contains static files.
  * One instance can follow multiple files in one list. Composing two independent live lists with
  * {@link PropertySource#andThen(PropertySource)} fails at SDK startup. Fixed sources retain their position.
+ * Direct lookups return raw values. {@link DefaultPropertySource} resolves placeholders around this layer.
  * Later locations override earlier locations. Property-style names can also be supplied using conventional environment
  * variable names; for example, {@code FLUXZERO_API_TOKEN} can be read as {@code fluxzero.api.token}. An exact property
  * name takes priority when both forms exist.
@@ -78,10 +78,23 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
     /** Concurrent reads per watcher. Environment variable FLUXZERO_CONFIG_MAX_CONCURRENT_READS. */
     public static final String CONFIG_MAX_CONCURRENT_READS_PROPERTY = "fluxzero.config.maxConcurrentReads";
 
+    /**
+     * Reject watched declarations with unresolved placeholders by default. To retain templates for
+     * later processing, set {@code FLUXZERO_CONFIG_FAIL_ON_MISSING_KEYS=false} before loading the files.
+     */
+    public static final String CONFIG_FAIL_ON_MISSING_KEYS_PROPERTY = "fluxzero.config.failOnMissingKeys";
+
+    private record Settings(Limits limits, boolean failOnMissingKeys) {
+        Settings(PropertySource source) {
+            this(readLimits(source),
+                 !"false".equalsIgnoreCase(source.get(CONFIG_FAIL_ON_MISSING_KEYS_PROPERTY, "true").trim()));
+        }
+    }
+
     final boolean live;
-    private final Set<Object> watchedKeys;
-    private final Limits limits;
+    private final Settings settings;
     final List<ConfigLocation> locations;
+    private boolean substituting;
     PropertySource resolver;
     private final Properties[] fixed;
 
@@ -102,48 +115,27 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         super(properties, true);
         this.locations = locations;
         live = locations.stream().anyMatch(ConfigLocation::watched);
-        // Resolve once, before opening any listed file. A file cannot raise its own read limit.
-        limits = live ? readLimits(EnvironmentVariablesSource.INSTANCE.andThen(new SystemPropertiesSource())
-                                           .andThen(PropertySource.join(resources))) : null;
+        // Read limits and validation policy before opening any listed file.
+        settings = live ? new Settings(PropertySource.join(EnvironmentVariablesSource.INSTANCE,
+                                                           new SystemPropertiesSource(), PropertySource.join(resources)))
+                : null;
         fixed = live ? new Properties[locations.size()] : null;
-        watchedKeys = live ? mixedKeys(locations) : null;
         for (int i = 0; i < locations.size(); i++) {
             var location = locations.get(i);
-            var values = location.watched ? loadWatched(location, limits) : loadLocation(location);
+            var values = location.watched ? loadWatched(location, settings.limits) : loadLocation(location);
             if (live && !location.watched) {
                 fixed[i] = values;
             }
-            merge(properties, values, watchedKeys, location.watched);
+            properties.putAll(values);
         }
     }
 
-    private FluxzeroAdditionalPropertiesSource(Properties properties, Set<Object> watchedKeys) {
+    private FluxzeroAdditionalPropertiesSource(Properties properties) {
         super(properties, true);
-        this.watchedKeys = watchedKeys;
         locations = List.of();
         live = true;
         fixed = null;
-        limits = null;
-    }
-
-    // Only mixed lists need an index. Track the winning live declarations, never the unbounded static keys.
-    private static Set<Object> mixedKeys(List<ConfigLocation> locations) {
-        return locations.stream().allMatch(ConfigLocation::watched) ? null : new HashSet<>();
-    }
-
-    private static void merge(Properties result, Properties layer, Set<Object> watchedKeys, boolean watched) {
-        result.putAll(layer);
-        if (watchedKeys != null) {
-            if (watched) {
-                watchedKeys.addAll(layer.keySet());
-            } else {
-                watchedKeys.removeAll(layer.keySet());
-            }
-        }
-    }
-
-    boolean watched(String name) {
-        return live && (watchedKeys == null || watchedKeys.contains(propertyName(name)));
+        settings = null;
     }
 
     /** Resolves positive startup limits from the source that supplies the file list. */
@@ -169,7 +161,8 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
             throw new IllegalArgumentException("Use a PropertySource.Decorator around live file sources");
         }
         var base = source instanceof DecryptingPropertySource d ? d : new DecryptingPropertySource(source);
-        return new LiveFiles(base, layer, entries);
+        var settings = original != null && original.settings != null ? original.settings : new Settings(base);
+        return new LiveFiles(base, layer, entries, settings);
     }
 
     private static List<ConfigLocation> liveLocations(PropertySource source, FluxzeroAdditionalPropertiesSource original) {
@@ -193,11 +186,11 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         private final DecryptingPropertySource base;
         private final FileLayer fileLayer;
         private final List<ConfigLocation> locations;
+        private final Settings settings;
 
         /** Retains the limits used by the initial read, even when the file defines these properties. */
         public Limits limits() {
-            var original = fileLayer.original();
-            return original != null && original.limits != null ? original.limits : readLimits(base);
+            return settings.limits;
         }
 
         /** Startup snapshots in declaration order. Live slots are filled on first delivery. */
@@ -236,8 +229,9 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
          * Validate each layer against the same effective snapshot, including references across files.
          * Placeholders and direct lookups retain the supplied startup values, including absent settings
          * represented by null. Reject the file if a value cannot be decrypted.
-         * Live validation allows up to 32 nested references per source, 32 passes per template,
-         * 65,536 substitutions and 2,097,152 substituted UTF-16 code units in total.
+         * For sources that substitute placeholders, a missing key without a default rejects a watched
+         * declaration unless {@value #CONFIG_FAIL_ON_MISSING_KEYS_PROPERTY} is false.
+         * Each pass over a layer or the effective values allows 65,536 substitutions and 2,097,152 substituted UTF-16 code units.
          */
         public DecryptingPropertySource resolve(Properties[] layers, Map<String, String> startup) {
             int capacity = 0;
@@ -245,18 +239,28 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
                 capacity = Math.min(16_384, capacity + layer.size());
             }
             var combined = new Properties(capacity);
-            var watchedKeys = mixedKeys(locations);
+            // Only mixed lists need to distinguish live keys from unrelated fixed declarations.
+            var watchedKeys = locations.stream().allMatch(ConfigLocation::watched) ? null : new HashSet<>();
             for (int i = 0; i < layers.length; i++) {
-                merge(combined, layers[i], watchedKeys, locations.get(i).watched);
+                combined.putAll(layers[i]);
+                if (watchedKeys != null) {
+                    if (locations.get(i).watched) {
+                        watchedKeys.addAll(layers[i].keySet());
+                    } else {
+                        watchedKeys.removeAll(layers[i].keySet());
+                    }
+                }
             }
-            var snapshot = overlay(combined, base, fileLayer, startup, watchedKeys);
-            var resolver = base.bind(snapshot.delegate());
+            var files = new FluxzeroAdditionalPropertiesSource(combined, startup);
+            var snapshot = files.overlay(base, fileLayer);
             var decrypt = fileLayer.validator(base.getEncryption());
             for (int i = 0; i < layers.length; i++) {
                 if (locations.get(i).watched) {
-                    var values = new FluxzeroAdditionalPropertiesSource(layers[i], null);
-                    var resolved = new SubstitutingPropertySource(values, resolver, true);
-                    SubstitutingPropertySource.validate(key -> decrypt.apply(resolved.get(key)), layers[i].keySet(), true);
+                    var values = new FluxzeroAdditionalPropertiesSource(layers[i]);
+                    PropertySource resolved = files.substituting
+                            ? new SubstitutingPropertySource(values, files.resolver) : values;
+                    SubstitutingPropertySource.validate(key -> decrypt.apply(resolved.get(key)), layers[i].keySet(),
+                                                        settings.failOnMissingKeys);
                 }
             }
             // Validate effective values through custom decorators as well. A pinned absence removes the key.
@@ -303,14 +307,17 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
         return properties;
     }
 
-    static DecryptingPropertySource overlay(Properties properties, DecryptingPropertySource base,
-                                             FileLayer fileLayer, Map<String, String> startup, Set<Object> watchedKeys) {
-        // Preserve the startup settings once per snapshot. The original layers still undergo full validation.
+    FluxzeroAdditionalPropertiesSource(Properties properties, Map<String, String> startup) {
+        this(properties);
+        // Pin startup settings in the combined snapshot. Validate original declarations separately.
         startup.forEach((name, value) -> properties.compute(name, (key, previous) -> value));
-        var values = new FluxzeroAdditionalPropertiesSource(properties, watchedKeys);
-        var source = fileLayer.snapshot().apply(values);
-        // Resolve references before decryption. Preserve custom lookup behavior at both boundaries.
-        values.resolver = base.bind(source);
+    }
+
+    DecryptingPropertySource overlay(DecryptingPropertySource base, FileLayer fileLayer) {
+        var source = fileLayer.snapshot().apply(this);
+        if (substituting && resolver == null) {
+            resolver = base.bind(source);
+        }
         return new DecryptingPropertySource(source, base.getEncryption(), true) {
             private final PropertySource lookup = base.bind(super::get);
 
@@ -318,16 +325,12 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
             public String get(String name) {
                 return lookup.get(name);
             }
-
-            @Override
-            public String substituteProperties(String template) {
-                return SubstitutingPropertySource.substitute(template, this);
-            }
         };
     }
 
     PropertySource liveLayer() {
-        return new SubstitutingPropertySource(this, name -> resolver.get(name), true);
+        substituting = true;
+        return new SubstitutingPropertySource(this, name -> resolver.get(name));
     }
 
     private static Properties loadWatched(ConfigLocation location, Limits limits) {

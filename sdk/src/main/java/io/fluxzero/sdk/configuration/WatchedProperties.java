@@ -337,7 +337,7 @@ final class WatchedProperties extends DecryptingPropertySource {
                 });
                 current = new Snapshot(next, resolved);
                 rejected.removeAll(changes.keySet());
-                // A previously unresolved reference can now be valid without new bytes on disk.
+                // Another layer may now satisfy a dependency of a rejected revision.
                 rejected.forEach(i -> subscriptions.get(i).requestRefresh());
                 return resolved;
             }

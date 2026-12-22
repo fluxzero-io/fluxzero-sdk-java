@@ -56,6 +56,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
@@ -177,7 +178,7 @@ class WatchedPropertiesTest {
             assertFalse(writeAndRefresh(live, "copy=${ref}"));
             assertEquals("$eu", getProperty("copy"));
             assertTrue(writeAndRefresh(live, "SITE_LABEL=$${region}\ncopy=${site.label}"));
-            assertEquals("${region}", getProperty("copy"));
+            assertEquals("$eu", getProperty("copy"));
             assertTrue(writeAndRefresh(live, "copy=${site.label}"));
             assertEquals("$eu", getProperty("copy"));
         });
@@ -192,7 +193,7 @@ class WatchedPropertiesTest {
 
             public String get(String key) {
                 String value = base.get(key);
-                if ("port".equals(key) && value != null) {
+                if ("port".equalsIgnoreCase(key) && value != null) {
                     Integer.parseInt(value);
                 }
                 return value;
@@ -201,6 +202,7 @@ class WatchedPropertiesTest {
         var file = write("live", "port=8080\nregion=eu");
         withProperties(new Ports(source("watch:" + file)), f -> {
             assertFalse(writeAndRefresh(file, "port=invalid\nregion=us"));
+            assertFalse(writeAndRefresh(file, "PORT=invalid\nregion=us"));
             assertEquals("8080", getProperty("port"));
             assertEquals("eu", getProperty("region"));
         });
@@ -473,9 +475,9 @@ class WatchedPropertiesTest {
             }
             assertFalse(writeAndRefresh(file, "{\"active\":1}"));
             assertEquals(FileWatcher.Status.RECOVERED, reloadMetrics().get(1).status());
-            assertTrue(writeAndRefresh(file, "{\"active\":\"${missing:ok}\",\"literal\":\"$${literal}\"}"));
+            assertTrue(writeAndRefresh(file, "{\"active\":\"${missing:ok}\",\"label\":\"$${active}\"}"));
             assertEquals("ok", getProperty("active"));
-            assertEquals("${literal}", getProperty("literal"));
+            assertEquals("$ok", getProperty("label"));
         });
     }
 
@@ -490,7 +492,8 @@ class WatchedPropertiesTest {
             }
         };
         var first = new SimplePropertySource(Map.of("fixed", "first", "service", "override"));
-        withProperties(source("watch:" + file + ",watch:" + second).andThen(first).andThen(custom), f -> {
+        var settings = source("watch:" + file + ",watch:" + second).andThen(first).andThen(custom);
+        withProperties(settings, f -> {
             assertEquals("preserved", getProperty("custom"));
             assertEquals("override", getProperty("service"));
             assertEquals("preserved-value-first", getProperty("answer"));
@@ -723,7 +726,8 @@ class WatchedPropertiesTest {
             return "yes";
         });
         var settings = new SimplePropertySource(Map.of(CONFIG_RELOAD_ERROR_AFTER_PROPERTY, "PT0S"));
-        withProperties(settings.andThen(source("watch:" + first + ",watch:" + second)).andThen(listener), f -> {
+        var files = source("watch:" + first + ",watch:" + second);
+        withProperties(settings.andThen(files).andThen(listener), f -> {
             assertFalse(writeAndRefresh(first, "one=${dependency}/${retry}"));
             assertEquals("before", getProperty("one"));
             Files.writeString(second, "dependency=ready");
@@ -764,31 +768,69 @@ class WatchedPropertiesTest {
     }
 
     @Test
-    void onlyTheOutermostSubstitutionUnescapesLiveReferences() throws Exception {
-        var fixed = write("fixed", "fixed=${literal}");
-        var live = write("live", "region=eu\nliteral=$${region}\ncopy=${literal}");
+    void keepsDollarHandlingAcrossLayersTemplatesAndRefresh() throws Exception {
+        var fixed = write("fixed", "fixed=${label}");
+        var live = write("live", "region=eu\nlabel=$${region}\ncopy=${label}");
         withProperties(source(fixed + ",watch:" + live), f -> {
-            for (String key : List.of("literal", "fixed", "copy")) {
-                assertEquals("${region}", getProperty(key));
-                assertEquals("${region}/eu", substituteProperties("${" + key + "}/${region}"));
-                assertEquals("${region}", f.propertySource().substituteProperties("${" + key + "}"));
+            for (String key : List.of("label", "fixed", "copy")) {
+                assertEquals("$eu", getProperty(key));
+                assertEquals("$eu/eu", substituteProperties("${" + key + "}/${region}"));
+                assertEquals("$eu", f.propertySource().substituteProperties("${" + key + "}"));
             }
-            assertFalse(writeAndRefresh(live, "region=us\nliteral=${copy}\ncopy=${literal}"));
-            assertEquals("${region}/eu", substituteProperties("${copy}/${region}"));
+            assertFalse(writeAndRefresh(live, "region=us\nlabel=${copy}\ncopy=${label}"));
+            assertEquals("$eu/eu", substituteProperties("${copy}/${region}"));
+            assertTrue(writeAndRefresh(live, "region=us\nkey=region\nlabel=$$${${key}}\ncopy=${label}"));
+            assertEquals("$$us", getProperty("fixed"));
+            var templates = new Properties();
+            templates.setProperty("line", "${copy}/$${missing:fallback}");
+            assertEquals("$$us/$fallback", substituteProperties(templates).getProperty("line"));
         });
     }
 
     @Test
-    void preservesLiteralReferencesAndRejectsExpansionAndDuplicateKeys() throws Exception {
+    void missingKeyPolicyIsLocalAndCannotBeChangedByTheFile() throws Exception {
+        var file = write("service", "size=1\nfluxzero.config.failOnMissingKeys=false");
+        var source = source("watch:" + file);
+        try (var strict = start(source); var templates = start(allowTemplates(source))) {
+            Files.writeString(file, "size=2\ntext=$${later}\nfluxzero.config.failOnMissingKeys=false");
+            strict.execute(f -> assertFalse(refresh()));
+            templates.execute(f -> assertTrue(refresh()));
+            assertEquals("1", strict.propertySource().get("size"));
+            assertNull(strict.propertySource().get("text"));
+            assertEquals("2", templates.propertySource().get("size"));
+            assertEquals("$${later}", templates.propertySource().get("text"));
+            strict.execute(f -> assertTrue(writeAndRefresh(file, "size=2\ntext=$${later:eu}")));
+            assertEquals("$eu", strict.propertySource().get("text"));
+        }
+    }
+
+    @Test
+    void keepsUnresolvedValuesUntilExplicitSubstitutionOrAValueArrives() throws Exception {
+        var live = write("settings.json", "{\"region\":\"eu\",\"text\":\"${region}-$${unknown}\"}");
+        var source = source("watch:" + live);
+        assertThrows(IllegalArgumentException.class, () -> start(source));
+        withProperties(allowTemplates(source), f -> {
+            assertEquals("${region}-$${unknown}", getProperty("text"));
+            assertThrows(IllegalStateException.class, () -> substituteProperties("${text}"));
+            assertTrue(writeAndRefresh(live, "{\"text\":\"$${unknown}\",\"unknown\":\"eu\"}"));
+            assertEquals("$eu", getProperty("text"));
+            assertTrue(writeAndRefresh(live, "{\"text\":\"$${unknown}\"}"));
+            assertEquals("$${unknown}", getProperty("text"));
+        });
+    }
+
+    @Test
+    void keepsUnresolvedTextAndRejectsExcessiveExpansionAndDuplicateKeys() throws Exception {
         var fixed = write("fixed", "plain=${absent}");
         var live = write("live", "a=$${literal}\nb=${a}");
-        withProperties(source(fixed + ",watch:" + live), f -> {
-            assertEquals("${literal}", getProperty("b"));
+        withProperties(allowTemplates(source(fixed + ",watch:" + live)), f -> {
+            assertEquals("${a}", getProperty("b"));
+            assertEquals("$${literal}", getProperty("a"));
             assertEquals("${absent}", getProperty("plain"));
             for (String invalid : List.of("a=1\na=1", "=empty", "large=" + "${missing:x}".repeat(65537),
                                           "a=\\uZZZZ")) {
                 assertFalse(writeAndRefresh(live, invalid));
-                assertEquals("${literal}", getProperty("b"));
+                assertEquals("${a}", getProperty("b"));
             }
         });
     }
@@ -843,6 +885,10 @@ class WatchedPropertiesTest {
         });
         app.close();
         assertThrows(IllegalStateException.class, () -> app.watchFile(root.resolve("late"), change -> fail()));
+    }
+
+    private static PropertySource allowTemplates(PropertySource source) {
+        return source.andThen(new SimplePropertySource(Map.of("fluxzero.config.failOnMissingKeys", "false")));
     }
 
     private static PropertySource onLookup(String key, Supplier<String> value) {

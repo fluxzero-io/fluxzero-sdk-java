@@ -232,14 +232,31 @@ Callbacks can hold additional data after the read completes. Property validation
 
 Each file is accepted or rejected as a whole. A duplicate property, a JSON property with a
 `null` value or a decryption failure leaves the previous version active. Remove a key to clear
-an override. Even a value masked by another file must be valid. A reference such as
-`${region}` needs a value or a default like `${region:local}`. In a watched file, write `$${region}`
-for literal text. Static declarations keep their usual substitution rules. For example, with
-`region=eu`, a static `label=$${region}` still yields `$eu`.
-With `literal=$${region}`, both `copy=${literal}` and `ApplicationProperties.substituteProperties("${literal}")`
-return the text `${region}`, even when `region` has a value.
-When another layer changes, the SDK rechecks rejected references. Apply your own domain checks
-when converting text to application settings. Separate reads can span a refresh.
+an override. Even a value masked by another file must be valid. Check domain constraints when
+converting text to application settings. Separate reads can span a refresh.
+
+### What if a placeholder has no value?
+
+With `region=eu`, both `label=$${region}` and `copy=${label}` yield `$eu`, with or without watching.
+Use `${region:local}` to supply a default. A second dollar sign preserves one dollar sign
+and still looks up the key.
+
+A regular lookup leaves the original text intact when a placeholder cannot be resolved.
+Watched declarations pass one extra check before activation. By default, a missing reference
+such as `${region}` rejects the entire file. At startup this stops the build. On refresh the
+previous version stays active. An unrelated static template can still contain unresolved keys.
+
+If a later step fills in template keys, set `fluxzero.config.failOnMissingKeys=false`
+(`FLUXZERO_CONFIG_FAIL_ON_MISSING_KEYS=false`) in the configuration that supplies the file
+list, before the files load. For example, `greeting=Hello ${customer}` then remains available
+as `Hello ${customer}` until a value is supplied. The setting applies to all watched property
+files in that list. A listed file cannot change its own validation policy.
+
+Explicit `ApplicationProperties.substituteProperties(...)` still requires every placeholder
+to resolve. If you install `FluxzeroAdditionalPropertiesSource` directly, its lookups return
+raw text as before. Use explicit substitution when needed.
+
+### How are failures reported?
 
 A missing required file or a rejected change keeps the last accepted version active indefinitely.
 The first WARN identifies the failed revision when available and carries the `ignoreError` marker.

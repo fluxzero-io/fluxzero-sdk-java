@@ -51,19 +51,15 @@ public class DefaultPropertySource implements PropertySource {
 
     public DefaultPropertySource() {
         this(new PropertySource[]{new ApplicationEnvironmentPropertiesSource(), new ApplicationPropertiesSource(),
-                                  new FluxzeroPropertiesSource()});
+                                  new FluxzeroPropertiesSource()}, null);
     }
 
-    private DefaultPropertySource(PropertySource[] resources) {
-        this(new FluxzeroAdditionalPropertiesSource(resources), resources);
-    }
-
-    private DefaultPropertySource(FluxzeroAdditionalPropertiesSource additional, PropertySource[] resources) {
+    private DefaultPropertySource(PropertySource[] resources, FluxzeroAdditionalPropertiesSource snapshot) {
         this.resources = resources;
-        this.additional = additional;
-        PropertySource files = substituting(additional);
+        additional = snapshot == null ? new FluxzeroAdditionalPropertiesSource(resources) : snapshot;
+        PropertySource files = snapshot == null ? new SubstitutingPropertySource(additional, this) : snapshot.liveLayer();
         for (var resource : resources) {
-            files = files.andThen(substituting(resource));
+            files = files.andThen(new SubstitutingPropertySource(resource, this));
         }
         delegate = EnvironmentVariablesSource.INSTANCE.andThen(new SystemPropertiesSource()).andThen(files);
     }
@@ -117,7 +113,8 @@ public class DefaultPropertySource implements PropertySource {
             return new FileLayer(defaults.additional, defaults::withFiles);
         }
         if (source instanceof FluxzeroAdditionalPropertiesSource files) {
-            return new FileLayer(files, FluxzeroAdditionalPropertiesSource::liveLayer);
+            // A directly installed file list exposes raw values. An empty layer can host a custom list.
+            return new FileLayer(files, values -> files.locations.isEmpty() ? values.liveLayer() : values);
         }
         if (source instanceof JoinedPropertySource joined) {
             var first = find(joined.first);
@@ -152,9 +149,15 @@ public class DefaultPropertySource implements PropertySource {
     }
 
     private PropertySource withFiles(FluxzeroAdditionalPropertiesSource files) {
-        var snapshot = new DefaultPropertySource(files, resources);
+        var snapshot = new DefaultPropertySource(resources, files);
         // Preserve a subclass's get override, including its delegation to super.get.
-        return replacement == null ? snapshot : name -> ScopedValue.where(replacement, snapshot).call(() -> get(name));
+        PropertySource result = replacement == null ? snapshot
+                : name -> ScopedValue.where(replacement, snapshot).call(() -> get(name));
+        // A list declared by this source keeps its own placeholder scope after composition.
+        if (!additional.locations.isEmpty()) {
+            files.resolver = result;
+        }
+        return result;
     }
 
     private final PropertySource delegate;
@@ -162,10 +165,5 @@ public class DefaultPropertySource implements PropertySource {
     @Override
     public String get(String name) {
         return (replacement == null ? delegate : replacement.orElse(delegate)).get(name);
-    }
-
-    private PropertySource substituting(PropertySource propertySource) {
-        return new SubstitutingPropertySource(propertySource,
-                name -> (additional.resolver == null ? this : additional.resolver).get(name), additional.live);
     }
 }

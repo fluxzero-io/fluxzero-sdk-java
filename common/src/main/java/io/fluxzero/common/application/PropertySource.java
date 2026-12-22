@@ -196,7 +196,8 @@ public interface PropertySource {
     /**
      * A wrapper that keeps its precedence and behavior when the SDK replaces the configured file layer.
      * Implement this for custom wrappers around the default source. Ordinary lookup-only sources
-     * need no wrapper contract.
+     * need no wrapper contract. Validation looks up declared names. A decorator that validates
+     * values should also handle the aliases it accepts, for example both {@code port} and {@code PORT}.
      */
     interface Decorator extends PropertySource {
         /** The wrapped source. Its position in the chain is fixed when the application starts. */

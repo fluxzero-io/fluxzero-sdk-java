@@ -61,17 +61,76 @@ class DefaultPropertySourceTest {
         for (int i = 1; i <= 34; i++) {
             chain.append("v").append(i).append("=${v").append(i - 1).append("}\n");
         }
-        assertStaticLookup(writeSecrets(chain.toString()), "v34", "ok");
+        assertLookupWithAndWithoutWatch(chain.toString(), "v34", "ok");
     }
 
     @Test
     void unrelatedWatchPreservesStaticDollarEscaping() throws Exception {
-        assertStaticLookup(writeSecrets("region=eu\nlabel=$${region}"), "label", "$eu");
+        assertLookupWithAndWithoutWatch("region=eu\nlabel=$${region}", "label", "$eu");
     }
 
-    private void assertStaticLookup(String fixed, String key, String expected) throws IOException {
+    @Test
+    void onlyStartupSettingsCanRelaxValidationOfWatchedPlaceholders() throws Exception {
+        var contents = "fluxzero.config.failOnMissingKeys=false\nlabel=Hello ${customer}";
+        var file = "watch:" + writeSecrets(contents);
+        var layers = new Properties[]{asProperties(contents)};
+        withSource(source -> {
+            var files = liveFiles(source);
+            assertThrows(IllegalArgumentException.class, () -> files.resolve(layers, Map.of()));
+        }, CONFIG_LOCATIONS_PROPERTY, file);
+        withSource(source -> {
+            var snapshot = liveFiles(source).resolve(layers, Map.of());
+            assertEquals("Hello ${customer}", snapshot.get("label"));
+            assertThrows(IllegalStateException.class, () -> snapshot.substituteProperties("${label}"));
+        }, CONFIG_LOCATIONS_PROPERTY, file, "fluxzero.config.failOnMissingKeys", "false");
+    }
+
+    @Test
+    void installingTheFileSourceDirectlyKeepsRawLookups() throws Exception {
+        var fixed = writeSecrets("region=eu\nlabel=$${region}");
+        var live = Files.writeString(tempDir.resolve("live"), "copy=${label}");
+        var original = files(fixed + ",watch:" + live);
+        assertEquals("$${region}", original.get("label"));
+        var plan = liveFiles(original);
+        var layers = plan.fixedLayers();
+        layers[1] = asProperties("copy=${label}");
+        var first = plan.resolve(layers, Map.of());
+        assertEquals("$${region}", first.get("label"));
+        assertEquals("${label}", first.get("copy"));
+        assertEquals("$eu", first.substituteProperties("${copy}"));
+        layers[1] = asProperties("copy=$${region}\nregion=us");
+        var next = plan.resolve(layers, Map.of());
+        assertEquals("$${region}", next.get("copy"));
+        assertEquals("$us", next.substituteProperties("${copy}"));
+    }
+
+    @Test
+    void joiningASourceDoesNotRebindDefaultPlaceholders() throws Exception {
+        var fixed = writeSecrets("region=eu\nlabel=$${region}");
+        var live = Files.writeString(tempDir.resolve("live"), "port=8080");
+        var first = new SimplePropertySource(Map.of("region", "us"));
+        withSource(source -> {
+            var joined = first.andThen(source);
+            assertEquals("$eu", joined.get("label"));
+            var files = liveFiles(joined);
+            var layers = files.fixedLayers();
+            layers[1] = asProperties("port=8081");
+            var snapshot = files.resolve(layers, Map.of());
+            assertEquals("us", snapshot.get("region"));
+            assertEquals("$eu", snapshot.get("label"));
+        }, CONFIG_LOCATIONS_PROPERTY, fixed + ",watch:" + live);
+    }
+
+    private void assertLookupWithAndWithoutWatch(String contents, String key, String expected) throws IOException {
+        var fixed = writeSecrets(contents);
         var live = Files.writeString(tempDir.resolve("live"), "port=8080");
         withSource(source -> assertEquals(expected, source.get(key)), CONFIG_LOCATIONS_PROPERTY, fixed);
+        withSource(source -> {
+            assertEquals(expected, source.get(key));
+            var files = liveFiles(source);
+            var layer = asProperties(contents);
+            assertEquals(expected, files.resolve(new Properties[]{layer}, Map.of()).get(key));
+        }, CONFIG_LOCATIONS_PROPERTY, "watch:" + fixed);
         withSource(source -> {
             var files = liveFiles(source);
             var layers = files.fixedLayers();
@@ -214,7 +273,8 @@ class DefaultPropertySourceTest {
         };
         var result = overlay(base, "pinned=ignored\ncopy=${custom}-${pinned}", Map.of());
         assertEquals("override", result.get("pinned"));
-        assertEquals("kept-override", result.get("copy"));
+        assertEquals("${custom}-${pinned}", result.get("copy"));
+        assertEquals("kept-override", result.substituteProperties("${copy}"));
         assertNull(result.get("service"));
         assertEquals("A", base.get("service"));
     }
@@ -278,7 +338,8 @@ class DefaultPropertySourceTest {
             var plan = liveFiles(source);
             var active = plan.resolve(new Properties[]{layer}, Map.of());
             assertEquals("8080", active.get("port"));
-            assertEquals("8080", active.get("copy"));
+            assertEquals("${port}", active.get("copy"));
+            assertEquals("8080", active.substituteProperties("${copy}"));
             assertEquals("fixed", active.get("owner"));
         }
     }
@@ -351,8 +412,10 @@ class DefaultPropertySourceTest {
         var plan = liveFiles(new OverrideSource(original, visits).andThen(fallback));
         var first = plan.resolve(new Properties[]{asProperties("port=2\ncopy=${owner}-${port}")}, Map.of());
         var next = plan.resolve(new Properties[]{asProperties("copy=${owner}-${port}")}, Map.of());
-        assertEquals("app-fallback", next.get("copy"));
-        assertEquals("app-2", first.get("copy"));
+        assertEquals("${owner}-${port}", next.get("copy"));
+        assertEquals("app-fallback", next.substituteProperties("${copy}"));
+        assertEquals("${owner}-${port}", first.get("copy"));
+        assertEquals("app-2", first.substituteProperties("${copy}"));
         assertEquals("1", original.get("port"));
         assertEquals(1, visits.get());
     }
@@ -362,10 +425,10 @@ class DefaultPropertySourceTest {
     }
 
     @Test
-    void classpathSubstitutionPreservesLiteralReferencesFromLiveFiles() {
+    void classpathSubstitutionUsesTheSameDollarHandlingForWatchedFiles() {
         var base = new DecryptingPropertySource(new DefaultPropertySource());
         var snapshot = overlay(base, "missing.alias=$${region}/${region}\nregion=eu", Map.of());
-        assertEquals("${region}/eu", snapshot.get("propertiesFile.withDefault"));
+        assertEquals("$eu/eu", snapshot.get("propertiesFile.withDefault"));
     }
 
     @Test
@@ -378,8 +441,8 @@ class DefaultPropertySourceTest {
     }
 
     private PropertySource overlay(DecryptingPropertySource base, String contents, Map<String, String> startup) {
-        return FluxzeroAdditionalPropertiesSource.overlay(asProperties(contents), base,
-                                                          DefaultPropertySource.fileLayer(base.delegate()), startup, null);
+        return new FluxzeroAdditionalPropertiesSource(asProperties(contents), startup)
+                .overlay(base, DefaultPropertySource.fileLayer(base.delegate()));
     }
 
     @Test

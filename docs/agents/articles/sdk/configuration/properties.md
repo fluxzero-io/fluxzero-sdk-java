@@ -182,8 +182,15 @@ Required files must load at startup. An optional watched file may be absent in a
 Reject invalid watched files at startup. During operation, only confirmed deletion of a
 `watch:optional:` file reveals the lower layers. Retain the last accepted values on other failures,
 including loss of the parent. Publish complete files by atomic replacement.
-Group related changes in one file. In watched files use `${key:fallback}` for a default and `$${key}`
-for literal text. Fixed declarations keep their existing substitution and dollar handling.
+Group related changes in one file. Use the same placeholders in fixed and watched files.
+With `region=eu`, `$${region}` yields `$eu`. Use `${key:fallback}` for a default.
+Normal lookups keep unresolved property text. Before activating a watched file, reject
+unresolved references by default. For templates resolved later, set
+`fluxzero.config.failOnMissingKeys=false` (`FLUXZERO_CONFIG_FAIL_ON_MISSING_KEYS=false`)
+at the source supplying the list. This is a startup setting outside the listed files.
+Explicit `ApplicationProperties.substituteProperties` always requires resolved keys.
+A directly installed `FluxzeroAdditionalPropertiesSource` still returns raw values.
+
 Use regular files in a stable trusted parent. A relative `name -> alias/name` through a second
 relative link `alias -> version` works with secure directory access. Use single local names and a
 regular leaf. Fill the immutable sibling directory before swapping the alias. Only subscriptions
@@ -198,8 +205,8 @@ concurrency limit covers reading and hashing, excluding callbacks. For a standal
 use `FileWatcher.Limits` in `FileWatcher.Settings`.
 
 Accept or reject each live file as a unit. Concurrent changes may be validated together and retried
-individually if necessary. Preserve literal placeholders through
-nested references, including classpath templates and `ApplicationProperties.substituteProperties`.
+individually if necessary. Validate the spellings accepted by custom property decorators,
+including any environment-variable aliases.
 Keep decryption at the original lookup boundary when decorating a source. Omit removed properties. Duplicate keys, JSON property values
 of `null` and decryption failures reject the entire revision. Keep consumer-specific rules out of `FileWatcher`.
 A valid partial write cannot be distinguished from a complete replacement.

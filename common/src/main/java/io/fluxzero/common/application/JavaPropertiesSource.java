@@ -55,29 +55,20 @@ public abstract class JavaPropertiesSource implements PropertySource {
      */
     @Override
     public String get(String name) {
-        return lookup(name, false);
-    }
-
-    // A mixed file source needs the winning declaration to select its substitution rules.
-    String propertyName(String name) {
-        return lookup(name, true);
-    }
-
-    private String lookup(String name, boolean returnName) {
         String result = properties.getProperty(name);
         if (result != null || !environmentVariableAliases) {
-            return returnName ? name : result;
+            return result;
         }
         String environmentVariableName = EnvironmentVariablesSource.toEnvironmentVariableName(name);
         result = environmentVariableName.equals(name) ? null : properties.getProperty(environmentVariableName);
         if (result != null) {
-            return returnName ? environmentVariableName : result;
+            return result;
         }
         String compactEnvironmentVariableName = EnvironmentVariablesSource.toCompactEnvironmentVariableName(name);
         if (compactEnvironmentVariableName.equals(name)
             || compactEnvironmentVariableName.equals(environmentVariableName)) {
             return null;
         }
-        return returnName ? compactEnvironmentVariableName : properties.getProperty(compactEnvironmentVariableName);
+        return properties.getProperty(compactEnvironmentVariableName);
     }
 }
