@@ -1124,9 +1124,10 @@ public interface Fluxzero extends AutoCloseable {
      * {@link EntityId @EntityId}. When no primary model has that identity, a current {@link Alias @Alias} value may
      * resolve the model instead.
      * <p>
-     * The result of {@code loadModel} is for reading. {@link Entity#assertAndApply(Object)} on it returns the state
-     * the update would give and stores nothing; use {@link #loadGraph(Id)} and {@link Graph#assertAndApply(Object)}
-     * to apply and store an update from application code.
+     * {@link Entity#assertAndApply(Object)} on the result asserts, applies and stores the update through the Model
+     * commit pipeline, like {@link Graph#assertAndApply(Object)}, and returns the Model as stored afterwards.
+     * {@link Entity#apply(Object)} and {@link Entity#update(java.util.function.UnaryOperator)} only compute a new
+     * revision in memory.
      */
     static <T> Entity<T> loadModel(Id<T> modelId) {
         return currentModelRepository().load(modelId);
