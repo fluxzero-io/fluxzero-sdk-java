@@ -104,15 +104,31 @@ class CacheEvictionMetricsTest {
 
     @Test
     void shutdownDoesNotWaitForDispatchAndSkipsLateAppends() throws Exception {
+        verifyShutdownDuringDispatch(false);
+    }
+
+    @Test
+    void shutdownDuringAnAutomaticAppendDoesNotFailTheEvictionListener() throws Exception {
+        verifyShutdownDuringDispatch(true);
+    }
+
+    private void verifyShutdownDuringDispatch(boolean alreadyAppending) throws Exception {
         var cache = new SoftReferenceCache(10, Runnable::run, null);
         var started = new CompletableFuture<Void>();
         var resume = new CompletableFuture<Void>();
+        Runnable pause = () -> {
+            started.complete(null);
+            resume.join();
+        };
         var gateway = new LocalTrackingClient(METRICS, null, null) {
             boolean attempted;
 
             @Override
             public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
                 attempted = true;
+                if (alreadyAppending) {
+                    pause.run();
+                }
                 return super.append(guarantee, messages);
             }
         };
@@ -123,8 +139,9 @@ class CacheEvictionMetricsTest {
             }
         };
         var app = builder(cache).addDispatchInterceptor((message, type, topic) -> {
-            started.complete(null);
-            resume.join();
+            if (!alreadyAppending) {
+                pause.run();
+            }
             return message;
         }, METRICS).build(client);
         try (app; var dispatch = new TestTask(cache::clear, () -> resume.complete(null))) {
@@ -132,7 +149,7 @@ class CacheEvictionMetricsTest {
             CompletableFuture.runAsync(() -> app.close(true)).get(5, SECONDS);
             resume.complete(null);
             dispatch.awaitCompletion(Duration.ofSeconds(5));
-            assertFalse(gateway.attempted);
+            assertEquals(alreadyAppending, gateway.attempted);
         }
     }
 
