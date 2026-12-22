@@ -926,7 +926,11 @@ final class ModelReplayCursor {
                 .withDeferredBoundary(() -> {
                     LoadResult current = loadHeads(List.of(target.modelId()), ModelReadBoundary.current());
                     ModelHeadState head = current.heads().get(target.modelId());
-                    if (!Objects.equals(head, document.head())) {
+                    // A deferred target declares no alias, so a head of another ID is an alias of another Model.
+                    // It does not occupy this ID: the absent document stands, as in the eager preparation.
+                    boolean aliasOfAnotherModel = head != null && document.head() == null
+                            && !target.modelId().equals(head.getModelId());
+                    if (!aliasOfAnotherModel && !Objects.equals(head, document.head())) {
                         throw new CommitAttempt.ReadBoundaryConflict(target.modelId(), current.stateIndex());
                     }
                     return current.stateIndex();
@@ -997,7 +1001,7 @@ final class ModelReplayCursor {
                         requireBoundary, false, false, probe, true);
             } catch (StoredSubtypeException failure) {
                 MutationPlan.Resolution resolved = storedTypes ? resolution : withStoredTypes(resolution, boundary);
-                if (resolved == resolution) { throw failure.original(); }
+                if (resolved == resolution) { throw unresolved(failure); }
                 resolution = resolved;
                 storedTypes = true;
                 attempt--;
@@ -1023,7 +1027,7 @@ final class ModelReplayCursor {
                 // which is what replay and the cache hold. Only this failing case reads the heads.
                 MutationPlan.Resolution resolved = storedWriteTypes ? resolution
                         : withStoredTypes(resolution, boundary);
-                if (resolved == resolution) { throw failure.original(); }
+                if (resolved == resolution) { throw unresolved(failure); }
                 resolution = resolved;
                 storedWriteTypes = true;
                 attempt--;
@@ -1488,14 +1492,22 @@ final class ModelReplayCursor {
                 resolution.primaryOnly());
     }
 
+    /** The failure as it was before a stored subtype was signalled, including the eviction of a mismatching entry. */
+    private RuntimeException unresolved(StoredSubtypeException failure) {
+        if (failure.cachedModelId != null) { modelCache.remove(failure.cachedModelId); }
+        return failure.original();
+    }
+
     /** A target declares a supertype of the Model that the cache or the stored events hold. */
     private static final class StoredSubtypeException extends EventSourcingException {
         private final RuntimeException original;
+        private final String cachedModelId;
 
-        private StoredSubtypeException(RuntimeException original) {
+        private StoredSubtypeException(RuntimeException original, String cachedModelId) {
             // Where no retry applies, the failure reads as it did before.
             super(original.getMessage(), original);
             this.original = original;
+            this.cachedModelId = cachedModelId;
         }
 
         private RuntimeException original() { return original; }
@@ -3700,7 +3712,7 @@ final class ModelReplayCursor {
                         if (retryStoredTypes && cached.type() != null
                             && target.modelType().isAssignableFrom(cached.type())) {
                             // The cached value is valid for its own type: keep it for the retry with that type.
-                            throw new StoredSubtypeException(mismatch);
+                            throw new StoredSubtypeException(mismatch, target.modelId());
                         }
                         modelCache.remove(
                                 target.modelId());
@@ -3842,7 +3854,7 @@ final class ModelReplayCursor {
                                     && stream.getHead() != null
                                     && current.target.modelId().equals(stream.getHead().getModelId())
                                     && storedSubtype(current.target, stream.getHead()) != null) {
-                                    throw new StoredSubtypeException(readFailure);
+                                    throw new StoredSubtypeException(readFailure, null);
                                 }
                                 throw readFailure;
                             }

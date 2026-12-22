@@ -23,12 +23,14 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -185,6 +187,20 @@ class ModelIdentityRejectionTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRejectionUnderAnAliasOfAnotherModelIsDecidedOnce(boolean async) {
+        RefuseLedger.calls.set(0);
+        fixture(async).givenCommands(new CreateTagged(new TaggedId("t1"), "k"))
+                .whenCommand(new RefuseLedger(new LedgerId("k")))
+                .expectExceptionalResult(RefuseLedger.REFUSED).expectNoEvents()
+                .expectThat(fz -> assertEquals(1, RefuseLedger.calls.get()));
+        // An absent ID is decided once as well.
+        RefuseLedger.calls.set(0);
+        fixture(async).whenCommand(new RefuseLedger(new LedgerId("free")))
+                .expectExceptionalResult(RefuseLedger.REFUSED).expectNoEvents()
+                .expectThat(fz -> assertEquals(1, RefuseLedger.calls.get()));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
     void anEventSourcedModelUnderAnAliasOfAnotherModelIsUnaffected(boolean async) {
         fixture(async).givenCommands(new CreateTagged(new TaggedId("t1"), "k"))
                 .whenCommand(new CreateShipment(new ShipmentId("k"))).expectSuccessfulResult().expectNoErrors();
@@ -307,6 +323,15 @@ class ModelIdentityRejectionTest {
     record CreateLedger(LedgerId ledgerId) { @Apply Ledger apply() { return new Ledger(ledgerId, 0); } }
     record TouchLedger(LedgerId ledgerId) {
         @Apply Ledger apply(Ledger ledger) { return new Ledger(ledgerId, ledger.touches() + 1); }
+    }
+    record RefuseLedger(LedgerId ledgerId) {
+        static final AtomicInteger calls = new AtomicInteger();
+        static final IllegalCommandException REFUSED = new IllegalCommandException("refused");
+
+        @Apply Ledger apply(@Nullable Ledger ledger) {
+            calls.incrementAndGet();
+            throw REFUSED;
+        }
     }
     record CreateBook(BookId bookId) { @Apply Book apply() { return new Book(bookId); } }
     record TouchBook(BookId bookId) { @Apply Book apply(Book book) { return book; } }
