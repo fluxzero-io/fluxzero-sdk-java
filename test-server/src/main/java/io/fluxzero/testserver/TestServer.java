@@ -60,6 +60,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -74,6 +75,7 @@ import static io.fluxzero.common.MessageType.SCHEDULE;
 import static io.fluxzero.common.MessageType.WEBREQUEST;
 import static io.fluxzero.common.MessageType.WEBRESPONSE;
 import static io.fluxzero.common.ObjectUtils.memoize;
+import static io.fluxzero.common.ObjectUtils.newPlatformThreadFactory;
 import static io.fluxzero.common.ServicePathBuilder.eventSourcingPath;
 import static io.fluxzero.common.ServicePathBuilder.gatewayPath;
 import static io.fluxzero.common.ServicePathBuilder.keyValuePath;
@@ -99,8 +101,6 @@ public class TestServer {
 
     private static final String DEFAULT_NAMESPACE = "public";
     private static final String RUNTIME_NAME = "FluxzeroTestServer";
-
-    private static volatile ServerState latestState = new ServerState(DEFAULT_INITIAL_POSITION_LAG);
 
     /**
      * Standalone process entry point.
@@ -196,17 +196,41 @@ public class TestServer {
                            readRequestObserver, initialPositionLag);
     }
 
-    private static Server startServer(InetSocketAddress address, boolean registerShutdownHook,
-                                      Consumer<WebSocketTracker> readRequestObserver,
-                                      Duration initialPositionLag) {
+    static Server startServer(InetSocketAddress address, boolean registerShutdownHook,
+                              Consumer<WebSocketTracker> readRequestObserver,
+                              Duration initialPositionLag) {
         ServerState state = new ServerState(initialPositionLag);
-        latestState = state;
+        Server server;
+        try {
+            server = createRouter(state, readRequestObserver).start(address);
+        } catch (Exception e) {
+            state.close();
+            throw new IllegalStateException("Failed to start Fluxzero test server on port " + address.getPort(), e);
+        }
+
+        try {
+            int localPort = getLocalPort(server, address.getPort());
+            server.addBean(state, false);
+            registerRuntimeLifecycle(server, localPort, state);
+            if (registerShutdownHook) {
+                getRuntime().addShutdownHook(Thread.ofPlatform().name("fluxzero-test-server-shutdown").unstarted(
+                        () -> stopServer(server, state)));
+            }
+            logStarted(localPort);
+            return server;
+        } catch (RuntimeException | Error failure) {
+            stopServer(server, state);
+            throw failure;
+        }
+    }
+
+    private static JettyWebsocketRouter createRouter(ServerState state, Consumer<WebSocketTracker> readRequestObserver) {
         JettyWebsocketRouter router = new JettyWebsocketRouter();
         router = deploy(ignored -> new NamespaceEndpoint(
                         () -> state.namespaces.stream().sorted().toList()),
                         "/" + namespacesPath() + "/", router);
-        CommandIdempotencyStore commandIdempotencyStore = new CommandIdempotencyStore();
-        RuntimeLifecycleMetrics runtimeLifecycleMetrics = new RuntimeLifecycleMetrics(state);
+        CommandIdempotencyStore commandIdempotencyStore = state.commandIdempotencyStore;
+        RuntimeLifecycleMetrics runtimeLifecycleMetrics = state.runtimeLifecycleMetrics;
         for (MessageType messageType : Arrays.asList(METRICS, EVENT, COMMAND, QUERY, RESULT, ERROR, WEBREQUEST, WEBRESPONSE)) {
             router = deploy(namespace -> new ProducerEndpoint(state.getMessageLogMaintenance(namespace, messageType), messageType,
                                                               null, commandIdempotencyStore)
@@ -265,25 +289,7 @@ public class TestServer {
                                 .metricsLog(runtimeLifecycleMetrics.metricsLog(namespace)),
                         format("/%s/", trackingPath(SCHEDULE)), router);
 
-        Server server;
-        try {
-            server = router.start(address);
-        } catch (Exception e) {
-            throw new IllegalStateException("Failed to start Fluxzero test server on port " + address.getPort(), e);
-        }
-
-        int localPort = getLocalPort(server, address.getPort());
-        AtomicBoolean commandIdempotencyStoreClosed = new AtomicBoolean();
-        registerRuntimeLifecycle(server, localPort, commandIdempotencyStore, commandIdempotencyStoreClosed,
-                                 runtimeLifecycleMetrics);
-
-        if (registerShutdownHook) {
-            getRuntime().addShutdownHook(Thread.ofPlatform().name("fluxzero-test-server-shutdown").unstarted(
-                    () -> stopServer(server, commandIdempotencyStore, commandIdempotencyStoreClosed)));
-        }
-
-        logStarted(localPort);
-        return server;
+        return router;
     }
 
     private static void logStarted(int localPort) {
@@ -292,8 +298,7 @@ public class TestServer {
                 () -> log.info("Fluxzero test server running on port {}", localPort));
     }
 
-    private static void stopServer(Server server, CommandIdempotencyStore commandIdempotencyStore,
-                                   AtomicBoolean commandIdempotencyStoreClosed) {
+    private static void stopServer(Server server, ServerState state) {
         log.info("Initiating controlled shutdown");
         try {
             server.stop();
@@ -303,7 +308,7 @@ public class TestServer {
         } catch (Exception e) {
             log.warn("Failed to stop test server", e);
         } finally {
-            closeCommandIdempotencyStore(commandIdempotencyStore, commandIdempotencyStoreClosed);
+            state.close();
         }
     }
 
@@ -311,24 +316,23 @@ public class TestServer {
         return getIntegerProperty("fluxzero.port", 8888, "FLUXZERO_PORT", "flux.port", "FLUX_PORT", "port");
     }
 
-    private static void registerRuntimeLifecycle(Server server, int port, CommandIdempotencyStore commandIdempotencyStore,
-                                                 AtomicBoolean commandIdempotencyStoreClosed,
-                                                 RuntimeLifecycleMetrics runtimeLifecycleMetrics) {
+    private static void registerRuntimeLifecycle(Server server, int port, ServerState state) {
+        // Only publish STOPPING if startup succeeded. A failed STARTED append must not prevent Jetty from stopping.
+        state.runtimeLifecycleMetrics.started(port);
         AtomicBoolean shutdownMetricPublished = new AtomicBoolean();
         server.addEventListener(new LifeCycle.Listener() {
             @Override
             public void lifeCycleStopping(LifeCycle lifecycle) {
                 if (shutdownMetricPublished.compareAndSet(false, true)) {
-                    runtimeLifecycleMetrics.stopping(port);
+                    state.runtimeLifecycleMetrics.stopping(port);
                 }
             }
 
             @Override
             public void lifeCycleStopped(LifeCycle lifecycle) {
-                closeCommandIdempotencyStore(commandIdempotencyStore, commandIdempotencyStoreClosed);
+                state.close();
             }
         });
-        runtimeLifecycleMetrics.started(port);
     }
 
     private static RuntimeLifecycleEvent runtimeLifecycleEvent(RuntimeLifecycleEvent.Phase phase, int port) {
@@ -350,29 +354,42 @@ public class TestServer {
                 .orElse(fallbackPort);
     }
 
-    private static void closeCommandIdempotencyStore(CommandIdempotencyStore commandIdempotencyStore,
-                                                     AtomicBoolean commandIdempotencyStoreClosed) {
-        if (commandIdempotencyStoreClosed.compareAndSet(false, true)) {
-            commandIdempotencyStore.close();
-        }
+    static MessageStore getMetricsMessageStore(Server server, String namespace) {
+        return server.getBean(ServerState.class).getMessageStore(namespace, METRICS);
     }
 
-    static MessageStore getMetricsMessageStore(String namespace) {
-        return latestState.getMessageStore(namespace, METRICS);
-    }
-
-    private static class ServerState {
+    private static class ServerState implements AutoCloseable {
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private final CommandIdempotencyStore commandIdempotencyStore;
+        private final RuntimeLifecycleMetrics runtimeLifecycleMetrics = new RuntimeLifecycleMetrics(this);
         private final Set<String> namespaces = ConcurrentHashMap.newKeySet();
         private final MemoizingFunction<String, Client> clients;
         private final MemoizingFunction<String, MetricsLog> metricsLogSupplier;
 
         private ServerState(Duration initialPositionLag) {
+            // The lazy tracking strategy converts the lag to milliseconds after starting its scheduler.
+            if (initialPositionLag == null || initialPositionLag.isNegative()) {
+                throw new IllegalArgumentException("initialPositionLag must be non-negative");
+            }
+            initialPositionLag.toMillis();
             Duration messageExpiration = mapProperty("fluxzero.log.retention", Duration::parse,
                     () -> Duration.ofMinutes(2), "FLUXZERO_LOG_RETENTION");
             clients = memoize(namespace -> new TestServerProject(
                     LocalClient.newInstance(messageExpiration, initialPositionLag)));
-            metricsLogSupplier = memoize(
-                    namespace -> new DefaultMetricsLog(getMessageStore(namespace, METRICS)));
+            metricsLogSupplier = memoize(namespace -> {
+                var worker = Executors.newSingleThreadExecutor(newPlatformThreadFactory("DefaultMetricsLog"));
+                client(namespace).beforeShutdown(worker::shutdown);
+                return new DefaultMetricsLog(getMessageStore(namespace, METRICS), worker);
+            });
+            commandIdempotencyStore = new CommandIdempotencyStore();
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                clients.forEach(client -> ObjectUtils.tryRun(client::shutDown));
+                commandIdempotencyStore.close();
+            }
         }
 
         private Client client(String namespace) {

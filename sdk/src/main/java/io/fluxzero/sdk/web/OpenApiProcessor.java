@@ -52,6 +52,8 @@ import javax.tools.Diagnostic;
 import javax.tools.FileObject;
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -476,11 +478,28 @@ public class OpenApiProcessor extends AbstractProcessor {
     private List<BodyInfo> requestBodies(ExecutableElement method) {
         List<BodyInfo> requestBodies = new ArrayList<>();
         for (VariableElement parameter : method.getParameters()) {
-            if (webParam(parameter).isEmpty() && !isFrameworkParameter(parameter.asType())) {
+            if (webParam(parameter).isEmpty() && !isFrameworkParameter(parameter.asType()) && !isAutowired(parameter)) {
                 requestBodies.add(new BodyInfo(parameter.getSimpleName().toString(), parameter.asType(), parameter));
             }
         }
         return requestBodies;
+    }
+
+    private boolean isAutowired(VariableElement parameter) {
+        // Match the direct and runtime-visible composed annotations supported by SpringBeanParameterResolver.
+        for (AnnotationMirror annotation : parameter.getAnnotationMirrors()) {
+            if (WebUtils.AUTOWIRED.equals(annotationName(annotation))) {
+                return true;
+            }
+            TypeElement type = asTypeElement(annotation.getAnnotationType());
+            if (type != null && findAnnotation(type, WebUtils.AUTOWIRED) != null) {
+                Retention retention = type.getAnnotation(Retention.class);
+                if (retention != null && retention.value() == RetentionPolicy.RUNTIME) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void addOrReplace(List<ParameterInfo> parameters, ParameterInfo parameter) {

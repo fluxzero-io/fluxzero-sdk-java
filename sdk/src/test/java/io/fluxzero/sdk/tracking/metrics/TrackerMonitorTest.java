@@ -14,12 +14,36 @@
 
 package io.fluxzero.sdk.tracking.metrics;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.tracking.MessageBatch;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.Consumer;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 class TrackerMonitorTest {
+    @Test
+    void propagatesBatchProcessingFailures() {
+        var app = TestFixture.create().getFluxzero();
+        var batch = new MessageBatch(new int[]{0, 1}, List.of(new Message("event").serialize(app.serializer())),
+                                     1L, null, true);
+        var config = ConsumerConfiguration.builder().name("test").build();
+        var tracker = new Tracker("id", MessageType.EVENT, null, config, batch);
+        var failure = new IllegalStateException("Consumer failed");
+        var monitored = new TrackerMonitor().intercept(ignored -> {
+            throw failure;
+        }, tracker);
+        app.execute(fc -> assertSame(failure, assertThrows(IllegalStateException.class, () -> monitored.accept(batch))));
+    }
+
     @Test
     void trackerMetricsPublished() {
         @Consumer(name = "custom-consumer")

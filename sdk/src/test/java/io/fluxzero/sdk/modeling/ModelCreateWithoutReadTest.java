@@ -57,6 +57,11 @@ class ModelCreateWithoutReadTest {
     private void start() throws Exception {
         app = application(client);
         otherInstance = application(client.uncounted());
+        // A tracker starting after the other instance's first commit can refresh the seed after reset().
+        // Establish both cursors on the empty store before either instance writes.
+        assertNull(item(app, "seed"));
+        assertNull(item(otherInstance, "other-seed"));
+        client.awaitTrackersAtHead();
         commit(app, new CreateItem("seed", 1));
         commit(otherInstance, new CreateItem("other-seed", 1));
         commit(app, new CreateGroup("group"));

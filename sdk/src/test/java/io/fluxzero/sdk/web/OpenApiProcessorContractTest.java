@@ -49,12 +49,24 @@ class OpenApiProcessorContractTest {
             import jakarta.validation.constraints.NotBlank;
             import jakarta.validation.constraints.Pattern;
             import jakarta.validation.constraints.Size;
+            import org.springframework.beans.factory.annotation.Autowired;
+            import java.lang.annotation.Retention;
+            import java.lang.annotation.RetentionPolicy;
             import java.util.Map;
 
             @ApiDoc
             @io.fluxzero.sdk.web.ApiDocInfo(components = @io.fluxzero.sdk.web.ApiDocComponent(
                 path = "schemas.OverridePayload", json = "{\\"type\\":\\"object\\",\\"required\\":[\\"value\\"],\\"example\\":{\\"$ref\\":\\"#/x-fluxzero-input/literal\\"}}"))
             public class ContractApi {
+                interface Service {}
+                record Input(long revision) {}
+                @Autowired @Retention(RetentionPolicy.RUNTIME) @interface Injected {}
+                @Autowired @interface CompileTimeOnly {}
+
+                @HandlePost("/service-first") void first(@Autowired Service service, Input input) {}
+                @HandlePost("/service-last") void last(@CompileTimeOnly Input input, @Autowired Service service) {}
+                @HandlePost("/service-only") void only(@Injected Service service) {}
+
                 @HandlePost("/override") void override(OverridePayload body) {}
                 record OverridePayload(String value) {}
 
@@ -127,6 +139,12 @@ class OpenApiProcessorContractTest {
             DecimalOpenApiAssertions.assertShared(document);
             DecimalOpenApiAssertions.assertOverride(document);
             JsonNode paths = document.path("paths");
+            for (String route : List.of("/service-first", "/service-last")) {
+                assertEquals("#/components/schemas/Input", paths.path(route).path("post").path("requestBody")
+                        .path("content").path("application/json").path("schema").path("$ref").asText(), route);
+            }
+            assertTrue(paths.path("/service-only").has("post"));
+            assertFalse(paths.path("/service-only").path("post").has("requestBody"));
             var amount = document.path("components").path("schemas").path("DecimalRequest")
                     .path("properties").path("amount");
             assertEquals("string", amount.path("oneOf").get(0).path("type").asText());
