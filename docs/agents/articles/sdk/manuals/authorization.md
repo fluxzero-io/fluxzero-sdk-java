@@ -93,6 +93,9 @@ public record GetMyOrders() implements Request<List<Order>> {
   both annotations have `throwIfUnauthorized = false`; otherwise the sender gets an `UnauthorizedException` from
   whichever class comes first. With `throwIfUnauthorized = false` on both, a message without a sender is skipped
   by both and gets no answer.
+- **A role annotation without a role.** `@RequiresAnyRole` with an empty list, or an annotation of your own used
+  without a role, lets every signed-in sender in and skips a message without a sender without an error. A web
+  request then gets no answer and times out. Always name a role, or use `@RequiresUser`.
 - **Order of the checks.** Authorization runs before validation and before the rules.
 - **Messages that the application sends itself.** A command that a handler sends without a user has the system
   user as its sender. What the system user may do is decided by the user provider of the application.
