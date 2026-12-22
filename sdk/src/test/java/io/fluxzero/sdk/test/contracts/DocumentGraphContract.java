@@ -77,6 +77,11 @@ public abstract class DocumentGraphContract {
     /** Supplies separate application clients sharing one isolated namespace. */
     protected abstract Client[] clients(String namespace);
 
+    /** Allows the historical reader test to run outside the default lookback window. */
+    protected Client[] lateReaderClients(String namespace) {
+        return clients(namespace);
+    }
+
     @Test
     void atomicDocumentReplacementAndConsumeOnce() {
         try (var h = new Harness()) {
@@ -751,7 +756,7 @@ public abstract class DocumentGraphContract {
     @CsvSource({"false,replace", "true,replace", "false,delete", "true,delete",
                 "false,recreate", "true,recreate", "false,move", "true,move"})
     void historicalChangeGraphsUseCurrentDocumentsWithPinnedRelationships(boolean async, String change) {
-        Client[] clients = clients("historical-document-" + UUID.randomUUID());
+        Client[] clients = lateReaderClients("historical-document-" + UUID.randomUUID());
         try (Fluxzero writer = app(clients[0])) {
             write(writer, new SetRoot("root", 1));
             write(writer, new SetRoot("other", 1));
