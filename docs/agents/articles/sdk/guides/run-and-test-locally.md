@@ -52,6 +52,67 @@ of step 1.
 The environment runs the tests. Writing a test for new behavior stays the work of the author; see
 `/docs/sdk/manuals/test-fixture`.
 
+## 5. Start with data: startup commands
+
+An empty application shows little. List the commands that must run at every start under `commands` in
+`.fluxzero/dev.yaml`. They are the same JSON files that the tests use, see `/docs/sdk/manuals/test-json`, so the
+data of a test is also the data of the local application.
+
+```yaml
+commands:
+  - src/test/resources/user/create-user.json
+  - src/test/resources/orders/*.json
+  - src/test/resources/orders/pay-order.json:
+      user: alice
+```
+
+- The commands run once for each start of the local Fluxzero, in this order; a pattern adds its files by name.
+- A command is sent by the system user, unless it names a `user`.
+- Use this instead of a class that sends commands when the application starts. The result of each command is on
+  the Startup page of Devboard and in `get_test_status`.
+- After a change of the list, check that the commands ran and that the data is in the application.
+
+## 6. Look at the running application
+
+| Need | Use |
+| --- | --- |
+| Show the application to the user | Devboard, the page of the environment; `get_workflow` with topic `preview` says how to find its address |
+| A command, event or web request that was handled | `search_audit_trail`, then `get_trace` and `get_message` |
+| What the application logged | `search_application_logs`; `get_logs` is the log of the build and the processes |
+| An error that was recorded | `list_issues` and `get_issue`; `resolve_issue` after the fix is verified |
+| What is stored | `list_document_collections` and `search_documents` |
+| How much is handled, and how fast | `get_insights` |
+
+Use these before asking the user for a log or a screenshot. An empty result is not proof that all went well: the
+record can be behind, and it only covers the last hour unless a period is given.
+
+## 7. More than one way to run: profiles
+
+A profile is a complete set of settings with a name: which applications start, which frontend, which environment.
+
+```yaml
+defaultProfile: app
+profiles:
+  app:
+    apps: [app]
+  worker:
+    apps: [worker-local]
+    environment: local
+```
+
+`fz dev --profile worker` starts that profile. Use profiles when a project has several applications or frontends
+that do not always run together. A project with one application needs none.
+
+`.fluxzero/dev.yaml` also holds the rest of the local setup. `fz dev config` prints every key with an example.
+
+| Need | Key |
+| --- | --- |
+| A frontend with its own dev server | `frontend`, with its `command` and `directory` |
+| A path next to `/api` that goes to the application, such as `/webhooks` | `backendPaths` |
+| A service the application needs, such as a mail catcher or a webhook listener | `services` |
+| Environment variables or secrets for one application | `applicationConfig` |
+| A fixed port | `port`; without it the port is chosen at the start |
+
 ## Test it
 
 Open the address that the environment reports. `/api/me` answers 401 until a user signs in; see
@@ -59,8 +120,8 @@ Open the address that the environment reports. `/api/me` answers 401 until a use
 
 ## Keep in mind
 
-- **Settings.** Choices for the whole project are in `.fluxzero/dev.yaml`; `fz dev config` prints every key of the
-  installed version. The folder `.fluxzero/dev/` holds the state of one session and is not committed.
+- **Settings are committed, state is not.** `.fluxzero/dev.yaml` belongs to the project. The folder
+  `.fluxzero/dev/` holds the state of one session and is not committed.
 - **A failed start keeps the old application.** After a compile error the last working application keeps
   answering, so an address that responds does not prove that the change is loaded.
 - **Do not run tests yourself.** The environment chooses the tests and when they run. Do not run a test again to

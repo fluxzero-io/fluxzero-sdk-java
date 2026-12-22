@@ -9,7 +9,21 @@ Two commands can read the same Model before either of them is stored. Fluxzero n
 stored, and by default runs that command again on the new state. You write no lock and no version check. Read this
 article when a command must fail instead, or when a rule runs again more often than you want.
 
-## What happens by default
+## When it happens
+
+Seldom, for a command that is sent. A command that changes one Model gets the ID of that Model as its routing key
+without anything, so the commands for one Model are handled one after another and cannot overtake each other. See
+`/docs/sdk/manuals/routing-key`.
+
+Two commands do meet in these cases:
+
+- A command with `@Apply` methods for several Models has no Model ID as its key. Two such commands that touch the
+  same Model can be handled at the same moment.
+- A handler that changes a Model itself, with `Fluxzero.assertAndApply` or on a loaded Model, is not ordered by
+  the Model.
+- A rule that reads another Model, such as the owner or the children, depends on commands for that other Model.
+
+## What happens then
 
 ```java
 public record ChangeOrderDetails(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details) {
@@ -27,9 +41,9 @@ public record ChangeOrderDetails(@NotNull OrderId orderId, @NotNull @Valid Order
 }
 ```
 
-`ChangeOrderDetails` reads an order that awaits payment. Before it is stored, `CancelOrder` is stored for the same
-order. Fluxzero then runs `ChangeOrderDetails` again from the start: the rule now sees a cancelled order and refuses
-the command. Without the second run the details of a cancelled order would change.
+`ChangeOrderDetails` reads an order that awaits payment. Before it is stored, the order is cancelled by a handler
+that applies `CancelOrder` itself. Fluxzero then runs `ChangeOrderDetails` again from the start: the rule now sees
+a cancelled order and refuses the command. Without the second run the details of a cancelled order would change.
 
 - The whole command runs again: every `@AssertLegal`, `@InterceptApply` and `@Apply`, also every part of a command
   that an `@InterceptApply` split up.
@@ -85,12 +99,8 @@ that depends on one of those is not checked again when it changes.
 
 - **A create is tried again too.** Two commands that create the same Model: the second runs again, finds the Model
   and fails as a create on an existing Model. Running again does not turn a create into an update.
-- **A rule on a command that is replaced.** A rule on a command that `@InterceptApply` replaces by other payloads
-  does not guard those payloads. Put the rule on the payload that is applied.
 - **The sender of a tracked command.** When the command is handled by a consumer, the sender gets a
   `TechnicalException` and not the `ModelCommitConflictException` itself.
-- **Order of commands for one Model.** Commands for the same Model normally go to the same segment and are handled
-  one after another, so conflicts are rare. See `/docs/sdk/manuals/routing-key`.
 
 ## Do not
 

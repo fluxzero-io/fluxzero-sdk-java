@@ -4,9 +4,14 @@ This guide shows how a person signs in to the application in a browser, and how 
 of the messages. Use it when the application has accounts. A project from `fz init` already contains everything
 below; in that case read it to know what to adapt.
 
-The library `io.fluxzero.idp:client-bff` does the sign-in: it serves the login, session and logout endpoints,
-keeps the tokens on the server and gives the browser only a session cookie. The application writes one class that
-says which user of the application a signed-in person is.
+The sign-in happens in the backend. The library `io.fluxzero.idp:client-bff` serves the login, session and logout
+endpoints, talks to the identity provider, keeps the tokens on the server and gives the browser only a session
+cookie. The application writes one class that says which user of the application a signed-in person is.
+
+It works without settings in both places where an application runs:
+
+- **Locally**, the environment of `fz dev` runs an identity provider of its own.
+- **Deployed on Fluxzero**, the platform supplies the identity provider, the application ID and the keys.
 
 ## 1. Add the library
 
@@ -69,25 +74,30 @@ anyone who can sign in may have an account.
 `@RequiresUser` on the root package asks for a signed-in user everywhere. Open single endpoints with
 `@NoUserRequired`. Roles are in `/docs/sdk/manuals/authorization`.
 
-## 5. Use it in the frontend
+## 5. What the page still does
+
+The page holds no token and does not talk to the identity provider. Two things are left to it, and the script
+`client.js` of the library does both:
 
 ```javascript
 const {createOidcClient} = await import(authBaseUrl + 'client.js');
 const auth = createOidcClient(authBaseUrl);
-const session = await auth.session();
-if (!session) auth.login();
+if (!await auth.session()) auth.login();
 const response = await auth.fetch('/api/orders', {method: 'POST', body: JSON.stringify(order),
     headers: {'Content-Type': 'application/json'}});
 ```
 
-`authBaseUrl` is `/auth/{applicationId}/`. The script sends the session cookie and, for a request that changes
-something, the header `X-CSRF-Token`. Without that header a `POST`, `PUT`, `PATCH` or `DELETE` with a cookie is
-refused with 403.
+- **Send the person to the login.** The backend answers 401 to a request without a session; it does not redirect
+  by itself. `auth.login()` opens `/auth/{applicationId}/login`, and the backend does the rest.
+- **Send the header `X-CSRF-Token`** with a request that changes something. `auth.fetch` adds it. Without it a
+  `POST`, `PUT`, `PATCH` or `DELETE` with a session cookie is refused with 403.
+
+`authBaseUrl` is `/auth/{applicationId}/`. A page that only reads, after the person signed in, needs neither.
 
 ## Test it
 
-The local environment runs an identity provider of its own, so sign-in works with `fz dev` without settings. In
-a test, `FluxzeroIdpStub` from `test-support` is that identity provider. The starter has a test,
+Start the local environment and sign in on the page; no setting is needed. In a test, `FluxzeroIdpStub` from
+`test-support` is the identity provider. The starter has a test,
 `SenderProviderTest`, that walks through the sign-in: the session endpoint answers 401, the login redirects to the
 identity provider, and after the sign-in `/api/me` answers with the profile of the user.
 
@@ -103,8 +113,8 @@ fixture.whenGetByUser("alice", "/api/orders/o1").expectResult("/orders/order-o1.
   through the session cookie, as `SenderProviderTest` does.
 - **Static files.** Add `/auth/*` to `ignorePaths` of `@ServeStatic`, next to `/api/*`.
 - **A frontend on another host.** Set `fluxzero.auth.frontend-origin` to its origin; it must be on the same site.
-- **In the cloud** the issuer, the application ID and the keys are supplied. Set them yourself only for another
-  identity provider, with the `fluxzero.auth.oidc.*` properties.
+- **Another identity provider.** Set the `fluxzero.auth.oidc.*` properties only when the application must use
+  an identity provider of its own instead of the one that Fluxzero supplies.
 - **Switch it off** with `fluxzero.auth.oidc.disabled=true`.
 
 ## See also
