@@ -24,6 +24,8 @@ import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.persisting.eventsourcing.client.InMemoryEventStore;
 import io.fluxzero.sdk.scheduling.Schedule;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -186,6 +188,23 @@ class InMemoryScheduleStoreTest {
             assertFalse(store.hasSchedule("a"));
             store.schedule(STORED, schedule("a", "again", true)).join();
             assertEquals("again", store.getSchedule("a").getMessage().getMessageId());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void repeatedIdsInOneBatchFollowSubmissionOrder(boolean firstIfAbsent, boolean secondIfAbsent) {
+        var clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        try (var batch = new InMemoryScheduleStore(null, clock);
+             var sequential = new InMemoryScheduleStore(null, clock)) {
+            sequential.schedule(STORED, schedule("id", "first", firstIfAbsent)).join();
+            sequential.schedule(STORED, schedule("id", "second", secondIfAbsent, NOW.plusSeconds(90))).join();
+            batch.schedule(STORED, schedule("id", "first", firstIfAbsent),
+                           schedule("id", "second", secondIfAbsent, NOW.plusSeconds(90))).join();
+            String expected = sequential.getSchedule("id").getMessage().getMessageId();
+            assertEquals(secondIfAbsent ? "first" : "second", expected);
+            assertEquals(expected, batch.getSchedule("id").getMessage().getMessageId());
+            assertEquals(sequential.getSchedule("id").getTimestamp(), batch.getSchedule("id").getTimestamp());
         }
     }
 
