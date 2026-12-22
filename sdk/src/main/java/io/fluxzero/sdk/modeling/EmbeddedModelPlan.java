@@ -88,6 +88,22 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         return List.copyOf(result);
     }
 
+    /**
+     * Returns whether the payload declares an {@code @Apply} method whose result is a member of a Model that the
+     * payload addresses with a typed ID. Such a payload is a command of its own, although its result is not a Model.
+     */
+    static boolean declaresMemberApply(Class<?> payloadType) {
+        List<EntityMetadata.HandlerMethod> applies = EntityMetadata.of(payloadType).applyMethods();
+        if (applies.isEmpty()) {
+            return false;
+        }
+        return MutationPlan.referencedModelTypes(payloadType).stream().map(EmbeddedModelPlan::structure)
+                .anyMatch(structure -> applies.stream().anyMatch(
+                        method -> method.executable() instanceof java.lang.reflect.Method executable
+                                  && structure.types().stream()
+                                          .anyMatch(type -> type.isAssignableFrom(executable.getReturnType()))));
+    }
+
     static List<EntityMetadata.HandlerMethod> methods(Class<?> root) {
         return structure(root).types().stream().flatMap(type -> EntityMetadata.of(type).handlerMethods().stream())
                 .distinct().toList();

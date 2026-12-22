@@ -226,6 +226,26 @@ public class FluxzeroSpringConfigTest {
     }
 
     @Test
+    void commandsThatApplyToAMemberAreDiscoveredAndHandled() {
+        assertRegisteredAsPrototype(ScannedOwner.class);
+        assertRegisteredAsPrototype(AddScannedPart.class);
+        assertRegisteredAsPrototype(ChangeScannedPart.class);
+        assertNotRegisteredAsPrototype(ScannedPart.class);
+        assertNotRegisteredAsPrototype(RemoveScannedPart.class);
+
+        ScannedOwnerId owner = new ScannedOwnerId("scanned-owner");
+        assertNull(fluxzero.commandGateway().sendAndWait(new CreateScannedOwner(owner)));
+        assertNull(fluxzero.commandGateway().sendAndWait(new AddScannedPart(owner, "part", "added")));
+        assertEquals(List.of(new ScannedPart("part", "added")),
+                     fluxzero.modelRepository().load(owner, ScannedOwner.class).get().parts());
+        assertNull(fluxzero.commandGateway().sendAndWait(new ChangeScannedPart(owner, "part", "changed")));
+        assertEquals(List.of(new ScannedPart("part", "changed")),
+                     fluxzero.modelRepository().load(owner, ScannedOwner.class).get().parts());
+        assertNull(fluxzero.commandGateway().sendAndWait(new RemoveScannedPart(owner, "part")));
+        assertEquals(List.of(), fluxzero.modelRepository().load(owner, ScannedOwner.class).get().parts());
+    }
+
+    @Test
     void modelHandlersAreDiscoveredAsAsynchronousPrototypes() {
         assertRegisteredAsPrototype(ScannedModel.class);
         assertRegisteredAsPrototype(ScannedModelCommand.class);
@@ -579,6 +599,48 @@ public class FluxzeroSpringConfigTest {
         ScannedModel apply() {
             return new ScannedModel(id, "created");
         }
+    }
+
+    static class ScannedOwnerId extends io.fluxzero.sdk.modeling.Id<ScannedOwner> {
+        ScannedOwnerId(String id) {
+            super(id);
+        }
+    }
+
+    @Model(searchable = false)
+    record ScannedOwner(@EntityId ScannedOwnerId ownerId,
+                        @io.fluxzero.sdk.modeling.Member List<ScannedPart> parts) {
+    }
+
+    record ScannedPart(@EntityId String partId, String value) {
+        @Apply
+        ScannedPart apply(RemoveScannedPart command) {
+            return null;
+        }
+    }
+
+    record CreateScannedOwner(ScannedOwnerId ownerId) {
+        @Apply
+        ScannedOwner apply() {
+            return new ScannedOwner(ownerId, List.of());
+        }
+    }
+
+    record AddScannedPart(ScannedOwnerId ownerId, String partId, String value) {
+        @Apply
+        ScannedPart apply() {
+            return new ScannedPart(partId, value);
+        }
+    }
+
+    record ChangeScannedPart(ScannedOwnerId ownerId, String partId, String value) {
+        @Apply
+        ScannedPart apply(ScannedPart part) {
+            return new ScannedPart(partId, value);
+        }
+    }
+
+    record RemoveScannedPart(ScannedOwnerId ownerId, String partId) {
     }
 
     @Component

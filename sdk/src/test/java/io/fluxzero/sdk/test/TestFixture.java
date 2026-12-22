@@ -2617,7 +2617,8 @@ public class TestFixture implements Given<TestFixture>, When {
         return EntityMetadata.of(payloadClass).handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
-                                        && (!handler.targetModelTypes().isEmpty() || handler.dynamicApplyResult()));
+                                        && (!handler.targetModelTypes().isEmpty() || handler.dynamicApplyResult()))
+               || ModelCommitHandlerRegistry.declaresMemberApply(payloadClass);
     }
 
     private boolean matchesTrackSelfConditions(Class<?> payloadClass) {
