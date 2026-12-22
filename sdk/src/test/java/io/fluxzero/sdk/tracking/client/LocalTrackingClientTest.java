@@ -19,6 +19,7 @@ import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.tracking.MessageBatch;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.common.MessageType.CUSTOM;
 import static io.fluxzero.common.MessageType.EVENT;
+import static io.fluxzero.common.MessageType.RESULT;
 import static io.fluxzero.common.api.tracking.SegmentRange.MAX_SEGMENT;
 import static io.fluxzero.sdk.tracking.IndexUtils.indexFromTimestamp;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -47,6 +49,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LocalTrackingClientTest {
 
     private static final int[] FULL_SEGMENT = new int[]{0, MAX_SEGMENT};
+
+    @Test
+    @Timeout(10)
+    void filtersRepliesUsingTheOwningClientId() {
+        LocalClient client = new LocalClient(Duration.ofMinutes(5)) {
+            @Override
+            public String id() {
+                return "worker";
+            }
+        };
+        try {
+            var own = message("own");
+            own.setTarget(client.id());
+            var foreign = message("foreign");
+            foreign.setTarget("other-worker");
+            var direct = message("direct");
+            direct.setTarget("reply-tracker");
+            var broadcast = message("broadcast");
+            client.getGatewayClient(RESULT).append(STORED, own, foreign, direct, broadcast).join();
+
+            var config = ConsumerConfiguration.builder().name("replies").filterMessageTarget(true)
+                    .ignoreSegment(true).clientControlledIndex(true).build();
+            var batch = client.getTrackingClient(RESULT).readAndWait("reply-tracker", -1L, config);
+
+            assertEquals(List.of(own, direct, broadcast), batch.getMessages());
+        } finally {
+            client.shutDown();
+        }
+    }
 
     @Test
     void configuredInitialPositionLagIncludesRecentMessagesForNewConsumer() {
