@@ -137,7 +137,8 @@ created the Model. More is in `/docs/sdk/entities/graph-events`.
 
 ## Edge cases
 
-- **A Model that does not exist.** An absent Model gives a Graph whose `get()` is `null`; absence itself does not fail the load.
+- **A Model that does not exist.** An absent Model gives a Graph whose `get()` is `null`; absence itself does not fail
+  the load.
 - **Only what is reachable through `@Parent`.** A graph follows `@Parent` fields. A Model that only holds the ID of
   another Model, without `@Parent`, is not in its graph; load it by its own ID.
 - **A `@GraphProperty` is only in the document of a graph.** It is computed when a `Graph<T>` becomes JSON, also

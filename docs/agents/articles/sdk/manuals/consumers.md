@@ -74,7 +74,7 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
   and misses what was not handled under the old name.
 - **Handling the past again repeats the effects.** A handler that sends mail or calls another party does that
   again for old messages. A mutable view also needs a safe writer: an old write can overwrite newer state.
-  Follow `/docs/sdk/guides/replay-while-live` for a current view; external effects need their own idempotency contract.
+  See `/docs/sdk/guides/replay-while-live` for when two consumers are suitable; external effects must be safe to repeat.
 - **Order with more threads.** Messages with the same routing key, such as the commands and events of one Model,
   are handled in order. Messages about different things are not.
 - **A returned future.** The consumer goes on with the next messages before the future is done.

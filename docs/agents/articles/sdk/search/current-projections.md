@@ -87,5 +87,5 @@ because a Graph is materialized. Verify that unrelated changes do not refresh ev
 the storage client used by automatic Stateful persistence and prove that the writer does not advance past an
 uncommitted row; spying only on an application-facing document-store helper may miss that path.
 
-Use `/docs/sdk/guides/replay-while-live` to send historical refresh signals through this same writer. Never let a
-second consumer install old event snapshots into its collection.
+Rebuild this projection through its refresh events and the same writer. The second consumer in
+`/docs/sdk/guides/replay-while-live` is only suitable when the handler can process old and new messages out of order.

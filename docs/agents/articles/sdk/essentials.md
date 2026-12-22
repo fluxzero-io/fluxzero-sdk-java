@@ -23,8 +23,10 @@ does what you need, such as a size limit on a web request body or a stricter che
 Before writing the first class of a kind, read `/docs/sdk/essentials/example-app`: one small application with the
 package layout and a complete Model, command, query, handler, stateful handler, web endpoint and test.
 
-This manual set assumes Fluxzero Cloud, which keeps the Runtime current. The application uses the newest defaults: `fluxzero.defaults.version` is set to
-the current date in `yyyy.MM.dd` format (for example `2026.12.21`), as in the starter application. An application on older defaults can behave differently in
+This manual set assumes Fluxzero Cloud, which keeps the Runtime current. The application uses the newest defaults:
+`fluxzero.defaults.version` is set to
+the current date in `yyyy.MM.dd` format (for example `2026.12.21`), as in the starter application. An application on
+older defaults can behave differently in
 details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists what changed in which version.
 
 ## Domain modelling
@@ -275,7 +277,7 @@ does ask for one.
 | Repair earlier failures within a fixed range | `/docs/sdk/guides/repair-failed-messages` |
 | Choose what happens when a handler fails | `/docs/sdk/manuals/consumers` |
 | Split a consumer, or merge two consumers | `/docs/sdk/guides/move-handler-between-consumers` |
-| Rebuild a current view while new changes continue | `/docs/sdk/guides/replay-while-live` |
+| Handle the past again while new messages go on | `/docs/sdk/guides/replay-while-live` |
 | Intercept messages | `/docs/sdk/manuals/interceptors` |
 | Add a custom handler parameter | `/docs/sdk/manuals/parameters` |
 | Publish and handle metrics | `/docs/sdk/manuals/metrics` |

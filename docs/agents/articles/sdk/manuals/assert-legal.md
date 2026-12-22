@@ -275,7 +275,8 @@ Rules with `afterHandler = true` are skipped.
 ## Order of the rules
 
 A rule with a higher `priority` runs first, whether it is in the command or on the Model. Rules with the same
-priority run with those in the command first. The first rule that throws decides the error. Write rules so that the order does not matter, and use `priority` only when one error
+priority run with those in the command first. The first rule that throws decides the error. Write rules so that the
+order does not matter, and use `priority` only when one error
 must win, such as "does not exist" before a rule about who sends the command. `Coupon` is another Model that the
 command only reads:
 

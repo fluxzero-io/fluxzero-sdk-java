@@ -10466,24 +10466,30 @@
     },
     {
       "path": "/docs/sdk/guides/replay-while-live",
-      "title": "Rebuild a current view while new changes continue",
-      "summary": "Replay historical Model changes as refresh IDs into one current-state writer without overwriting newer results.",
+      "title": "Handle the past again while new messages go on",
+      "summary": "Guide for a handler that handles old messages again in a second, non-exclusive consumer while its own consumer goes on with new messages, and for when the simple way with a new consumer name is enough.",
       "source": "articles/sdk/guides/replay-while-live.md",
       "symbols": [
         "@Consumer",
+        "exclusive",
+        "minIndex",
         "maxIndexExclusive",
-        "Graph.previous()",
-        "Fluxzero.publishEvent",
-        "ForeverRetryingErrorHandler"
+        "replay",
+        "rebuild a view",
+        "IndexUtils.indexFromTimestamp"
       ],
       "links": [
         {
-          "path": "/docs/sdk/search/current-projections",
-          "description": "Current Stateful search projections"
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
           "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
         },
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
