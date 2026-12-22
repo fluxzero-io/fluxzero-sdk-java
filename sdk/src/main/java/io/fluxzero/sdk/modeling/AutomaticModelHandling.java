@@ -37,7 +37,8 @@ public enum AutomaticModelHandling {
     ENABLED,
 
     /**
-     * Require an explicit command handler, which may still invoke {@code Fluxzero.assertAndApply(update)}.
+     * Require an explicit command handler, which may still invoke {@code Fluxzero.assertAndApply(update)}. A
+     * non-passive command handler in the same application takes a command over without this setting.
      */
     DISABLED
 }

@@ -182,6 +182,7 @@ public class DefaultTracking implements Tracking {
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
     private final AtomicReference<Registration> shutdownFunction = new AtomicReference<>(Registration.noOp());
+    private final List<CommandOwner> commandOwners = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<Class<?>, Integer> registeredHandlerTypes = new ConcurrentHashMap<>();
     private volatile Function<Class<?>, String> unconfiguredConsumerPrefix;
 
@@ -346,27 +347,108 @@ public class DefaultTracking implements Tracking {
         assignedHandlers.forEach((config, matches) ->
                 matches.forEach(target -> consumersByHandler.computeIfAbsent(target, t -> new ArrayList<>())
                         .add(config)));
+        List<CommandOwner> owners = new ArrayList<>();
         Map<ConsumerConfiguration, List<PreparedHandler>> consumers =
                 assignedHandlers.entrySet().stream().flatMap(e -> {
                     List<PreparedHandler> converted = e.getValue().stream().flatMap(target -> {
                         HandlerDecorator decorator =
                                 conditionalExclusivityDecorator(e.getKey(), consumersByHandler.get(target));
                         if (target instanceof Handler<?> handler) {
-                            return Stream.of(new PreparedHandler(target, decorator.wrap((Handler<DeserializingMessage>) handler)));
+                            var prepared = decorator.wrap((Handler<DeserializingMessage>) handler);
+                            if (messageType == MessageType.COMMAND) {
+                                owners.add(new CommandOwner(e.getKey(), prepared));
+                            }
+                            return Stream.of(new PreparedHandler(target, prepared));
                         }
+                        boolean fallback = messageType == MessageType.COMMAND
+                                && handlerFactory instanceof DefaultHandlerFactory factory
+                                && factory.usesFallback(target, handlerFilter);
                         return handlerFactory.createHandler(target, handlerFilter,
                                                             e.getKey().getHandlerInterceptors())
-                                .map(decorator::wrap).map(handler -> new PreparedHandler(target, handler)).stream();
+                                .map(handler -> fallback ? yieldingToOwners(handler, e.getKey()) : handler)
+                                .map(decorator::wrap).map(handler -> {
+                                    if (!fallback && messageType == MessageType.COMMAND) {
+                                        owners.add(new CommandOwner(e.getKey(), handler));
+                                    }
+                                    return new PreparedHandler(target, handler);
+                                }).stream();
                     }).collect(toList());
                     return converted.isEmpty() ? Stream.empty() :
                             Stream.of(new SimpleEntry<>(e.getKey(), converted));
                 }).collect(toMap(Entry::getKey, Entry::getValue));
+        commandOwners.addAll(owners);
+        try {
+            Registration handlerRegistration = consumers.entrySet().stream()
+                    .map(e -> activation.apply(e.getKey(), e.getValue()))
+                    .reduce(Registration::merge).orElse(Registration.noOp());
+            Registration registration = registrationWithHandlerTypes(handlerRegistration, handlerTypes);
+            return owners.isEmpty() ? registration : registration.merge(() -> owners.forEach(commandOwners::remove));
+        } catch (RuntimeException | Error e) {
+            owners.forEach(commandOwners::remove);
+            throw e;
+        }
+    }
 
-        Registration handlerRegistration = consumers.entrySet().stream()
-                .map(e -> activation.apply(e.getKey(), e.getValue()))
-                .reduce(Registration::merge).orElse(Registration.noOp());
-        Registration registration = registrationWithHandlerTypes(handlerRegistration, handlerTypes);
-        return registration;
+    /**
+     * A command handler that a class declares itself, in the consumer it runs in. The automatic handler of a command
+     * with an {@code @Apply} method gives way to it.
+     */
+    private record CommandOwner(ConsumerConfiguration consumer, Handler<DeserializingMessage> handler) {
+        boolean handles(DeserializingMessage message, ConsumerConfiguration automaticConsumer) {
+            if (consumer.passive() || !Objects.equals(consumer.getNamespace(), automaticConsumer.getNamespace())) {
+                return false;
+            }
+            try {
+                HandlerMethod<DeserializingMessage> method = handler.getHandlerMethodOrNull(message);
+                if (method != null) {
+                    return !method.isPassive();
+                }
+                HandlerInvoker invoker = handler.getInvokerOrNull(message);
+                return invoker != null && !invoker.isPassive();
+            } catch (Throwable e) {
+                // The handler fails on this command when it is delivered to it. That is its outcome.
+                return true;
+            }
+        }
+    }
+
+    /**
+     * Lets a fallback command handler skip a command that another, non-passive handler of this application handles, as
+     * local handling does. Without owners the handler is used as is.
+     */
+    private Handler<DeserializingMessage> yieldingToOwners(Handler<DeserializingMessage> handler,
+                                                           ConsumerConfiguration consumer) {
+        return new Handler.DelegatingHandler<>(handler) {
+            @Override
+            public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+                return Optional.ofNullable(getInvokerOrNull(message));
+            }
+
+            @Override
+            public HandlerInvoker getInvokerOrNull(DeserializingMessage message) {
+                HandlerInvoker invoker = delegate.getInvokerOrNull(message);
+                return invoker == null || !isOwned(message) ? invoker : null;
+            }
+
+            @Override
+            public HandlerMethod<DeserializingMessage> getHandlerMethodOrNull(DeserializingMessage message) {
+                return commandOwners.isEmpty() ? delegate.getHandlerMethodOrNull(message) : null;
+            }
+
+            @Override
+            public ConsumerFilter getConsumerFilter() {
+                return delegate.getConsumerFilter();
+            }
+
+            private boolean isOwned(DeserializingMessage message) {
+                for (CommandOwner owner : commandOwners) {
+                    if (owner.handles(message, consumer)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        };
     }
 
     private Map<ConsumerConfiguration, List<Object>> enableDocumentTombstones(
