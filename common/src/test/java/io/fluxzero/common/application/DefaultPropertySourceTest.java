@@ -71,7 +71,7 @@ class DefaultPropertySourceTest {
 
     @Test
     void onlyStartupSettingsCanRelaxValidationOfWatchedPlaceholders() throws Exception {
-        var contents = "fluxzero.config.failOnMissingKeys=false\nlabel=Hello ${customer}";
+        var contents = "fluxzero.config.failOnUnresolvedPlaceholders=false\nlabel=Hello ${customer}";
         var file = "watch:" + writeSecrets(contents);
         var layers = new Properties[]{asProperties(contents)};
         withSource(source -> {
@@ -82,7 +82,7 @@ class DefaultPropertySourceTest {
             var snapshot = liveFiles(source).resolve(layers, Map.of());
             assertEquals("Hello ${customer}", snapshot.get("label"));
             assertThrows(IllegalStateException.class, () -> snapshot.substituteProperties("${label}"));
-        }, CONFIG_LOCATIONS_PROPERTY, file, "fluxzero.config.failOnMissingKeys", "false");
+        }, CONFIG_LOCATIONS_PROPERTY, file, "fluxzero.config.failOnUnresolvedPlaceholders", "false");
     }
 
     @Test

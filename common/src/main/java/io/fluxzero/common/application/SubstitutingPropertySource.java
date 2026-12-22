@@ -27,8 +27,8 @@ class SubstitutingPropertySource implements PropertySource {
     // Limit expansion only while validating a candidate. All sources use the same placeholder syntax.
     private static final ScopedValue<Budget> budget = ScopedValue.newInstance();
 
-    static void validate(PropertySource source, Set<Object> keys, boolean failOnMissingKeys) {
-        ScopedValue.where(budget, new Budget(failOnMissingKeys)).run(() -> {
+    static void validate(PropertySource source, Set<Object> keys, boolean failOnUnresolvedPlaceholders) {
+        ScopedValue.where(budget, new Budget(failOnUnresolvedPlaceholders)).run(() -> {
             for (Object name : keys) {
                 source.require((String) name);
             }
@@ -37,7 +37,7 @@ class SubstitutingPropertySource implements PropertySource {
 
     @RequiredArgsConstructor
     private static final class Budget {
-        private final boolean failOnMissingKeys;
+        private final boolean failOnUnresolvedPlaceholders;
         private int remaining = 2 * 1024 * 1024;
         private int replacements = 65_536;
 
@@ -90,7 +90,7 @@ class SubstitutingPropertySource implements PropertySource {
                 found = true;
                 String value = resolvePlaceholder(matcher.group(1));
                 if (value == null) {
-                    if (limit != null && limit.failOnMissingKeys) {
+                    if (limit != null && limit.failOnUnresolvedPlaceholders) {
                         throw new IllegalArgumentException("Unresolved configuration placeholder");
                     }
                     return template;

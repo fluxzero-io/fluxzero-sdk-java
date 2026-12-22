@@ -789,10 +789,10 @@ class WatchedPropertiesTest {
 
     @Test
     void missingKeyPolicyIsLocalAndCannotBeChangedByTheFile() throws Exception {
-        var file = write("service", "size=1\nfluxzero.config.failOnMissingKeys=false");
+        var file = write("service", "size=1\nfluxzero.config.failOnUnresolvedPlaceholders=false");
         var source = source("watch:" + file);
         try (var strict = start(source); var templates = start(allowTemplates(source))) {
-            Files.writeString(file, "size=2\ntext=$${later}\nfluxzero.config.failOnMissingKeys=false");
+            Files.writeString(file, "size=2\ntext=$${later}\nfluxzero.config.failOnUnresolvedPlaceholders=false");
             strict.execute(f -> assertFalse(refresh()));
             templates.execute(f -> assertTrue(refresh()));
             assertEquals("1", strict.propertySource().get("size"));
@@ -807,15 +807,23 @@ class WatchedPropertiesTest {
     @Test
     void keepsUnresolvedValuesUntilExplicitSubstitutionOrAValueArrives() throws Exception {
         var live = write("settings.json", "{\"region\":\"eu\",\"text\":\"${region}-$${unknown}\"}");
-        var source = source("watch:" + live);
+        var templates = write("templates.properties",
+                              "greeting=Hello ${customer} from ${region}\nlabel=Region ${region}");
+        var source = source("watch:" + live + ",watch:" + templates);
         assertThrows(IllegalArgumentException.class, () -> start(source));
         withProperties(allowTemplates(source), f -> {
+            assertNull(getProperty("customer"));
+            assertEquals("Hello ${customer} from ${region}", getProperty("greeting"));
+            assertEquals("Region eu", getProperty("label"));
             assertEquals("${region}-$${unknown}", getProperty("text"));
             assertThrows(IllegalStateException.class, () -> substituteProperties("${text}"));
             assertTrue(writeAndRefresh(live, "{\"text\":\"$${unknown}\",\"unknown\":\"eu\"}"));
             assertEquals("$eu", getProperty("text"));
             assertTrue(writeAndRefresh(live, "{\"text\":\"$${unknown}\"}"));
             assertEquals("$${unknown}", getProperty("text"));
+            assertTrue(writeAndRefresh(templates, "customer=Ada\nunknown=known\ngreeting=Hello ${customer}"));
+            assertEquals("Hello Ada", getProperty("greeting"));
+            assertEquals("$known", getProperty("text"));
         });
     }
 
@@ -888,7 +896,8 @@ class WatchedPropertiesTest {
     }
 
     private static PropertySource allowTemplates(PropertySource source) {
-        return source.andThen(new SimplePropertySource(Map.of("fluxzero.config.failOnMissingKeys", "false")));
+        var key = FluxzeroAdditionalPropertiesSource.CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY;
+        return source.andThen(new SimplePropertySource(Map.of(key, "false")));
     }
 
     private static PropertySource onLookup(String key, Supplier<String> value) {

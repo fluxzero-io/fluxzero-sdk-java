@@ -184,10 +184,12 @@ Reject invalid watched files at startup. During operation, only confirmed deleti
 including loss of the parent. Publish complete files by atomic replacement.
 Group related changes in one file. Use the same placeholders in fixed and watched files.
 With `region=eu`, `$${region}` yields `$eu`. Use `${key:fallback}` for a default.
-Normal lookups keep unresolved property text. Before activating a watched file, reject
-unresolved references by default. For templates resolved later, set
-`fluxzero.config.failOnMissingKeys=false` (`FLUXZERO_CONFIG_FAIL_ON_MISSING_KEYS=false`)
-at the source supplying the list. This is a startup setting outside the listed files.
+Missing properties are allowed. By default, an unresolved placeholder in a watched
+declaration rejects the file. For templates such as `Hello ${customer}`, set
+`fluxzero.config.failOnUnresolvedPlaceholders=false` (`FLUXZERO_CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS=false`)
+at the source supplying the list. This startup setting applies to all watched files in
+that list. Lookups still resolve known values. A value with any unresolved placeholder
+retains its entire original text.
 Explicit `ApplicationProperties.substituteProperties` always requires resolved keys.
 A directly installed `FluxzeroAdditionalPropertiesSource` still returns raw values.
 

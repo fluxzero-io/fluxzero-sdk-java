@@ -5556,7 +5556,7 @@
         "ApplicationProperties.refresh()",
         "io.fluxzero.common.FileWatcher",
         "io.fluxzero.common.FileWatcher.Limits",
-        "fluxzero.config.failOnMissingKeys",
+        "fluxzero.config.failOnUnresolvedPlaceholders",
         "fluxzero.config.maxFileBytes",
         "fluxzero.config.maxConcurrentReads",
         "fluxzero.config.refreshInterval",

@@ -79,15 +79,17 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
     public static final String CONFIG_MAX_CONCURRENT_READS_PROPERTY = "fluxzero.config.maxConcurrentReads";
 
     /**
-     * Reject watched declarations with unresolved placeholders by default. To retain templates for
-     * later processing, set {@code FLUXZERO_CONFIG_FAIL_ON_MISSING_KEYS=false} before loading the files.
+     * By default, an unresolved placeholder rejects a watched declaration. To allow templates in all
+     * watched files in this list, set {@code FLUXZERO_CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS=false}
+     * before loading the files. Resolvable values still undergo substitution.
      */
-    public static final String CONFIG_FAIL_ON_MISSING_KEYS_PROPERTY = "fluxzero.config.failOnMissingKeys";
+    public static final String CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY =
+            "fluxzero.config.failOnUnresolvedPlaceholders";
 
-    private record Settings(Limits limits, boolean failOnMissingKeys) {
+    private record Settings(Limits limits, boolean failOnUnresolvedPlaceholders) {
         Settings(PropertySource source) {
             this(readLimits(source),
-                 !"false".equalsIgnoreCase(source.get(CONFIG_FAIL_ON_MISSING_KEYS_PROPERTY, "true").trim()));
+                 !"false".equalsIgnoreCase(source.get(CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY, "true").trim()));
         }
     }
 
@@ -230,7 +232,7 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
          * Placeholders and direct lookups retain the supplied startup values, including absent settings
          * represented by null. Reject the file if a value cannot be decrypted.
          * For sources that substitute placeholders, a missing key without a default rejects a watched
-         * declaration unless {@value #CONFIG_FAIL_ON_MISSING_KEYS_PROPERTY} is false.
+         * declaration unless {@value #CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS_PROPERTY} is false.
          * Each pass over a layer or the effective values allows 65,536 substitutions and 2,097,152 substituted UTF-16 code units.
          */
         public DecryptingPropertySource resolve(Properties[] layers, Map<String, String> startup) {
@@ -260,7 +262,7 @@ public class FluxzeroAdditionalPropertiesSource extends JavaPropertiesSource {
                     PropertySource resolved = files.substituting
                             ? new SubstitutingPropertySource(values, files.resolver) : values;
                     SubstitutingPropertySource.validate(key -> decrypt.apply(resolved.get(key)), layers[i].keySet(),
-                                                        settings.failOnMissingKeys);
+                                                        settings.failOnUnresolvedPlaceholders);
                 }
             }
             // Validate effective values through custom decorators as well. A pinned absence removes the key.

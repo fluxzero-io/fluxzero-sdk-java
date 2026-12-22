@@ -241,16 +241,19 @@ With `region=eu`, both `label=$${region}` and `copy=${label}` yield `$eu`, with 
 Use `${region:local}` to supply a default. A second dollar sign preserves one dollar sign
 and still looks up the key.
 
-A regular lookup leaves the original text intact when a placeholder cannot be resolved.
-Watched declarations pass one extra check before activation. By default, a missing reference
-such as `${region}` rejects the entire file. At startup this stops the build. On refresh the
-previous version stays active. An unrelated static template can still contain unresolved keys.
+A missing property is allowed. By default, a watched file that references it without a
+fallback is rejected in full. At startup this stops the build. On refresh the previous
+version stays active. Static files can still contain unresolved placeholders.
 
-If a later step fills in template keys, set `fluxzero.config.failOnMissingKeys=false`
-(`FLUXZERO_CONFIG_FAIL_ON_MISSING_KEYS=false`) in the configuration that supplies the file
-list, before the files load. For example, `greeting=Hello ${customer}` then remains available
-as `Hello ${customer}` until a value is supplied. The setting applies to all watched property
-files in that list. A listed file cannot change its own validation policy.
+If a later step supplies a value such as `${customer}`, set
+`fluxzero.config.failOnUnresolvedPlaceholders=false`
+(`FLUXZERO_CONFIG_FAIL_ON_UNRESOLVED_PLACEHOLDERS=false`) in the configuration that supplies
+`fluxzero.config.locations`. This relaxes validation for every watched file in that list.
+A listed file cannot change its own validation policy.
+
+Substitution still runs. With `region=eu`, a lookup of `label=Region ${region}` returns
+`Region eu`. If `customer` is missing, `greeting=Hello ${customer} from ${region}` keeps the
+entire value `Hello ${customer} from ${region}` until both placeholders can be resolved.
 
 Explicit `ApplicationProperties.substituteProperties(...)` still requires every placeholder
 to resolve. If you install `FluxzeroAdditionalPropertiesSource` directly, its lookups return
