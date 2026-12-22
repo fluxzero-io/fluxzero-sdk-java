@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.StringJoiner;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.fluxzero.common.ObjectUtils.asProperties;
@@ -53,6 +55,20 @@ class DefaultPropertySourceTest {
 
     private String writeSecrets(String contents) throws IOException {
         return Files.writeString(tempDir.resolve("application-secrets.properties"), contents).toUri().toString();
+    }
+
+    @Test
+    void aFinitePropertyChainDoesNotExhaustTheReadersStack() throws Exception {
+        var chain = new StringBuilder("v0=ok\n");
+        for (int i = 1; i <= 512; i++) {
+            chain.append("v").append(i).append("=${v").append(i - 1).append("}\n");
+        }
+        var path = writeSecrets(chain.toString());
+        withSource(source -> {
+            var result = new FutureTask<>(() -> source.get("v512"));
+            Thread.ofPlatform().stackSize(256 * 1024).start(result);
+            assertEquals("ok", result.get(5, TimeUnit.SECONDS));
+        }, CONFIG_LOCATIONS_PROPERTY, path);
     }
 
     @Test
