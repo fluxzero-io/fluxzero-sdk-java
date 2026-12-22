@@ -20,6 +20,9 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
+import java.net.InetSocketAddress;
+import java.time.Duration;
+
 @Execution(ExecutionMode.CONCURRENT)
 @Order(2) // Start expensive classes early in the shared parallel suite.
 class DocumentGraphContractTest extends DocumentGraphContract {
@@ -28,7 +31,8 @@ class DocumentGraphContractTest extends DocumentGraphContract {
 
     @BeforeAll
     static void start() {
-        server = TestServer.startServer(new java.net.InetSocketAddress("127.0.0.1", 0));
+        // A late reader cannot rely on the default lookback to include events written before registration.
+        server = TestServer.startServer(new InetSocketAddress("127.0.0.1", 0), false, ignored -> {}, Duration.ZERO);
         port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
     }
 
