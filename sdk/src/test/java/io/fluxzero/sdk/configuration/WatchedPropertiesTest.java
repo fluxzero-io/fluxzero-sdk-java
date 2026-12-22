@@ -101,6 +101,19 @@ class WatchedPropertiesTest {
     }
 
     @Test
+    void resolvingAPropertyDoesNotValidateItsApplicationRange() throws Exception {
+        var file = write("limits", "lower=1\nupper=5");
+        withProperties(watching(file), app -> {
+            assertEquals("5", getProperty("upper"));
+            assertTrue(writeAndRefresh(file, "lower=1\nupper=0"));
+            assertEquals("1", getProperty("lower"));
+            assertEquals("0", getProperty("upper"));
+            assertTrue(writeAndRefresh(file, "lower=1\nupper=3"));
+            assertEquals("3", getProperty("upper"));
+        });
+    }
+
+    @Test
     void capturesTheInitialDefaultsVersionIncludingFileAliases() throws Exception {
         var file = write("defaults", "FLUXZERO_DEFAULTS_VERSION=2026.06.20\ncopy=${fluxzero.defaults.version}");
         withProperties(watching(file), f -> {
