@@ -47,6 +47,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -81,6 +82,28 @@ class FileWatcherTest {
             assertTrue(scheduler.getScheduledDeadlines().isEmpty());
         } finally {
             scheduler.shutdown();
+        }
+    }
+
+    @Test
+    void aTypedCallbackCanRetainTheLastAcceptedValue() throws Exception {
+        record Limit(int value) {
+            Limit {
+                if (value <= 0) {
+                    throw new IllegalArgumentException("Expected a positive limit");
+                }
+            }
+        }
+        var active = new AtomicReference<Limit>();
+        Files.writeString(file, "10");
+        try (var watcher = new FileWatcher(scheduler, FILE_ONLY)) {
+            watcher.watch(file, change -> active.set(new Limit(Integer.parseInt(text(change)))), updates::add);
+            assertEquals(new Limit(10), active.get());
+            assertFalse(writeAndRefresh(watcher, "-1"));
+            assertEquals(REJECTED, updates.getLast().status());
+            assertEquals(new Limit(10), active.get());
+            assertTrue(writeAndRefresh(watcher, "20"));
+            assertEquals(new Limit(20), active.get());
         }
     }
 
