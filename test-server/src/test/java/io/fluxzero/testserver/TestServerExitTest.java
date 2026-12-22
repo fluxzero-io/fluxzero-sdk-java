@@ -59,13 +59,15 @@ class TestServerExitTest {
         var second = TestServer.startServer(address);
         int port = ((ServerConnector) second.getConnectors()[0]).getLocalPort();
         openNamespace(port, "other");
-        var metrics = TestServer.getMetricsMessageStore("public");
-        var other = TestServer.getMetricsMessageStore("other");
+        var firstMetrics = TestServer.getMetricsMessageStore(first, "public");
+        var metrics = TestServer.getMetricsMessageStore(second, "public");
+        var other = TestServer.getMetricsMessageStore(second, "other");
         int beforeStop = other.getBatch(0L, 10, true).size();
         assertTrue(beforeStop > 0);
 
         first.stop();
         first.join();
+        assertEquals(2, firstMetrics.getBatch(0L, 10, true).size());
 
         // The second server must still be able to append its own shutdown metric.
         assertEquals(1, metrics.getBatch(0L, 10, true).size());

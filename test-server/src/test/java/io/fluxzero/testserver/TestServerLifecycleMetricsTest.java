@@ -65,7 +65,7 @@ class TestServerLifecycleMetricsTest {
                 .build());
         try {
             client.getGatewayClient(EVENT).append(STORED, new Message("warmup").serialize(serializer)).get(5, SECONDS);
-            MessageStore metricsStore = TestServer.getMetricsMessageStore(namespace);
+            MessageStore metricsStore = TestServer.getMetricsMessageStore(server, namespace);
 
             assertLifecyclePhase(metricsStore, STARTED, port);
 
