@@ -23,6 +23,8 @@ import org.junit.jupiter.api.parallel.Isolated;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static io.fluxzero.common.TestUtils.runWithSystemProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,6 +35,21 @@ class DefaultPropertySourceTest {
     @TempDir
     Path tempDir;
 
+
+    @Test
+    void aFinitePropertyChainDoesNotExhaustTheReadersStack() throws Exception {
+        var chain = new StringBuilder("v0=ok\n");
+        for (int i = 1; i <= 512; i++) {
+            chain.append("v").append(i).append("=${v").append(i - 1).append("}\n");
+        }
+        var file = Files.writeString(tempDir.resolve("references.properties"), chain);
+        runWithSystemProperties(() -> {
+            var source = new DefaultPropertySource();
+            var result = new FutureTask<>(() -> source.get("v512"));
+            Thread.ofPlatform().stackSize(256 * 1024).start(result);
+            assertEquals("ok", result.get(5, TimeUnit.SECONDS));
+        }, FluxzeroAdditionalPropertiesSource.CONFIG_LOCATIONS_PROPERTY, file.toUri().toString());
+    }
 
     @Test
     void fromSystemProperty() {
