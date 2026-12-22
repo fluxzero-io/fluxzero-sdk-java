@@ -70,9 +70,11 @@ the card number and throws it away. The Model is the same when it is loaded afte
 - **The value is gone after the first attempt.** With `@DropProtectedData` the handler has the value while it
   runs, and the value is deleted when the handler ends, also when it fails. A second attempt gets `null`. Do not
   build a retry on getting the value again.
-- **What else removes the value.** Deleting a Model for good removes the protected values of its events, from
-  defaults version `2026.12.20`; see `/docs/sdk/guides/erase-personal-data`. Nothing else does. So a value that
-  must be gone right after its use, such as a card number, always has a dropping handler: the one that uses it.
+- **What else removes the value.** From defaults version `2026.12.20` two things do. Deleting a Model for good
+  removes the protected values of its events; see `/docs/sdk/guides/erase-personal-data`. And a command with
+  `@Apply` that changes nothing loses its protected values once it is handled: no event keeps them. Nothing else
+  does. So a value that must be gone right after its use, such as a card number, always has a dropping handler:
+  the one that uses it.
 - **Another handler of the same message.** A handler that runs after the dropping handler gets `null`.
 - **A protected field in a command with `@Apply`.** `@Apply` gets the value and the stored event has `null`.
   But `@Apply` runs again when the Model is loaded, and after the value is thrown away it gets `null` then: what
