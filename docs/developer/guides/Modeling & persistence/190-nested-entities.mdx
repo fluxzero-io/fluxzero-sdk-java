@@ -621,6 +621,11 @@ Fluxzero.get().modelRepository().deleteModel(plan).join()
 </TabItem>
 </Tabs>
 
+`DESCENDANTS` follows every `@Parent` relation, also one with `deleteOnParentDeletion = false`: that policy applies
+to logical deletion only. `plan.getExternallySharedModelCount()` counts selected Models that also have a parent
+outside the selection. To keep such a child, set its parent reference to `null` before planning, or delete the
+other Models one by one with `ModelDeletionCascade.NONE`.
+
 The plan freezes the choice to erase protected values along with the selection. Check
 `plan.isDropProtectedData()` before confirming. Pass a third boolean to `planDeletion` to override
 `fluxzero.protectedData.dropOnModelDeletion`. With `false`, the values remain and the deleted Models lose

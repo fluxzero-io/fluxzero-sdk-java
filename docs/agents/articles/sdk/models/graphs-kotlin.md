@@ -103,6 +103,7 @@ Graph relation and cascade ownership. Being displayed below or deleted with the 
   typed `Graph` traversal and parent-deletion lifecycle handling, but is not emitted as a named JSON graph edge.
 - A child is logically deleted by default when any parent referenced by that `@Parent` is finally deleted. Set
   `deleteOnParentDeletion = false` for a non-owning relation, including shared or independently retained children.
+  A physical `DESCENDANTS` [deletion plan](migration.md#deletion) ignores this policy and selects such a child too.
 - Relationships are temporal; graph reconstruction can pin a `stateIndex`.
 - Same-type recursion is supported. A `Folder` may hold
   `@Parent(pathInParent = "folders") val parentFolderId: FolderId?`; Fluxzero accepts an arbitrarily deep tree and atomically
