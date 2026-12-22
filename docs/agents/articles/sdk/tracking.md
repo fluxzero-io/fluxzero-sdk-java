@@ -47,6 +47,7 @@ class OrderRebuilder {
 ```
 
 Use a new consumer name plus `minIndex = 0` for a full replay. Use `maxIndexExclusive` for a bounded correction window. Convert time windows with `IndexUtils.indexFromTimestamp(...)` when the source period is known.
+At the upper bound, batch interceptors finish before the tracker waits for a position reset.
 
 Before adding replay logic, inspect the handler side effects:
 
