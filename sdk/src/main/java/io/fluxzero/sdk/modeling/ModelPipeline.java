@@ -459,6 +459,11 @@ final class ModelPipeline {
         } catch (Throwable failure) {
             CommitAttempt.ReadBoundaryConflict conflict = failure instanceof CommitAttempt.ReadBoundaryConflict read
                     ? read : attempt.readBoundaryConflict();
+            if (conflict == null && failure instanceof io.fluxzero.sdk.tracking.handling.IllegalCommandException) {
+                // A document that its own type does not hold may belong to another Model type. Reject on what the
+                // namespace holds for the ID, as a command that is prepared eagerly does.
+                conflict = attempt.verifyRejectedAbsence();
+            }
             if (conflict == null) { throw failure; }
             // Only the built-in RETRY path may speculate. The failed attempt has not been staged or submitted.
             if (conflictResolver != DefaultModelConflictResolver.INSTANCE || maxConflictRetries == 0) { throw conflict; }

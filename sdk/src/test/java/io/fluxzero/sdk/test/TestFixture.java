@@ -199,6 +199,7 @@ import static java.util.stream.Stream.empty;
  * </ul>
  * With local scheduling, consumer waiting follows accepted stored schedules, not rejected or ignored scheduling
  * attempts. Dispatch assertions still observe attempts; use active-schedule assertions to verify stored work.
+ * A running schedule batch remains pending until it finishes, even if its handler reschedules or cancels the schedule.
  * <p>
  * Outbound web requests always use the fixture's in-memory request route, even when their
  * {@link io.fluxzero.sdk.web.WebRequestSettings} select native HTTP execution. This keeps registered mock endpoints
@@ -2829,7 +2830,7 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         synchronized (consumers) {
             //either all consumer messages have been processed (aka removed), or they're schedules firing in the future
-            if (consumers.values().stream().allMatch(c -> c.messages().allMatch(
+            if (consumers.values().stream().allMatch(c -> c.runningScheduleBatches == 0 && c.messages().allMatch(
                     m -> {
                         if (m instanceof Schedule s && !isLoggedLocally(s)) {
                             //ensure schedule isn't canceled or expired
@@ -3081,10 +3082,10 @@ public class TestFixture implements Given<TestFixture>, When {
         }
 
         public Consumer<MessageBatch> intercept(Consumer<MessageBatch> consumer, Tracker tracker) {
+            var key = new ActiveConsumer(tracker.getConfiguration(), tracker.getMessageType(), tracker.getTopic());
             PendingConsumer pending;
             synchronized (testFixture.consumers) {
-                pending = testFixture.consumers.computeIfAbsent(
-                        new ActiveConsumer(tracker.getConfiguration(), tracker.getMessageType(), tracker.getTopic()),
+                pending = testFixture.consumers.computeIfAbsent(key,
                         c -> new PendingConsumer((c.getMessageType() == SCHEDULE
                                 ? publishedSchedules : Collections.<Message>emptyList()).stream().filter(
                                         m -> ofNullable(c.getConfiguration().getTypeFilter())
@@ -3098,16 +3099,20 @@ public class TestFixture implements Given<TestFixture>, When {
                                                    || !Objects.equals(original.getMessageId(), m.getMessageId())
                                                    || blueprint.mayHandle(original);
                                         }).toList()));
+                if (tracker.getMessageType() == SCHEDULE) {
+                    pending.registerScheduleWorker(tracker);
+                    return batch -> processScheduleBatch(consumer, key, pending, batch);
+                }
             }
             return b -> {
-                Map<PendingConsumer, Set<Message>> completedDocuments = tracker.getMessageType() == DOCUMENT
+                Map<PendingConsumer, Set<Message>> completedDocuments = key.getMessageType() == DOCUMENT
                         ? new IdentityHashMap<>() : Collections.emptyMap();
-                if (tracker.getMessageType() == DOCUMENT) {
+                if (key.getMessageType() == DOCUMENT) {
                     synchronized (testFixture.consumers) {
                         testFixture.consumers.forEach((c, candidate) -> {
-                            if (c.getMessageType() == DOCUMENT && Objects.equals(c.getTopic(), tracker.getTopic())
+                            if (c.getMessageType() == DOCUMENT && Objects.equals(c.getTopic(), key.getTopic())
                                 && Objects.equals(effectiveNamespace(c.getConfiguration()),
-                                                  effectiveNamespace(tracker.getConfiguration()))) {
+                                                  effectiveNamespace(key.getConfiguration()))) {
                                 List<SerializedMessage> completed = candidate == pending ? b.getMessages()
                                         : b.getMessages().stream().filter(m -> isOutsideBounds(
                                                 c.getConfiguration(), m.getIndex())).toList();
@@ -3118,7 +3123,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 }
                 consumer.accept(b);
                 synchronized (testFixture.consumers) {
-                    if (tracker.getMessageType() == DOCUMENT) {
+                    if (key.getMessageType() == DOCUMENT) {
                         completedDocuments.forEach((candidate, completed) -> {
                             if (candidate == pending) {
                                 candidate.completeDocuments(b, completed);
@@ -3129,15 +3134,42 @@ public class TestFixture implements Given<TestFixture>, When {
                         testFixture.checkConsumers();
                         return;
                     }
-                    b.getMessages().forEach(m -> testFixture.consumers.entrySet().stream()
-                            .filter(e -> e.getKey().getMessageType() == tracker.getMessageType()
-                                         && Objects.equals(e.getKey().getTopic(), tracker.getTopic())
-                                         && isOutsideBounds(e.getKey().getConfiguration(), m.getIndex()))
-                            .forEach(e -> e.getValue().removeMessage(m.getMessageId())));
-                    pending.complete(b);
+                    completeBatch(key, pending, b);
                     testFixture.checkConsumers();
                 }
             };
+        }
+
+        private void processScheduleBatch(Consumer<MessageBatch> consumer, ActiveConsumer key,
+                                          PendingConsumer pending, MessageBatch batch) {
+            synchronized (testFixture.consumers) {
+                pending.runningScheduleBatches++;
+            }
+            boolean completed = false;
+            try {
+                consumer.accept(batch);
+                completed = true;
+            } finally {
+                synchronized (testFixture.consumers) {
+                    pending.runningScheduleBatches--;
+                    if (pending.isScheduleConsumerStopped()) {
+                        testFixture.consumers.remove(key, pending);
+                    }
+                    if (completed) {
+                        completeBatch(key, pending, batch);
+                    }
+                    testFixture.checkConsumers();
+                }
+            }
+        }
+
+        private void completeBatch(ActiveConsumer key, PendingConsumer pending, MessageBatch batch) {
+            batch.getMessages().forEach(m -> testFixture.consumers.entrySet().stream()
+                    .filter(e -> e.getKey().getMessageType() == key.getMessageType()
+                                 && Objects.equals(e.getKey().getTopic(), key.getTopic())
+                                 && isOutsideBounds(e.getKey().getConfiguration(), m.getIndex()))
+                    .forEach(e -> e.getValue().removeMessage(m.getMessageId())));
+            pending.complete(batch);
         }
 
         private void recordStoredPosition(MessageType messageType, String topic, String namespace,
@@ -3289,8 +3321,14 @@ public class TestFixture implements Given<TestFixture>, When {
 
         public void shutdown(Tracker tracker) {
             synchronized (testFixture.consumers) {
-                testFixture.consumers.remove(
-                        new ActiveConsumer(tracker.getConfiguration(), tracker.getMessageType(), tracker.getTopic()));
+                var key = new ActiveConsumer(tracker.getConfiguration(), tracker.getMessageType(), tracker.getTopic());
+                if (tracker.getMessageType() == SCHEDULE) {
+                    var pending = testFixture.consumers.get(key);
+                    if (pending == null || !pending.scheduleWorkers.remove(tracker) || !pending.isScheduleConsumerStopped()) {
+                        return;
+                    }
+                }
+                testFixture.consumers.remove(key);
             }
             testFixture.checkConsumers();
         }
@@ -3620,13 +3658,27 @@ public class TestFixture implements Given<TestFixture>, When {
     protected static class PendingConsumer {
         private final List<PendingMessage> messages = new ArrayList<>();
         private Position completedPosition = Position.newPosition();
+        private Set<Tracker> scheduleWorkers;
+        private int runningScheduleBatches;
 
         PendingConsumer(Collection<? extends Message> initialMessages) {
             initialMessages.forEach(message -> add(message, null, null));
         }
 
+        // Each worker shares the consumer's pending messages and may stop independently.
+        private void registerScheduleWorker(Tracker tracker) {
+            if (scheduleWorkers == null) {
+                scheduleWorkers = Collections.newSetFromMap(new IdentityHashMap<>(1));
+            }
+            scheduleWorkers.add(tracker);
+        }
+
+        private boolean isScheduleConsumerStopped() {
+            return runningScheduleBatches == 0 && scheduleWorkers.isEmpty();
+        }
+
         boolean isEmpty() {
-            return messages.isEmpty();
+            return runningScheduleBatches == 0 && messages.isEmpty();
         }
 
         Stream<Message> messages() {

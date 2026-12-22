@@ -2280,7 +2280,30 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             String modelId, Class<?> modelType, boolean migration) {
         EntityMetadata metadata = EntityMetadata.validate(modelType);
         // Published-event replay maintains the same canonical documents as ordinary Model updates.
-        return loadDocumentUnchecked(modelId, modelType, metadata, false);
+        ModelReplayCursor.DocumentVersion document = loadDocumentUnchecked(modelId, modelType, metadata, false);
+        if (document.head() == null && document.entity().isEmpty() && hasModelSubtypes(modelType)) {
+            // Documents are stored per concrete type, so a supertype finds a subtype's document under neither name.
+            // The head names the stored type; an ID without a head stays absent.
+            ModelHeadState head = replayCursor.loadHeads(List.of(modelId), ModelReadBoundary.current())
+                    .heads().get(modelId);
+            Class<?> storedType = head == null || head.getModelType() == null || !modelId.equals(head.getModelId())
+                    ? null : knownModelType(head.getModelType(), modelId).orElse(null);
+            if (storedType != null && storedType != modelType && modelType.isAssignableFrom(storedType)) {
+                return loadDocumentUnchecked(modelId, storedType, EntityMetadata.validate(storedType), false);
+            }
+        }
+        return document;
+    }
+
+    /** Whether a Model of another type can be stored for this one: an abstract type, or a known Model subtype. */
+    private boolean hasModelSubtypes(Class<?> modelType) {
+        int modifiers = modelType.getModifiers();
+        if (java.lang.reflect.Modifier.isAbstract(modifiers)) { return true; }
+        if (java.lang.reflect.Modifier.isFinal(modifiers)) { return false; }
+        for (Class<?> known : modelTypes.get()) {
+            if (known != modelType && modelType.isAssignableFrom(known)) { return true; }
+        }
+        return false;
     }
 
     @SuppressWarnings("unchecked")

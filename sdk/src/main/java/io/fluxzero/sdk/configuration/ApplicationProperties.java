@@ -474,6 +474,10 @@ public class ApplicationProperties {
      * connections, independently of this date. Override with {@code fluxzero.tracking.consumerFiltering} or
      * {@code fluxzero.tracking.maxWaitDuration}; unsupported peers retain broad delivery and the historic scan wait.
      * <p>
+     * EVENT trackers can share one extra WebSocket for catch-up reads regardless of this date.
+     * Set {@code fluxzero.tracking.event.replaySessions} ({@code FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS})
+     * to zero to disable isolation or two to allow a second connection.
+     * <p>
      * Independent Model conflict handling defaults to {@code RETRY} for updates and creations regardless of this
      * version. Override it with {@code fluxzero.model.conflictPolicy} ({@code FLUXZERO_MODEL_CONFLICT_POLICY})
      * or explicit builder/Model/Apply configuration. Create-only compatibility remains a separate check.

@@ -36,6 +36,8 @@ import io.fluxzero.common.api.RequestResult;
 import io.fluxzero.common.api.RetryAwareRequest;
 import io.fluxzero.common.api.ResultBatch;
 import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
+import io.fluxzero.common.api.tracking.Read;
+import io.fluxzero.common.api.tracking.ReadResult;
 import io.fluxzero.common.application.DefaultPropertySource;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.jfr.FluxzeroJfr;
@@ -249,6 +251,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     }
 
     private final SessionPool sessionPool;
+    private final SessionPool.ConnectionAttempt connectOnce;
     private final WebSocketClient client;
     private final ClientConfig clientConfig;
     private final ObjectMapper objectMapper;
@@ -353,8 +356,9 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 resultExecutor, clientConfig.getMaxConcurrentRuntimeResultCompletions());
         this.reconnectExecutor = newWorkerPool(this + "-reconnect", Math.max(1, numberOfSessions));
         this.transportMetricExecutor = transportMetricsEnabled ? newTransportMetricExecutor(this) : null;
+        this.connectOnce = previous -> connectToServer(connector, endpointUri, previous);
         this.sessionPool = new SessionPool(numberOfSessions, previousSession -> retryOnFailure(
-                () -> connectToServer(connector, endpointUri, previousSession),
+                () -> connectOnce.open(previousSession),
                 createConnectionRetryConfiguration(endpointUri, reconnectDelay)));
     }
 
@@ -517,6 +521,27 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
 
     private <R extends RequestResult> CompletableFuture<R> sendRequest(Request request, Object resultContext) {
         return sendRequest(request, resultContext, null);
+    }
+
+    /**
+     * Select an established extra peer without waiting for a handshake. Keep its tracker claim alive until
+     * the supplied batch completion, independently of any outstanding wire requests.
+     */
+    protected final Function<CompletableFuture<Void>, WebsocketSession> additionalReadSessions(
+            int count, TaskScheduler idleScheduler) {
+        TaskScheduler scheduler = idleScheduler == null ? pingScheduler : idleScheduler;
+        var select = sessionPool.additionalSessions(count, connectOnce, scheduler, session ->
+                closeWithTimeout(session, new WebsocketCloseReason(WebsocketCloseReason.NORMAL_CLOSURE,
+                                                                  "Idle replay session")));
+        return completion -> {
+            WebsocketSession session = select.get();
+            return session != null && SessionPool.retainUntil(session, completion) ? session : null;
+        };
+    }
+
+    /** Prefer this established peer for the first read attempt. A disconnect uses normal request recovery. */
+    protected final CompletableFuture<ReadResult> sendReadOnSession(Read read, WebsocketSession peer) {
+        return peer == null ? send(read) : sendRequest(read, null, peer);
     }
 
     /** Sends one independently correlated request to each established peer, awaiting every acknowledgement. */
@@ -1467,6 +1492,10 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     protected void abort(WebsocketSession session, String reason) {
         WebsocketCloseReason closeReason = new WebsocketCloseReason(WebsocketCloseReason.UNEXPECTED_CONDITION, reason);
         log(Level.WARN, "Closing session {} due to {}", getNegotiatedSessionId(session), reason);
+        closeWithTimeout(session, closeReason);
+    }
+
+    private void closeWithTimeout(WebsocketSession session, WebsocketCloseReason closeReason) {
         CompletableFuture<Void> closeFuture;
         try {
             closeFuture = session.closeAsync(closeReason);
@@ -1518,7 +1547,10 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                        closeReason, getNegotiatedSessionId(session));
         }
         String sessionId = getNegotiatedSessionId(session);
-        Backlog<Request> backlog = sessionBacklogs.remove(sessionId);
+        Backlog<Request> backlog;
+        synchronized (sessionBacklogs) {
+            backlog = sessionBacklogs.remove(sessionId);
+        }
         ofNullable(backlog).ifPresent(Backlog::shutDown);
         ofNullable(pingDeadlines.remove(sessionId)).ifPresent(PingRegistration::cancel);
         runtimeIngressBackpressured.remove(sessionId);
@@ -1876,11 +1908,33 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 return (CompletableFuture<T>) result;
             }
             try {
-                AbstractWebsocketClient.this.sendUntracked(attempt.request(), correlationData, attempt.session());
+                if (initialSession == null) {
+                    AbstractWebsocketClient.this.sendUntracked(attempt.request(), correlationData, attempt.session());
+                } else if (!enqueueSelected(attempt)) {
+                    // The peer disappeared before admission. Re-adapt once on an ordinary session.
+                    SendAttempt fallback = prepareSend();
+                    if (fallback != null && !enqueueSelected(fallback)) {
+                        failSend(new IllegalStateException("Websocket closed before read admission"));
+                    }
+                }
             } catch (Exception e) {
                 failSend(e);
             }
             return (CompletableFuture<T>) result;
+        }
+
+        private boolean enqueueSelected(SendAttempt attempt) {
+            // Pair registration and queue admission with handleClose. Never open a connection under this lock.
+            synchronized (sessionBacklogs) {
+                if (closed.get() || !attempt.session().isOpen()
+                    || !SessionPool.retainUntil(attempt.session(), result)) {
+                    return false;
+                }
+                register(attempt.session());
+                requestBacklog(sessionId, attempt.session()).addUntracked(attempt.request());
+            }
+            publishRequestMetrics(attempt.request(), correlationData, sessionId);
+            return true;
         }
 
         private SendAttempt prepareSend() {
@@ -1915,10 +1969,16 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                 failSend(failure);
                 return null;
             }
+            if (initialSession == null) {
+                register(session);
+            }
+            return new SendAttempt(session, sessionRequest);
+        }
+
+        private void register(WebsocketSession session) {
             this.sessionId = getNegotiatedSessionId(session);
             requests.put(request.getRequestId(), this);
             sendTimestamp = System.currentTimeMillis();
-            return new SendAttempt(session, sessionRequest);
         }
 
         private void failSend(Throwable failure) {

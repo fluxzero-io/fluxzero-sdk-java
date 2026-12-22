@@ -42,3 +42,22 @@ observers share the pool and its reconnect policy. Consume state notifications p
 `Registration` when the owning component stops. The callback reports connectivity, not storage acknowledgements.
 
 Use the returned connection monitor’s `isConnected()` for a local snapshot when combining routes. Notifications on different registrations can arrive in either order.
+
+## Isolate catch-up reads
+
+EVENT allows one extra connection for catch-up reads with or without a defaults version.
+Other types default to zero. Override with `fluxzero.tracking.event.replaySessions`
+(`FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS`) or `WebSocketClient.ClientConfig.withTrackingConfig` and
+the existing per-type configuration's `toBuilder().replaySessions(1).build()`. A fresh tracking builder
+starts at zero. Zero disables isolation. One or two extra connections open on demand per message type, topic
+and namespace, each with its own inbound limits. Commands and route monitoring keep their ordinary slots.
+Each extra connection closes after five idle minutes. Pending reads, filter updates, handling and position
+acknowledgements keep it open. Pings do not. No wire format change or coordinated Runtime rollout is required.
+
+Only automatic default trackers using the standard WebSocket request transport can switch after a confirmed position
+and a batch indicating more work. The first read and reads during connection setup use ordinary sessions.
+Reaching the tail returns the tracker to ordinary routing.
+After storing a caught-up position, a tracker needs two successive stored pages with `caughtUp=false` to
+switch again. There is no message age threshold. An idle response without a cursor leaves the decision
+unchanged. Local caches, manual position storage, client-controlled cursors and direct reads stay on their
+original path. This feature does not prefetch or change segment ownership.

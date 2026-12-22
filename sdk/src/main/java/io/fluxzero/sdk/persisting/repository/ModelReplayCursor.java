@@ -921,15 +921,21 @@ final class ModelReplayCursor {
         MutationPlan.ResolvedModel target = resolution.models().getFirst();
         DocumentVersion document = documentReader.load(target.modelId(), target.modelType(), false);
         long initialBoundary = document.head() == null ? -1L : document.head().getStateIndex();
-        return CommitAttempt.create(initialBoundary, resolution, Map.of(target.modelId(), document.entity()))
+        CommitAttempt context = CommitAttempt.create(
+                        initialBoundary, resolution, Map.of(target.modelId(), document.entity()))
                 .withDeferredBoundary(() -> {
                     LoadResult current = loadHeads(List.of(target.modelId()), ModelReadBoundary.current());
                     ModelHeadState head = current.heads().get(target.modelId());
-                    if (!Objects.equals(head, document.head())) {
+                    // A deferred target declares no alias, so a head of another ID is an alias of another Model.
+                    // It does not occupy this ID: the absent document stands, as in the eager preparation.
+                    boolean aliasOfAnotherModel = head != null && document.head() == null
+                            && !target.modelId().equals(head.getModelId());
+                    if (!aliasOfAnotherModel && !Objects.equals(head, document.head())) {
                         throw new CommitAttempt.ReadBoundaryConflict(target.modelId(), current.stateIndex());
                     }
                     return current.stateIndex();
                 });
+        return document.head() == null ? context.verifyAbsenceOnRejection() : context;
     }
 
     /**
@@ -988,10 +994,17 @@ final class ModelReplayCursor {
 
     CommitAttempt contextWithHeadProbe(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
                                        ModelCacheTracker cacheTracker, boolean requireBoundary, HeadProbe probe) {
+        boolean storedTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
                 return contextAtBoundary(resolution, boundary, Map.of(), null, cacheTracker,
                         requireBoundary, false, false, probe, true);
+            } catch (StoredSubtypeException failure) {
+                MutationPlan.Resolution resolved = storedTypes ? resolution : withStoredTypes(resolution, boundary);
+                if (resolved == resolution) { throw unresolved(failure); }
+                resolution = resolved;
+                storedTypes = true;
+                attempt--;
             } catch (DocumentPreparationMovedException failure) {
                 if (boundary.historical() || attempt + 1 == MAX_DOCUMENT_REBASE_ATTEMPTS) { throw failure; }
             }
@@ -1004,10 +1017,20 @@ final class ModelReplayCursor {
                                              Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker,
                                              boolean requireBoundary, boolean migration, boolean forceStorageBoundary,
                                              HeadProbe probe) {
+        boolean storedWriteTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
                 return contextAtBoundary(resolution, boundary, stagedValues, pendingAncestor, cacheTracker,
                         requireBoundary, migration, forceStorageBoundary, probe, false);
+            } catch (StoredSubtypeException failure) {
+                // A target declares a supertype of the stored Model. Prepare it once more for the stored type,
+                // which is what replay and the cache hold. Only this failing case reads the heads.
+                MutationPlan.Resolution resolved = storedWriteTypes ? resolution
+                        : withStoredTypes(resolution, boundary);
+                if (resolved == resolution) { throw unresolved(failure); }
+                resolution = resolved;
+                storedWriteTypes = true;
+                attempt--;
             } catch (DocumentPreparationMovedException failure) {
                 // A concrete DOCUMENT type can be discovered by an abstract current read. Select all types again
                 // when its materialized value has moved; historical and mutation callers retain their own policy.
@@ -1158,15 +1181,15 @@ final class ModelReplayCursor {
                         && EntityMetadata.of(only.modelType()).hasAliases()
                         && EntityMetadata.of(only.modelType()).rootConfiguration().orElseThrow().cached();
                 ReconstructionBatch batch = resolvedTypes != null
-                        ? session().reconstructResolved(replayTargets, ReplayWindow.complete(boundary), cacheAtReadBoundary,
+                        ? session().retryingStoredTypes().reconstructResolved(replayTargets, ReplayWindow.complete(boundary), cacheAtReadBoundary,
                                 probe, resolvedTypes.heads(), resolvedTypeReads)
                         : aliasRead ? reconstructAliasRead(only, boundary, probe)
                         : observedAncestry != null && !historicalBoundary && !migration && probe == null
                         // The relationship read already returned these heads at its boundary. A resident
                         // revision that matches its head needs no events; only the others are read.
                         ? reuseRetained(replayTargets, observedAncestry.heads(), ancestorStateIndex, true,
-                                missing -> session().reconstruct(missing, ReplayWindow.complete(pinned), false, null))
-                        : session().reconstruct(replayTargets, ReplayWindow.complete(boundary), !boundary.historical(), probe);
+                                missing -> session().retryingStoredTypes().reconstruct(missing, ReplayWindow.complete(pinned), false, null))
+                        : session().retryingStoredTypes().reconstruct(replayTargets, ReplayWindow.complete(boundary), !boundary.historical(), probe);
                 stateIndex = batch.stateIndex();
                 loaded.putAll(batch.entities());
                 cachePublications.putAll(batch.cachePublications());
@@ -1197,12 +1220,24 @@ final class ModelReplayCursor {
         for (MutationPlan.ResolvedModel target : documentTargets) {
             EntityMetadata metadata = EntityMetadata.validate(
                     target.modelType());
+            ModelHeadState namespaceHead = currentDocumentHeads == null ? null
+                    : currentDocumentHeads.heads().get(target.modelId());
+            // An alias of another Model does not occupy the ID: a Model stored under it as its own ID shadows
+            // the alias, as it does for an event-sourced target.
+            boolean ownedByAlias = namespaceHead != null && !target.modelId().equals(namespaceHead.getModelId());
+            if (!ownedByAlias) {
+                // The document of this type can never match a head that another Model type owns. Refuse the write
+                // as replay does, instead of retrying the preparation as if the document had moved.
+                rejectWriteToOtherModelType(target, namespaceHead);
+            }
             ModelCache.ReadToken readToken = documentCacheBoundary != null && modelCache instanceof ModelCache guarded
                     ? resolvedTypeReads == null ? guarded.beginRead(target.modelId())
                             : resolvedTypeReads.get(target.modelId()) : null;
             try {
+            // A declared supertype has no document of its own: read the one of the stored concrete type.
+            Class<?> storedType = namespaceHead == null || ownedByAlias ? null : storedSubtype(target, namespaceHead);
             DocumentVersion document = documentReader.load(
-                    target.modelId(), target.modelType(), migration);
+                    target.modelId(), storedType == null ? target.modelType() : storedType, migration);
             Entity<?> entity = document.entity();
             ModelHeadState historicalHead = incompleteHistoricalDocumentHeads.get(
                     target.modelId());
@@ -1242,6 +1277,7 @@ final class ModelReplayCursor {
                 }
             }
             if (currentDocumentHeads != null
+                && !(ownedByAlias && document.head() == null && otherModelType(target, namespaceHead))
                 && !Objects.equals(currentDocumentHeads.heads().get(target.modelId()), document.head())) {
                 ModelHeadState expected = currentDocumentHeads.heads().get(target.modelId());
                 if (expected != null && (document.head() == null
@@ -1369,18 +1405,60 @@ final class ModelReplayCursor {
 
     /**
      * A mutation that targets an ID under which another Model type is stored would otherwise fail while replaying
-     * that Model's events. Reads keep their technical failure: a wrong type there is a programming error.
+     * that Model's events, or while matching its head to a document of the targeted type. Reads keep their technical
+     * failure: a wrong type there is a programming error.
      */
     private void rejectWriteToOtherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
-        if (!target.access().writes() || head == null || head.getModelType() == null || modelTypeResolver == null
-            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
-            return;
-        }
-        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
-        if (storedType == null || !EntityMetadata.compatibleTypes(target.modelType(), storedType)) {
+        if (target.access().writes() && otherModelType(target, head)) {
+            Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId())
+                    .orElse(null);
             throw ModelErrors.idUsedByOtherModel(
                     target.modelId(), storedType == null ? head.getModelType() : storedType.getSimpleName());
         }
+    }
+
+    /** The stored concrete type when the target declares a supertype of it, otherwise {@code null}. */
+    private Class<?> storedSubtype(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (head.getModelType() == null || head.getModelType().isBlank() || modelTypeResolver == null
+            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
+            return null;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        return storedType != null && storedType != target.modelType()
+               && target.modelType().isAssignableFrom(storedType) ? storedType : null;
+    }
+
+    /** The known, incompatible Model type that owns the target's ID as its primary ID, or {@code null}. */
+    private Class<?> primaryTypeOfOtherModel(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (head == null || head.getModelType() == null || modelTypeResolver == null
+            || !target.modelId().equals(head.getModelId())) {
+            return null;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        return storedType == null || EntityMetadata.compatibleTypes(target.modelType(), storedType) ? null : storedType;
+    }
+
+    /** A read addressed an ID that is the primary ID of a Model of another type. */
+    private static EventSourcingException primaryOfOtherModel(MutationPlan.ResolvedModel target, Class<?> storedType,
+                                                              RuntimeException cause) {
+        String message = "ID '%s' is the primary ID of Model type %s and cannot be loaded as %s."
+                .formatted(target.modelId(), storedType.getSimpleName(), target.modelType().getSimpleName());
+        if (EntityMetadata.of(target.modelType()).hasAliases()) {
+            message += " A primary ID takes precedence over an equal alias: load the %s by its own ID, or keep the "
+                    .formatted(target.modelType().getSimpleName())
+                    + "primary IDs and aliases in disjoint namespaces, for example with an ID prefix.";
+        }
+        return new EventSourcingException(message, cause);
+    }
+
+    /** Whether the head belongs to a stored Model type that the target type can neither read nor replace. */
+    private boolean otherModelType(MutationPlan.ResolvedModel target, ModelHeadState head) {
+        if (head == null || head.getModelType() == null || modelTypeResolver == null
+            || head.getModelType().equals(modelTypeResolver.modelName(target.modelType()))) {
+            return false;
+        }
+        Class<?> storedType = modelTypeResolver.knownModelType(head.getModelType(), head.getModelId()).orElse(null);
+        return storedType == null || !EntityMetadata.compatibleTypes(target.modelType(), storedType);
     }
 
     private static boolean requiresStoredReadTypes(List<MutationPlan.ResolvedModel> targets) {
@@ -1412,6 +1490,50 @@ final class ModelReplayCursor {
     private static boolean requiresStoredReadType(MutationPlan.ResolvedModel target) {
         return !target.access().writes() && Modifier.isAbstract(target.modelType().getModifiers())
                 && EntityMetadata.of(target.modelType()).rootConfiguration().orElseThrow().eventSourced();
+    }
+
+    /** Replaces the declared type of each target by the stored subtype that its head names. */
+    private MutationPlan.Resolution withStoredTypes(MutationPlan.Resolution resolution, ModelReadBoundary boundary) {
+        List<String> ids = resolution.models().stream().map(MutationPlan.ResolvedModel::modelId).toList();
+        if (ids.isEmpty()) { return resolution; }
+        Map<String, ModelHeadState> heads = loadHeads(ids, boundary).heads();
+        boolean changed = false;
+        List<MutationPlan.ResolvedModel> models = new ArrayList<>(resolution.models().size());
+        for (MutationPlan.ResolvedModel target : resolution.models()) {
+            ModelHeadState head = heads.get(target.modelId());
+            Class<?> storedType = head == null || !target.modelId().equals(head.getModelId()) ? null
+                    : storedSubtype(target, head);
+            if (storedType != null) {
+                target = new MutationPlan.ResolvedModel(target.modelId(), storedType, target.access(),
+                        target.sourceProperties());
+                changed = true;
+            }
+            models.add(target);
+        }
+        return !changed ? resolution : new MutationPlan.Resolution(models, resolution.deferredWrites(),
+                resolution.ancestorDependencies(), resolution.references(), resolution.aliasTargets(),
+                resolution.primaryOnly());
+    }
+
+    /** The failure as it was before a stored subtype was signalled, including the eviction of a mismatching entry. */
+    private RuntimeException unresolved(StoredSubtypeException failure) {
+        if (failure.cachedModelId != null) { modelCache.remove(failure.cachedModelId); }
+        return failure.original();
+    }
+
+    /** A target declares a supertype of the Model that the cache or the stored events hold. */
+    private static final class StoredSubtypeException extends EventSourcingException {
+        private final RuntimeException original;
+        private final String cachedModelId;
+
+        private StoredSubtypeException(RuntimeException original, String cachedModelId) {
+            // Where no retry applies, the failure reads as it did before.
+            super(original.getMessage(), original);
+            this.original = original;
+            this.cachedModelId = cachedModelId;
+        }
+
+        private RuntimeException original() { return original; }
     }
 
     private static final class DocumentPreparationMovedException extends EventSourcingException {
@@ -3139,9 +3261,16 @@ final class ModelReplayCursor {
         private final Map<String, Entity<?>> deferredCacheUpdates;
         private final LongSupplier replayStorageFence = this::replayStorageFence;
         private volatile long observedStorageBoundary = Long.MIN_VALUE;
+        private volatile boolean retryStoredTypes;
 
         private Session(Map<String, Entity<?>> deferredCacheUpdates) {
             this.deferredCacheUpdates = deferredCacheUpdates;
+        }
+
+        /** Signals a stored subtype of a target to a caller that prepares the target again for that type. */
+        private Session retryingStoredTypes() {
+            retryStoredTypes = true;
+            return this;
         }
 
         private long replayStorageFence() {
@@ -3595,13 +3724,7 @@ final class ModelReplayCursor {
                            <= maxStateIndex)) {
                     if (!target.modelType()
                             .equals(cached.type())) {
-                        modelCache.remove(
-                                target.modelId());
-                        if (target.access().writes() && cached.type() != null
-                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
-                            throw ModelErrors.idUsedByOtherModel(target.modelId(), cached.type().getSimpleName());
-                        }
-                        throw new EventSourcingException(
+                        EventSourcingException mismatch = new EventSourcingException(
                                 "Cached model '%s' has type %s instead of %s"
                                         .formatted(
                                                 target.modelId(),
@@ -3609,6 +3732,23 @@ final class ModelReplayCursor {
                                                         .getName(),
                                                 target.modelType()
                                                         .getName()));
+                        if (retryStoredTypes && cached.type() != null
+                            && target.modelType().isAssignableFrom(cached.type())) {
+                            // The cached value is valid for its own type: keep it for the retry with that type.
+                            throw new StoredSubtypeException(mismatch, target.modelId());
+                        }
+                        modelCache.remove(
+                                target.modelId());
+                        if (target.access().writes() && cached.type() != null
+                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
+                            throw ModelErrors.idUsedByOtherModel(target.modelId(), cached.type().getSimpleName());
+                        }
+                        if (cached.type() != null && cached.id() != null
+                            && target.modelId().equals(cached.id().toString())
+                            && !EntityMetadata.compatibleTypes(target.modelType(), cached.type())) {
+                            throw primaryOfOtherModel(target, cached.type(), mismatch);
+                        }
+                        throw mismatch;
                     }
                     return cached;
                 }
@@ -3731,11 +3871,25 @@ final class ModelReplayCursor {
                                     current.applyCompiled(storedEvent, directDefinition);
                                 }
                             } catch (RuntimeException failure) {
-                                throw ModelReadException.failure(ModelReadException.Kind.DECODING_FAILURE,
+                                RuntimeException readFailure = ModelReadException.failure(
+                                        ModelReadException.Kind.DECODING_FAILURE,
                                         ModelReadException.Operation.READ_EVENT, current.target.modelId(),
                                         stream.getHead() == null ? null : stream.getHead().getModelType(),
                                         current.target.modelType(), storedEvent.event().getData(), serializer, failure,
                                         membership.getStateIndex());
+                                // Only an event that targets the stored subtype qualifies; a failing apply does not.
+                                if (retryStoredTypes && failure instanceof CommitAttempt.IncompatibleLoadedType
+                                    && stream.getHead() != null
+                                    && current.target.modelId().equals(stream.getHead().getModelId())
+                                    && storedSubtype(current.target, stream.getHead()) != null) {
+                                    throw new StoredSubtypeException(readFailure, null);
+                                }
+                                Class<?> storedType = primaryTypeOfOtherModel(current.target, stream.getHead());
+                                if (storedType != null) {
+                                    // The page already names the owner: say so instead of how its events failed.
+                                    throw primaryOfOtherModel(current.target, storedType, readFailure);
+                                }
+                                throw readFailure;
                             }
                             return current;
                         },
