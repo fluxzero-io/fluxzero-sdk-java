@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -223,5 +224,31 @@ class WebJsonContentTypeTest {
         });
         done.join();
         return result.toByteArray();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json", "text/plain", "application/octet-stream", ""})
+    void missingDtoBodyHasTheSameOutcomeInBothFixtureModes(String mediaType) {
+        var handler = new Object() {
+            @HandlePost("/items")
+            String handle(Body body) {
+                return body == null ? "missing" : body.name();
+            }
+        };
+        var builder = WebRequest.post("/items");
+        if (!mediaType.isEmpty()) {
+            builder.contentType(mediaType);
+        }
+        var request = builder.build();
+        var synchronous = new AtomicInteger();
+        TestFixture.create(handler).whenWebRequest(request).expectWebResult(response -> {
+            synchronous.set(response.getStatus());
+            return response.getStatus() == 200 || response.getStatus() == 400;
+        });
+        TestFixture.createAsync(handler).whenWebRequest(request)
+                .expectWebResult(response -> {
+                    assertEquals(synchronous.get(), response.getStatus(), mediaType);
+                    return true;
+                });
     }
 }
