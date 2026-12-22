@@ -64,6 +64,19 @@ Use unique names for different configurations. A same-name conflict reports the 
 without inspecting their instance values or rerunning custom filters; that list is context, not a claim that
 every listed type belongs to both conflicting configurations.
 
+## Handlers from test sources
+
+With `fluxzero.test.isolateTestHandlers` (`FLUXZERO_TEST_ISOLATE_TEST_HANDLERS`) enabled, the default from
+`fluxzero.defaults.version` 2026.12.22, a handler class from test sources that has no `@Consumer` and no matching
+`ConsumerConfiguration` gets a default consumer apart from the application's handlers. Its name is the usual
+default name with a `test_` prefix. A stub in the package of the waiting endpoint then needs no annotation.
+
+- This holds for every message type: a command or query handler that only exists in the test as well.
+- A class is a test class when it is loaded from a directory of compiled test classes: Maven `test-classes`, a
+  Gradle source set whose name contains `test`, or an IDE's `out/test` or `bin/test`. A class from a jar is not.
+- Two test handlers that wait for each other still share a consumer. Give one an explicit consumer.
+- Explicit consumers are never changed. The property is read when the fixture is created.
+
 ## Defaults and registration
 
 `fluxzero.tracking.unconfiguredHandlerConsumerMode`
