@@ -22,6 +22,7 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.jfr.FluxzeroJfr;
 import io.fluxzero.common.api.tracking.MessageBatch;
+import io.fluxzero.common.api.tracking.Read;
 import io.fluxzero.common.api.tracking.SegmentRange;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.ThreadLocalContext;
@@ -46,6 +47,7 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -82,9 +84,9 @@ import static java.util.stream.Collectors.toList;
  * batch size the tracker uses to fetch messages from Fluxzero. Each time the consumer has finished consuming a
  * batch the tracker will update its position with Fluxzero.
  * <p>
- * Trackers can be configured to use batch interceptors. A batch interceptor manages the invocation of the message
- * consumer. It is therefore typically used to manage a database transaction around the invocation of the consumer. Note
- * that if the interceptor gives rise to an exception the tracker will be stopped.
+ * Batch interceptors can manage resources such as a database transaction around the message consumer.
+ * When a batch reaches the exclusive upper index, the interceptors finish before the tracker waits for a position
+ * reset. An exception escaping the interceptor chain stops the tracker.
  */
 @Slf4j
 public class DefaultTracker implements Runnable, Registration {
@@ -116,7 +118,15 @@ public class DefaultTracker implements Runnable, Registration {
     private final AtomicBoolean cancellationCompleted = new AtomicBoolean();
     private final AtomicBoolean disconnectRequested = new AtomicBoolean();
     private final CompletableFuture<Void> termination = new CompletableFuture<>();
+    private boolean suspendAfterBatch;
     private volatile Long lastProcessedIndex;
+    // Tracker-thread only. Never retain the batch or infer a completed store from lastProcessedIndex.
+    private final boolean isolateReplay;
+    private Long replayIndex;
+    private boolean fetchingReplay;
+    private CompletableFuture<Void> replayCompletion;
+    private boolean lastStoredBatchCaughtUp;
+
     private volatile boolean processing;
     /** Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. */
     private volatile boolean stopBudgetExhausted;
@@ -342,6 +352,8 @@ public class DefaultTracker implements Runnable, Registration {
         this.maxIndexExclusive = config.getMaxIndexExclusive();
         this.lastProcessedIndex = ofNullable(config.getMinIndex()).map(i -> i - 1).orElse(null);
         this.autoStorePosition = !config.storePositionManually();
+        this.isolateReplay = autoStorePosition && !config.clientControlledIndex()
+                             && trackingClient instanceof WebsocketTrackingClient ws && ws.hasReplaySessions();
         this.flowRegulator = config.getFlowRegulator();
         this.metricsGateway = Fluxzero.getOptionally().map(AutomaticMetrics::forMonitor).orElse(null);
     }
@@ -374,9 +386,19 @@ public class DefaultTracker implements Runnable, Registration {
                     }
                 }
                 while (running.get()) {
+                    // Let batch interceptors finish before waiting (possibly indefinitely) for a position reset.
+                    if (suspendAfterBatch) {
+                        suspendAfterBatch = false;
+                        suspendUntilReset(lastProcessedIndex);
+                        continue;
+                    }
                     pauseFetchIfNeeded();
                     if (running.get()) {
-                        processFetchedBatch(fetch(lastProcessedIndex));
+                        if (replayIndex == null) {
+                            processFetchedBatch(fetch(lastProcessedIndex));
+                        } else {
+                            processReplay();
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -398,6 +420,45 @@ public class DefaultTracker implements Runnable, Registration {
                     termination.complete(null);
                 }
             }
+        }
+    }
+
+    static CompletableFuture<Void> replayCompletion(WebsocketTrackingClient client, Read read) {
+        DefaultTracker worker = currentWorker.get();
+        if (worker == null || !worker.fetchingReplay || worker.trackingClient != client
+            || !worker.replayIndex.equals(read.getLastIndex()) || read.getMaxSize() <= 0
+            || read.isClientControlledIndex() || !worker.tracker.getTrackerId().equals(read.getTrackerId())
+            || !worker.tracker.getName().equals(read.getConsumer())) {
+            return null;
+        }
+        if (worker.replayCompletion == null) {
+            worker.replayCompletion = new CompletableFuture<>();
+        }
+        return worker.replayCompletion;
+    }
+
+    private void processReplay() {
+        try {
+            MessageBatch batch;
+            fetchingReplay = true;
+            try {
+                batch = fetch(lastProcessedIndex);
+            } finally {
+                fetchingReplay = false;
+                replayIndex = null;
+            }
+            processFetchedBatch(batch);
+        } finally {
+            // Closing the peer can release a segment on the server. Keep it through the handler,
+            // interceptor unwind and synchronous position acknowledgement, even for an empty batch.
+            releaseReplaySession();
+        }
+    }
+
+    private void releaseReplaySession() {
+        if (replayCompletion != null) {
+            replayCompletion.complete(null);
+            replayCompletion = null;
         }
     }
 
@@ -437,9 +498,12 @@ public class DefaultTracker implements Runnable, Registration {
 
     @SuppressWarnings("BusyWait")
     protected void suspendUntilReset(Long suspendedIndex) {
+        replayIndex = null;
+        lastStoredBatchCaughtUp = false;
         try {
             processing = false;
             trackingClient.disconnectTracker(tracker.getName(), tracker.getTrackerId(), false, disconnectGuarantee);
+            releaseReplaySession();
             while (running.get()) {
                 Long storedLowestIndex = currentStoredLowestIndex();
                 Long minLastProcessedIndex = ofNullable(minIndex).map(i -> i - 1).orElse(null);
@@ -495,6 +559,7 @@ public class DefaultTracker implements Runnable, Registration {
                     try {
                         return trackingClient.readAndWait(tracker.getTrackerId(), lastIndex, tracker.getConfiguration());
                     } catch (Throwable e) {
+                        releaseReplaySession();
                         if (!running.get()) {
                             if (causedByInterruption(e)) {
                                 currentThread().interrupt();
@@ -534,7 +599,7 @@ public class DefaultTracker implements Runnable, Registration {
         } finally {
             processing = false;
             if (isMaxIndexReached(lastIndex)) {
-                suspendUntilReset(lastProcessedIndex);
+                suspendAfterBatch = true;
             }
         }
     }
@@ -649,7 +714,7 @@ public class DefaultTracker implements Runnable, Registration {
     }
 
     private boolean storePositionSynchronously(Long index, int[] segment) {
-        return Boolean.TRUE.equals(retryOnFailure(
+        boolean stored = Boolean.TRUE.equals(retryOnFailure(
                 () -> {
                     try {
                         trackingClient.storePosition(tracker.getName(), segment, index).get();
@@ -666,6 +731,18 @@ public class DefaultTracker implements Runnable, Registration {
                                 "storing tracker position", tracker, segment, index, e), e);
                     }
                 }, retryDelay, e2 -> running.get()));
+        if (stored && isolateReplay) {
+            Tracker current = Tracker.current.get();
+            MessageBatch batch = current == null ? null : current.getMessageBatch();
+            boolean confirmed = batch != null && !batch.isConsumerFilterRequired()
+                                && index.equals(batch.getLastIndex()) && segment != null && segment.length == 2
+                                && segment[0] < segment[1] && Arrays.equals(segment, batch.getSegment());
+            // A live tracker can fill a single page during a burst. Give it one ordinary read to drain it
+            // before joining busy replays. A tracker starting with a backlog can switch immediately.
+            replayIndex = confirmed && !batch.isCaughtUp() && !lastStoredBatchCaughtUp ? index : null;
+            lastStoredBatchCaughtUp = confirmed && batch.isCaughtUp();
+        }
+        return stored;
     }
 
     private void storeClientControlledPosition(Long index, int[] segment) {

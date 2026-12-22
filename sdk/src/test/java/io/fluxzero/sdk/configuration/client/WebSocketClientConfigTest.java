@@ -15,6 +15,7 @@
 
 package io.fluxzero.sdk.configuration.client;
 
+import io.fluxzero.common.MessageType;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -37,6 +38,65 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebSocketClientConfigTest {
+    @Test
+    void replaySessionsFollowOnlyTheEventDefaultAndAllowOverrides() {
+        String version = "fluxzero.defaults.version";
+        String property = "fluxzero.tracking.event.replaySessions";
+        assertEquals(1, eventReplayCount(Map.of()));
+        assertEquals(1, eventReplayCount(Map.of(version, "2026.01.01")));
+        assertEquals(1, eventReplayCount(Map.of(version, "2026.12.22")));
+        assertEquals(0, eventReplayCount(Map.of(property, "0")));
+        assertEquals(0, eventReplayCount(Map.of(version, "2026.01.01", property, "0")));
+        assertEquals(1, eventReplayCount(Map.of(version, "2027.01.01")));
+        assertEquals(0, eventReplayCount(Map.of(version, "2027.01.01", property, "0")));
+        assertEquals(1, eventReplayCount(Map.of(version, "2026.12.22", property, "1")));
+        assertEquals(2, eventReplayCount(Map.of("FLUXZERO_TRACKING_EVENT_REPLAY_SESSIONS", "2")));
+        assertThrows(IllegalArgumentException.class, () -> eventReplayCount(Map.of(version, "invalid")));
+        assertThrows(IllegalArgumentException.class, () -> eventReplayCount(Map.of(property, "-1")));
+        assertThrows(IllegalArgumentException.class, () -> eventReplayCount(Map.of(property, "3")));
+        assertThrows(IllegalArgumentException.class, () -> eventReplayCount(Map.of(property, "true")));
+        var config = clientConfig(Map.of());
+        for (MessageType type : MessageType.values()) {
+            var tracking = config.getTrackingConfigs().get(type);
+            assertEquals(1, tracking.getSessions());
+            assertEquals(type == MessageType.EVENT ? 1 : 0, tracking.getReplaySessions());
+        }
+        var events = config.getTrackingConfigs().get(MessageType.EVENT);
+        var disabled = config.withTrackingConfig(MessageType.EVENT, events.toBuilder().replaySessions(0).build());
+        assertEquals(0, disabled.toBuilder().build().getTrackingConfigs().get(MessageType.EVENT).getReplaySessions());
+        assertEquals(1, events.getReplaySessions());
+    }
+
+    private static int eventReplayCount(Map<String, String> properties) {
+        return clientConfig(properties).getTrackingConfigs().get(MessageType.EVENT).getReplaySessions();
+    }
+
+    @Test
+    void replaySessionsRespectApplicationLocalSources() {
+        withProperties(Map.of("fluxzero.tracking.event.replaySessions", "2"), () -> {
+            assertEquals(2, clientConfig().getTrackingConfigs().get(MessageType.EVENT).getReplaySessions());
+            assertEquals(1, eventReplayCount(Map.of()));
+            assertEquals(0, eventReplayCount(Map.of("fluxzero.tracking.event.replaySessions", "0")));
+        });
+    }
+
+    @Test
+    void replaySessionsAreOptInAndDoNotResizeOrdinarySessions() {
+        var config = WebSocketClient.ClientConfig.builder().name("test").runtimeBaseUrl("ws://localhost:1").build();
+        assertEquals(1, config.getTrackingConfigs().get(MessageType.EVENT).getReplaySessions());
+        var original = config.getTrackingConfigs().get(CUSTOM);
+        assertEquals(0, original.getReplaySessions());
+        var changed = config.withTrackingConfig(CUSTOM, original.toBuilder().replaySessions(2).build());
+        assertEquals(2, changed.getTrackingConfigs().get(CUSTOM).getReplaySessions());
+        assertEquals(original.getSessions(), changed.getTrackingConfigs().get(CUSTOM).getSessions());
+        assertEquals(0, config.getTrackingConfigs().get(CUSTOM).getReplaySessions());
+        for (int count : new int[]{-1, 3}) {
+            assertThrows(IllegalArgumentException.class,
+                         () -> WebSocketClient.newInstance(config.withTrackingConfig(
+                                 CUSTOM, original.toBuilder().replaySessions(count).build())));
+        }
+    }
+
     @Test
     void preferredNamespaceStillWinsOverLegacyNameInHigherPrioritySource() {
         var preferred = new SimplePropertySource(Map.of(

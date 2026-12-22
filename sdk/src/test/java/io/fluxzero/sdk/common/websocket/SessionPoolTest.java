@@ -14,15 +14,23 @@
 
 package io.fluxzero.sdk.common.websocket;
 
+import io.fluxzero.common.DelegatingClock;
+import io.fluxzero.common.DirectExecutorService;
+import io.fluxzero.common.InMemoryTaskScheduler;
 import io.fluxzero.common.Registration;
+import io.fluxzero.common.TaskScheduler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -51,6 +59,127 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SessionPoolTest {
+
+    @Test
+    void onlyIdleExtraPeersExpireAndTheirNextReadReopensOnDemand() throws Exception {
+        var clock = new DelegatingClock();
+        clock.setDelegate(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        var scheduler = new InMemoryTaskScheduler("replay", clock, DirectExecutorService.newInstance(), false);
+        var expired = new LinkedBlockingQueue<WebsocketSession>();
+        try (var pool = new SessionPool(1, SessionPoolTest::openSession)) {
+            var regular = pool.get();
+            var select = pool.additionalSessions(2, ignored -> replayPeer(), scheduler, expired::add);
+            assertNull(select.get());
+            assertNull(select.get());
+            awaitPeers(pool, 3);
+            var active = select.get();
+            var idle = select.get();
+            var read = new CompletableFuture<Void>();
+            var refresh = new CompletableFuture<Void>();
+            assertTrue(SessionPool.retainUntil(active, read));
+            assertTrue(SessionPool.retainUntil(active, refresh));
+            advance(clock, 299);
+            assertTrue(expired.isEmpty());
+            advance(clock, 300);
+            assertSame(idle, expired.remove());
+            // A stale selection between retirement and transport close must fall back.
+            assertFalse(SessionPool.retainUntil(idle, new CompletableFuture<>()));
+            read.complete(null);
+            advance(clock, 601);
+            assertTrue(expired.isEmpty());
+            refresh.completeExceptionally(new IOException("refresh failed"));
+            advance(clock, 900);
+            assertTrue(expired.isEmpty());
+            advance(clock, 901);
+            assertSame(active, expired.remove());
+            assertEquals(java.util.List.of(regular), pool.activeSessions());
+            assertNull(select.get());
+            awaitPeers(pool, 2);
+            var replacement = pool.activeSessions().stream().filter(peer -> peer != regular).findFirst().orElseThrow();
+            assertNotSame(active, replacement);
+            assertSame(regular, pool.get());
+            pool.close();
+            advance(clock, 1500);
+            assertTrue(expired.isEmpty());
+            verify(replacement).close();
+        } finally {
+            scheduler.shutdown();
+        }
+    }
+
+    private static void advance(DelegatingClock clock, long seconds) {
+        clock.setDelegate(Clock.fixed(Instant.ofEpochSecond(seconds), ZoneOffset.UTC));
+    }
+
+    private static void awaitPeers(SessionPool pool, int count) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (pool.activeSessions().size() < count && System.nanoTime() < deadline) Thread.yield();
+        assertEquals(count, pool.activeSessions().size());
+    }
+
+    @Test
+    void extraConnectionsNeverBlockKeyedRoutingAndCloseLateHandshakes() throws Exception {
+        var started = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var closed = new CountDownLatch(1);
+        var late = openSession();
+        doAnswer(i -> { closed.countDown(); return null; }).when(late).close();
+        var pool = new SessionPool(2, SessionPoolTest::openSession);
+        var calls = new AtomicInteger();
+        var extra = pool.additionalSessions(1, previous -> {
+            calls.incrementAndGet();
+            started.countDown();
+            assertTrue(resume.await(3, TimeUnit.SECONDS));
+            return late;
+        }, mock(TaskScheduler.class), ignored -> { throw new AssertionError(); });
+        try {
+            var owner = pool.get("EVENT_consumer");
+            assertNull(extra.get());
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 128; i++) {
+                assertNull(extra.get());
+                assertSame(owner, pool.get("EVENT_consumer"));
+            }
+            assertEquals(1, calls.get());
+            assertEquals(1, pool.activeSessions().size());
+            pool.close();
+            resume.countDown();
+            assertTrue(closed.await(2, TimeUnit.SECONDS));
+            assertTrue(pool.activeSessions().isEmpty());
+            assertNull(extra.get());
+            verify(late).close();
+        } finally {
+            resume.countDown();
+            pool.close();
+        }
+    }
+
+    @Test
+    void additionalSessionsJoinBroadcastsButNeverOrdinaryRoutingOrConnectionMonitoring() throws Exception {
+        try (var pool = new SessionPool(2, SessionPoolTest::openSession)) {
+            var first = pool.get();
+            var second = pool.get();
+            var key = pool.get("EVENT_consumer");
+            var monitor = pool.maintain(null, ignored -> {});
+            var extra = pool.additionalSessions(2, ignored -> replayPeer(), mockClockScheduler(),
+                                                ignored -> { throw new AssertionError(); });
+            assertNull(extra.get());
+            assertNull(extra.get());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (pool.activeSessions().size() < 4 && System.nanoTime() < deadline) Thread.yield();
+            var a = extra.get();
+            var b = extra.get();
+            assertNotSame(a, b);
+            assertTrue(pool.activeSessions().containsAll(java.util.List.of(first, second, a, b)));
+            assertSame(first, pool.get());
+            assertSame(second, pool.get());
+            assertSame(key, pool.get("EVENT_consumer"));
+            when(a.isOpen()).thenReturn(false);
+            pool.disconnected(a);
+            assertTrue(monitor.isConnected());
+            monitor.cancel();
+        }
+    }
 
     @Test
     void monitorReadsLocalStateBeforeCloseNotification() throws Exception {
@@ -617,6 +746,18 @@ class SessionPoolTest {
 
     private static void assertNext(LinkedBlockingQueue<Boolean> events, boolean... expected) throws Exception {
         for (boolean value : expected) { assertEquals(value, events.poll(3, TimeUnit.SECONDS)); }
+    }
+
+    private static WebsocketSession replayPeer() {
+        var peer = openSession();
+        when(peer.getUserProperties()).thenReturn(new ConcurrentHashMap<>());
+        return peer;
+    }
+
+    private static TaskScheduler mockClockScheduler() {
+        var scheduler = mock(TaskScheduler.class);
+        when(scheduler.clock()).thenReturn(Clock.systemUTC());
+        return scheduler;
     }
 
     private static WebsocketSession openSession() {

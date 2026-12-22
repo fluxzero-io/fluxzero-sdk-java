@@ -623,6 +623,9 @@ A `BatchInterceptor` wraps the execution of an entire message batch processed by
 - **Performance instrumentation** — measure batch latency, throughput, or error rates
 - **Scoped resources** — manage transactions or other resources that should span the whole batch
 
+When a batch reaches `maxIndexExclusive`, the tracker lets the interceptors finish before waiting for a position
+reset. This lets you close a transaction or stop a batch timer as soon as processing ends.
+
 Example: the following interceptor filters out any messages tagged with `testOnly` in their metadata:
 
 <Tabs>

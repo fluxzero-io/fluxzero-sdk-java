@@ -17,6 +17,7 @@ package io.fluxzero.sdk.tracking.client;
 
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.RequestResult;
@@ -36,6 +37,7 @@ import io.fluxzero.common.api.tracking.ReadResult;
 import io.fluxzero.common.api.tracking.ResetPosition;
 import io.fluxzero.common.api.tracking.StorePosition;
 import io.fluxzero.common.api.tracking.TrackingWebSocketCodec;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.websocket.WebSocketPayloadCodec;
 import io.fluxzero.common.websocket.WebSocketCapabilities;
 import io.fluxzero.sdk.common.websocket.AbstractWebsocketClient;
@@ -47,12 +49,14 @@ import lombok.Getter;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import static io.fluxzero.common.MessageType.METRICS;
 import static io.fluxzero.sdk.common.ClientUtils.waitForResults;
@@ -67,6 +71,8 @@ import static io.fluxzero.sdk.common.ClientUtils.waitForResults;
  * commands, queries, events, and other custom message types.
  * <p>
  * Requires an active WebSocket connection to the Fluxzero Runtime’s tracking service.
+ * Subclasses overriding either request {@code send} method retain their own read transport and do not
+ * automatically open replay sessions.
  *
  * @see WebSocketClient
  */
@@ -79,6 +85,8 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
     private final String topic;
     private final ConsumerFilterUpdates consumerFilters = new ConsumerFilterUpdates(true, this::refreshPendingReadFilters);
     private final Metadata metricsMetadata;
+    @Getter(lombok.AccessLevel.NONE)
+    private final Function<CompletableFuture<Void>, WebsocketSession> replaySession;
     @Getter(lombok.AccessLevel.NONE)
     private final Set<CompletableFuture<Void>> pendingDisconnects = ConcurrentHashMap.newKeySet();
     @Getter(lombok.AccessLevel.NONE)
@@ -94,10 +102,32 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
     }
 
     public WebsocketTrackingClient(URI endPointUri, WebSocketClient client, MessageType type, String topic, boolean sendMetrics) {
+        this(endPointUri, client, type, topic, sendMetrics, null);
+    }
+
+    WebsocketTrackingClient(URI endPointUri, WebSocketClient client, MessageType type, String topic,
+                            boolean sendMetrics, TaskScheduler idleScheduler) {
         super(endPointUri, client, sendMetrics, client.getClientConfig().getTrackingConfigs().get(type).getSessions());
+        var config = client.getClientConfig().getTrackingConfigs().get(type);
+        this.replaySession = config.getReplaySessions() > 0 && config.getCacheSize() == 0
+                             && usesStandardSend()
+                ? additionalReadSessions(config.getReplaySessions(), idleScheduler) : null;
         this.messageType = type;
         this.topic = topic;
         this.metricsMetadata = Metadata.of("messageType", type).with("topic", topic);
+    }
+
+    // A selected peer goes directly to the transport. Never bypass a subclass's request handling,
+    // or start a real connection on behalf of a client that supplies its own transport.
+    private boolean usesStandardSend() {
+        return getClass() == WebsocketTrackingClient.class || ReflectionUtils.getAllMethods(getClass()).stream()
+                .noneMatch(m -> m.getName().equals("send") && m.getDeclaringClass() != AbstractWebsocketClient.class
+                                && (Arrays.equals(m.getParameterTypes(), new Class<?>[]{Request.class})
+                                    || Arrays.equals(m.getParameterTypes(), new Class<?>[]{Request.class, Object.class})));
+    }
+
+    final boolean hasReplaySessions() {
+        return replaySession != null;
     }
 
     @Override
@@ -171,14 +201,16 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
                 return update;
             }).thenApply(ignored -> new MessageBatch(new int[]{0, 0}, List.of(), null, Position.newPosition(), false));
         }
+        var completion = replaySession == null ? null : DefaultTracker.replayCompletion(this, read);
+        WebsocketSession peer = completion == null ? null : replaySession.apply(completion);
         if (read.getConsumerFilter() == null) {
-            return this.<ReadResult>send(read).thenApply(ReadResult::getMessageBatch);
+            return sendReadOnSession(read, peer).thenApply(ReadResult::getMessageBatch);
         }
         CompletableFuture<MessageBatch> result = new CompletableFuture<>();
         PendingRead pending = new PendingRead(read.getConsumer(), read.getTrackerId(), result);
         pendingReads.add(pending);
         try {
-            sendReadWithRecovery(read).whenComplete((batch, failure) -> {
+            sendReadWithRecovery(read, peer).whenComplete((batch, failure) -> {
                 try {
                     if (failure == null) {
                         result.complete(batch);
@@ -196,8 +228,8 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
         return result;
     }
 
-    private CompletableFuture<MessageBatch> sendReadWithRecovery(Read read) {
-        return this.<ReadResult>send(read).thenCompose(result -> {
+    private CompletableFuture<MessageBatch> sendReadWithRecovery(Read read, WebsocketSession peer) {
+        return sendReadOnSession(read, peer).thenCompose(result -> {
             MessageBatch batch = result.getMessageBatch();
             if (!batch.isConsumerFilterRequired()) {
                 return CompletableFuture.completedFuture(batch);
@@ -213,7 +245,8 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
                     read.isIncludeDocumentTombstones(), read.getLastIndex(), read.getPurgeTimeout());
             retry.setConsumerFilter(filter);
             retry.setMaxScanLookBack(read.getMaxScanLookBack());
-            return this.<ReadResult>send(retry).thenApply(response -> {
+            // A filter reference is local to the peer. Keep recovery on the selected open connection.
+            return sendReadOnSession(retry, peer).thenApply(response -> {
                 if (response.getMessageBatch().isConsumerFilterRequired()) {
                     throw new IllegalStateException("Server did not accept a full consumer filter snapshot");
                 }
