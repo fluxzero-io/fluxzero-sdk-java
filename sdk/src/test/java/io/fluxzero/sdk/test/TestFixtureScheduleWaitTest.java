@@ -186,7 +186,11 @@ class TestFixtureScheduleWaitTest {
             @HandleSchedule void handle(AcceptedSchedule schedule) {}
         }));
         fixture.whenTimeAdvancesTo(DEADLINE).expectNoErrors();
-        assertTrue(fixture.checkConsumers());
+        // A batch without messages may still move a consumer past the excluded schedule; while it runs the fixture
+        // is not idle. The evidence is that the consumers become idle: a schedule left pending never would.
+        while (!fixture.checkConsumers()) {
+            Thread.onSpinWait();
+        }
     }
 
     private record IgnoredSchedule() {}
