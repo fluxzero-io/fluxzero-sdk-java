@@ -10503,7 +10503,9 @@
         "erase personal data",
         "GDPR",
         "fluxzero.protectedData.manageLifecycle",
-        "fluxzero.protectedData.dropOnModelDeletion"
+        "fluxzero.protectedData.dropOnModelDeletion",
+        "planDeletion",
+        "DropProtectedData"
       ],
       "links": [
         {
@@ -10517,6 +10519,10 @@
         {
           "path": "/docs/sdk/manuals/model",
           "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent, which puts a Model below another"
         }
       ]
     },
