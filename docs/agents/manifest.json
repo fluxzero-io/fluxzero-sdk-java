@@ -161,8 +161,8 @@
           "description": "Navigate pinned relationships and history"
         },
         {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Apply actions and preserve atomicity"
+          "path": "/docs/sdk/deep-dives/model-commands",
+          "description": "Model commands in depth"
         },
         {
           "path": "/docs/sdk/entities/ids",
@@ -7412,8 +7412,8 @@
           "path": "/docs/sdk/models/state-java"
         },
         {
-          "description": "Model commands and atomic commits (Java)",
-          "path": "/docs/sdk/models/actions-java"
+          "description": "Model commands in depth",
+          "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
           "description": "Model relationships and lazy Graphs (Java)",
@@ -7537,8 +7537,8 @@
           "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
-          "description": "Model commands and atomic commits",
-          "path": "/docs/sdk/models/actions-java"
+          "description": "Model commands in depth",
+          "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
           "description": "Model relationships and lazy Graphs",
@@ -7567,53 +7567,57 @@
       ]
     },
     {
-      "path": "/docs/sdk/models/actions-java",
-      "title": "Model commands and atomic commits (Java)",
-      "summary": "Apply actions, Assertions and interceptors, Combine payload and Model handlers, Recursive Model assertions, Multi-model commits, Batch-local command consistency, Testing for Java applications. Guard Models and known descendants with cascading assertions, payload filters and relation/action exceptions.",
-      "source": "articles/sdk/models/actions-java.md",
+      "path": "/docs/sdk/deep-dives/model-commands",
+      "title": "Model commands in depth",
+      "summary": "Atomic command steps, final-state rules, explicit parent targets, dynamic Model results and inherited rules.",
+      "source": "articles/sdk/deep-dives/model-commands.md",
       "symbols": [
         "@Apply",
         "@AssertLegal",
         "@InterceptApply",
-        "InterceptedInput",
-        "Fluxzero.assertAndApply",
-        "Fluxzero.commit",
-        "automaticHandling",
-        "java",
-        "previous()",
-        "EVENT_SOURCED",
-        "dynamic write targets",
-        "cascade deletion",
-        "AssertLegal.cascade",
-        "AssertLegal.allowedClasses",
-        "Parent.validateAncestors",
-        "Apply.ancestorValidation",
-        "AncestorValidation"
+        "afterHandler",
+        "Graph.childModels",
+        "cascade",
+        "validateAncestors",
+        "ancestorValidation",
+        "AutomaticModelHandling"
       ],
       "links": [
         {
-          "description": "Choose a Model topic and language",
-          "path": "/docs/sdk/models"
+          "path": "/docs/sdk/manuals/apply",
+          "description": "Apply a command to Models"
         },
         {
-          "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/deep-dives/concurrent-commands"
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "Rules and recursive validation"
         },
         {
-          "description": "Model state and lifecycle",
-          "path": "/docs/sdk/models/state-java"
+          "path": "/docs/sdk/manuals/intercept-apply",
+          "description": "Replace or split a command"
         },
         {
-          "description": "Model relationships and lazy Graphs",
-          "path": "/docs/sdk/models/graphs-java"
+          "path": "/docs/sdk/manuals/parent",
+          "description": "Model relationships"
         },
         {
-          "path": "/docs/sdk/scheduling/tracked-effect-reconciliation",
-          "description": "Reconcile current Model schedules and cascade cleanup"
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Identity and aliases"
         },
         {
-          "path": "/docs/sdk/models/recipes-java",
-          "description": "Use companions, derived preferences and explicit execution boundaries"
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Local and tracked command handling"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Conflict checks and retries"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Physical erasure"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "Detailed interceptor contracts"
         }
       ]
     },
@@ -7673,8 +7677,8 @@
           "path": "/docs/sdk/models/state-java"
         },
         {
-          "description": "Model commands and atomic commits",
-          "path": "/docs/sdk/models/actions-java"
+          "description": "Model commands in depth",
+          "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
           "path": "/docs/sdk/entities/graph-search",
@@ -8121,8 +8125,8 @@
           "description": "Model concepts and related topics"
         },
         {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Read the current detailed Model contract and compatibility boundaries"
+          "path": "/docs/sdk/deep-dives/model-commands",
+          "description": "Model commands in depth"
         }
       ],
       "title": "Testing Model Transitions",
@@ -8732,6 +8736,10 @@
         {
           "path": "/docs/sdk/manuals/graph",
           "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/model-commands",
+          "description": "Atomic steps, dynamic targets and inherited rules"
         }
       ]
     },

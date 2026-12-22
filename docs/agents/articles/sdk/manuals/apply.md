@@ -265,6 +265,7 @@ import jakarta.annotation.Nullable;   // comes with the SDK; any annotation name
 ## More
 
 The Javadoc of `io.fluxzero.sdk.persisting.eventsourcing.Apply` has the exact contract for collections, the order of
-command and Model methods, and each option. For conflicts between commands see
+command and Model methods, and each option. For atomic steps, dynamic targets and inherited rules see
+`/docs/sdk/deep-dives/model-commands`. For conflicts between commands see
 `/docs/sdk/deep-dives/concurrent-commands`. For the same constructs in one application, see
 `/docs/sdk/essentials/example-app`.
