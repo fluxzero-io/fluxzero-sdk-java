@@ -15,6 +15,10 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import org.junit.jupiter.params.provider.CsvSource;
+import java.util.function.UnaryOperator;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
@@ -257,6 +261,61 @@ class ModelWriteTest {
                 });
     }
 
+    @ParameterizedTest
+    @CsvSource({"false,event-entity", "false,event-graph", "true,event-entity", "true,event-graph"})
+    void aWriteInAnEventHandlerIsStored(boolean async, String name) {
+        fixture(async).givenCommands(new CreateEs(ID))
+                .whenCommand(new RenameEs(ID, name))
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of(ID));
+                    assertEquals(name + "!", Fluxzero.loadModel(ID, EsItem.class).get().name());
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void navigatingFromAMemberKeepsTheWritingHandle(boolean async) {
+        fixture(async).givenCommands(new CreateEs(ID))
+                .whenExecuting(fc -> {
+                    Fluxzero.loadModel(ID, EsItem.class).apply(new AddEsPart(ID, "part"));
+                    Entity<?> part = Fluxzero.loadModel(ID, EsItem.class).getEntity("part").orElseThrow();
+                    assertSame(part.root(), part.parent());
+                    ((Entity<EsItem>) part.root()).update(item -> new EsItem(ID, "via-root", item.parts()));
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of(ID));
+                    assertEquals("via-root", Fluxzero.loadModel(ID, EsItem.class).get().name());
+                    Entity<?> reloaded = Fluxzero.loadModel(ID, EsItem.class).getEntity("part").orElseThrow();
+                    Entity<Part> typed = (Entity<Part>) reloaded;
+                    assertEquals("renamed", typed.update(p -> new Part("part", "renamed")).get().label());
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of(ID));
+                    assertEquals("renamed", Fluxzero.loadModel(ID, EsItem.class).get().parts().getFirst().label());
+                })
+                .expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void oneHandleCanBeWrittenSeveralTimes(boolean async, boolean entity) {
+        fixture(async).givenCommands(new CreateEs(ID))
+                .whenExecuting(fc -> {
+                    UnaryOperator<EsItem> mark = item -> new EsItem(ID, item.name() + "!", item.parts());
+                    if (entity) {
+                        Entity<EsItem> handle = Fluxzero.loadModel(ID, EsItem.class);
+                        handle.apply(new RenameEs(ID, "a"));
+                        handle.update(mark);
+                        assertEquals("a!!", handle.update(mark).get().name());
+                    } else {
+                        Graph<EsItem> handle = Fluxzero.loadGraph(ID, EsItem.class);
+                        handle.apply(new RenameEs(ID, "a"));
+                        handle.update(mark);
+                        assertEquals("a!!", handle.update(mark).get().name());
+                    }
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of(ID));
+                    assertEquals("a!!", Fluxzero.loadModel(ID, EsItem.class).get().name());
+                })
+                .expectSuccessfulResult().expectNoErrors();
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Class<Item> type(boolean document) {
         return (Class) (document ? DocItem.class : EsItem.class);
@@ -276,6 +335,16 @@ class ModelWriteTest {
         @HandleCommand
         void handle(RenameInjected command, Entity<EsItem> item) {
             assertEquals("changed", item.update(current -> new EsItem(ID, "changed", current.parts())).get().name());
+        }
+
+        @HandleEvent
+        void on(RenameEs event) {
+            UnaryOperator<EsItem> mark = item -> new EsItem(ID, item.name() + "!", item.parts());
+            if (event.name().equals("event-entity")) {
+                Fluxzero.loadModel(ID, EsItem.class).update(mark);
+            } else if (event.name().equals("event-graph")) {
+                Fluxzero.loadGraph(ID, EsItem.class).update(mark);
+            }
         }
 
         @HandleCommand
@@ -304,7 +373,9 @@ class ModelWriteTest {
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     record DocItem(@EntityId String itemId, String name, @Member List<Part> parts) implements Item {}
 
-    record Part(@EntityId String partId) {}
+    record Part(@EntityId String partId, String label) {
+        Part(String partId) { this(partId, null); }
+    }
 
     record CreateEs(String itemId) {
         @Apply EsItem apply() { return new EsItem(itemId, "new", List.of()); }

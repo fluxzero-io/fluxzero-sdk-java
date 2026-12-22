@@ -97,10 +97,29 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
                                                      BeanDefinitionRegistry registry,
                                                      ResourceLoader resourceLoader) {
         // a command with an untyped owner ID names no owner; the Models of the same scan are its possible owners
-        List<Class<?>> models = candidates.stream().filter(type -> EntityMetadata.of(type).isModel()).toList();
+        List<Class<?>> models = candidates.stream()
+                .filter(type -> !memberApplyCandidates.contains(type.getName()) && EntityMetadata.of(type).isModel())
+                .toList();
         return candidates.stream().filter(type -> !memberApplyCandidates.contains(type.getName())
-                                                  || ModelCommitHandlerRegistry.declaresMemberApply(type)
-                                                  || ModelCommitHandlerRegistry.declaresMemberApply(type, models));
+                                                  || declaresMemberApply(type, models));
+    }
+
+    /**
+     * A class that only matched on the shape of its {@code @Apply} result, such as a command of a legacy aggregate,
+     * was not part of this scan before members were discovered. When it cannot be inspected it stays out, as before.
+     */
+    private static boolean declaresMemberApply(Class<?> type, List<Class<?>> models) {
+        try {
+            return ModelCommitHandlerRegistry.declaresMemberApply(type)
+                   || ModelCommitHandlerRegistry.declaresMemberApply(type, models);
+        } catch (LinkageError | TypeNotPresentException e) {
+            return false;
+        }
+    }
+
+    @Override
+    protected boolean skipUnloadable(String className) {
+        return memberApplyCandidates.contains(className);
     }
 
     @Override

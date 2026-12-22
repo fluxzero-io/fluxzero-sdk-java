@@ -93,7 +93,8 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
      * payload addresses with a typed ID. Such a payload is a command of its own, although its result is not a Model.
      */
     static boolean declaresMemberApply(Class<?> payloadType) {
-        return declaresMemberApply(payloadType, MutationPlan.referencedModelTypes(payloadType));
+        return !EntityMetadata.of(payloadType).applyMethods().isEmpty()
+               && declaresMemberApply(payloadType, MutationPlan.referencedModelTypes(payloadType));
     }
 
     /**

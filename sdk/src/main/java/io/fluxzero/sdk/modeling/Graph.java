@@ -751,6 +751,8 @@ public interface Graph<T> {
      * A stored write does not follow the Model's {@link Model#commitPolicy()}, which governs automatic handling only:
      * a conflict or storage failure is thrown by this call, and a handler that fails afterwards does not undo it. The
      * same holds for {@link #update(UnaryOperator)}, {@link #delete()} and {@link #assertAndApply(Object)}.
+     * In an event or notification handler, where a load shows the Model as of the handled event, the write is stored
+     * against the current Model while the returned graph keeps showing the Model as of that event.
      * <p>
      * Inside a running Model commit attempt (an {@code @Apply}, an assertion, an {@code @InterceptApply} or an atomic
      * callback) and on an {@link #immutable()} view, the update is only computed and nothing is stored.

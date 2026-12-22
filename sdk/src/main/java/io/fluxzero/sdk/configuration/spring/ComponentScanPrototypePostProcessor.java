@@ -245,6 +245,19 @@ abstract class ComponentScanPrototypePostProcessor implements BeanDefinitionRegi
                     .resolveBeanClass(Thread.currentThread().getContextClassLoader());
         } catch (ClassNotFoundException e) {
             return null;
+        } catch (LinkageError e) {
+            if (skipUnloadable(beanDefinition.getBeanClassName())) {
+                return null;
+            }
+            throw e;
         }
+    }
+
+    /**
+     * Returns whether a scanned class that cannot be linked is left out instead of failing the scan. By default a
+     * class that matched the target filter must load.
+     */
+    protected boolean skipUnloadable(String className) {
+        return false;
     }
 }

@@ -1174,6 +1174,9 @@ public interface Fluxzero extends AutoCloseable {
      * conflict or storage failure is thrown by the write itself, and a handler that fails afterwards does not undo a
      * write that already returned.
      * <p>
+     * In an event or notification handler a load shows the Model as of the handled event. A write there is stored
+     * against the current Model, while the entity it returns keeps showing the Model as of that event.
+     * <p>
      * {@link Entity#immutable()} returns the loaded revision, whose writes only compute a new revision in memory.
      * Inside a running Model commit attempt (an {@code @Apply}, an assertion or an {@code @InterceptApply}) the
      * immutable revision is returned directly.

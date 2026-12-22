@@ -202,7 +202,6 @@ public final class CommitAttempt {
         readResolver = resolver;
     }
 
-    /** Internal guard before a public asynchronous mutation leaves its originating thread. */
     /**
      * Returns whether the current thread runs inside a Model commit attempt or replay: an apply, assertion, apply
      * interceptor or atomic Graph callback. Writes there join that attempt instead of starting a commit of their own.
@@ -211,6 +210,7 @@ public final class CommitAttempt {
         return Entity.isLoading() || graphInvocation.get() != null;
     }
 
+    /** Internal guard before a public asynchronous mutation leaves its originating thread. */
     public static void requireNoAtomicCallback(ModelRepository repository) {
         CommitAttempt context = currentReadContext(repository);
         if (context != null && context.readsDurableStateOnly()) {

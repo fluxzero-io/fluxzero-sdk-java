@@ -29,7 +29,9 @@ import java.util.function.UnaryOperator;
  * <p>
  * {@link #apply(Message)}, {@link #update(UnaryOperator)} and {@link #assertAndApply(Object)} behave exactly like the
  * same call on the Model's {@link Graph}: each is its own durable Model commit that has completed when the call
- * returns, after which this handle shows the stored Model. {@link #commit()} has nothing left to do.
+ * returns, after which this handle shows the stored Model. {@link #commit()} has nothing left to do. Members,
+ * and the parent and root reached from a member, write through this handle as well. In an event or notification
+ * handler the handle keeps showing the Model as of the handled event, although the write is stored.
  * {@link #immutable()} returns the wrapped revision, whose writes only compute a new revision in memory; that is the
  * entity the Model pipeline itself works with.
  * <p>
@@ -207,6 +209,12 @@ public class ModifiableModelRoot<T> extends DelegatingEntity<T> implements Model
         @Override
         public Entity<M> immutable() {
             return delegate;
+        }
+
+        @Override
+        public Entity<?> parent() {
+            Entity<?> parent = delegate.parent();
+            return parent == null || parent.parent() == null ? root : new Member<>(parent, root);
         }
 
         @Override
