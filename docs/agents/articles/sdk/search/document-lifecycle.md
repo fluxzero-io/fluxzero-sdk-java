@@ -35,7 +35,7 @@ timestamp and collection; use supported operational observation for actual pruni
 before a lagging consumer reads them, intermediate versions may be skipped. Use document handling for current-state
 projection/migration, not for a workflow that requires every transition.
 A retained pending-work document is a different case: reconciliation may skip intermediate versions only if the
-latest state still retains all unacknowledged actions. See `/docs/sdk/sagas` for the effect and failure boundaries.
+latest state still retains all unacknowledged actions. See `/docs/sdk/manuals/stateful` for the effect and failure boundaries.
 
 For ordinary read models, returning a higher-revision document can rewrite it in place during a controlled rebuild. Use a new consumer name and
 replay boundary, then verify final documents and public queries. Adding `@Facet`, `@Sortable`, `@SearchExclude`, or an
@@ -59,7 +59,7 @@ unchanged original stored input even when batching, reordering or splitting. Sta
 preserve source attribution automatically. This transfers stored metadata provenance only; preserve ordinary
 message identity/revision/transport fields separately. The same API applies in Java and Kotlin.
 
-A typed Model handler observes the canonical searchable node and can only perform a state-preserving schema rewrite. Use `source = DocumentSource.MODEL_STATE` for the same maintenance on non-searchable DOCUMENT state. Model commands own business changes and deletion. A `Graph<T>` document handler observes logical Graph updates in every search mode; returning it migrates evolved verified current nodes, including at NONE. Affected projections follow durably without a full Modeltype scan. Use `graphMigration = GraphMigrationTarget.PROJECTION` for only the handled stored composition; that option is observational at NONE. Read `/docs/sdk/models/configuration` and `/docs/sdk/models/migration-testing` before choosing the route.
+A typed Model handler observes the canonical searchable node and can only perform a state-preserving schema rewrite. Use `source = DocumentSource.MODEL_STATE` for the same maintenance on non-searchable DOCUMENT state. Model commands own business changes and deletion. A `Graph<T>` document handler observes logical Graph updates in every search mode; returning it migrates evolved verified current nodes, including at NONE. Affected projections follow durably without a full Modeltype scan. Use `graphMigration = GraphMigrationTarget.PROJECTION` for only the handled stored composition; that option is observational at NONE. Read `/docs/sdk/deep-dives/model-storage` and `/docs/sdk/models/migration-testing` before choosing the route.
 
 ## Destructive maintenance
 

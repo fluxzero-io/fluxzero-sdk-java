@@ -1,5 +1,6 @@
-Use `@InterceptApply` to transform an update before legality checks and state application. It is orchestration around a
-transition, not the deterministic transition itself.
+Use `@InterceptApply` only when a command must be replaced, normalized or split before application. Ordinary
+business refusals belong in `@AssertLegal`, and ordinary state transitions in `@Apply`. With current defaults the
+input's immediate legality checks run before its interceptor; the replacement has its own checks.
 
 ## Return contract
 
@@ -65,9 +66,9 @@ start running assertions. Interceptors and assertions must remain free of extern
 
 Model assertion reads participate in the pinned commit and conflict checks. RETRY evaluates them again; an attempt
 that validates a current input upgrades configured ACCEPT to FAIL, so concurrent changes cannot retain stale
-permission. Other ACCEPT operations retain their behavior. S285 rules still guard effective Model mutations;
-an output's Apply exception does not undo current-input checks. This requires no new Runtime protocol or Runtime
-upgrade. With current-input checks disabled, no validation history or additional Model reads are retained.
+permission. Other ACCEPT operations retain their behavior. The ordinary rules still guard effective Model mutations;
+an output's Apply exception does not undo current-input checks. With current-input checks disabled, no validation
+history or additional Model reads are retained.
 
 ## Expand one accepted update
 
@@ -91,11 +92,12 @@ produced by earlier ones. This gives one Model update batch, part of one atomic 
 ## Parameter and side-effect rules
 
 Interceptor parameters can include current member/root/ancestor entities, the update when declared on the entity side,
-metadata, message, time, and user context. A non-null current-entity parameter means the interceptor is skipped when
-that entity is absent; mark it nullable only when create/upsert behavior intentionally handles absence.
+metadata, message, time, and user context. For Models, a required current-Model parameter refuses an absent Model; use `@Nullable` only when the
+transformation deliberately handles creation. Do not infer this from legacy Entity/member matching, where an
+absent non-null target can skip the method.
 
-Interceptors may load/query to decide how to rewrite an update, but must not dispatch updates or external effects.
-Use an ordinary handler or post-commit consumer for those effects. Prefer `EventPublication.IF_MODIFIED` over a custom
+Use injected Model or Graph state to decide the transformation. Keep interceptors free of dispatches, configuration
+reads and external effects. Use a post-commit event handler for those effects. Prefer `EventPublication.IF_MODIFIED` over a custom
 no-change interceptor when equality-based event suppression is sufficient.
 
 Test the original input through the command/update boundary and assert the exact final events and state. A direct call

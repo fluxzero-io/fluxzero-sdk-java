@@ -60,5 +60,6 @@ Writers retain relationship-change evidence even when they do not themselves inj
 
 For lifecycle locks such as “closed projects cannot change”, define `@AssertLegal(cascade = true)` on the owning Model.
 It covers that Model and known descendants, with explicit relation/action exceptions. Start with the
-[Java](actions-java.md#guard-a-model-and-its-descendants) or [Kotlin](actions-kotlin.md#guard-a-model-and-its-descendants)
+[Java](../manuals/assert-legal.md#a-rule-that-several-commands-share) or
+[Kotlin](actions-kotlin.md#guard-a-model-and-its-descendants)
 guide before duplicating a parent check across every child command.

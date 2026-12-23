@@ -107,9 +107,7 @@ TestFixture.create(new AssetJobEventProjection())
         .registerCasters(new LegacyAssetJobUpcaster())
         .givenEvents(legacyAssetJobCreated())
         .whenQuery(new GetSeenAssetJobEvents())
-        .expectResult(List.of(
-                new AssetJobStarted("asset-job-42", "asset-7"),
-                new AssetJobTagged("asset-job-42", "priority")));
+        .expectResult("/asset-jobs/expected-events.json");
 ```
 
 Do not use a When-phase `expectEvents(...)` assertion for these historical Given events. Assert reconstructed Model state for `givenModelEvents`, or downstream handler/projection state for `givenEvents`. Keep a focused caster unit test over `split(...)` that asserts the ordered output `Data<?>` types and revisions; the two fixture shapes above prove their integration effects. For a negative row, make an output deliberately incompatible with its target and assert the exact deserialization failure; a chain that merely stops at another revision can still deserialize when that payload already fits the target shape.

@@ -100,8 +100,8 @@ val placed: PartnerOrder = Fluxzero.sendCommandAndWait(
 Shared URL construction, headers, settings and response mapping may live in a small helper, interface or base class.
 Keep each operation recognizable as its own command/query; do not replace them with a generic HTTP-command envelope
 or require callers to inject an API service. Resolve configuration through `ApplicationProperties` at this integration
-boundary. If settings need parsing, a typed settings value can be loaded here without making it a bean. The fixed
-example URLs stand in for a configured, validated endpoint; see the URL guidance below.
+boundary. Parse required values there without a feature-specific settings bean. The fixed example URLs stand in
+for a configured, validated endpoint; see the URL guidance below.
 
 A local command/query and its outgoing HTTP request have separate delivery rules. Local self-handling does **not**
 select native HTTP: the nested `WebRequest` still uses the auditable proxy route and configured transport retries.
@@ -296,7 +296,7 @@ TestFixture records outbound requests without contacting the processor:
 
 ```java
 fixture.withProperty("processor.caption.base-url", "https://caption.test/api/")
-        .whenCommand(startAssetJob)
+        .whenCommand("/asset-jobs/start.json")
         .expectWebRequest(request ->
                 request.getMethod().equals("POST")
                 && request.getPath().equals("https://caption.test/api/jobs")

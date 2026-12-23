@@ -168,7 +168,7 @@ void handle(OpenSupportTicket command, DeserializingMessage message) {
     // derive and apply only safe state
 }
 
-fixture.whenCommand(new OpenSupportTicket(ticketId, "person@example.test"))
+fixture.whenCommand("/support/open-ticket.json")
         .expectThat(fc -> assertNull(fc.keyValueStore().get(protectedKey.get())));
 ```
 
@@ -203,7 +203,7 @@ final class LaterPassiveObserver {
 }
 
 fixture.registerHandlers(new TrustedTicketHandler(), new LaterPassiveObserver())
-        .whenCommand(new OpenSupportTicket(ticketId, "person@example.test"))
+        .whenCommand("/support/open-ticket.json")
         .expectThat(fc -> {
             assertEquals("person@example.test", trustedValue.get());
             assertNull(laterValue.get());

@@ -161,10 +161,6 @@
           "description": "Navigate pinned relationships and history"
         },
         {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Apply actions and preserve atomicity"
-        },
-        {
           "path": "/docs/sdk/entities/ids",
           "description": "Keep functional and repository IDs distinct"
         }
@@ -214,40 +210,6 @@
         {
           "path": "/docs/sdk/entities/ids",
           "description": "Keep functional and repository IDs distinct"
-        }
-      ]
-    },
-    {
-      "path": "/docs/sdk/models/state-boundaries",
-      "title": "Model state and protection boundaries",
-      "summary": "Choose atomic state, eventless DOCUMENT, search visibility and erasure without treating storage options as secret protection.",
-      "source": "articles/sdk/models/state-boundaries.md",
-      "symbols": [
-        "protected state",
-        "DOCUMENT",
-        "EventPublication.NEVER",
-        "searchable = false",
-        "deleteModel",
-        "@ProtectData",
-        "erasure fences",
-        "backup"
-      ],
-      "links": [
-        {
-          "path": "/docs/sdk/models",
-          "description": "Choose Model state and lifecycle"
-        },
-        {
-          "path": "/docs/sdk/models/migration",
-          "description": "Qualify storage changes and compatible writers"
-        },
-        {
-          "path": "/docs/sdk/validation/protected-data",
-          "description": "Protect message fields and handle missing protected data"
-        },
-        {
-          "path": "/docs/sdk/models/migration-testing",
-          "description": "Test retained state and independent source/projection migration"
         }
       ]
     },
@@ -369,7 +331,7 @@
     {
       "path": "/docs",
       "title": "Fluxzero Agent Docs",
-      "summary": "Start here when a coding agent needs compact Fluxzero SDK, testing, and cloud deployment guidance.",
+      "summary": "Start here: where to go for building an application, starting a project, running it locally and deploying it.",
       "source": "articles/index.md",
       "symbols": [
         "Fluxzero",
@@ -377,6 +339,10 @@
         "Codex"
       ],
       "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "Start here when building: what to use for what, in one page"
+        },
         {
           "description": "Use Models, automatic commands and lazy Graphs",
           "path": "/docs/sdk/models"
@@ -396,6 +362,14 @@
         {
           "description": "Choose domain-first application packages before creating files and check the final tree",
           "path": "/docs/sdk/project-setup/package-structure"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "No project yet"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Running and testing"
         }
       ]
     },
@@ -410,6 +384,10 @@
         "Spring Boot"
       ],
       "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "Find the standard construct for a task on one page, with complete example classes"
+        },
         {
           "description": "Use Models, automatic commands and lazy Graphs",
           "path": "/docs/sdk/models"
@@ -447,8 +425,8 @@
           "path": "/docs/sdk/handlers"
         },
         {
-          "description": "Build stateful sagas for durable correlation and workflow progress",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Coordinate multi-Model workflows, correlation, and ordinary business compensation",
@@ -1548,8 +1526,8 @@
     },
     {
       "path": "/docs/sdk/authentication/http-identity",
-      "title": "Production HTTP Identity Boundary",
-      "summary": "Map real proxy-forwarded session cookies or validated bearer tokens to an application Sender; distinguish identity establishment from user lookup and role enforcement.",
+      "title": "Establish a browser user's identity",
+      "summary": "Establish browser identity through the BFF session boundary and distinguish real credential tests from trusted ByUser helpers.",
       "source": "articles/sdk/authentication/http-identity.md",
       "symbols": [
         "UserProvider.fromMessage",
@@ -1604,6 +1582,10 @@
         {
           "description": "signed-in frontend completion workflow",
           "path": "/docs/recipes/add-authenticated-frontend"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
         }
       ]
     },
@@ -1658,8 +1640,8 @@
     },
     {
       "path": "/docs/sdk/authentication/authorization",
-      "title": "Authorization",
-      "summary": "Map validated identity claims to application-owned Sender objects, roles, user Models, and package-level security defaults.",
+      "title": "Connect identity to application permissions",
+      "summary": "Connect current Model-backed roles to the standard Sender provider, payload permissions and ownership rules.",
       "source": "articles/sdk/authentication/authorization.md",
       "symbols": [
         "Sender",
@@ -1725,6 +1707,14 @@
         {
           "path": "/docs/sdk/authentication/role-fallbacks",
           "description": "Exclude roles, choose an explicit role branch and test absent or roleless callers"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
         }
       ]
     },
@@ -1859,8 +1849,8 @@
     },
     {
       "path": "/docs/sdk/messages/commands/self-handling",
-      "title": "Tracked And Local Self-Handling Commands",
-      "summary": "Distinguish immediate local command dispatch from @TrackSelf production runtime ingress and prove the tracked consumer with an asynchronous fixture.",
+      "title": "Local commands for external operations",
+      "summary": "Implement named local external operations and keep automatic Model commands free of pass-through handlers.",
       "source": "articles/sdk/messages/commands/self-handling.md",
       "symbols": [
         "@HandleCommand",
@@ -1893,6 +1883,18 @@
         {
           "description": "Use local command/query handlers for external API interactions without service-bean injection or unnecessary tracking",
           "path": "/docs/sdk/web/outbound-requests"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
         }
       ]
     },
@@ -2144,7 +2146,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Use Models, automatic commands and lazy Graphs",
@@ -2248,7 +2250,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2299,7 +2301,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2344,7 +2346,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2405,7 +2407,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2445,7 +2447,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2479,7 +2481,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2533,7 +2535,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Model state identities and legal transitions",
@@ -2598,8 +2600,8 @@
           "path": "/docs/sdk/entities"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Model state-changing intent and Model transitions",
@@ -2645,8 +2647,8 @@
     },
     {
       "path": "/docs/sdk/handlers/error-corrections",
-      "title": "Error Corrections And Compensation",
-      "summary": "Use @HandleError and @Trigger for idempotent correction, compensation, or bounded retry, then test the reported error and observable recovery.",
+      "title": "React to a reported handler failure",
+      "summary": "Match reported failures by error and trigger, apply idempotent corrections and keep recovery bounded.",
       "source": "articles/sdk/handlers/error-corrections.md",
       "symbols": [
         "@HandleError",
@@ -2663,91 +2665,20 @@
       ],
       "links": [
         {
-          "description": "Choose handler placement discovery and execution boundaries",
-          "path": "/docs/sdk/handlers"
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
         },
         {
-          "description": "events and specialized handlers",
-          "path": "/docs/sdk/messages/events"
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         },
         {
-          "description": "consumer replay and idempotency",
-          "path": "/docs/sdk/tracking"
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair a bounded set of failed messages"
         },
         {
-          "description": "Reason about delivery scaling replay and application boundaries",
-          "path": "/docs/sdk/runtime-interaction"
-        },
-        {
-          "description": "Write TestFixture scenarios for domain behavior and adapters",
-          "path": "/docs/recipes/test-behavior"
-        }
-      ]
-    },
-    {
-      "path": "/docs/sdk/sagas",
-      "title": "Sagas And Stateful Workflows",
-      "summary": "Use @Stateful for durable workflow memory and correlation while keeping outgoing effects explicit, idempotent, and separate from returned-state persistence.",
-      "source": "articles/sdk/sagas.md",
-      "symbols": [
-        "@Stateful",
-        "@Association",
-        "@Member",
-        "@EntityId",
-        "@HandleDocument",
-        "@HandleSchedule",
-        "commitInBatch",
-        "@Consumer(name = ..., ignoreSegment = true)",
-        "@Consumer(name = ..., singleTracker = true)",
-        "Fluxzero.publishEvent(...)",
-        "Guarantee.NONE",
-        "stateful persistence effect boundary",
-        "stable idempotency key"
-      ],
-      "links": [
-        {
-          "description": "Choose the relevant SDK implementation topic",
-          "path": "/docs/sdk"
-        },
-        {
-          "description": "Choose handler placement discovery and execution boundaries",
-          "path": "/docs/sdk/handlers"
-        },
-        {
-          "description": "Schedule delayed periodic and command work deterministically",
-          "path": "/docs/sdk/scheduling"
-        },
-        {
-          "description": "React asynchronously to state changes and published facts",
-          "path": "/docs/sdk/messages/events"
-        },
-        {
-          "description": "Configure consumers replay rebuilds retry and reliability",
-          "path": "/docs/sdk/tracking"
-        },
-        {
-          "description": "Model post-commit effect pattern and failure tests",
-          "path": "/docs/sdk/entities/commit-effect-boundary"
-        },
-        {
-          "description": "Build indexed filters sorting facets and pagination",
-          "path": "/docs/sdk/search"
-        },
-        {
-          "description": "Model aliases versus stateful associations",
-          "path": "/docs/sdk/workflows/correlation"
-        },
-        {
-          "description": "logical-once ordinary business compensation",
-          "path": "/docs/sdk/workflows/business-compensation"
-        },
-        {
-          "description": "Persist nested stateful members and apply lifecycle return semantics",
-          "path": "/docs/sdk/sagas/members-and-lifecycle"
-        },
-        {
-          "path": "/docs/sdk/search/current-projections",
-          "description": "Build a current Stateful read model with explicit lifecycle and read boundaries"
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
         }
       ]
     },
@@ -2770,8 +2701,8 @@
           "path": "/docs/sdk"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "runtime delivery and replay",
@@ -2812,8 +2743,8 @@
           "path": "/docs/sdk/entities/disjoint-identity-namespaces"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Choose local or tracked self-handling command delivery",
@@ -2900,8 +2831,8 @@
     },
     {
       "path": "/docs/sdk/scheduling",
-      "title": "Scheduling",
-      "summary": "Use Fluxzero scheduling with deterministic time, then prove deadline delivery, cleanup, stale or duplicate handling, and the correct reconstruction boundary.",
+      "title": "Delayed and periodic work",
+      "summary": "Use Model deadlines for state-owned work, periodic payloads for repetition and explicit schedules for unowned work.",
       "source": "articles/sdk/scheduling.md",
       "symbols": [
         "Fluxzero.schedule(...)",
@@ -2935,8 +2866,8 @@
           "path": "/docs/sdk"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Reason about delivery scaling replay and application boundaries",
@@ -2973,6 +2904,14 @@
         {
           "description": "Control periodic start continuation errors cancellation and fixture time",
           "path": "/docs/sdk/scheduling/periodic-controls"
+        },
+        {
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Schedule and cancel a deadline"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
         }
       ]
     },
@@ -3238,6 +3177,22 @@
         {
           "path": "/docs/sdk/testing/http-stubs",
           "description": "Configure HTTP stubs with production-consistent consumer defaults"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Current Stateful search projections"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/tracking/consumer-filtering",
+          "description": "Consumer delivery filters and long reads"
+        },
+        {
+          "path": "/docs/sdk/tracking/lifecycle",
+          "description": "Tracker context, cancellation and shutdown"
         }
       ]
     },
@@ -4366,8 +4321,8 @@
           "path": "/docs/sdk/entities/apply"
         },
         {
-          "description": "Persist stateful workflow memory associations and explicit effects",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "exact Model lookup after reconstruction",
@@ -4966,8 +4921,8 @@
           "path": "/docs/sdk/entities/assert-legal"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Distinguish message redaction from persistent Model-state protection"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         }
       ]
     },
@@ -5544,13 +5499,17 @@
         {
           "description": "Use canonical SDK property names while retaining uppercase and legacy aliases",
           "path": "/docs/sdk/configuration/property-names"
+        },
+        {
+          "path": "/docs/sdk/configuration/client-lifecycle",
+          "description": "Application client lifecycle"
         }
       ]
     },
     {
       "path": "/docs/sdk/configuration/properties",
-      "title": "Application Property Access And Fixture Overrides",
-      "summary": "Use ApplicationProperties accessors, validate typed settings at the boundary, inject them into handlers, and override them deterministically with TestFixture.",
+      "title": "Read and test application properties",
+      "summary": "Read deployment values through ApplicationProperties at the integration boundary and test fixture-scoped overrides.",
       "source": "articles/sdk/configuration/properties.md",
       "symbols": [
         "ApplicationProperties.refresh()",
@@ -5604,6 +5563,26 @@
         {
           "description": "Build a first Model command and fixture test",
           "path": "/docs/recipes/create-app"
+        },
+        {
+          "path": "/docs/sdk/configuration/property-names",
+          "description": "SDK Property Names"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/testing/http-stubs",
+          "description": "External HTTP stubs and consumers"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "Intercepting Model Application"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search Document And Collection Maintenance"
         }
       ]
     },
@@ -5931,7 +5910,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Models entities identities and legal transitions",
@@ -5969,8 +5948,8 @@
       ],
       "links": [
         {
-          "description": "Design durable correlated stateful workflow memory",
-          "path": "/docs/sdk/sagas"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
           "description": "Choose stateful associations versus Model aliases",
@@ -5989,7 +5968,7 @@
     {
       "path": "/docs/sdk/testing/json-fixtures",
       "title": "JSON Fixtures And Custom Message Assertions",
-      "summary": "Load serialized fixture resources for compatibility-focused scenarios and assert custom-topic payloads precisely.",
+      "summary": "Give and expect test payloads as JSON fixture resources: type information, @extends variants, and precise custom-topic payload assertions.",
       "source": "articles/sdk/testing/json-fixtures.md",
       "symbols": [
         "givenCommands(String resourcePath)",
@@ -6497,7 +6476,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model Models entities identities and legal transitions",
@@ -6610,6 +6589,10 @@
         {
           "description": "Fail an actual projection write and inspect position storage",
           "path": "/docs/sdk/testing/tracked-projection-failures"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Current Stateful search projections"
         }
       ]
     },
@@ -7386,7 +7369,7 @@
       "links": [
         {
           "description": "Protect invariants with transactional Model/Graph reads",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Event Publication And Entity History",
@@ -7425,16 +7408,12 @@
           "path": "/docs/sdk/models/state-java"
         },
         {
-          "description": "Model commands and atomic commits (Java)",
-          "path": "/docs/sdk/models/actions-java"
-        },
-        {
           "description": "Model relationships and lazy Graphs (Java)",
           "path": "/docs/sdk/models/graphs-java"
         },
         {
           "description": "Model and Graph read conflicts",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Logical deletion, cascades and permanent erasure",
@@ -7458,15 +7437,15 @@
         },
         {
           "path": "/docs/sdk/entities/relationships",
-          "description": "Independent Model Relationships — supplementary examples"
+          "description": "Independent Model Relationships \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/graphs",
-          "description": "Loading Models And Temporal Graphs — supplementary examples"
+          "description": "Loading Models And Temporal Graphs \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/graph-events",
-          "description": "Graph Change Subscriptions — supplementary examples"
+          "description": "Graph Change Subscriptions \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/graph-search",
@@ -7474,31 +7453,31 @@
         },
         {
           "path": "/docs/sdk/entities/legacy-migration",
-          "description": "Legacy Model Migration — supplementary examples"
+          "description": "Legacy Model Migration \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/testing/model-transitions",
-          "description": "Testing Model Transitions — supplementary examples"
+          "description": "Testing Model Transitions \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/search/model-relationships",
-          "description": "Search Through Model Relationships — supplementary examples"
+          "description": "Search Through Model Relationships \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/entities/kotlin-models",
-          "description": "Kotlin Models And Updates — supplementary examples"
+          "description": "Kotlin Models And Updates \u2014 supplementary examples"
         },
         {
           "path": "/docs/sdk/models/migration-testing",
           "description": "Preserve old Model data and qualify reconstruction, retained storage and search migration"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Choose durable workflow memory for integration execution before applying Model lifecycle rules"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Separate storage and search visibility from protection and erasure guarantees"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/recipes-java",
@@ -7511,10 +7490,6 @@
         {
           "path": "/docs/sdk/models/temporal-graphs",
           "description": "Navigate Graph history and compare complete changes"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Introduce optional settings only when required"
         },
         {
           "path": "/docs/sdk/models/published-event-migration",
@@ -7551,11 +7526,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
-        },
-        {
-          "description": "Model commands and atomic commits",
-          "path": "/docs/sdk/models/actions-java"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model relationships and lazy Graphs",
@@ -7570,67 +7541,12 @@
           "description": "Preserve old Model data and qualify reconstruction, retained storage and search migration"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Choose durable workflow memory for integration execution before applying Model lifecycle rules"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Choose eventless current state with explicit privacy and erasure boundaries"
-        },
-        {
-          "path": "/docs/sdk/models/recipes-java",
-          "description": "Use companions, derived preferences and explicit execution boundaries"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Introduce optional settings only when required"
-        }
-      ]
-    },
-    {
-      "path": "/docs/sdk/models/actions-java",
-      "title": "Model commands and atomic commits (Java)",
-      "summary": "Apply actions, Assertions and interceptors, Combine payload and Model handlers, Recursive Model assertions, Multi-model commits, Batch-local command consistency, Testing for Java applications. Guard Models and known descendants with cascading assertions, payload filters and relation/action exceptions.",
-      "source": "articles/sdk/models/actions-java.md",
-      "symbols": [
-        "@Apply",
-        "@AssertLegal",
-        "@InterceptApply",
-        "InterceptedInput",
-        "Fluxzero.assertAndApply",
-        "Fluxzero.commit",
-        "automaticHandling",
-        "java",
-        "previous()",
-        "EVENT_SOURCED",
-        "dynamic write targets",
-        "cascade deletion",
-        "AssertLegal.cascade",
-        "AssertLegal.allowedClasses",
-        "Parent.validateAncestors",
-        "Apply.ancestorValidation",
-        "AncestorValidation"
-      ],
-      "links": [
-        {
-          "description": "Choose a Model topic and language",
-          "path": "/docs/sdk/models"
-        },
-        {
-          "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
-        },
-        {
-          "description": "Model state and lifecycle",
-          "path": "/docs/sdk/models/state-java"
-        },
-        {
-          "description": "Model relationships and lazy Graphs",
-          "path": "/docs/sdk/models/graphs-java"
-        },
-        {
-          "path": "/docs/sdk/scheduling/tracked-effect-reconciliation",
-          "description": "Reconcile current Model schedules and cascade cleanup"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/recipes-java",
@@ -7687,15 +7603,11 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
           "path": "/docs/sdk/models/state-java"
-        },
-        {
-          "description": "Model commands and atomic commits",
-          "path": "/docs/sdk/models/actions-java"
         },
         {
           "path": "/docs/sdk/entities/graph-search",
@@ -7716,49 +7628,43 @@
       ]
     },
     {
-      "path": "/docs/sdk/models/conflicts",
-      "title": "Model and Graph read conflicts",
-      "summary": "Choose membership versus value reads, follow staged actions and whole-operation rollback/retry, and configure conflict policy and routing.",
-      "source": "articles/sdk/models/conflicts.md",
+      "path": "/docs/sdk/deep-dives/concurrent-commands",
+      "title": "Two commands on the same Model at the same time",
+      "summary": "What happens when two commands read the same Model, the three conflict policies, and which reads make a command run again.",
+      "source": "articles/sdk/deep-dives/concurrent-commands.md",
       "symbols": [
         "ModelConflictPolicy",
         "RETRY",
         "ACCEPT",
         "FAIL",
+        "Apply#conflictPolicy",
+        "Model#conflictPolicy",
+        "ModelCommitConflictException",
         "fluxzero.model.conflictPolicy",
-        "Graph<Ancestor>",
-        "relationship read dependencies",
+        "fluxzero.model.maxConflictRetries",
         "Graph.children",
-        "Graph.childModels",
-        "namedChildren",
-        "staged membership",
-        "composed operation rollback",
-        "empty child collection",
-        "lazy loading",
-        "fluxzero.model.automaticRouting",
-        "2026.09.09",
-        "2026.09.10"
+        "Graph.childModels"
       ],
       "links": [
         {
-          "description": "Choose a Model topic and language",
-          "path": "/docs/sdk/models"
+          "path": "/docs/sdk/manuals/apply",
+          "description": "Change a Model from a command"
         },
         {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Compose Java actions and register their command ownership"
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "Rules that refuse a command"
         },
         {
-          "path": "/docs/sdk/models/actions-kotlin",
-          "description": "Compose Kotlin actions and register their command ownership"
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Read the children of a Model"
         },
         {
-          "path": "/docs/sdk/models/graphs-java",
-          "description": "Select typed or metadata-only Graph reads across Java applications"
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Effects after a change, in an event handler"
         },
         {
-          "path": "/docs/sdk/models/graphs-kotlin",
-          "description": "Select typed or metadata-only Graph reads across Kotlin applications"
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Handle messages about the same thing in order"
         }
       ]
     },
@@ -7812,7 +7718,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model commands and atomic commits",
@@ -7831,20 +7737,16 @@
           "description": "Preserve old Model data and qualify reconstruction, retained storage and search migration"
         },
         {
-          "path": "/docs/sdk/sagas",
-          "description": "Choose durable workflow memory for integration execution before applying Model lifecycle rules"
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Choose eventless current state with explicit privacy and erasure boundaries"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/recipes-kotlin",
           "description": "Use companions, derived preferences and explicit execution boundaries"
-        },
-        {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Introduce optional settings only when required"
         }
       ]
     },
@@ -7879,7 +7781,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
@@ -7948,7 +7850,7 @@
         },
         {
           "description": "Protect Model and relationship reads under concurrency",
-          "path": "/docs/sdk/models/conflicts"
+          "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
           "description": "Model state and lifecycle",
@@ -8102,8 +8004,8 @@
           "description": "Kotlin relationships, lazy Graphs and temporal reads"
         },
         {
-          "path": "/docs/sdk/models/configuration",
-          "description": "Configure search activation and Graph document handlers"
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
         },
         {
           "path": "/docs/sdk/models/migration-testing",
@@ -8150,10 +8052,6 @@
         {
           "path": "/docs/sdk/models",
           "description": "Model concepts and related topics"
-        },
-        {
-          "path": "/docs/sdk/models/actions-java",
-          "description": "Read the current detailed Model contract and compatibility boundaries"
         }
       ],
       "title": "Testing Model Transitions",
@@ -8241,37 +8139,48 @@
       ]
     },
     {
-      "path": "/docs/sdk/models/configuration",
-      "title": "Model configuration",
-      "summary": "Keep Model defaults; opt into storage, search projections, caching and publication settings only for concrete requirements.",
-      "source": "articles/sdk/models/configuration.md",
+      "path": "/docs/sdk/deep-dives/model-storage",
+      "title": "How a Model is stored and found",
+      "summary": "The three ways to store a Model, a Model without events, and which Models a search of an owner finds.",
+      "source": "articles/sdk/deep-dives/model-storage.md",
       "symbols": [
-        "@Model",
+        "Model#persistence",
         "ModelPersistence",
-        "Model.searchable",
+        "EVENT_SOURCED",
+        "DOCUMENT",
+        "EventPublication.NEVER",
         "SearchSettings",
-        "Parent.propagateSearch",
+        "includeDescendants",
         "propagateSearch",
-        "DocumentSource",
-        "GraphMigrationTarget",
-        "GraphProjectionMode",
-        "GraphProjection",
+        "pathInParent",
         "snapshotPeriod",
-        "eventPublication",
-        "commitPolicy"
+        "maxSnapshotCount",
+        "fluxzero.model.namePrefix"
       ],
       "links": [
         {
-          "path": "/docs/sdk/models",
-          "description": "Start with independent Models"
+          "path": "/docs/sdk/manuals/model",
+          "description": "The Model and its options"
         },
         {
-          "path": "/docs/sdk/entities/graph-search",
-          "description": "Choose search and Graph capabilities"
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search Models"
         },
         {
-          "path": "/docs/sdk/models/state-boundaries",
-          "description": "Understand persistence and protection"
+          "path": "/docs/sdk/manuals/parent",
+          "description": "Owners and children"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Keep a value out of logs and storage"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may see a Model"
+        },
+        {
+          "path": "/docs/sdk/models/migration-testing",
+          "description": "Change the storage of a Model that has data"
         }
       ]
     },
@@ -8317,7 +8226,7 @@
     },
     {
       "path": "/docs/sdk/search/current-projections",
-      "title": "Current Stateful search projections",
+      "title": "Current searchable projections",
       "summary": "Choose Graph versus custom rows; qualify one-writer current projections with pinned reads, dependency invalidation, deletion, schedules, rebuild and storage retry.",
       "source": "articles/sdk/search/current-projections.md",
       "symbols": [
@@ -8329,24 +8238,8 @@
       ],
       "links": [
         {
-          "path": "/docs/sdk/search",
-          "description": "Choose indexed representation and query filters"
-        },
-        {
-          "path": "/docs/sdk/sagas",
-          "description": "Distinguish read models from execution memory"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-search",
-          "description": "Understand Graph search and materialization costs"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-events",
-          "description": "Observe every root and descendant transition"
-        },
-        {
-          "path": "/docs/sdk/testing/tracked-projection-failures",
-          "description": "Qualify storage failure and consumer advancement"
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Rebuild a current view while new changes continue"
         }
       ]
     },
@@ -8391,6 +8284,2671 @@
         {
           "description": "Understand configuration sources and application setup",
           "path": "/docs/sdk/configuration"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/essentials",
+      "title": "What to use for what",
+      "summary": "One page naming the standard construct for each common need, with a do-not list and links to the example application and guides.",
+      "source": "articles/sdk/essentials.md",
+      "symbols": [
+        "@Apply",
+        "@AssertLegal",
+        "@Consumer",
+        "@Deadline",
+        "@Downcast",
+        "@Facet",
+        "@FilterContent",
+        "@GraphProperty",
+        "@HandleCommand",
+        "@HandleDocument",
+        "@HandleError",
+        "@HandleEvent",
+        "@HandleNotification",
+        "@HandleQuery",
+        "@InterceptApply",
+        "@LocalOnly",
+        "@Model",
+        "@NoUserRequired",
+        "@Nullable",
+        "@Parent",
+        "@Path",
+        "@Periodic",
+        "@ProtectData",
+        "@RequiresRole",
+        "@SenderId",
+        "@Revision",
+        "@RoutingKey",
+        "@ServeStatic",
+        "@SocketEndpoint",
+        "@Sortable",
+        "@Stateful",
+        "@Trigger",
+        "@Upcast",
+        "@extends",
+        "ApplicationProperties",
+        "Decimal",
+        "Graph",
+        "GraphProjection",
+        "HandlerInterceptor",
+        "Id",
+        "JSON fixtures",
+        "JsonUtils",
+        "ModelErrors",
+        "ParameterResolver",
+        "Sender",
+        "TestFixture",
+        "WebResponse",
+        "also available",
+        "built in",
+        "cheatsheet",
+        "currentTime",
+        "do not",
+        "errors interface",
+        "essentials",
+        "generateId",
+        "memoize",
+        "one pager",
+        "package layout",
+        "publishMetrics",
+        "searchGraph",
+        "standard way",
+        "what to use",
+        "which annotation"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph-history",
+          "description": "Earlier states of a Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/websocket",
+          "description": "Keep a browser up to date over a WebSocket"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Schedule and cancel a deadline"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Show each user what they may see"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/manuals/configuration",
+          "description": "Read configuration values"
+        },
+        {
+          "path": "/docs/sdk/manuals/json-utils",
+          "description": "Convert objects to and from JSON"
+        },
+        {
+          "path": "/docs/sdk/manuals/decimal",
+          "description": "Money and other exact decimal values"
+        },
+        {
+          "path": "/docs/sdk/manuals/constraints",
+          "description": "Constraints that come with the SDK"
+        },
+        {
+          "path": "/docs/sdk/manuals/intercept-apply",
+          "description": "Change a command before it is applied"
+        },
+        {
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Handle messages about one thing in order"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
+        },
+        {
+          "path": "/docs/sdk/manuals/custom-topics",
+          "description": "Messages on a topic of your own"
+        },
+        {
+          "path": "/docs/sdk/manuals/interceptors",
+          "description": "Add behavior around every message"
+        },
+        {
+          "path": "/docs/sdk/manuals/memoize",
+          "description": "Remember a computed value for a while"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Store a searchable document that is not a Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/serve-static",
+          "description": "Serve a frontend or other static files"
+        },
+        {
+          "path": "/docs/sdk/manuals/api-doc",
+          "description": "Document endpoints with OpenAPI"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Keep sensitive values out of the message log"
+        },
+        {
+          "path": "/docs/sdk/manuals/metrics",
+          "description": "Publish and handle metrics"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair a bounded set of failed messages"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/manuals/maven",
+          "description": "Maven build"
+        },
+        {
+          "path": "/docs/sdk/manuals/gradle",
+          "description": "Gradle build"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/assert-legal",
+      "title": "@AssertLegal",
+      "summary": "Reference manual for @AssertLegal: the purpose of business rules, a rule in the command, injectable parameters, shared and cascading rules on the Model, rules on the result, rules on a field or returned value, and edge cases.",
+      "source": "articles/sdk/manuals/assert-legal.md",
+      "symbols": [
+        "AssertLegal",
+        "@AssertLegal",
+        "io.fluxzero.sdk.modeling.AssertLegal",
+        "business rule",
+        "afterHandler",
+        "cascade",
+        "allowedClasses",
+        "priority",
+        "Fluxzero.assertLegal",
+        "IllegalCommandException",
+        "@Nullable",
+        "@Association",
+        "ModelErrors"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/apply",
+      "title": "@Apply",
+      "summary": "Manual for @Apply: the purpose, create, update, delete and upsert in the command, injectable parameters, several Models in one command, @Apply on the Model, a handler that owns the command, options and edge cases.",
+      "source": "articles/sdk/manuals/apply.md",
+      "symbols": [
+        "Apply",
+        "@Apply",
+        "io.fluxzero.sdk.persisting.eventsourcing.Apply",
+        "create Model",
+        "update Model",
+        "delete Model",
+        "upsert",
+        "Fluxzero.assertAndApply",
+        "@Association",
+        "@Nullable",
+        "ModelErrors",
+        "conflictPolicy",
+        "ancestorValidation",
+        "automaticHandling",
+        "disableCompatibilityCheck"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Model and Graph read conflicts"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/model",
+      "title": "@Model",
+      "summary": "Manual for @Model: the purpose, a Model as immutable record, changing and reading it, searching, Models that belong together, options and edge cases.",
+      "source": "articles/sdk/manuals/model.md",
+      "symbols": [
+        "Model",
+        "@Model",
+        "io.fluxzero.sdk.modeling.Model",
+        "Fluxzero.loadModel",
+        "Fluxzero.search",
+        "searchable",
+        "domain state",
+        "immutable record",
+        "persistence",
+        "snapshotPeriod"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/model-storage",
+          "description": "How a Model is stored and found"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Two commands on the same Model at the same time"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search Models"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/ids",
+      "title": "Typed IDs",
+      "summary": "Manual for typed IDs: an Id class per Model, @EntityId, generating IDs, meaningful and case-insensitive IDs, references, parent-scoped IDs and the sender ID.",
+      "source": "articles/sdk/manuals/ids.md",
+      "symbols": [
+        "Id",
+        "@EntityId",
+        "io.fluxzero.sdk.modeling.Id",
+        "io.fluxzero.sdk.modeling.EntityId",
+        "Fluxzero.generateId",
+        "typed ID",
+        "parentScoped",
+        "@SenderId",
+        "case-insensitive ID"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/parent",
+      "title": "@Parent",
+      "summary": "Manual for @Parent: a Model that belongs to another, what the relation gives, reading children, nested documents with pathInParent, several owners, moving a child, rules on the relation with their errors, options and edge cases.",
+      "source": "articles/sdk/manuals/parent.md",
+      "symbols": [
+        "Parent",
+        "@Parent",
+        "io.fluxzero.sdk.modeling.Parent",
+        "pathInParent",
+        "deleteOnParentDeletion",
+        "required",
+        "maxChildren",
+        "preventParentDeletion",
+        "ModelErrors.parentNotFound",
+        "Fluxzero.loadGraph",
+        "childModels"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/graph",
+      "title": "Graph<T>",
+      "summary": "Manual for Graph<T>: a Model with its children, descendants and owners; when a Model parameter is enough, a graph in a rule or change, reading around a Model in a query, what changed in an event handler, edge cases.",
+      "source": "articles/sdk/manuals/graph.md",
+      "symbols": [
+        "Graph",
+        "Graph<T>",
+        "io.fluxzero.sdk.modeling.Graph",
+        "Fluxzero.loadGraph",
+        "childModels",
+        "descendantModels",
+        "parentModel",
+        "ancestorModel",
+        "hasChanged",
+        "previous",
+        "ApiDocResponse",
+        "modelGraph",
+        "GraphProperty",
+        "@GraphProperty",
+        "io.fluxzero.sdk.modeling.GraphProperty"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery",
+          "description": "Generated API documentation"
+        },
+        {
+          "path": "/docs/sdk/entities/graph-events",
+          "description": "Handlers of every graph change"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph-history",
+          "description": "The history of a Model"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/queries",
+      "title": "Queries",
+      "summary": "Manual for queries: a Request<T> record that answers itself with @HandleQuery, one Model, a list through search with a limit, the sender as parameter, sending a query, a handler class, edge cases.",
+      "source": "articles/sdk/manuals/queries.md",
+      "symbols": [
+        "HandleQuery",
+        "@HandleQuery",
+        "io.fluxzero.sdk.tracking.handling.HandleQuery",
+        "Request",
+        "io.fluxzero.sdk.tracking.handling.Request",
+        "Fluxzero.queryAndWait",
+        "Fluxzero.query",
+        "Fluxzero.search",
+        "Fluxzero.loadModel",
+        "LocalHandler",
+        "@LocalHandler"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search Models"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Show each user what they may see"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/test-fixture",
+      "title": "TestFixture",
+      "summary": "Manual for TestFixture: given, when, then; JSON payloads, the given, when and expect methods per need, checking state through a query, time, what the synchronous fixture does not do, and what a test should not do.",
+      "source": "articles/sdk/manuals/test-fixture.md",
+      "symbols": [
+        "TestFixture",
+        "io.fluxzero.sdk.test.TestFixture",
+        "TestFixture.create",
+        "TestFixture.createAsync",
+        "givenCommands",
+        "givenCommandsByUser",
+        "whenCommand",
+        "whenQuery",
+        "whenEvent",
+        "whenTimeElapses",
+        "expectEvents",
+        "expectResult",
+        "expectExceptionalResult",
+        "expectNoErrors",
+        "andThen"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/testing",
+          "description": "Testing"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/handlers",
+      "title": "Handlers",
+      "summary": "Manual for handler classes: when a handler is needed at all, reacting to events with @HandleEvent, a command that does not change a Model with @HandleCommand, where a handler lives, options, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/handlers.md",
+      "symbols": [
+        "HandleCommand",
+        "@HandleCommand",
+        "io.fluxzero.sdk.tracking.handling.HandleCommand",
+        "HandleEvent",
+        "@HandleEvent",
+        "io.fluxzero.sdk.tracking.handling.HandleEvent",
+        "Consumer",
+        "@Consumer",
+        "LocalHandler",
+        "Fluxzero.sendCommandAndWait",
+        "Fluxzero.sendAndForgetCommand",
+        "Fluxzero.publishEvent",
+        "CompletableFuture"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/handlers",
+          "description": "All handler annotations"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Calling an external HTTP API"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/parameters",
+      "title": "What a method can receive",
+      "summary": "Manual for method parameters in handlers, @Apply and @AssertLegal: payload, Model, owner, Graph, sender, sender ID, time, metadata, the whole message, @Nullable, what happens when a Model is missing, metadata with a message.",
+      "source": "articles/sdk/manuals/parameters.md",
+      "symbols": [
+        "Metadata",
+        "io.fluxzero.common.api.Metadata",
+        "Message",
+        "io.fluxzero.sdk.common.Message",
+        "SenderId",
+        "@SenderId",
+        "Instant",
+        "Nullable",
+        "ParameterResolver",
+        "Association",
+        "Fluxzero.currentCorrelationData",
+        "$correlationId",
+        "$traceId"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/web",
+          "description": "Web handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/validation",
+      "title": "Validation",
+      "summary": "Manual for validating commands and queries: constraint annotations on the payload, nested values and lists with @Valid, a check over several fields with @AssertTrue, where constraints go, order of the checks, what not to do.",
+      "source": "articles/sdk/manuals/validation.md",
+      "symbols": [
+        "ValidationException",
+        "io.fluxzero.sdk.tracking.handling.validation.ValidationException",
+        "@NotNull",
+        "@NotBlank",
+        "@Valid",
+        "@AssertTrue",
+        "@NotEmpty",
+        "@Size",
+        "@Min",
+        "@Max",
+        "@Email"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/validation",
+          "description": "Validation in depth"
+        },
+        {
+          "path": "/docs/sdk/manuals/constraints",
+          "description": "SDK constraints, dynamic messages and what the user gets"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/authorization",
+      "title": "Who may do what",
+      "summary": "Manual for authorization: a role or signed-in user declared on the payload or package, ownership as an @AssertLegal rule with the sender, limiting a query to the sender, what is open when nothing is declared, order of the checks.",
+      "source": "articles/sdk/manuals/authorization.md",
+      "symbols": [
+        "RequiresUser",
+        "@RequiresUser",
+        "io.fluxzero.sdk.tracking.handling.authentication.RequiresUser",
+        "RequiresAnyRole",
+        "@RequiresAnyRole",
+        "@RequiresRole",
+        "NoUserRequired",
+        "@NoUserRequired",
+        "UnauthorizedException",
+        "UnauthenticatedException",
+        "ForbidsAnyRole",
+        "@ForbidsAnyRole"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/authentication/authorization",
+          "description": "Users, roles and the user provider"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/users",
+      "title": "Users and the sender of a message",
+      "summary": "Manual for users: the application's Sender type, its UserId with @SenderId and the user provider that resolves a sender by ID; role changes, an unknown ID, the system user, and the sender in a test.",
+      "source": "articles/sdk/manuals/users.md",
+      "symbols": [
+        "User",
+        "io.fluxzero.sdk.tracking.handling.authentication.User",
+        "UserProvider",
+        "AbstractUserProvider",
+        "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider",
+        "ResolvesUsersById",
+        "getUserById",
+        "getSystemUser",
+        "Sender",
+        "SenderProvider"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/authentication/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/authentication/http-identity",
+          "description": "Production HTTP Identity Boundary"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/stateful",
+      "title": "@Stateful",
+      "summary": "Manual for @Stateful handlers: a handler that remembers, for a process over several messages with an outside system, for handlers added and removed at runtime, and for a view; static and instance methods, @EntityId and @Association, timeouts with a schedule, deleting by returning null, edge cases.",
+      "source": "articles/sdk/manuals/stateful.md",
+      "symbols": [
+        "Stateful",
+        "@Stateful",
+        "io.fluxzero.sdk.tracking.handling.Stateful",
+        "Association",
+        "@Association",
+        "io.fluxzero.sdk.tracking.handling.Association",
+        "Fluxzero.search",
+        "@Member",
+        "@EntityId",
+        "@HandleSchedule",
+        "commitInBatch",
+        "HandleSchedule",
+        "always"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/search/current-projections",
+          "description": "Views"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/sagas/members-and-lifecycle",
+          "description": "@Member inside a stateful handler"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/scheduling",
+      "title": "Deadlines and scheduling",
+      "summary": "Manual for delayed work: @Deadline on a Model as the main way, with what the method returns and its options; @Periodic for repeating work; Fluxzero.scheduleCommand and cancelSchedule for what no Model owns; testing with elapsed time; what not to do.",
+      "source": "articles/sdk/manuals/scheduling.md",
+      "symbols": [
+        "Deadline",
+        "@Deadline",
+        "io.fluxzero.sdk.scheduling.Deadline",
+        "Periodic",
+        "@Periodic",
+        "HandleSchedule",
+        "@HandleSchedule",
+        "Schedule",
+        "Fluxzero.scheduleCommand",
+        "Fluxzero.schedule",
+        "Fluxzero.cancelSchedule",
+        "whenTimeElapses",
+        "expectScheduledCommands"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/parameters",
+          "description": "What a method can receive"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+          "description": "Worked deadline example"
+        },
+        {
+          "path": "/docs/sdk/scheduling/periodic-controls",
+          "description": "Periodic controls"
+        },
+        {
+          "path": "/docs/sdk/scheduling",
+          "description": "Scheduling in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/web",
+      "title": "Web endpoints",
+      "summary": "Manual for HTTP endpoints: a handler class with @Path and @HandleGet/@HandlePost methods that only sends a command or query; body, @PathParam and @QueryParam; the status the caller gets for each kind of error; WebResponse; testing with whenGet and whenPost; what not to do.",
+      "source": "articles/sdk/manuals/web.md",
+      "symbols": [
+        "HandleGet",
+        "@HandleGet",
+        "HandlePost",
+        "@HandlePost",
+        "@HandlePut",
+        "@HandlePatch",
+        "@HandleDelete",
+        "Path",
+        "@Path",
+        "io.fluxzero.sdk.web.HandleGet",
+        "PathParam",
+        "@PathParam",
+        "QueryParam",
+        "@QueryParam",
+        "WebResponse",
+        "whenGet",
+        "whenPost",
+        "expectWebResponse",
+        "BodyParam",
+        "@BodyParam"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/web",
+          "description": "Web in depth"
+        },
+        {
+          "path": "/docs/sdk/web/routing-and-binding",
+          "description": "Routing and binding"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Outbound requests"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery",
+          "description": "API documentation"
+        },
+        {
+          "path": "/docs/sdk/web/advanced-transport",
+          "description": "Static files and transport"
+        },
+        {
+          "path": "/docs/sdk/testing/http",
+          "description": "Testing web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/serve-static",
+          "description": "Static files"
+        },
+        {
+          "path": "/docs/sdk/manuals/api-doc",
+          "description": "OpenAPI documentation"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/manuals/websocket",
+          "description": "WebSocket"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/search",
+      "title": "Search",
+      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging, counting and statistics; searching a root with its children and storing the composed Graph (NONE, ASYNC, AWAIT); exact match versus text; what not to do.",
+      "source": "articles/sdk/manuals/search.md",
+      "symbols": [
+        "Search",
+        "io.fluxzero.sdk.persisting.search.Search",
+        "Fluxzero.search",
+        "Facet",
+        "@Facet",
+        "Sortable",
+        "@Sortable",
+        "lookAhead",
+        "matchFacet",
+        "facetStats",
+        "sortBy",
+        "fetch",
+        "count",
+        "Fluxzero.searchGraph",
+        "GraphProjection",
+        "@GraphProjection",
+        "GraphProjectionMode",
+        "whereParent",
+        "ContainsConstraint",
+        "SearchExclude",
+        "@SearchExclude",
+        "query",
+        "stream"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "IDs"
+        },
+        {
+          "path": "/docs/sdk/search/sorting",
+          "description": "Sorting"
+        },
+        {
+          "path": "/docs/sdk/search/facets",
+          "description": "Facets"
+        },
+        {
+          "path": "/docs/recipes/search-list-count",
+          "description": "List with count"
+        },
+        {
+          "path": "/docs/sdk/entities/graph-search",
+          "description": "Graph search"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Collections of your own for documents that are not a Model"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/errors",
+      "title": "Errors",
+      "summary": "Manual for errors: functional versus technical errors and what the sender gets, error constants of a feature thrown from rules, reacting to a failed handler with @HandleError and @Trigger, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/errors.md",
+      "symbols": [
+        "IllegalCommandException",
+        "io.fluxzero.sdk.tracking.handling.IllegalCommandException",
+        "HandleError",
+        "@HandleError",
+        "io.fluxzero.sdk.tracking.handling.HandleError",
+        "Trigger",
+        "@Trigger",
+        "TechnicalException",
+        "expectExceptionalResult",
+        "minIndex",
+        "@Consumer"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair a bounded set of failed messages"
+        },
+        {
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/handlers/error-corrections",
+          "description": "Correcting after a failure"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/web-requests",
+      "title": "Call another HTTP service",
+      "summary": "Manual for calling the HTTP API of another party: one command or query per call that handles itself with Fluxzero.sendWebRequestAndWait, where a call is made, a stub handler in a test, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/web-requests.md",
+      "symbols": [
+        "WebRequest",
+        "io.fluxzero.sdk.web.WebRequest",
+        "WebResponse",
+        "Fluxzero.sendWebRequestAndWait",
+        "expectWebRequest",
+        "getPayloadAs"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/web/outbound-requests",
+          "description": "Outbound requests in depth"
+        },
+        {
+          "path": "/docs/sdk/testing/http-stubs",
+          "description": "HTTP stubs"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/sending",
+      "title": "Send messages",
+      "summary": "Manual for sending commands, queries and events from a handler: wait or forget, the result type from Request, what the sender gets when the other side fails, metadata, timeouts, who the sender of a sent message is, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/sending.md",
+      "symbols": [
+        "Fluxzero.sendCommandAndWait",
+        "Fluxzero.queryAndWait",
+        "Fluxzero.publishEvent",
+        "Fluxzero.sendAndForgetCommand",
+        "Fluxzero.sendCommand",
+        "Fluxzero.query",
+        "Metadata",
+        "Timeout",
+        "io.fluxzero.sdk.publishing.Timeout"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/messages/request-timeouts",
+          "description": "Request timeouts"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
+        },
+        {
+          "path": "/docs/sdk/manuals/custom-topics",
+          "description": "Messages on a topic of your own"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/versioning",
+      "title": "Change the shape of stored data",
+      "summary": "Manual for changing a stored command, event or document type: @Revision on the class, an @Upcast method per old revision, which changes need one, testing with a JSON file of the old shape, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/versioning.md",
+      "symbols": [
+        "Revision",
+        "io.fluxzero.common.serialization.Revision",
+        "Upcast",
+        "io.fluxzero.sdk.common.serialization.casting.Upcast",
+        "registerCasters",
+        "whenUpcasting",
+        "@revision"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/serialization",
+          "description": "Serialization"
+        },
+        {
+          "path": "/docs/sdk/serialization/type-aliases",
+          "description": "Type aliases"
+        },
+        {
+          "path": "/docs/sdk/serialization/split-event-upcasters",
+          "description": "Split-event upcasters"
+        },
+        {
+          "path": "/docs/sdk/serialization/metadata-upcasting",
+          "description": "Metadata upcasting"
+        },
+        {
+          "path": "/docs/sdk/testing/revisioned-json",
+          "description": "Revisioned JSON"
+        },
+        {
+          "path": "/docs/sdk/models/migration",
+          "description": "Model migration"
+        },
+        {
+          "path": "/docs/sdk/search/document-lifecycle",
+          "description": "Document lifecycle"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/models/migration-testing",
+          "description": "Testing Model migrations and retained storage"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/filter-content",
+      "title": "Show each user what they may see",
+      "summary": "Manual for @FilterContent: a filter method on the type that is shown, switched on per handler, class or package; what the method returns, counts next to a filtered list, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/filter-content.md",
+      "symbols": [
+        "FilterContent",
+        "io.fluxzero.sdk.common.serialization.FilterContent",
+        "Fluxzero.filterContent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/validation",
+          "description": "Validation and data"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/consumers",
+      "title": "Give handlers their own consumer",
+      "summary": "Manual for @Consumer: when a handler class needs its own consumer, threads, handling the past again with minIndex, the error handlers, edge cases such as waiting on the own consumer and a renamed consumer, and what not to do.",
+      "source": "articles/sdk/manuals/consumers.md",
+      "symbols": [
+        "Consumer",
+        "io.fluxzero.sdk.tracking.Consumer",
+        "minIndex",
+        "maxIndexExclusive",
+        "typeFilter",
+        "RetryingErrorHandler",
+        "ForeverRetryingErrorHandler",
+        "ThrowingErrorHandler",
+        "LoggingErrorHandler",
+        "IndexUtils.indexFromTimestamp"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Tracking"
+        },
+        {
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Error policy"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/configuration",
+      "title": "Read configuration values",
+      "summary": "Manual for ApplicationProperties: required values, values with a standard, numbers and switches, environment variables and properties files, values in a test, encrypted values, placeholders, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/configuration.md",
+      "symbols": [
+        "ApplicationProperties",
+        "io.fluxzero.sdk.configuration.ApplicationProperties",
+        "requireProperty",
+        "getProperty",
+        "getIntegerProperty",
+        "getBooleanProperty",
+        "substituteProperties",
+        "withProperty"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/configuration",
+          "description": "Configuration"
+        },
+        {
+          "path": "/docs/sdk/configuration/properties",
+          "description": "Properties in depth"
+        },
+        {
+          "path": "/docs/sdk/configuration/property-names",
+          "description": "Property names"
+        },
+        {
+          "path": "/docs/sdk/configuration/encrypted-properties",
+          "description": "Encrypted properties"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/protected-data",
+      "title": "Keep sensitive values out of the message log",
+      "summary": "Manual for @ProtectData and @DropProtectedData: a field that is stored apart from the message, the handler that deletes it, use in a command with @Apply, edge cases such as a second attempt that gets null, and what not to do.",
+      "source": "articles/sdk/manuals/protected-data.md",
+      "symbols": [
+        "ProtectData",
+        "io.fluxzero.sdk.publishing.dataprotection.ProtectData",
+        "DropProtectedData",
+        "io.fluxzero.sdk.publishing.dataprotection.DropProtectedData"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/validation/protected-data",
+          "description": "Protected data in depth"
+        },
+        {
+          "path": "/docs/sdk/models/migration",
+          "description": "Model migration"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/intercept-apply",
+      "title": "Change a command before it is applied",
+      "summary": "Manual for @InterceptApply: split a command into several events, replace or correct it; what the method returns, the rules that are checked, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/intercept-apply.md",
+      "symbols": [
+        "InterceptApply",
+        "io.fluxzero.sdk.persisting.eventsourcing.InterceptApply"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Protected data"
+        },
+        {
+          "path": "/docs/sdk/entities/intercept-apply",
+          "description": "@InterceptApply in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/test-json",
+      "title": "Test data in JSON files",
+      "summary": "Manual for JSON files in tests: a file for what a test gives and expects, @class, @extends for a variant, several commands in one file, a request body, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/test-json.md",
+      "symbols": [
+        "@extends",
+        "@class",
+        "givenCommands",
+        "whenCommand",
+        "expectEvents",
+        "expectResult"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Versioning"
+        },
+        {
+          "path": "/docs/sdk/testing/json-fixtures",
+          "description": "JSON fixtures in depth"
+        },
+        {
+          "path": "/docs/sdk/serialization/registered-type-names",
+          "description": "Registered type names"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/websocket",
+      "title": "Keep a browser up to date over a WebSocket",
+      "summary": "Manual for @SocketEndpoint: one instance per open connection, sending the state on open, passing every change of a Model on with @HandleNotification and Graph<T>, @Association for the connections an event concerns, testing with WS_OPEN and WS_MESSAGE requests, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/websocket.md",
+      "symbols": [
+        "SocketEndpoint",
+        "io.fluxzero.sdk.web.SocketEndpoint",
+        "SocketSession",
+        "HandleSocketOpen",
+        "HandleSocketMessage",
+        "HandleSocketClose",
+        "WS_OPEN",
+        "WS_MESSAGE",
+        "HandleNotification"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/testing/websocket",
+          "description": "WebSocket testing"
+        },
+        {
+          "path": "/docs/sdk/handlers/specialized",
+          "description": "Specialized handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/custom-topics",
+      "title": "Messages on a topic of your own",
+      "summary": "Manual for custom topics: publish with customGateway(topic), handle with @HandleCustom, request and reply, testing with whenCustom and expectCustom, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/custom-topics.md",
+      "symbols": [
+        "HandleCustom",
+        "io.fluxzero.sdk.tracking.handling.HandleCustom",
+        "customGateway",
+        "expectCustom",
+        "whenCustom",
+        "givenCustom"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/manuals/metrics",
+          "description": "Metrics"
+        },
+        {
+          "path": "/docs/sdk/messages/custom-topics",
+          "description": "Custom topics in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/metrics",
+      "title": "Publish and handle metrics",
+      "summary": "Manual for metrics: publish with Fluxzero.publishMetrics from an event handler, handle with @HandleMetrics, built-in metrics, DisableMetrics, testing with expectMetrics, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/metrics.md",
+      "symbols": [
+        "HandleMetrics",
+        "io.fluxzero.sdk.tracking.handling.HandleMetrics",
+        "publishMetrics",
+        "DisableMetrics",
+        "expectMetrics",
+        "expectNoMetricsLike",
+        "HandleMessageEvent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/metrics",
+          "description": "Custom metrics in depth"
+        },
+        {
+          "path": "/docs/sdk/metrics/built-in",
+          "description": "Built-in metrics"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/interceptors",
+      "title": "Add behavior around every message",
+      "summary": "Manual for dispatch, handler and batch interceptors: what the return value does, registering for the application, a consumer or a test, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/interceptors.md",
+      "symbols": [
+        "DispatchInterceptor",
+        "HandlerInterceptor",
+        "BatchInterceptor",
+        "FluxzeroCustomizer",
+        "addDispatchInterceptor",
+        "addHandlerInterceptor",
+        "io.fluxzero.sdk.publishing.DispatchInterceptor",
+        "io.fluxzero.sdk.tracking.handling.HandlerInterceptor"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/extensions/interceptors",
+          "description": "Interceptors in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/local-handling",
+      "title": "Handle a message where it is sent",
+      "summary": "Manual for local handling: payloads that handle themselves, @LocalHandler on a class, method, package or payload, logMessage and logMetrics, schedules that handle themselves, @TrackSelf and @LocalOnly as options, and edge cases.",
+      "source": "articles/sdk/manuals/local-handling.md",
+      "symbols": [
+        "LocalHandler",
+        "io.fluxzero.sdk.tracking.handling.LocalHandler",
+        "TrackSelf",
+        "io.fluxzero.sdk.tracking.TrackSelf",
+        "LocalOnly",
+        "io.fluxzero.sdk.publishing.LocalOnly",
+        "LocalOnlyDispatchException",
+        "logMessage",
+        "logMetrics",
+        "HandleSchedule",
+        "Periodic"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Routing keys"
+        },
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Scheduling"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/messages/commands/self-handling",
+          "description": "Local and tracked commands in depth"
+        },
+        {
+          "path": "/docs/sdk/messages/local-only",
+          "description": "The @LocalOnly boundary in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/routing-key",
+      "title": "Handle messages about one thing in order",
+      "summary": "Manual for @RoutingKey: messages with one key on one thread in order, keys from a field, a property or metadata, Model commands and events routed by Model ID, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/routing-key.md",
+      "symbols": [
+        "RoutingKey",
+        "io.fluxzero.sdk.publishing.routing.RoutingKey",
+        "threads",
+        "segment"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Segments and threads in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/memoize",
+      "title": "Remember a computed value for a while",
+      "summary": "Manual for Fluxzero.memoizeIfAbsent: keep a costly value in memory for a lifespan, scoped per class or globally, per running application, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/memoize.md",
+      "symbols": [
+        "memoizeIfAbsent",
+        "memoizeGloballyIfAbsent",
+        "memoize",
+        "getMemoized",
+        "Fluxzero.memoizeIfAbsent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/serve-static",
+      "title": "Serve a frontend or other static files",
+      "summary": "Manual for @ServeStatic: serve a frontend from resources/static with clean URLs, a fallback for single-page apps and cache headers, options, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/serve-static.md",
+      "symbols": [
+        "ServeStatic",
+        "io.fluxzero.sdk.web.ServeStatic",
+        "resourcePath",
+        "fallbackFile",
+        "ignorePaths",
+        "maxAgeSeconds"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/web/advanced-transport",
+          "description": "Static resources in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/api-doc",
+      "title": "Document endpoints with OpenAPI",
+      "summary": "Manual for @ApiDoc and @ApiDocInfo: generate an OpenAPI document from the endpoints, serve it with a reference page, required fields, excluded endpoints, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/api-doc.md",
+      "symbols": [
+        "ApiDoc",
+        "io.fluxzero.sdk.web.ApiDoc",
+        "ApiDocInfo",
+        "io.fluxzero.sdk.web.ApiDocInfo",
+        "serveOpenApi",
+        "serveApiReference",
+        "openapi.json"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery",
+          "description": "API discovery in depth"
+        },
+        {
+          "path": "/docs/sdk/web/api-discovery-options",
+          "description": "API discovery options"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/graph-history",
+      "title": "Earlier states of a Model",
+      "summary": "Manual for earlier states of a Model: the state before a change in an event handler with previous() and hasChanged, a history in a query with revisions(), and loading the state at a saved moment.",
+      "source": "articles/sdk/manuals/graph-history.md",
+      "symbols": [
+        "revisions",
+        "Graph.revisions",
+        "previous",
+        "previousValue",
+        "hasChanged",
+        "loadGraphAt",
+        "revisionStateIndex",
+        "current",
+        "Graph.previous"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/queries",
+          "description": "Queries"
+        },
+        {
+          "path": "/docs/sdk/models/temporal-graphs",
+          "description": "Temporal Graphs in depth"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
+      "title": "Schedule and cancel a deadline",
+      "summary": "Declare delayed work on a Model with @Deadline so Model changes schedule, move and cancel it; manual scheduling only when no Model owns the work.",
+      "source": "articles/sdk/guides/schedule-and-cancel-deadline.md",
+      "symbols": [
+        "Deadline",
+        "schedule deadline",
+        "cancel deadline",
+        "expiry",
+        "timeout",
+        "reminder",
+        "Schedule",
+        "scheduleCommand",
+        "cancelSchedule",
+        "expectOnlyActiveScheduledCommands"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/scheduling",
+          "description": "Scheduling"
+        },
+        {
+          "path": "/docs/sdk/scheduling/model-deadlines",
+          "description": "Declarative Model Deadlines"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/receive-webhooks",
+      "title": "Receive webhooks",
+      "summary": "Guide for a webhook: an open endpoint that checks a signature over the raw body and publishes an event, a stateful process that knows both identifiers, a delivery that comes twice, and the tests.",
+      "source": "articles/sdk/guides/receive-webhooks.md",
+      "symbols": [
+        "webhook",
+        "@HandlePost",
+        "@NoUserRequired",
+        "@HeaderParam",
+        "UnauthenticatedException",
+        "Message.addUser",
+        "whenWebRequestByUser",
+        "@Stateful",
+        "Fluxzero.publishEvent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/configuration",
+          "description": "Read configuration values"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/migrate-document-collection",
+      "title": "Migrate a document collection",
+      "summary": "Guide for stored documents that get a new shape, with a revision, an upcaster and a @HandleDocument handler that stores them again, and for moving documents to another collection.",
+      "source": "articles/sdk/guides/migrate-document-collection.md",
+      "symbols": [
+        "@HandleDocument",
+        "@Revision",
+        "@Upcast",
+        "Search.move",
+        "DocumentStore.moveDocument",
+        "@Searchable",
+        "migrate documents",
+        "minIndex"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Search collections of your own"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Revisions and upcasters"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search maintenance operations"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/move-handler-between-consumers",
+      "title": "Move a handler to another consumer",
+      "summary": "Guide for moving a handler to a consumer of its own, or back into a shared consumer, at a fixed index without missing a message, with @Consumer on the class or with consumers on the builder.",
+      "source": "articles/sdk/guides/move-handler-between-consumers.md",
+      "symbols": [
+        "@Consumer",
+        "ConsumerConfiguration",
+        "addConsumerConfiguration",
+        "minIndex",
+        "maxIndexExclusive",
+        "exclusiveBeforeMinIndex",
+        "exclusiveAfterMaxIndex",
+        "IndexUtils.indexFromTimestamp",
+        "split consumer",
+        "merge consumers",
+        "FluxzeroCustomizer"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/replay-while-live",
+      "title": "Handle the past again while new messages go on",
+      "summary": "Guide for a handler that handles old messages again in a second, non-exclusive consumer while its own consumer goes on with new messages, and for when the simple way with a new consumer name is enough.",
+      "source": "articles/sdk/guides/replay-while-live.md",
+      "symbols": [
+        "@Consumer",
+        "exclusive",
+        "minIndex",
+        "maxIndexExclusive",
+        "replay",
+        "rebuild a view",
+        "IndexUtils.indexFromTimestamp"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/erase-personal-data",
+      "title": "Erase personal data",
+      "summary": "Guide for removing the personal data of one person for good: @ProtectData on a details value and on the command fields that carry it, deleting the Model on request, what is gone afterwards and what stays.",
+      "source": "articles/sdk/guides/erase-personal-data.md",
+      "symbols": [
+        "@ProtectData",
+        "ModelRepository.deleteModel",
+        "ModelDeletionCascade",
+        "erase personal data",
+        "GDPR",
+        "fluxzero.protectedData.manageLifecycle",
+        "fluxzero.protectedData.dropOnModelDeletion",
+        "planDeletion",
+        "DropProtectedData"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Protected data"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent, which puts a Model below another"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/essentials/example-app",
+      "title": "Example application",
+      "summary": "Complete, tested Java classes for one small application: Model with deadline, child Model, commands, standalone command, queries, event handler, two stateful handlers, web endpoint and test.",
+      "source": "articles/sdk/essentials/example-app.md",
+      "symbols": [
+        "@Apply",
+        "@AssertLegal",
+        "@Association",
+        "@Deadline",
+        "@HandleCommand",
+        "@HandleEvent",
+        "@HandleQuery",
+        "@InterceptApply",
+        "@Model",
+        "@Parent",
+        "@Path",
+        "@Stateful",
+        "@extends",
+        "CarrierStatistics",
+        "JSON fixtures",
+        "ModelErrors",
+        "Order",
+        "OrderEndpoint",
+        "OrderTest",
+        "PaymentProcess",
+        "PlaceOrder",
+        "TestFixture",
+        "complete example",
+        "errors interface",
+        "example application",
+        "package layout",
+        "sample class"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/entities/kotlin-models",
+          "description": "Kotlin Models And Updates"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/constraints",
+      "title": "Constraints that come with the SDK",
+      "summary": "Manual for constraints on a command or query: when they are checked, @Length, @Range, @URL, @UUID, @UniqueElements and @CreditCardNumber on a details value, a check over several fields with @AssertTrue or @Null and ${validatedValue}, fields before methods, the message for the end user and the 400 of a web request, and when to write a constraint of your own.",
+      "source": "articles/sdk/manuals/constraints.md",
+      "symbols": [
+        "@Length",
+        "@Range",
+        "@URL",
+        "@UUID",
+        "@UniqueElements",
+        "@CreditCardNumber",
+        "@ValidateWith",
+        "ValidationUtils",
+        "ConstraintValidator",
+        "@AssertTrue",
+        "@Null",
+        "${validatedValue}",
+        "WebResponseMapper",
+        "ValidationException.getViolationSummaries"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/validation",
+          "description": "Validation"
+        },
+        {
+          "path": "/docs/sdk/validation/capabilities",
+          "description": "Validation Provider Capabilities"
+        },
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "Rules that need a Model or the sender"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "The details value that carries the constraints"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "What a web caller gets for an invalid request"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/documents",
+      "title": "Store a searchable document that is not a Model",
+      "summary": "Manual for search collections of your own in the document store: Fluxzero.index, prepareIndex and @HandleDocument, store, replace, find with paging and delete a document that is not a Model, @Searchable and @EntityId, a time range, @SearchExclude and @SearchInclude, when a handler has to wait, testing through a query.",
+      "source": "articles/sdk/manuals/documents.md",
+      "symbols": [
+        "Fluxzero.index",
+        "Fluxzero.prepareIndex",
+        "indexAndWait",
+        "Fluxzero.deleteDocument",
+        "Fluxzero.deleteCollection",
+        "Fluxzero.getDocument",
+        "@Searchable",
+        "@HandleDocument",
+        "@SearchExclude",
+        "IndexOperation",
+        "@SearchInclude",
+        "endPath",
+        "timestampPath",
+        "Consumer.awaitOutgoingWrites"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/model",
+          "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "@Stateful"
+        },
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search Document And Collection Maintenance"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/decimal",
+      "title": "Money and other exact decimal values",
+      "summary": "Manual for Decimal: a BigDecimal whose equal numbers are equal, for money and other exact values; JSON form, constraints, and the pitfalls of double and division.",
+      "source": "articles/sdk/manuals/decimal.md",
+      "symbols": [
+        "Decimal",
+        "io.fluxzero.common.Decimal",
+        "toBigDecimal",
+        "setScale"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Ranges and sorting on a Decimal field"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/json-utils",
+      "title": "Convert objects to and from JSON",
+      "summary": "Manual for JsonUtils: write and read JSON as Fluxzero does, convert between types, trees, merge, JSON files with @class and @extends, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/json-utils.md",
+      "symbols": [
+        "JsonUtils",
+        "asJson",
+        "asPrettyJson",
+        "fromJson",
+        "fromFile",
+        "convertValue",
+        "readTree",
+        "valueToTree",
+        "newObjectNode",
+        "JsonUtils.merge"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/start-a-project",
+      "title": "Start a project",
+      "summary": "Guide for a new application: generate the starter with fz init, check the Java version, what the starter contains and how to replace its example.",
+      "source": "articles/sdk/guides/start-a-project.md",
+      "symbols": [
+        "fz init",
+        "flux-basic-java",
+        "flux-basic-kotlin",
+        "starter",
+        "new project",
+        "package-info",
+        "fluxzero.defaults.version"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/manuals/maven",
+          "description": "Maven build"
+        },
+        {
+          "path": "/docs/sdk/manuals/gradle",
+          "description": "Gradle build"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/essentials/example-app",
+          "description": "Example application"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/run-and-test-locally",
+      "title": "Run and test locally",
+      "summary": "Guide for the local environment: start it with start_dev or fz dev, let it own build and tests, wait for the result of a change, which tests run, and the fallback.",
+      "source": "articles/sdk/guides/run-and-test-locally.md",
+      "symbols": [
+        "fz dev",
+        "start_dev",
+        "fluxzero-dev",
+        "wait_for_change",
+        "get_status",
+        "get_active_problems",
+        "dev.yaml",
+        "local environment",
+        "affected tests"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/maven",
+      "title": "Maven build",
+      "summary": "Manual for the pom.xml of a Fluxzero application: BOM, sdk and its tests classifier, annotation processor, parameter names, repository, plugin, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/maven.md",
+      "symbols": [
+        "pom.xml",
+        "fluxzero-bom",
+        "annotationProcessorPaths",
+        "tests classifier",
+        "fluxzero-maven-plugin",
+        "mvnw",
+        "Maven"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/manuals/gradle",
+          "description": "Gradle build"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/project-setup/kotlin",
+          "description": "Kotlin project setup"
+        },
+        {
+          "path": "/docs/cloud",
+          "description": "Cloud"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/gradle",
+      "title": "Gradle build",
+      "summary": "Manual for the build.gradle.kts of a Fluxzero application: BOM, sdk and its tests classifier, annotation processor, parameter names, repositories, plugin, edge cases and what not to do.",
+      "source": "articles/sdk/manuals/gradle.md",
+      "symbols": [
+        "build.gradle.kts",
+        "settings.gradle.kts",
+        "annotationProcessor",
+        "io.fluxzero.tools.gradle.plugin",
+        "gradlew",
+        "Gradle"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/guides/start-a-project",
+          "description": "Start a project"
+        },
+        {
+          "path": "/docs/sdk/manuals/maven",
+          "description": "Maven build"
+        },
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/project-setup/kotlin",
+          "description": "Kotlin project setup"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/sign-in-users",
+      "title": "Sign in users",
+      "summary": "Guide for browser sign-in with the client-bff library: the endpoints it serves, the mapper from a signed-in person to the Sender, creating the user, the frontend script and the tests.",
+      "source": "articles/sdk/guides/sign-in-users.md",
+      "symbols": [
+        "client-bff",
+        "OidcUserMapper",
+        "FluxzeroOidcUserMapper",
+        "FluxzeroOidcUser",
+        "FluxzeroIdpStub",
+        "sign in",
+        "login",
+        "session cookie",
+        "X-CSRF-Token",
+        "fluxzero.auth.oidc.disabled"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/essentials",
+          "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Roles and requirements"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/guides/repair-failed-messages",
+      "title": "Repair a bounded set of failed messages",
+      "summary": "Repair a selected historical error range with trigger filters, one-off attempts and a fixed end that excludes new repair failures.",
+      "source": "articles/sdk/guides/repair-failed-messages.md",
+      "symbols": [
+        "@HandleError",
+        "@Trigger",
+        "Consumer.minIndex",
+        "Consumer.maxIndexExclusive",
+        "Fluxzero.sendCommandAndWait"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/handlers/error-corrections",
+          "description": "Error Corrections And Compensation"
+        },
+        {
+          "path": "/docs/sdk/tracking/error-policy",
+          "description": "Consumer Error Policies"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/tracking/consumer-filtering",
+      "title": "Consumer delivery filters and long reads",
+      "summary": "Handler-derived delivery selection, serializer and interceptor extensions, compatibility and diagnostic overrides.",
+      "source": "articles/sdk/tracking/consumer-filtering.md",
+      "symbols": [
+        "fluxzero.tracking.consumerFiltering",
+        "fluxzero.tracking.maxWaitDuration",
+        "BatchInterceptor.preservingConsumerFilter",
+        "WebRequestRoute.update"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Return to the owning SDK topic"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/tracking/lifecycle",
+      "title": "Tracker context, cancellation and shutdown",
+      "summary": "Observe the current batch and understand bounded registration cancellation, consumer drain and segment handover.",
+      "source": "articles/sdk/tracking/lifecycle.md",
+      "symbols": [
+        "Tracker.current()",
+        "fluxzero.shutdown.trackingTimeoutMillis",
+        "DisconnectTracker"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/tracking",
+          "description": "Return to the owning SDK topic"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/configuration/client-lifecycle",
+      "title": "Application client lifecycle",
+      "summary": "Run cleanup before gateway closure and preserve handler dependencies through Spring shutdown.",
+      "source": "articles/sdk/configuration/client-lifecycle.md",
+      "symbols": [
+        "Fluxzero.beforeShutdown",
+        "Client.prepareShutdown",
+        "Fluxzero.close()"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/configuration",
+          "description": "Return to the owning SDK topic"
         }
       ]
     }
