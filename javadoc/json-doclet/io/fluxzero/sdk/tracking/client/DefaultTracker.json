@@ -69,6 +69,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "consumerCancelled",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.consumerCancelled",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : "Set when the consumer is stopped as a whole, unlike a stop of only this tracker. ",
+    "constantValue" : null
+  }, {
     "name" : "currentWorker",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.currentWorker",
     "type" : "java.lang.ThreadLocal<io.fluxzero.sdk.tracking.client.DefaultTracker>",
@@ -599,6 +607,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "missedByRemovedHandler",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#missedByRemovedHandler",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " True if the consumer stops while a handler was removed during this batch. That handler did not receive the rest\n of the batch, and no later batch follows for the remaining handlers, so the batch must stay eligible for replay.\n While the consumer keeps running, a removed handler deliberately misses the rest of the batch.\n"
   }, {
     "name" : "pauseFetchIfNeeded",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#pauseFetchIfNeeded",
