@@ -587,7 +587,7 @@ public class DefaultTracking implements Tracking {
         var addedHandlers = List.copyOf(handlers);
         HandlerGroup group = new HandlerGroup(addedHandlers);
         List<Handler<DeserializingMessage>> activeHandlers =
-                startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
+                startedHandlers.computeIfAbsent(configuration, ignored -> new ActiveHandlers());
         activeHandlers.addAll(addedHandlers);
         startedHandlerGroups.computeIfAbsent(configuration, ignored -> new ArrayList<>()).add(group);
         List<String> retainedTopics;
@@ -1364,19 +1364,38 @@ public class DefaultTracking implements Tracking {
             message.putContext(ConsumerConfiguration.class, config);
         }
         List<CompletableFuture<Void>> resultCompletions = null;
-        for (int i = 0; i < handlers.size(); i++) {
-            CompletionStage<Void> completion = tryHandle(message, handlers.get(i), config, reportResult);
-            if (completion != completedReport) {
-                if (resultCompletions == null) {
-                    resultCompletions = new ArrayList<>();
-                }
-                resultCompletions.add(completion.toCompletableFuture());
+        if (handlers instanceof ActiveHandlers activeHandlers) {
+            ActiveHandlers.Entry[] entries = activeHandlers.entries();
+            int i = 0;
+            while (i < entries.length) {
+                ActiveHandlers.Entry entry = entries[i];
+                resultCompletions = addCompletion(
+                        resultCompletions, tryHandle(message, entry.handler(), config, reportResult));
+                ActiveHandlers.Entry[] current = activeHandlers.entries();
+                // Registrations may change while a handler runs. Continue with the handler that follows this one.
+                i = current == entries ? i + 1 : ActiveHandlers.indexAfter(current, entry, i);
+                entries = current;
+            }
+        } else {
+            for (Handler<DeserializingMessage> handler : handlers) {
+                resultCompletions = addCompletion(
+                        resultCompletions, tryHandle(message, handler, config, reportResult));
             }
         }
         if (resultCompletions == null) {
             return completedReport;
         }
         return CompletableFuture.allOf(resultCompletions.toArray(CompletableFuture[]::new));
+    }
+
+    private static List<CompletableFuture<Void>> addCompletion(List<CompletableFuture<Void>> completions,
+                                                               CompletionStage<Void> completion) {
+        if (completion == completedReport) {
+            return completions;
+        }
+        List<CompletableFuture<Void>> result = completions == null ? new ArrayList<>() : completions;
+        result.add(completion.toCompletableFuture());
+        return result;
     }
 
     protected CompletionStage<Void> tryHandle(DeserializingMessage message, Handler<DeserializingMessage> handler,
