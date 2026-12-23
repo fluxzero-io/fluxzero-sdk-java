@@ -280,6 +280,25 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
     }
 
+    /**
+     * Returns whether the given payload type declares an {@code @Apply} method that creates, changes or removes a
+     * {@link Member} of a Model which the payload addresses with a typed ID. Registering such a payload type as a
+     * handler tracks its commands, like a payload whose {@code @Apply} returns a Model. A payload that addresses the
+     * owner with an untyped ID does not name its owner; see {@link #declaresMemberApply(Class, Collection)}.
+     */
+    public static boolean declaresMemberApply(Class<?> payloadType) {
+        return EmbeddedModelPlan.declaresMemberApply(payloadType);
+    }
+
+    /**
+     * Returns whether the given payload type declares an {@code @Apply} method that creates, changes or removes a
+     * {@link Member} of one of the given Models. This recognizes a payload that addresses its owner with an untyped
+     * ID, for which the Models that an application registers as handlers are the possible owners.
+     */
+    public static boolean declaresMemberApply(Class<?> payloadType, Collection<Class<?>> modelTypes) {
+        return EmbeddedModelPlan.declaresMemberApply(payloadType, modelTypes);
+    }
+
     private static List<Class<?>> commandPayloadTypes(EntityMetadata.HandlerMethod handler) {
         return Stream.of(handler.executable().getParameters())
                 .filter(parameter -> handler.modelParameters().stream()
