@@ -85,7 +85,7 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 | A result | `expectResult(value)`, `expectResult("/ordering/order.json")`, `expectResult(r -> r.size() == 1)`, `expectNoResult()` |
 | A Model changed | `expectEvents(MarkOrderPaid.class)` or `expectEvents("/ordering/mark-order-paid.json")`; the payload of an applied command is the event |
 | Nothing changed | `expectNoEvents()` |
-| A handler sent a command | `expectCommands(...)`, `expectNoCommands()` |
+| A command goes to an outside system, such as `SendEmail` | `expectCommands(...)`, `expectNoCommands()` |
 | A command was scheduled | `expectScheduledCommands("/ordering/mark-order-paid.json")` |
 | Something else | `expectThat(fluxzero -> ...)`, `expectTrue(fluxzero -> ...)` |
 
@@ -113,8 +113,6 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .expectEvents("/ordering/expire-order.json");
 ```
 
-The event shows that the order did expire. `expectCommands` also passes when a rule refuses the command.
-
 Time in a test only moves when the test moves it. A schedule that is due runs when time passes it.
 
 ## Edge cases
@@ -140,6 +138,7 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 | Check the stored state of a Model | A query after the change |
 | Put a Model in place for a test | The commands that lead to that state |
 | Give a command of the application to `whenEvent` | `whenCommand(command)`; its event follows by itself |
+| Check with `expectCommands` that a change was made | `expectEvents(...)`; `expectCommands` also passes when a rule refuses the command |
 | Test a rule only for the case that it refuses | Also the case that it passes |
 | Expect an error by its message text | The error constant, such as `OrderErrors.cancelled` |
 | Wait or sleep for something that happens later | `whenTimeElapses` |

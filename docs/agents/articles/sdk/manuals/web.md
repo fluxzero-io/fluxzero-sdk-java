@@ -89,7 +89,7 @@ A technical error gives only `An unexpected error occurred.`, so nothing of the 
 ```java
 TestFixture.create(new OrderEndpoint())
         .whenPostByUser(customer, "/api/orders", "/ordering/order-details.json")
-        .expectCommands(PlaceOrder.class);
+        .expectEvents(PlaceOrder.class);
 
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .whenGet("/api/orders/o1")

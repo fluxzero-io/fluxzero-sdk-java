@@ -78,7 +78,7 @@ TestFixture.create(new PspWebhook(), PaymentProcess.class)
         .withProperty("psp.webhook.secret", "secret")
         .givenCommands("/payments/request-payment.json")
         .whenWebRequestByUser(null, signedRequest)
-        .expectCommands(ConfirmPayment.class);
+        .expectEvents(ConfirmPayment.class);
 
 fixture.givenCommands("/payments/request-payment.json")
         .givenWebRequest(signedRequest)
