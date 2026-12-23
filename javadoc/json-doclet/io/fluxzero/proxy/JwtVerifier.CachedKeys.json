@@ -1,0 +1,140 @@
+{
+  "name" : "CachedKeys",
+  "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys",
+  "packageName" : "io.fluxzero.proxy",
+  "kind" : "record",
+  "modifiers" : [ "final", "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : null,
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "keys",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys.keys",
+    "type" : "java.util.Map<java.lang.String,java.security.PublicKey>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "usableUntil",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys.usableUntil",
+    "type" : "java.time.Instant",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "CachedKeys",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#CachedKeys",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "keys",
+      "type" : "java.util.Map<java.lang.String,java.security.PublicKey>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "usableUntil",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "get",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#get",
+    "returnType" : "java.security.PublicKey",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "kid",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "keys",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#keys",
+    "returnType" : "java.util.Map<java.lang.String,java.security.PublicKey>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "usableUntil",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#usableUntil",
+    "returnType" : "java.time.Instant",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "keys",
+    "type" : "java.util.Map<java.lang.String,java.security.PublicKey>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "usableUntil",
+    "type" : "java.time.Instant",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

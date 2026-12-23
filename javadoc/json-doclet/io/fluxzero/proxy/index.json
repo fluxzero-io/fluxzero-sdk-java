@@ -50,6 +50,11 @@
     "qualifiedName" : "io.fluxzero.proxy.JwtVerifier",
     "kind" : "class"
   }, {
+    "file" : "JwtVerifier.CachedKeys.json",
+    "name" : "JwtVerifier.CachedKeys",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys",
+    "kind" : "record"
+  }, {
     "file" : "JwtVerifier.JwtClaims.json",
     "name" : "JwtVerifier.JwtClaims",
     "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$JwtClaims",
