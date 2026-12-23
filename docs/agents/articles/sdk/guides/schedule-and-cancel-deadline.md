@@ -91,6 +91,6 @@ Assert the complete set of active scheduled commands after creation, after a cha
 ## When no Model owns the work
 
 Use `Fluxzero.scheduleCommand(command, scheduleId, deadline)` and `Fluxzero.cancelSchedule(scheduleId)`, with a
-stable schedule ID. For recurring work, put `@Periodic` on the payload. See `/docs/sdk/scheduling`.
+stable schedule ID. For recurring work, put `@Periodic` on the payload. See `/docs/sdk/manuals/scheduling`.
 
-All options and guarantees of `@Deadline`: `/docs/sdk/scheduling/model-deadlines`.
+More options of `@Deadline`: `/docs/sdk/deep-dives/scheduling`.

@@ -135,8 +135,6 @@ public record GetOrderTimeline(@NotNull OrderId orderId) implements Request<Orde
 | Need | Use |
 | --- | --- |
 | The property in the message has another name than the field | `@Association("reference")` on the field |
-| Only one message names the value differently | `@Association("externalCode")` on the handler method: that property is compared with the associated fields |
-| The value is not in the payload but in a parameter | `@Association("userId") Sender sender` on the parameter: the instance whose `userId` field equals the sender's |
 | Every stored instance gets the message | `@Association(always = true)` on the handler method |
 | Its own consumer | `@Consumer(name = "payments")` on the class; see `/docs/sdk/manuals/consumers` |
 | Register the class | In a Spring application it is found by itself; in a test pass the class: `TestFixture.create(PaymentProcess.class)` |
@@ -145,17 +143,11 @@ public record GetOrderTimeline(@NotNull OrderId orderId) implements Request<Orde
 
 - **A message for which no instance exists.** An instance method is not called and there is no error. A static
   method is only called when no instance was reached, so it starts an instance once.
-- **A method that returns nothing.** A `void` method leaves the stored instance as it was. A returned value of
-  another type, such as a `Duration` from a schedule handler, does not change it either.
+- **A method that returns nothing.** A `void` method leaves the stored instance as it was.
 - **More than one instance.** A message reaches every instance that it is associated with, of every stateful class.
-  A method may return a collection of instances to split one into several.
-- **An `@Association` on a Model parameter.** There it selects the Model, as in a rule; it does not select the
-  instance.
 - **The effect and the stored state.** The instance is stored after the method returns. A command that the method
   sends is on its way before that. When the method fails, nothing is stored or deleted: the instance stays as it
   was.
-- **Order between instances.** Messages with the same value for the routing key are handled in order. For other
-  settings of the consumer see the Javadoc of `Consumer`.
 
 ## Do not
 
@@ -183,7 +175,7 @@ import io.fluxzero.sdk.tracking.handling.Stateful;
 
 ## More
 
-The Javadoc of `Stateful` and `Association` describes the other options, such as `commitInBatch` and association
-paths. `@Member` inside a stateful handler is in `/docs/sdk/sagas/members-and-lifecycle`. Views are in
+`/docs/sdk/deep-dives/stateful` has the less common forms: other ways to find the instance, splitting an instance,
+parts that handle messages with `@Member`, and asking again until an outside system is ready. Views are in
 `/docs/sdk/search/current-projections`, and scheduling is in `/docs/sdk/manuals/scheduling`. How the answer of an
 outside system comes in is in `/docs/sdk/guides/receive-webhooks`.

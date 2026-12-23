@@ -7743,6 +7743,67 @@
       ]
     },
     {
+      "path": "/docs/sdk/deep-dives/stateful",
+      "title": "@Stateful in depth",
+      "summary": "The less common forms of a stateful handler: other ways to find the instance, what a method returns, splitting an instance, parts with @Member, and asking again until an outside system is ready.",
+      "source": "articles/sdk/deep-dives/stateful.md",
+      "symbols": [
+        "@Association on a method",
+        "@Association on a parameter",
+        "@Member in @Stateful",
+        "commitInBatch",
+        "saga",
+        "polling"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/stateful",
+          "description": "Handlers that remember"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/scheduling",
+          "description": "Less common forms of delayed and repeating work"
+        },
+        {
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Order of messages"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/scheduling",
+      "title": "Deadlines and scheduling in depth",
+      "summary": "The less common forms of delayed and repeating work: a cron expression, a deadline that depends on the parent, a schedule that ends with a Model, repeating work after an error, and periodic schedules in a test.",
+      "source": "articles/sdk/deep-dives/scheduling.md",
+      "symbols": [
+        "@Deadline(cron)",
+        "cancelOnDeletion",
+        "Graph.deadlines",
+        "@Parent on a schedule",
+        "delayAfterError",
+        "continueOnError",
+        "CancelPeriodic",
+        "initialDelay",
+        "autoStart",
+        "Fluxzero.schedulePeriodic",
+        "timeZone"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/stateful",
+          "description": "Less common forms of a stateful handler"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "A payload that handles its own schedule"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/deep-dives/concurrent-commands",
       "title": "Two commands on the same Model at the same time",
       "summary": "What happens when two commands read the same Model, the three conflict policies, and which reads make a command run again.",
@@ -8702,6 +8763,14 @@
           "description": "Less common situations around handlers"
         },
         {
+          "path": "/docs/sdk/deep-dives/stateful",
+          "description": "Less common forms of a stateful handler"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/scheduling",
+          "description": "Less common forms of delayed and repeating work"
+        },
+        {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
           "description": "Two commands at the same moment"
         }
@@ -9393,6 +9462,10 @@
           "description": "What to use for what"
         },
         {
+          "path": "/docs/sdk/deep-dives/stateful",
+          "description": "Less common forms of a stateful handler"
+        },
+        {
           "path": "/docs/sdk/manuals/handlers",
           "description": "Handlers"
         },
@@ -9411,10 +9484,6 @@
         {
           "path": "/docs/sdk/manuals/scheduling",
           "description": "Deadlines and scheduling"
-        },
-        {
-          "path": "/docs/sdk/sagas/members-and-lifecycle",
-          "description": "@Member inside a stateful handler"
         },
         {
           "path": "/docs/sdk/guides/receive-webhooks",
@@ -9452,6 +9521,10 @@
           "description": "What to use for what"
         },
         {
+          "path": "/docs/sdk/deep-dives/scheduling",
+          "description": "Less common forms of delayed and repeating work"
+        },
+        {
           "path": "/docs/sdk/manuals/model",
           "description": "@Model"
         },
@@ -9474,14 +9547,6 @@
         {
           "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
           "description": "Worked deadline example"
-        },
-        {
-          "path": "/docs/sdk/scheduling/periodic-controls",
-          "description": "Periodic controls"
-        },
-        {
-          "path": "/docs/sdk/scheduling",
-          "description": "Scheduling in depth"
         }
       ]
     },
@@ -10424,6 +10489,14 @@
         "expectOnlyActiveScheduledCommands"
       ],
       "links": [
+        {
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/scheduling",
+          "description": "More options of @Deadline"
+        },
         {
           "path": "/docs/sdk/essentials",
           "description": "What to use for what"
