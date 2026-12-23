@@ -86,6 +86,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -429,20 +430,21 @@ class ProtectedValueErasureTest {
 
     @Test
     void managedKeyValueStoreDoesNotReleaseInputsWhileModelWriterLacksSupport() throws Exception {
+        var writerSupportsErasure = new AtomicBoolean(false);
         ObservingClient client = new ObservingClient() {
             @Override
             protected EventStoreClient createEventStoreClient() {
                 var events = spy(super.createEventStoreClient());
-                doReturn(false).when(events).supportsProtectedValueErasure();
+                doAnswer(call -> writerSupportsErasure.get()).when(events).supportsProtectedValueErasure();
                 return events;
             }
         };
         var fixture = TestFixture.createAsync(enabled(), client);
         var app = fixture.getFluxzero();
         var id = new ContactId("mixed");
-        doReturn(true).when(client.getEventStoreClient()).supportsProtectedValueErasure();
+        writerSupportsErasure.set(true);
         fixture.givenCommands(new Register(id, "first"));
-        doReturn(false).when(client.getEventStoreClient()).supportsProtectedValueErasure();
+        writerSupportsErasure.set(false);
         int stored = client.stored.size();
         assertThrows(UnsupportedOperationException.class, () -> app.execute(fc ->
                 Fluxzero.assertAndApply(new Register(new ContactId("uncommittable"), "temporary"))));
@@ -454,7 +456,7 @@ class ProtectedValueErasureTest {
         fixture.whenCommand(new Change(id, "first")).expectSuccessfulResult();
         String key = key(app, COMMAND);
         assertTrue(key.startsWith("fz-protected-1:"));
-        doReturn(true).when(client.getEventStoreClient()).supportsProtectedValueErasure();
+        writerSupportsErasure.set(true);
         fixture.whenCommand(new Reject(id, "sentinel")).expectExceptionalResult(IllegalCommandException.class);
         client.assertReleased(app);
         assertEquals("first", app.keyValueStore().get(key));
@@ -499,12 +501,11 @@ class ProtectedValueErasureTest {
         var client = spy(storage);
         var events = spy(storage.getEventStoreClient());
         doReturn(events).when(client).getEventStoreClient();
-        var fixture = TestFixture.createAsync(enabled(), client);
-        var app = fixture.getFluxzero();
-        var id = new ContactId("lost-ack");
-        fixture.givenCommands(new Register(id, "before"));
+        var loseAcknowledgements = new AtomicBoolean();
+        // Configure the spy before any fixture worker can call it; only toggle fault state afterwards.
         doAnswer(invocation -> {
             CommitModels request = invocation.getArgument(0);
+            if (!loseAcknowledgements.get()) { return storage.getEventStoreClient().commitModels(request); }
             if (serializeRequest) {
                 var json = io.fluxzero.common.serialization.JsonUtils.valueToTree(request);
                 assertTrue(json.has("protectedValueKeys"));
@@ -516,6 +517,11 @@ class ProtectedValueErasureTest {
             });
         })
                 .when(events).commitModels(any());
+        var fixture = TestFixture.createAsync(enabled(), client);
+        var app = fixture.getFluxzero();
+        var id = new ContactId("lost-ack");
+        fixture.givenCommands(new Register(id, "before"));
+        loseAcknowledgements.set(true);
         fixture.whenCommand(new VerifyChange(id, "after", "code")).expectExceptionalResult(TechnicalException.class);
         var command = app.client().getTrackingClient(COMMAND).readFromIndex(0L, 10).getLast();
         String code = (String) command.getMetadata().get("$protectedData", Map.class).get("code");
@@ -860,6 +866,11 @@ class ProtectedValueErasureTest {
         var client = spy(storage);
         var events = spy(storage.getEventStoreClient());
         doReturn(events).when(client).getEventStoreClient();
+        var loseNextResponse = new AtomicBoolean();
+        doAnswer(call -> storage.getEventStoreClient().commitModels(call.getArgument(0)).thenApply(result -> {
+            if (loseNextResponse.getAndSet(false)) { throw new IllegalStateException("Lost response"); }
+            return result;
+        })).when(events).commitModels(any());
         var retries = new AtomicInteger();
         var stored = new CompletableFuture<Void>();
         var retryOutcome = new CompletableFuture<Void>();
@@ -887,11 +898,7 @@ class ProtectedValueErasureTest {
         var app = fixture.getFluxzero();
         var id = new ContactId("uncertain");
         fixture.givenCommands(new Register(id, "before"));
-        var responses = new AtomicInteger();
-        doAnswer(call -> storage.getEventStoreClient().commitModels(call.getArgument(0)).thenApply(result -> {
-            if (responses.getAndIncrement() == 0) { throw new IllegalStateException("Lost response"); }
-            return result;
-        })).when(events).commitModels(any());
+        loseNextResponse.set(true);
         var result = fixture.whenCommand(new VerifyChange(id, "after", "code"));
         retryOutcome.get(3, TimeUnit.SECONDS);
         result.expectSuccessfulResult();
