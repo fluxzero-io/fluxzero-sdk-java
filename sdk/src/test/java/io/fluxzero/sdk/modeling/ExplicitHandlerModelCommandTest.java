@@ -21,6 +21,7 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -84,6 +85,18 @@ class ExplicitHandlerModelCommandTest {
         assertEquals(1, applies.get());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void loggingLocalHandlerAppliesTheCommandOnceWhenAutomaticHandlingIsDisabled(boolean async) {
+        // A local handler does not reserve a command for tracking, so its logged copy would be handled automatically.
+        fixture(async, new LocalLogging()).registerHandlers(MakeThingExplicitly.class)
+                .whenCommand(new MakeThingExplicitly("x"))
+                .expectResult("done").expectNoErrors()
+                .expectThat(fz -> assertEquals("made", Fluxzero.loadModel("x", Thing.class).get().text()));
+        assertEquals(1, handles.get());
+        assertEquals(1, applies.get());
+    }
+
     @Test
     @Timeout(20)
     void trackedApplicationHandlesTheCommandOnce() {
@@ -128,6 +141,24 @@ class ExplicitHandlerModelCommandTest {
         Thing apply() {
             applies.incrementAndGet();
             return new Thing(thingId, "made");
+        }
+    }
+
+    record MakeThingExplicitly(String thingId) {
+        @Apply(automaticHandling = AutomaticModelHandling.DISABLED)
+        Thing apply() {
+            applies.incrementAndGet();
+            return new Thing(thingId, "made");
+        }
+    }
+
+    static class LocalLogging {
+        @LocalHandler(logMessage = true)
+        @HandleCommand
+        String handle(MakeThingExplicitly command) {
+            handles.incrementAndGet();
+            Fluxzero.assertAndApply(command);
+            return "done";
         }
     }
 
