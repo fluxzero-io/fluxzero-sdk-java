@@ -64,6 +64,9 @@ import java.lang.annotation.Target;
  *   <li>This annotation can be used on types, methods, constructors, annotations, and packages.</li>
  *   <li>Like {@link RequiresAnyRole}, it is composable and inherited, so it can be placed at a high level
  *       (e.g., package or class) to apply broadly.</li>
+ *   <li>An application's own annotation that directly carries {@code @RequiresUser} requires a user in the same way.
+ *       If it has a {@code throwIfUnauthorized} attribute, that value applies. Add {@link Inherited} to it if
+ *       subclasses of an annotated class must inherit it.</li>
  * </ul>
  *
  * <p>
