@@ -151,6 +151,8 @@ public class DefaultTracking implements Tracking {
             new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, List<HandlerGroup>> startedHandlerGroups = new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, Map<String, TopicTracker>> startedTopics = new LinkedHashMap<>();
+    /** Whether all consumers are being stopped. Only used while holding the lock of the synchronized methods. */
+    private boolean closing;
     private final Set<CompletableFuture<?>> outstandingRequests = ConcurrentHashMap.newKeySet();
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
@@ -318,8 +320,15 @@ public class DefaultTracking implements Tracking {
     private void unregisterConsumerHandlers(ConsumerConfiguration configuration,
                                             HandlerGroup group,
                                             List<String> topics) {
-        cancelRegistrations(List.of(() -> releaseTrackingTopics(configuration, topics),
-                () -> removeHandlerGroup(configuration, group)));
+        List<Registration> cleanup = new ArrayList<>();
+        if (closing) {
+            // Other registrations may share these trackers. Stop them all before any registration gives up its handlers.
+            Optional.ofNullable(startedTopics.get(configuration)).ifPresent(
+                    trackers -> trackers.values().forEach(tracker -> cleanup.add(tracker::stop)));
+        }
+        cleanup.add(() -> releaseTrackingTopics(configuration, topics));
+        cleanup.add(() -> removeHandlerGroup(configuration, group));
+        cancelRegistrations(cleanup);
     }
 
     private void removeHandlerGroup(ConsumerConfiguration configuration, HandlerGroup removed) {
@@ -331,8 +340,12 @@ public class DefaultTracking implements Tracking {
         for (int i = 0; i < groups.size(); i++) {
             HandlerGroup group = groups.get(i);
             if (group == removed) {
-                // A handler object may occur in multiple groups. Remove this group's exact occurrence range.
-                startedHandlers.get(configuration).subList(offset, offset + group.handlers.size()).clear();
+                boolean stopped = closing || (!startedTopics.containsKey(configuration) && groups.size() == 1);
+                // A stopped tracker may still be processing a batch with this list. Leave its handlers in place then.
+                if (!stopped) {
+                    // A handler object may occur in multiple groups. Remove this group's exact occurrence range.
+                    startedHandlers.get(configuration).subList(offset, offset + group.handlers.size()).clear();
+                }
                 groups.remove(i);
                 if (groups.isEmpty()) {
                     startedHandlerGroups.remove(configuration);
@@ -605,7 +618,7 @@ public class DefaultTracking implements Tracking {
             TopicTracker tracker = activeTopics.get(topic);
             if (tracker != null && tracker.release()) {
                 activeTopics.remove(topic);
-                released.add(tracker.registration);
+                released.add(tracker::stop);
             }
         }
         if (activeTopics.isEmpty()) {
@@ -638,6 +651,7 @@ public class DefaultTracking implements Tracking {
     private static class TopicTracker {
         private final Registration registration;
         private int references;
+        private boolean stopped;
 
         private TopicTracker(Registration registration) {
             this.registration = registration;
@@ -649,17 +663,21 @@ public class DefaultTracking implements Tracking {
 
         boolean release() {
             references--;
-            if (references > 0) {
-                return false;
+            return references <= 0;
+        }
+
+        void stop() {
+            if (!stopped) {
+                stopped = true;
+                registration.cancel();
             }
-            return true;
         }
     }
 
     protected Consumer<List<SerializedMessage>> createConsumer(ConsumerConfiguration config,
                                                                List<Handler<DeserializingMessage>> handlers) {
         Map<String, ChunkedDeserializingMessage> activeChunkedMessages = new ConcurrentHashMap<>();
-        return serializedMessages -> {
+        return (DefaultTracker.HandlerConsumer) serializedMessages -> {
             String topic = Tracker.current().orElseThrow().getTopic();
             TrackingClient trackingClient = Fluxzero.get().client().forNamespace(config.getNamespace())
                     .getTrackingClient(messageType, topic);
@@ -1314,7 +1332,15 @@ public class DefaultTracking implements Tracking {
     @Override
     @Synchronized
     public void close() {
-        cancelRegistrations(List.of(shutdownFunction.getAndSet(Registration.noOp()),
-                () -> waitForResults(Duration.ofSeconds(2), outstandingRequests), messageHandlerExecutor::shutdown));
+        if (closing) {
+            return; // Called back while this thread is already closing.
+        }
+        closing = true;
+        try {
+            cancelRegistrations(List.of(shutdownFunction.getAndSet(Registration.noOp()),
+                    () -> waitForResults(Duration.ofSeconds(2), outstandingRequests), messageHandlerExecutor::shutdown));
+        } finally {
+            closing = false;
+        }
     }
 }

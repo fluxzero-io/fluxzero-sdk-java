@@ -53,6 +53,9 @@ with a `DisconnectTracker` using `STORED` delivery. This also applies when other
 inside a handler releases ownership only after the processing stack has returned. A Runtime handover is not an
 exactly-once guarantee after a crash; retain the usual replay-safe handling of external side effects.
 
+Cancellation waits at most one second per group of tracker threads. If handler processing is still unfinished when
+cancellation returns, the uncertain batch is left for replay, including work that may already have produced effects.
+
 Closing the client gives outstanding terminal releases a bounded grace period before closing the transport.
 The caching wrapper and WebSocket tracking client each wait at most two seconds; an already completed release
 adds no wait. Admitted result callbacks receive at most one additional second. Other WebSocket clients allow
