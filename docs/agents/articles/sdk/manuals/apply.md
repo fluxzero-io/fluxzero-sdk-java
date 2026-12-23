@@ -236,6 +236,9 @@ Leave these at their defaults unless a requirement names them.
   change in between is not overwritten.
 - **Only what is returned changes.** A Model that is a parameter is read. To change it too, return it from an
   `@Apply` method of its own.
+- **A handler that does not take over.** A command is applied twice when its handler has
+  `@LocalHandler(logMessage = true)` or runs in another application. Set
+  `@Apply(automaticHandling = AutomaticModelHandling.DISABLED)` for such a command.
 - **A Model from a collection.** A returned collection may not contain `null`; delete a Model from a `Graph` with
   `Graph.delete()`.
 
