@@ -182,7 +182,7 @@ public class DefaultTracking implements Tracking {
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
     private final AtomicReference<Registration> shutdownFunction = new AtomicReference<>(Registration.noOp());
-    private final List<CommandOwner> commandOwners = new CopyOnWriteArrayList<>();
+    private final List<CommandOwnerRegistration> commandOwners = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<Class<?>, Integer> registeredHandlerTypes = new ConcurrentHashMap<>();
     private volatile Function<Class<?>, String> unconfiguredConsumerPrefix;
 
@@ -324,12 +324,17 @@ public class DefaultTracking implements Tracking {
                     }
                 }
             }
-            Registration registration = startPreparedHandlers(
-                    fluxzero, handlerTypes, assignedHandlers, activation, initialize).merge(documentReads);
-            shutdownFunction.updateAndGet(r -> r.merge(registration));
+            List<Registration> registrations = List.of(startPreparedHandlers(
+                    fluxzero, handlerTypes, assignedHandlers, activation, initialize), documentReads);
+            Registration registration = () -> cancelRegistrations(registrations);
+            shutdownFunction.updateAndGet(previous -> () -> cancelRegistrations(List.of(previous, registration)));
             return registration;
         } catch (RuntimeException | Error e) {
-            documentReads.cancel();
+            try {
+                documentReads.cancel();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != e) { e.addSuppressed(cleanup); }
+            }
             throw e;
         }
     }
@@ -350,13 +355,15 @@ public class DefaultTracking implements Tracking {
         List<CommandOwner> owners = new ArrayList<>();
         Map<ConsumerConfiguration, List<PreparedHandler>> consumers =
                 assignedHandlers.entrySet().stream().flatMap(e -> {
+                    String namespace = messageType == MessageType.COMMAND
+                            ? ClientUtils.resolveNamespace(fluxzero.client(), e.getKey().getNamespace()) : null;
                     List<PreparedHandler> converted = e.getValue().stream().flatMap(target -> {
                         HandlerDecorator decorator =
                                 conditionalExclusivityDecorator(e.getKey(), consumersByHandler.get(target));
                         if (target instanceof Handler<?> handler) {
                             var prepared = decorator.wrap((Handler<DeserializingMessage>) handler);
                             if (messageType == MessageType.COMMAND) {
-                                owners.add(new CommandOwner(e.getKey(), prepared));
+                                owners.add(new CommandOwner(e.getKey(), prepared, namespace, null));
                             }
                             return Stream.of(new PreparedHandler(target, prepared));
                         }
@@ -365,10 +372,12 @@ public class DefaultTracking implements Tracking {
                                 && factory.usesFallback(target, handlerFilter);
                         return handlerFactory.createHandler(target, handlerFilter,
                                                             e.getKey().getHandlerInterceptors())
-                                .map(handler -> fallback ? yieldingToOwners(handler, e.getKey()) : handler)
+                                .map(handler -> fallback ? yieldingToOwners(handler, namespace) : handler)
                                 .map(decorator::wrap).map(handler -> {
                                     if (!fallback && messageType == MessageType.COMMAND) {
-                                        owners.add(new CommandOwner(e.getKey(), handler));
+                                        owners.add(new CommandOwner(e.getKey(), handler, namespace,
+                                                handlerFactory instanceof DefaultHandlerFactory factory
+                                                        ? factory.prepareCommandOwnership(target, handlerFilter) : null));
                                     }
                                     return new PreparedHandler(target, handler);
                                 }).stream();
@@ -376,29 +385,103 @@ public class DefaultTracking implements Tracking {
                     return converted.isEmpty() ? Stream.empty() :
                             Stream.of(new SimpleEntry<>(e.getKey(), converted));
                 }).collect(toMap(Entry::getKey, Entry::getValue));
-        commandOwners.addAll(owners);
+        CommandOwnerRegistration ownerRegistration = new CommandOwnerRegistration(List.copyOf(owners));
+        if (!owners.isEmpty()) {
+            commandOwners.add(ownerRegistration);
+        }
+        List<Registration> activated = new ArrayList<>(consumers.size());
         try {
-            Registration handlerRegistration = consumers.entrySet().stream()
-                    .map(e -> activation.apply(e.getKey(), e.getValue()))
-                    .reduce(Registration::merge).orElse(Registration.noOp());
-            Registration registration = registrationWithHandlerTypes(handlerRegistration, handlerTypes);
-            return owners.isEmpty() ? registration : registration.merge(() -> owners.forEach(commandOwners::remove));
+            for (var entry : consumers.entrySet()) {
+                activated.add(activation.apply(entry.getKey(), entry.getValue()));
+            }
+            Registration registration = registrationWithHandlerTypes(() -> cancelRegistrations(activated), handlerTypes);
+            if (owners.isEmpty()) {
+                return registration;
+            }
+            AtomicBoolean cancelled = new AtomicBoolean();
+            return () -> {
+                if (cancelled.compareAndSet(false, true)) {
+                    try {
+                        registration.cancel();
+                    } finally {
+                        commandOwners.remove(ownerRegistration);
+                    }
+                }
+            };
         } catch (RuntimeException | Error e) {
-            owners.forEach(commandOwners::remove);
+            try {
+                cancelRegistrations(activated.reversed());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != e) {
+                    e.addSuppressed(cleanup);
+                }
+            } finally {
+                commandOwners.remove(ownerRegistration);
+            }
             throw e;
         }
+    }
+
+    private static void cancelRegistrations(List<Registration> registrations) {
+        Throwable failure = null;
+        for (Registration registration : registrations) {
+            try {
+                registration.cancel();
+            } catch (RuntimeException | Error e) {
+                if (failure == null) {
+                    failure = e;
+                } else if (failure != e) {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure instanceof RuntimeException e) { throw e; }
+        if (failure instanceof Error e) { throw e; }
+    }
+
+    /** Identity-scoped group: duplicate registrations of the same Handler keep independent lifecycles. */
+    private static final class CommandOwnerRegistration {
+        private final List<CommandOwner> owners;
+
+        private CommandOwnerRegistration(List<CommandOwner> owners) {
+            this.owners = owners;
+        }
+    }
+
+    /**
+     * Prepares a declaration-only ownership check for local automatic commands in the selected namespace.
+     * Namespace selection happens once; registrations and cancellations remain visible to the returned predicate.
+     * Opaque custom handlers retain ordinary invocation-based selection instead of gaining structural ownership.
+     */
+    public Predicate<DeserializingMessage> prepareCommandOwnership(
+            io.fluxzero.sdk.configuration.client.Client client, String namespace) {
+        String resolved = ClientUtils.resolveNamespace(client, namespace);
+        return message -> {
+            for (CommandOwnerRegistration registration : commandOwners) {
+                for (CommandOwner owner : registration.owners) {
+                    if (owner.declaration != null && owner.handles(message, resolved)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
     }
 
     /**
      * A command handler that a class declares itself, in the consumer it runs in. The automatic handler of a command
      * with an {@code @Apply} method gives way to it.
      */
-    private record CommandOwner(ConsumerConfiguration consumer, Handler<DeserializingMessage> handler) {
-        boolean handles(DeserializingMessage message, ConsumerConfiguration automaticConsumer) {
-            if (consumer.passive() || !Objects.equals(consumer.getNamespace(), automaticConsumer.getNamespace())) {
+    private record CommandOwner(ConsumerConfiguration consumer, Handler<DeserializingMessage> handler,
+                                String namespace, Predicate<DeserializingMessage> declaration) {
+        boolean handles(DeserializingMessage message, String automaticNamespace) {
+            if (consumer.passive() || !Objects.equals(namespace, automaticNamespace)) {
                 return false;
             }
             try {
+                if (declaration != null) {
+                    return declaration.test(message);
+                }
                 HandlerMethod<DeserializingMessage> method = handler.getHandlerMethodOrNull(message);
                 if (method != null) {
                     return !method.isPassive();
@@ -417,7 +500,7 @@ public class DefaultTracking implements Tracking {
      * local handling does. Without owners the handler is used as is.
      */
     private Handler<DeserializingMessage> yieldingToOwners(Handler<DeserializingMessage> handler,
-                                                           ConsumerConfiguration consumer) {
+                                                           String namespace) {
         return new Handler.DelegatingHandler<>(handler) {
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
@@ -432,7 +515,8 @@ public class DefaultTracking implements Tracking {
 
             @Override
             public HandlerMethod<DeserializingMessage> getHandlerMethodOrNull(DeserializingMessage message) {
-                return commandOwners.isEmpty() ? delegate.getHandlerMethodOrNull(message) : null;
+                HandlerMethod<DeserializingMessage> method = delegate.getHandlerMethodOrNull(message);
+                return method != null && isOwned(message) ? null : method;
             }
 
             @Override
@@ -441,9 +525,11 @@ public class DefaultTracking implements Tracking {
             }
 
             private boolean isOwned(DeserializingMessage message) {
-                for (CommandOwner owner : commandOwners) {
-                    if (owner.handles(message, consumer)) {
-                        return true;
+                for (CommandOwnerRegistration registration : commandOwners) {
+                    for (CommandOwner owner : registration.owners) {
+                        if (owner.handles(message, namespace)) {
+                            return true;
+                        }
                     }
                 }
                 return false;
@@ -490,6 +576,30 @@ public class DefaultTracking implements Tracking {
         };
     }
 
+    private static void removeHandlersByIdentity(List<Handler<DeserializingMessage>> active,
+                                                 List<Handler<DeserializingMessage>> removed) {
+        for (var handler : removed) {
+            for (int i = 0; i < active.size(); i++) {
+                if (active.get(i) == handler) {
+                    active.remove(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean ownsAllHandlers(List<Handler<DeserializingMessage>> owned,
+                                           List<Handler<DeserializingMessage>> active) {
+        Map<Handler<DeserializingMessage>, Integer> counts = new IdentityHashMap<>();
+        owned.forEach(handler -> counts.merge(handler, 1, Integer::sum));
+        for (var handler : active) {
+            int remaining = counts.getOrDefault(handler, 0);
+            if (remaining == 0) { return false; }
+            counts.put(handler, remaining - 1);
+        }
+        return true;
+    }
+
     private void unregisterHandlerTypes(Set<Class<?>> handlerTypes) {
         handlerTypes.forEach(type -> registeredHandlerTypes.computeIfPresent(
                 type, (ignored, count) -> count == 1 ? null : count - 1));
@@ -501,23 +611,33 @@ public class DefaultTracking implements Tracking {
         List<Handler<DeserializingMessage>> activeHandlers =
                 startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
         activeHandlers.addAll(addedHandlers);
-        ConsumerConfiguration trackingConfiguration = configuration;
-        if (Boolean.TRUE.equals(configuration.getConsumerFiltering())) {
-            var blueprint = consumerBlueprints.get(configuration);
-            if (blueprint == null) {
-                var interceptors = BatchInterceptor.join(
-                        BatchInterceptor.effectiveInterceptors(configuration, messageType, fluxzero));
-                blueprint = new ConsumerBlueprint(serializer,
-                        () -> ConsumerFilter.union(
-                                activeHandlers.stream().map(Handler::getConsumerFilter).toList()),
-                        blueprintRevisions::incrementAndGet, interceptors::describeConsumerFilter);
-                consumerBlueprints.put(configuration, blueprint);
-            } else {
-                blueprint.refresh();
+        List<String> retainedTopics;
+        try {
+            ConsumerConfiguration trackingConfiguration = configuration;
+            if (Boolean.TRUE.equals(configuration.getConsumerFiltering())) {
+                var blueprint = consumerBlueprints.get(configuration);
+                if (blueprint == null) {
+                    var interceptors = BatchInterceptor.join(
+                            BatchInterceptor.effectiveInterceptors(configuration, messageType, fluxzero));
+                    blueprint = new ConsumerBlueprint(serializer,
+                            () -> ConsumerFilter.union(
+                                    activeHandlers.stream().map(Handler::getConsumerFilter).toList()),
+                            blueprintRevisions::incrementAndGet, interceptors::describeConsumerFilter);
+                    consumerBlueprints.put(configuration, blueprint);
+                } else {
+                    blueprint.refresh();
+                }
+                trackingConfiguration = configuration.toBuilder().consumerBlueprint(blueprint).build();
             }
-            trackingConfiguration = configuration.toBuilder().consumerBlueprint(blueprint).build();
+            retainedTopics = retainTrackingTopics(trackingConfiguration, activeHandlers, addedHandlers, fluxzero);
+        } catch (RuntimeException | Error failure) {
+            try {
+                unregisterConsumerHandlers(configuration, addedHandlers, List.of());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
         }
-        List<String> retainedTopics = retainTrackingTopics(trackingConfiguration, activeHandlers, addedHandlers, fluxzero);
         AtomicBoolean cancelled = new AtomicBoolean();
         return () -> {
             if (cancelled.compareAndSet(false, true)) {
@@ -531,16 +651,26 @@ public class DefaultTracking implements Tracking {
                                             List<Handler<DeserializingMessage>> handlers,
                                             List<String> topics) {
         if (closing.get()) {
-            Optional.ofNullable(startedTopics.get(configuration))
-                    .ifPresent(trackers -> trackers.values().forEach(TopicTracker::stop));
+            // Stop every topic even if one callback fails, then release ownership and handler/filter state.
+            cancelRegistrations(List.of(() -> Optional.ofNullable(startedTopics.get(configuration))
+                            .ifPresent(trackers -> cancelRegistrations(trackers.values().stream()
+                                    .<Registration>map(tracker -> tracker::stop).toList())),
+                    () -> releaseTrackingTopics(configuration, topics),
+                    () -> removeConsumerHandlers(configuration, handlers)));
+        } else {
+            cancelRegistrations(List.of(() -> releaseTrackingTopics(configuration, topics),
+                    () -> removeConsumerHandlers(configuration, handlers)));
         }
-        releaseTrackingTopics(configuration, topics);
+    }
+
+    private void removeConsumerHandlers(ConsumerConfiguration configuration,
+                                        List<Handler<DeserializingMessage>> handlers) {
         Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
             boolean detached = closing.get()
-                    || (!startedTopics.containsKey(configuration) && handlers.containsAll(activeHandlers));
+                    || (!startedTopics.containsKey(configuration) && ownsAllHandlers(handlers, activeHandlers));
             // Stopped callbacks may still be using this list. Drop ownership without removing their handlers.
             if (!detached) {
-                activeHandlers.removeAll(handlers);
+                removeHandlersByIdentity(activeHandlers, handlers);
             }
             if (detached || activeHandlers.isEmpty()) {
                 startedHandlers.remove(configuration);
@@ -884,10 +1014,19 @@ public class DefaultTracking implements Tracking {
         Map<String, TopicTracker> activeTopics =
                 startedTopics.computeIfAbsent(configuration, ignored -> new LinkedHashMap<>());
         List<String> retainedTopics = new ArrayList<>();
-        for (String topic : topics) {
-            activeTopics.computeIfAbsent(topic,
-                    t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
-            retainedTopics.add(topic);
+        try {
+            for (String topic : topics) {
+                activeTopics.computeIfAbsent(topic,
+                        t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
+                retainedTopics.add(topic);
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                releaseTrackingTopics(configuration, retainedTopics.reversed());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
         }
         return retainedTopics;
     }
@@ -897,15 +1036,18 @@ public class DefaultTracking implements Tracking {
         if (activeTopics == null) {
             return;
         }
+        List<Registration> released = new ArrayList<>();
         for (String topic : topics) {
             TopicTracker tracker = activeTopics.get(topic);
             if (tracker != null && tracker.release()) {
                 activeTopics.remove(topic);
+                released.add(tracker::stop);
             }
         }
         if (activeTopics.isEmpty()) {
             startedTopics.remove(configuration);
         }
+        cancelRegistrations(released);
     }
 
     protected Set<String> trackingTopics(List<Handler<DeserializingMessage>> handlers) {
@@ -947,7 +1089,6 @@ public class DefaultTracking implements Tracking {
             if (references > 0) {
                 return false;
             }
-            stop();
             return true;
         }
 
@@ -1784,17 +1925,16 @@ public class DefaultTracking implements Tracking {
             // Release incomplete bodies before joining trackers: awaitAsyncResults consumers may be waiting on them.
             abandoned.forEach(DefaultTracking::failIncompleteMessage);
             if (shutdownTimeout == null) {
-                shutdown.merge(() -> waitForResults(Duration.ofSeconds(2), outstandingRequests))
-                        .merge(messageHandlerExecutor::shutdown)
-                        .cancel();
+                cancelRegistrations(List.of(shutdown,
+                        () -> waitForResults(Duration.ofSeconds(2), outstandingRequests), messageHandlerExecutor::shutdown));
             } else {
                 // One budget for all consumers of this message type: nobody fetches more work while others finish.
                 long start = System.nanoTime();
                 long deadline = start + Math.min(shutdownTimeout.toNanos(), Long.MAX_VALUE / 2);
                 Map<String, List<DefaultTracker.TrackerRegistration>> consumers = stopFetching();
-                DefaultTracker.cancelBefore(deadline, shutdown.merge(() -> waitForResults(
-                                Duration.ofNanos(Math.max(0L, deadline - System.nanoTime())), outstandingRequests))
-                        .merge(messageHandlerExecutor::shutdown)::cancel);
+                DefaultTracker.cancelBefore(deadline, () -> cancelRegistrations(List.of(shutdown,
+                        () -> waitForResults(Duration.ofNanos(Math.max(0L, deadline - System.nanoTime())),
+                                             outstandingRequests), messageHandlerExecutor::shutdown)));
                 logShutdownOutcome(consumers, Duration.ofNanos(System.nanoTime() - start));
             }
             closed.complete(null);

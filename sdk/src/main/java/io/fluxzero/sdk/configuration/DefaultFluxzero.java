@@ -1515,6 +1515,11 @@ public class DefaultFluxzero implements Fluxzero {
                                 trackingShutdownTimeout);
                     }));
 
+            if (trackingMap.get(COMMAND) instanceof DefaultTracking commandTracking) {
+                modelCommitHandlerRegistry.withCommandOwnership(
+                        commandTracking.prepareCommandOwnership(client, null));
+            }
+
             //misc
             MessageScheduler messageScheduler = new DefaultMessageScheduler(client,
                                                                             serializer,
@@ -2001,6 +2006,9 @@ public class DefaultFluxzero implements Fluxzero {
                     messageType, handlerDecorators, parameterResolvers, dispatchInterceptors,
                     handlerRepositorySupplier, repositoryProvider);
             if (messageType == COMMAND && topic == null) {
+                if (localHandlers instanceof LocalHandlerRegistry registry) {
+                    modelCommitHandlerRegistry.withCommandOwnership(registry::ownsCommand);
+                }
                 localHandlers = localHandlers.orThen(
                         Objects.requireNonNull(modelCommitHandlerRegistry));
             }

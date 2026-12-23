@@ -78,7 +78,9 @@ public interface Client extends Namespaced<Client> {
     String applicationId();
 
     /**
-     * Returns the namespace associated with this client instance.
+     * Returns the namespace associated with this client instance. An unspecified value denotes the Runtime default
+     * {@code public}. To resolve a namespace selection, including inheritance from the application client, use
+     * {@link io.fluxzero.sdk.common.ClientUtils#resolveNamespace(Client, String)}.
      */
     String namespace();
 

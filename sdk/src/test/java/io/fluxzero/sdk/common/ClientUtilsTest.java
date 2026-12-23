@@ -17,6 +17,8 @@ package io.fluxzero.sdk.common;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.MemoizingSupplier;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -34,8 +36,48 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ClientUtilsTest {
+
+    @Test
+    void namespaceSelectionUsesTheApplicationRootEvenFromAView() {
+        LocalClient application = LocalClient.newInstance();
+        try {
+            assertEquals("public", ClientUtils.resolveNamespace(application, null));
+            assertEquals("public", ClientUtils.resolveNamespace(application, "public"));
+            Client view = application.forNamespace("tenant");
+            assertEquals("public", ClientUtils.resolveNamespace(view, null));
+            assertEquals("tenant", ClientUtils.resolveNamespace(view, "tenant"));
+        } finally {
+            application.shutDown();
+        }
+    }
+
+    @Test
+    void inheritedNamespaceCanBeANonPublicApplicationNamespace() {
+        LocalClient application = new LocalClient(Duration.ofMinutes(5), "tenant", null, null) {};
+        try {
+            assertEquals("tenant", ClientUtils.resolveNamespace(application, null));
+            assertEquals("tenant", ClientUtils.resolveNamespace(application, "tenant"));
+            assertEquals("public", ClientUtils.resolveNamespace(application, "public"));
+            assertEquals("tenant", ClientUtils.resolveNamespace(application.forNamespace("other"), null));
+        } finally {
+            application.shutDown();
+        }
+    }
+
+    @Test
+    void namespaceSelectionRespectsCustomClientResolutionAndTheRuntimeDefault() {
+        Client application = mock(Client.class);
+        Client selected = mock(Client.class);
+        when(application.forNamespace("alias")).thenReturn(selected);
+        when(selected.namespace()).thenReturn("resolved");
+        assertEquals("resolved", ClientUtils.resolveNamespace(application, "alias"));
+        when(selected.namespace()).thenReturn(null);
+        assertEquals("public", ClientUtils.resolveNamespace(application, "alias"));
+    }
 
     @Test
     void handleOnlyTracking() throws Exception {

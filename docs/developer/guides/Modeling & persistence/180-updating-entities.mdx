@@ -102,8 +102,8 @@ Your own interceptors and other hooks can check this scope too: `Graph.isApplyin
 
 ## Calling the model pipeline explicitly
 
-A non-passive command handler takes the command over from automatic handling in the same application. It can enter
-the same pipeline exactly once:
+A non-passive command handler takes the command over from automatic handling in the same application and namespace.
+It can enter the same pipeline exactly once:
 
 <Tabs>
 <TabItem label="Java">
@@ -129,6 +129,11 @@ fun handle(command: RenameProduct): String {
 
 </TabItem>
 </Tabs>
+
+Registration reserves the handler's command types until it is cancelled. This also applies to a `@Stateful` handler
+with no matching instance, and when its consumer filter excludes the command. Neither case switches the command back
+to automatic Model handling. A missing namespace inherits the application's configured namespace, which need not be
+`public`; explicitly naming that same namespace gives the same ownership.
 
 Use this when the command must return a custom result or when automatic handling has been disabled. Metadata can be
 attached without changing the update:
