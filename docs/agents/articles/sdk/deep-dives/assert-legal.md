@@ -115,14 +115,9 @@ public record AddTrackingCode(ShipmentId shipmentId, String trackingCode) {
 
 ## The order of rules
 
-The first rule that throws decides the error. Rules run in this order:
-
-1. Rules with `cascade = true`, on the Model itself and on the Models above it.
-2. Rules in the command.
-3. Other rules on the Model.
-
-A rule with a higher `priority` runs before the other rules of 2 and 3, but not before a `cascade` rule. Use it only
-when one error must come first:
+The first rule that throws decides the error. A rule with a higher `priority` runs first. With the same priority,
+rules with `cascade = true` run first, then the rules in the command, then the other rules on the Model. Use
+`priority` only when one error must come first:
 
 ```java
 @AssertLegal(priority = AssertLegal.HIGHEST_PRIORITY)
@@ -139,14 +134,8 @@ void assertCouponExists(@Nullable Coupon coupon) {
 Fluxzero.assertLegal(new ShipOrder(shipmentId, orderId, carrier));
 ```
 
-This runs the rules and throws the error of the rule that refuses. Nothing is stored or published. It checks less
-than sending the command:
-
-- Rules with `afterHandler = true` do not run.
-- It does not check whether the Model exists. The rules that need a missing Model are skipped.
-- It does not check constraints such as `@NotNull`.
-
-The state can change before the command is sent, so sending it can still fail.
+This throws the error that sending the command would give. Nothing is stored or published. Rules with
+`afterHandler = true` do not run. The state can change before the command is sent, so sending it can still fail.
 
 ## Edge cases
 
