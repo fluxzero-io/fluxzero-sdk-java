@@ -2965,6 +2965,7 @@ final class GraphView<T> implements Graph<T> {
             return Graphs.withReadProof(Graphs.cast(context.decorate(
                     graphOperation.apply((Graph<T>) node.data().durable()))), aliasProof);
         }
+        if (staged) { CommitAttempt.graphChangeRead(this); }
         Entity<T> current = (Entity<T>) raw;
         Entity<T> next = entityOperation.apply(current);
         Graph<T> result = staged
