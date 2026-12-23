@@ -12,6 +12,17 @@
   "fields" : [ ],
   "constructors" : [ ],
   "methods" : [ {
+    "name" : "cancelKeepingHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration#cancelKeepingHandlers",
+    "returnType" : "void",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Cancels like {@link #cancel()}, while the caller keeps the handlers available until active batches finish.\n A batch from which this is called then still stores its position, unless other handlers were removed during\n that batch. The batch cannot finish before cancellation returns, so it would otherwise be delivered again\n after every restart.\n"
+  }, {
     "name" : "isRunning",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$TrackerRegistration#isRunning",
     "returnType" : "boolean",

@@ -24,7 +24,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Closes the tracking process, releasing any resources held by it. This method is invoked automatically when\n {@link Fluxzero} is shut down.\n"
+    "documentation" : " Closes the tracking process, releasing any resources held by it. This method is invoked automatically when\n {@link Fluxzero} is shut down.\n <p>\n Cancellation waits at most one second per tracker group. If handler processing is still unfinished when\n cancellation returns, the uncertain batch remains eligible for replay. Already executed effects may repeat.\n Completion continues to follow the settings in {@link ConsumerConfiguration}.\n"
   }, {
     "name" : "start",
     "qualifiedName" : "io.fluxzero.sdk.tracking.Tracking#start",

@@ -49,6 +49,36 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "cancel",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#cancel",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handlersKept",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "cancelKeepingHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#cancelKeepingHandlers",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "equals",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker$WorkerGroup#equals",
     "returnType" : "boolean",

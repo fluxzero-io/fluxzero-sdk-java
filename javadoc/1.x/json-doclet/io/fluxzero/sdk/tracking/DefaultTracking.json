@@ -29,6 +29,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "closing",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.closing",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : "Whether all consumers are being stopped. Only used while holding the lock of the synchronized methods. ",
+    "constantValue" : null
+  }, {
     "name" : "completedReport",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.completedReport",
     "type" : "java.util.concurrent.CompletionStage<java.lang.Void>",
@@ -128,6 +136,14 @@
     "name" : "shutdownFunction",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.shutdownFunction",
     "type" : "java.util.concurrent.atomic.AtomicReference<io.fluxzero.common.Registration>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "startedHandlerGroups",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.startedHandlerGroups",
+    "type" : "java.util.Map<io.fluxzero.sdk.tracking.ConsumerConfiguration,java.util.List<io.fluxzero.sdk.tracking.DefaultTracking.HandlerGroup>>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -236,6 +252,27 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "addCompletion",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#addCompletion",
+    "returnType" : "java.util.List<java.util.concurrent.CompletableFuture<java.lang.Void>>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "completions",
+      "type" : "java.util.List<java.util.concurrent.CompletableFuture<java.lang.Void>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "completion",
+      "type" : "java.util.concurrent.CompletionStage<java.lang.Void>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "assignHandlersToConsumers",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#assignHandlersToConsumers",
     "returnType" : "java.util.Map<io.fluxzero.sdk.tracking.ConsumerConfiguration,java.util.List<java.lang.Object>>",
@@ -308,6 +345,22 @@
     }, {
       "name" : "config",
       "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "cancelRegistrations",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#cancelRegistrations",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "registrations",
+      "type" : "java.util.List<io.fluxzero.common.Registration>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -930,6 +983,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isLastRegistration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#isLastRegistration",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "configuration",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "True if the consumer has no active trackers and only one registration left, whose handlers then stay in place. "
+  }, {
     "name" : "logSkippedContinuation",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#logSkippedContinuation",
     "returnType" : "void",
@@ -1184,6 +1253,27 @@
     }, {
       "name" : "topics",
       "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "removeHandlerGroup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#removeHandlerGroup",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "configuration",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "removed",
+      "type" : "io.fluxzero.sdk.tracking.DefaultTracking.HandlerGroup",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1675,8 +1765,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "handlers",
-      "type" : "java.util.List<io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "name" : "group",
+      "type" : "io.fluxzero.sdk.tracking.DefaultTracking.HandlerGroup",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -1724,6 +1814,18 @@
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "HandlerBatchConsumer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerBatchConsumer",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "HandlerGroup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerGroup",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "SegmentedBatchHandlerQueue",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$SegmentedBatchHandlerQueue",
     "kind" : "class",

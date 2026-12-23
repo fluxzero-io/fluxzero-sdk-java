@@ -35,6 +35,16 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking",
     "kind" : "class"
   }, {
+    "file" : "DefaultTracking.HandlerBatchConsumer.json",
+    "name" : "DefaultTracking.HandlerBatchConsumer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerBatchConsumer",
+    "kind" : "record"
+  }, {
+    "file" : "DefaultTracking.HandlerGroup.json",
+    "name" : "DefaultTracking.HandlerGroup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerGroup",
+    "kind" : "class"
+  }, {
     "file" : "DefaultTracking.SegmentedBatchHandlerQueue.json",
     "name" : "DefaultTracking.SegmentedBatchHandlerQueue",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$SegmentedBatchHandlerQueue",
