@@ -22,7 +22,7 @@ public record RequestShipment(@NotNull OrderId orderId) implements Request<Shipm
 
 The command is handled in the thread of the sender, which gets the result straight away. It is not stored, and a
 handler class with a `@HandleCommand` method for `RequestShipment` does not get it. The call to the carrier is in
-`/docs/sdk/web/outbound-requests`.
+`/docs/sdk/manuals/web-requests`.
 
 | Need | Use |
 | --- | --- |

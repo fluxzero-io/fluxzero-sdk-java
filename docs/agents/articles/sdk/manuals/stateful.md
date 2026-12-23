@@ -138,7 +138,7 @@ public record GetOrderTimeline(@NotNull OrderId orderId) implements Request<Orde
 | Only one message names the value differently | `@Association("externalCode")` on the handler method: that property is compared with the associated fields |
 | The value is not in the payload but in a parameter | `@Association("userId") Sender sender` on the parameter: the instance whose `userId` field equals the sender's |
 | Every stored instance gets the message | `@Association(always = true)` on the handler method |
-| Its own consumer | `@Consumer(name = "payments")` on the class; see `/docs/sdk/manuals/handlers` |
+| Its own consumer | `@Consumer(name = "payments")` on the class; see `/docs/sdk/manuals/consumers` |
 | Register the class | In a Spring application it is found by itself; in a test pass the class: `TestFixture.create(PaymentProcess.class)` |
 
 ## Edge cases
@@ -183,8 +183,7 @@ import io.fluxzero.sdk.tracking.handling.Stateful;
 
 ## More
 
-The Javadoc of `Stateful` and `Association` describes the other options, such as `commitInBatch`, association
+The Javadoc of `Stateful` and `Association` describes the other options, such as `commitInBatch` and association
 paths. `@Member` inside a stateful handler is in `/docs/sdk/sagas/members-and-lifecycle`. Views are in
-`/docs/sdk/search/current-projections`, and scheduling
-in `/docs/sdk/scheduling`. How the answer of an outside system comes in is in
-`/docs/sdk/guides/receive-webhooks`.
+`/docs/sdk/search/current-projections`, and scheduling is in `/docs/sdk/manuals/scheduling`. How the answer of an
+outside system comes in is in `/docs/sdk/guides/receive-webhooks`.

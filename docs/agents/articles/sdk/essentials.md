@@ -24,10 +24,9 @@ Before writing the first class of a kind, read `/docs/sdk/essentials/example-app
 package layout and a complete Model, command, query, handler, stateful handler, web endpoint and test.
 
 This manual set assumes Fluxzero Cloud, which keeps the Runtime current. The application uses the newest defaults:
-`fluxzero.defaults.version` is set to
-the current date in `yyyy.MM.dd` format (for example `2026.12.21`), as in the starter application. An application on
-older defaults can behave differently in
-details; the Javadoc of `ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists what changed in which version.
+`fluxzero.defaults.version` is set to the current date in `yyyy.MM.dd` format (for example `2026.12.23`), as in the
+starter application. An application on older defaults can behave differently in details; the Javadoc of
+`ApplicationProperties.DEFAULTS_VERSION_PROPERTY` lists what changed in which version.
 
 ## Domain modelling
 
@@ -151,7 +150,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Test behavior with given, when and expect | `TestFixture.create()` | `/docs/sdk/manuals/test-fixture` |
-| A command, event, result, request body or anything else that a test gives or expects | A JSON file under `src/test/resources`, passed by its absolute resource path, such as `"/ordering/place-order.json"`, to any given, when or expect method | `/docs/sdk/testing/json-fixtures` |
+| A command, event, result, request body or anything else that a test gives or expects | A JSON file under `src/test/resources`, passed by its absolute resource path, such as `"/ordering/place-order.json"`, to any given, when or expect method | `/docs/sdk/manuals/test-json` |
 | A small query in a test | Its constructor; use a JSON fixture for a larger query | `/docs/sdk/essentials/example-app` |
 | An expected error | The constant from the domain's errors interface: `expectExceptionalResult(OrderErrors.notPaid)` | `/docs/sdk/essentials/example-app` |
 | A business rule | One test that expects the error of that rule, and one in which the command passes. Every rule has them | `/docs/sdk/manuals/assert-legal` |

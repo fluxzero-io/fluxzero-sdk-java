@@ -50,7 +50,7 @@ someone else.
 | A list of Models by their values | `Fluxzero.search(Order.class).match(value, "field").fetch(limit, Order.class)` |
 | A number of Models | `Fluxzero.search(Order.class).match(value, "field").count()` |
 | The sender, the time, the metadata | A parameter: `UserId`, `Sender`, `Instant`, `Metadata` |
-| Who may ask | The same annotations and rules as for a command; see `/docs/sdk/essentials` |
+| Who may ask | The same annotations and rules as for a command; see `/docs/sdk/manuals/authorization` |
 
 ## Send a query
 
@@ -87,13 +87,12 @@ another application answer.
 - **A handler class that answers where the query is sent.** Put `@LocalHandler` on the class or on the method. The
   query is then answered in the thread of the sender and is not stored, as for a query that answers itself. Use it
   for a query that is asked often and answered from what the application already holds.
-
 - **Nothing found.** Decide per query whether `null` or an error is the answer. For an error, throw one that the
   API of the feature names, as for a rule.
 - **A query does not change anything.** It applies no command and sends none that changes a Model. A read that has
   to record something is a command with a result.
 - **The result is what leaves the application.** A Model returned from a query is serialized as it is. Fields that
-  not every sender may see need their own protection; see `/docs/sdk/essentials`.
+  not every sender may see need their own protection; see `/docs/sdk/manuals/filter-content`.
 
 ## Do not
 
@@ -119,6 +118,6 @@ import jakarta.validation.constraints.NotNull;
 
 ## More
 
-Sorting, paging, facets and the other constraints of search are in `/docs/sdk/search`. The Javadoc of `HandleQuery`
-and `HandleMessage` lists the options of the annotation, and `/docs/sdk/manuals/test-fixture` shows how a query is
-tested.
+Sorting, paging, facets and the other constraints of search are in `/docs/sdk/manuals/search`. The Javadoc of
+`HandleQuery` and `HandleMessage` lists the options of the annotation, and `/docs/sdk/manuals/test-fixture` shows
+how a query is tested.

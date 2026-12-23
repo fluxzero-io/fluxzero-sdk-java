@@ -5,10 +5,9 @@
 ## Purpose
 
 A `@Model` is a piece of domain state that Fluxzero stores: an order, a shipment, a customer. It changes only
-through `@Apply` methods, usually in commands. By default the payload of each applied command is stored as an event and
-the Model
-is rebuilt from its events, so it has a history. Fluxzero loads, stores and caches it; the application writes no
-repository and no save call.
+through `@Apply` methods, usually in commands. By default the payload of each applied command is stored as an event
+and the Model is rebuilt from its events, so it has a history. Fluxzero loads, stores and caches it; the application
+writes no repository and no save call.
 
 Make one Model for each thing that is created, changed or deleted by itself. A shipment is its own Model, also when
 it always belongs to an order.
@@ -126,7 +125,7 @@ Leave these at their defaults unless a requirement names them.
 - **The name is stored.** A Model is stored under the simple name of its class. Two Models with the same simple name
   in one application clash. When a class is renamed, set `name` to the old name.
 - **History.** The Model is rebuilt from its events, and its events are the commands that were applied. An older
-  shape of a command needs `@Revision` and `@Upcast`; see `/docs/sdk/serialization`.
+  shape of a command needs `@Revision` and `@Upcast`; see `/docs/sdk/manuals/versioning`.
 - **`persistence = ModelPersistence.DOCUMENT`.** The Model is then loaded from its stored document instead of from
   its events. The applied commands are still stored and published as events, so handlers, `previous()` and
   `revisions()` keep working. Only a Model that also switches off its events with `eventPublication` loses its

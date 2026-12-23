@@ -88,7 +88,7 @@ A technical error gives only `An unexpected error occurred.`, so nothing of the 
 
 ```java
 TestFixture.create(new OrderEndpoint())
-        .whenPostByUser(customer, "/orders", details)
+        .whenPostByUser(customer, "/api/orders", "/ordering/order-details.json")
         .expectCommands(PlaceOrder.class);
 
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
@@ -96,7 +96,8 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .expectResult(Order.class);
 ```
 
-There is `whenGet`, `whenPost`, `whenPut`, `whenPatch` and `whenDelete`, each with a `ByUser` form, and
+The file holds the body as a caller sends it, so without `@class`. There is `whenGet`, `whenPost`, `whenPut`,
+`whenPatch` and `whenDelete`, each with a `ByUser` form, and
 `expectWebResponse(response -> response.getStatus() == 403)` for the status. The rules themselves are tested on the
 command; an endpoint test shows that the request arrives as the right command or query.
 

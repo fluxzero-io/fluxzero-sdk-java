@@ -42,7 +42,7 @@ The topic is a name. A handler gets the messages of the topic in its annotation 
 ```java
 TestFixture.create(new Warehouse())
         .whenCommand("/ordering/place-order.json")
-        .expectCustom("warehouse", new StockLevelReported("lamp", 4));
+        .expectCustom("warehouse", "/stock/stock-level-reported.json");
 
 TestFixture.create(new StockView())
         .whenCustom("warehouse", new GetStockLevel("lamp"))

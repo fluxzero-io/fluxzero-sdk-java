@@ -104,5 +104,5 @@ import io.fluxzero.sdk.tracking.handling.Request;
 ## More
 
 Timeouts and what a handler does with a request that came too late are in `/docs/sdk/messages/request-timeouts`.
-A payload that only this application may handle is in `/docs/sdk/messages/local-only`, and a message log of your
-own in `/docs/sdk/messages/custom-topics`.
+A payload that only this application may handle is in `/docs/sdk/manuals/local-handling`, and a message log of your
+own in `/docs/sdk/manuals/custom-topics`.

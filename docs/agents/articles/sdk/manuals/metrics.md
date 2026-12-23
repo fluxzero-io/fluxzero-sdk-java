@@ -14,13 +14,13 @@ business rule may depend on them.
 ## Publish after a change
 
 ```java
-public record OrderPlacedMetric(OrderId orderId, int amount) {
+public record OrderPlacedMetric(OrderId orderId, Decimal amount) {
 }
 
 public class OrderMetrics {
     @HandleEvent
     void handle(PlaceOrder event) {
-        Fluxzero.publishMetrics(new OrderPlacedMetric(event.orderId(), event.amount()));
+        Fluxzero.publishMetrics(new OrderPlacedMetric(event.orderId(), event.details().amount()));
     }
 }
 ```
@@ -50,7 +50,7 @@ public class MetricsSink {
 ```java
 TestFixture.create(new OrderMetrics())
         .whenCommand("/ordering/place-order.json")
-        .expectMetrics(new OrderPlacedMetric(new OrderId("o1"), 3));
+        .expectMetrics("/ordering/order-placed-metric.json");
 ```
 
 `expectNoMetricsLike(OrderPlacedMetric.class)` checks that a metric is not published. `expectNoMetrics()` almost
@@ -74,6 +74,7 @@ always fails, because Fluxzero publishes its own metrics for every handled messa
 ## Types
 
 ```java
+import io.fluxzero.common.Decimal;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.tracking.handling.HandleMetrics;
 import io.fluxzero.sdk.tracking.metrics.DisableMetrics;

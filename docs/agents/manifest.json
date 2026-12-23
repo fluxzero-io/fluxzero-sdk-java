@@ -8467,10 +8467,6 @@
           "description": "TestFixture"
         },
         {
-          "path": "/docs/sdk/testing/json-fixtures",
-          "description": "JSON Fixtures And Custom Message Assertions"
-        },
-        {
           "path": "/docs/sdk/manuals/test-json",
           "description": "Test data in JSON files"
         },
@@ -8695,8 +8691,8 @@
           "description": "@Parent"
         },
         {
-          "path": "/docs/sdk/serialization",
-          "description": "Serialization And Schema Evolution"
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Change the shape of stored data"
         },
         {
           "path": "/docs/sdk/manuals/ids",
@@ -8721,6 +8717,10 @@
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
           "description": "Two commands on the same Model at the same time"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search Models"
         }
       ]
     },
@@ -8797,6 +8797,10 @@
         {
           "path": "/docs/sdk/manuals/graph",
           "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
         }
       ]
     },
@@ -8893,8 +8897,16 @@
           "description": "TestFixture"
         },
         {
-          "path": "/docs/sdk/search",
-          "description": "Search"
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search Models"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Show each user what they may see"
         }
       ]
     },
@@ -8926,12 +8938,12 @@
           "description": "What to use for what"
         },
         {
-          "path": "/docs/sdk/testing/json-fixtures",
-          "description": "JSON files in tests"
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
         },
         {
-          "path": "/docs/sdk/testing/http",
-          "description": "Testing web endpoints"
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
         },
         {
           "path": "/docs/sdk/testing",
@@ -8993,8 +9005,8 @@
           "description": "All handler annotations"
         },
         {
-          "path": "/docs/sdk/tracking",
-          "description": "Consumers and error handling"
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
         },
         {
           "path": "/docs/sdk/web/outbound-requests",
@@ -9254,8 +9266,8 @@
           "description": "Views"
         },
         {
-          "path": "/docs/sdk/scheduling",
-          "description": "Scheduling"
+          "path": "/docs/sdk/manuals/scheduling",
+          "description": "Deadlines and scheduling"
         },
         {
           "path": "/docs/sdk/sagas/members-and-lifecycle",
@@ -9264,6 +9276,10 @@
         {
           "path": "/docs/sdk/guides/receive-webhooks",
           "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
         }
       ]
     },
@@ -9624,12 +9640,12 @@
           "description": "Request timeouts"
         },
         {
-          "path": "/docs/sdk/messages/local-only",
-          "description": "Local-only payloads"
+          "path": "/docs/sdk/manuals/local-handling",
+          "description": "Handle a message where it is sent"
         },
         {
-          "path": "/docs/sdk/messages/custom-topics",
-          "description": "Custom message logs"
+          "path": "/docs/sdk/manuals/custom-topics",
+          "description": "Messages on a topic of your own"
         }
       ]
     },
@@ -10085,8 +10101,8 @@
           "description": "Scheduling"
         },
         {
-          "path": "/docs/sdk/web/outbound-requests",
-          "description": "Calling another system"
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
         },
         {
           "path": "/docs/sdk/messages/commands/self-handling",
@@ -10733,6 +10749,10 @@
         {
           "path": "/docs/sdk/guides/sign-in-users",
           "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
         }
       ]
     },

@@ -136,7 +136,7 @@ The key is the ID of the refund, so it is the same every time this event is hand
 
 | Need | Use |
 | --- | --- |
-| A handler class with its own position in the log, its own threads or its own error handling | `@Consumer(name = "notifications")` on the class; see `/docs/sdk/tracking` |
+| A handler class with its own position in the log, its own threads or its own error handling | `@Consumer(name = "notifications")` on the class; see `/docs/sdk/manuals/consumers` |
 | A handler that is called where the message is sent, in the same thread | `@LocalHandler` on the class or method |
 | A command handler whose result nobody waits for | `@HandleCommand(passive = true)` |
 | A result that comes later, such as from a call that is still running | Return a `CompletableFuture`; the sender gets its value, or its error |
@@ -157,7 +157,7 @@ The key is the ID of the refund, so it is the same every time this event is hand
   such a handler with `TestFixture.createAsync()`.
 - **A handler that fails.** A failing event handler does not undo the command that led to the event; the command
   has succeeded and the event stays. What happens to the failed message is set by the error handling of the
-  consumer; see `/docs/sdk/tracking`.
+  consumer; see `/docs/sdk/manuals/consumers`.
 - **The order between handlers.** Handlers of different classes run independently. A reaction that needs the
   result of another reaction handles the event that the other one leads to.
 

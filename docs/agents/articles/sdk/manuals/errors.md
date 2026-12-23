@@ -38,8 +38,8 @@ words of the business. It needs no IDs or other details to find out later what i
 error to the message that caused it, so an error can be traced back without them.
 
 Some functional errors come without code: a missing Model gives `Not found` (a `NotFoundException`, which is an
-`IllegalCommandException`), an ID that is in use gives an error
-that says so, a broken constraint gives a `ValidationException`.
+`IllegalCommandException`), an ID that is in use gives an error that says so, a broken constraint gives a
+`ValidationException`.
 
 ## React to a failure
 
@@ -103,7 +103,6 @@ Do not implement retry by immediately resending every message from an unbounded 
 ## Types
 
 ```java
-import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.handling.HandleError;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.Trigger;
