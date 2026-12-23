@@ -103,6 +103,8 @@ fun handle(command: UpdateProfile) { ... }
 </TabItem>
 </Tabs>
 
+Your own annotation that directly carries `@RequiresUser` requires a user in the same way. Add `@Inherited` to it if subclasses of an annotated class must inherit it.
+
 ## @NoUserRequired
 
 Allows a message to be processed even if **no authenticated user** is present — ideal for public APIs or health checks.
