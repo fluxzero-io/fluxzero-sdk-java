@@ -7628,6 +7628,36 @@
       ]
     },
     {
+      "path": "/docs/sdk/deep-dives/assert-legal",
+      "title": "@AssertLegal in depth",
+      "summary": "The less common forms of @AssertLegal: a rule about the result, on a field or a returned value, a child that ignores cascade, the order of rules, and checking a command without executing it.",
+      "source": "articles/sdk/deep-dives/assert-legal.md",
+      "symbols": [
+        "@AssertLegal(afterHandler = true)",
+        "afterHandler",
+        "priority",
+        "AssertLegal.HIGHEST_PRIORITY",
+        "Fluxzero.assertLegal",
+        "validateAncestors",
+        "ancestorValidation",
+        "AncestorValidation.DISABLED"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/assert-legal",
+          "description": "Rules that refuse a command"
+        },
+        {
+          "path": "/docs/sdk/manuals/intercept-apply",
+          "description": "Replace or split a command"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Two commands at the same moment"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/deep-dives/concurrent-commands",
       "title": "Two commands on the same Model at the same time",
       "summary": "What happens when two commands read the same Model, the three conflict policies, and which reads make a command run again.",
@@ -8573,24 +8603,25 @@
         {
           "path": "/docs/sdk/guides/sign-in-users",
           "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/assert-legal",
+          "description": "Less common forms of @AssertLegal"
         }
       ]
     },
     {
       "path": "/docs/sdk/manuals/assert-legal",
       "title": "@AssertLegal",
-      "summary": "Reference manual for @AssertLegal: the purpose of business rules, a rule in the command, injectable parameters, shared and cascading rules on the Model, rules on the result, rules on a field or returned value, and edge cases.",
+      "summary": "Manual for @AssertLegal: the purpose of business rules, a rule in the command, injectable parameters, a rule about another Model, shared and cascading rules on the Model, and the rules that @Parent gives.",
       "source": "articles/sdk/manuals/assert-legal.md",
       "symbols": [
         "AssertLegal",
         "@AssertLegal",
         "io.fluxzero.sdk.modeling.AssertLegal",
         "business rule",
-        "afterHandler",
         "cascade",
         "allowedClasses",
-        "priority",
-        "Fluxzero.assertLegal",
         "IllegalCommandException",
         "@Nullable",
         "@Association",
@@ -8604,6 +8635,10 @@
         {
           "path": "/docs/sdk/manuals/apply",
           "description": "@Apply"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/assert-legal",
+          "description": "Less common forms of @AssertLegal"
         },
         {
           "path": "/docs/sdk/essentials/example-app",
@@ -8801,6 +8836,10 @@
         {
           "path": "/docs/sdk/guides/erase-personal-data",
           "description": "Erase personal data"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/assert-legal",
+          "description": "Less common forms of @AssertLegal"
         }
       ]
     },

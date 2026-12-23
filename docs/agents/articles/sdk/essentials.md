@@ -188,8 +188,9 @@ does ask for one.
 | A second identifier that also finds the Model | `@Alias` on the field | `/docs/sdk/manuals/ids` |
 | A child that must have a live parent, a maximum number of children, or a parent that cannot be deleted while children exist | `required`, `maxChildren`, `preventParentDeletion` on `@Parent` | `/docs/sdk/manuals/parent` |
 | A child that survives the deletion of its parent | `@Parent(deleteOnParentDeletion = false)`; by default deleting a parent deletes its children | `/docs/sdk/manuals/parent` |
-| A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/manuals/assert-legal` |
-| A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/manuals/assert-legal` |
+| A rule about the state after the command, such as a limit | `@AssertLegal(afterHandler = true)` | `/docs/sdk/deep-dives/assert-legal` |
+| A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/deep-dives/assert-legal` |
+| A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/deep-dives/assert-legal` |
 | Replace, correct or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
 | A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/manuals/graph` |
 | Earlier states of a Model and its relations | `Graph.revisions()`, `previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/manuals/graph-history` |

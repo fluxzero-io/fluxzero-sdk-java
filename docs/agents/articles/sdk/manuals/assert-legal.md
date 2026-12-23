@@ -169,24 +169,6 @@ to one of its shipments:
 void assertNotCancelled() { ... }
 ```
 
-A Model below can leave the cascade. `validateAncestors = false` on its `@Parent` takes that Model and everything
-below it out, for every command. `ancestorValidation = AncestorValidation.DISABLED` on an `@Apply` does so for that
-command only. Rules in the command and on the Model itself still run.
-
-```java
-@Model
-public record Return(@EntityId ReturnId returnId, @Parent(validateAncestors = false) OrderId orderId,
-                     String reason) {
-}
-```
-
-```java
-public record AddTrackingCode(ShipmentId shipmentId, String trackingCode) {
-    @Apply(ancestorValidation = AncestorValidation.DISABLED)
-    Shipment apply(Shipment shipment) { ... }
-}
-```
-
 ## Rules that `@Parent` already gives
 
 Some rules about a Model and its parent need no `@AssertLegal`. They are options on the `@Parent` field of the child.
@@ -199,114 +181,13 @@ Some rules about a Model and its parent need no `@AssertLegal`. They are options
 
 A test expects these errors like any other: `expectExceptionalResult(ModelErrors.parentNotFound(Order.class))`.
 
-## A rule about the result
-
-By default a rule sees the Model as it is before the command. With `afterHandler = true` it sees the Model as it
-will be after `@Apply`. Use it for a rule about the outcome, such as a limit.
-
-```java
-public record IncreaseQuantity(OrderId orderId, int quantity) {
-    @AssertLegal(afterHandler = true)
-    void assertWithinLimit(Order order) {
-        if (order.details().quantity() > 100) {
-            throw OrderErrors.aboveLimit;
-        }
-    }
-
-    @Apply
-    Order apply(Order order) {
-        return order.withDetails(order.details().withQuantity(order.details().quantity() + quantity));
-    }
-}
-```
-
-## Rules that travel with a value
-
-These two forms are less common. They keep a rule in one place when several commands carry or select the same value.
-
-**On a field of the command.** The rules are `@AssertLegal` methods in the class of that value, and run for every
-command that has such a field.
-
-```java
-public record ChangeDeliveryAddress(OrderId orderId, @AssertLegal DeliveryAddress address) {
-    @Apply
-    Order apply(Order order) {
-        return order.withDetails(order.details().withAddress(address));
-    }
-}
-
-public record DeliveryAddress(String street, String country) {
-    @AssertLegal
-    void assertSameCountryOncePaid(Order order) {
-        if (order.status() == OrderStatus.PAID && !country.equals(order.details().address().country())) {
-            throw OrderErrors.otherCountry;
-        }
-    }
-}
-```
-
-**As return value of a rule method.** The method selects something from the Model; the `@AssertLegal` methods of the
-returned object are then checked. A returned collection is checked per element; `null` is skipped.
-
-```java
-public record MarkOrderPaid(OrderId orderId) {
-    @AssertLegal
-    Discount discount(Order order) {
-        return order.discount();
-    }
-}
-
-public record Discount(String code, boolean withdrawn) {
-    @AssertLegal
-    void assertNotWithdrawn() {
-        if (withdrawn) {
-            throw OrderErrors.discountWithdrawn;
-        }
-    }
-}
-```
-
-## Check without changing anything
-
-`Fluxzero.assertLegal(command)` runs the rules of a command and throws when one refuses. It applies nothing and
-publishes nothing. Use it to tell whether a command would be allowed now; a later change can still make it illegal.
-Rules with `afterHandler = true` are skipped.
-
-## Order of the rules
-
-A rule with a higher `priority` runs first, whether it is in the command or on the Model. Rules with the same
-priority run with those in the command first. The first rule that throws decides the error. Write rules so that the
-order does not matter, and use `priority` only when one error must win, such as "does not exist" before a rule about
-who sends the command. `Coupon` is another Model that the command only reads:
-
-```java
-@AssertLegal(priority = AssertLegal.HIGHEST_PRIORITY)
-void assertCouponExists(@Nullable Coupon coupon) {
-    if (coupon == null) {
-        throw OrderErrors.unknownCoupon;
-    }
-}
-```
-
 ## Edge cases
 
 - **Existence.** `@Apply` refuses a command on a missing Model with a `NotFoundException`, and a create
   of an existing Model with `ModelErrors.ALREADY_EXISTS_EXCEPTION`; no rule is needed for the Model that the command
   changes. For a Model that the command only reads, see "A rule about another Model".
-- **Another Model that is not there.** A rule that takes another Model without `@Nullable` is skipped when the ID
-  in the command is `null` and when that Model does not exist. A rule that has to refuse then takes the Model as
-  `@Nullable`; see "A rule about another Model".
-- **A command on a Model that is not there.** A rule that takes the owner of the Model is skipped, and `@Apply`
-  refuses the command with `Not found`.
 - **Replay.** Rules run when a command is handled, not when a Model is rebuilt from its events. A rule that is added
   later does not refuse what was already stored.
-- **A new child and `cascade`.** For a command that creates a child, the parent is known only from the result of
-  `@Apply`, so rules in the command run first and decide the error.
-- **Changes at the same moment.** Models that a rule receives as parameter are part of what the commit checks, so
-  another change in between does not slip past the rule. This does not hold for what a rule reads by a search or
-  query.
-- **`@InterceptApply`.** A command that is replaced or split is checked per resulting command; see the Javadoc of
-  `@AssertLegal` for the exact order.
 
 ## Do not
 
@@ -316,7 +197,7 @@ void assertCouponExists(@Nullable Coupon coupon) {
 | Leave a rule without a test | A test that expects the error of that rule |
 | Assume that another Model exists | A rule of its own that takes it as `@Nullable` and throws when it is `null` |
 | Check existence | Nothing; it is automatic |
-| Write a utility class that asserts | A rule on the Model, on a field of the command or on a returned value |
+| Write a utility class that asserts | A rule on the Model, or on a value; see `/docs/sdk/deep-dives/assert-legal` |
 | Change anything, send a message or call another system in a rule | A rule only reads and throws |
 | Load a Model with `Fluxzero.loadModel` in a rule | Take the Model as parameter |
 | Throw `IllegalStateException` or another technical exception | A constant from the errors interface of the domain |
@@ -325,7 +206,6 @@ void assertCouponExists(@Nullable Coupon coupon) {
 
 ```java
 import io.fluxzero.sdk.modeling.AssertLegal;
-import io.fluxzero.sdk.modeling.AncestorValidation;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.tracking.handling.Association;
@@ -335,5 +215,7 @@ import jakarta.annotation.Nullable;   // comes with the SDK; any annotation name
 
 ## More
 
-The Javadoc of `io.fluxzero.sdk.modeling.AssertLegal` has the exact contract for ordering, nested rules, conflicts
-and intercepted commands. For the same rule as a walkthrough, see `/docs/sdk/essentials/example-app`.
+`/docs/sdk/deep-dives/assert-legal` has a rule about the result of a command, a rule on a field or a returned value,
+a child that ignores `cascade`, the order of rules, and checking a command without executing it. The Javadoc of
+`io.fluxzero.sdk.modeling.AssertLegal` has the exact contract. For the same rule as a walkthrough, see
+`/docs/sdk/essentials/example-app`.

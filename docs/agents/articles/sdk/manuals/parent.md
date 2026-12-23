@@ -120,7 +120,7 @@ public record GiftCard(@EntityId GiftCardId giftCardId,
 | `pathInParent` | Name the list of children in the nested document of the owner |
 | `deleteOnParentDeletion` | `false` keeps the child when this owner is deleted |
 | `required`, `maxChildren`, `preventParentDeletion` | The rules above |
-| `validateAncestors` | `false` takes the child out of the `cascade` rules of the Models above; see `/docs/sdk/manuals/assert-legal` |
+| `validateAncestors` | `false` takes the child out of the `cascade` rules of the Models above; see `/docs/sdk/deep-dives/assert-legal` |
 | `propagateSearch` | `false` keeps the child out of the search of a searchable owner |
 | `value`, `types` | Name the owner type when the field is not one typed ID |
 
