@@ -482,7 +482,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Disables payload validation.\n"
+    "documentation" : " Disables payload validation, both before handlers are invoked and by {@link Fluxzero#assertLegal(Object)} and\n {@link Fluxzero#assertAndApply(Object)}.\n"
   }, {
     "name" : "disableScheduledCommandHandler",
     "qualifiedName" : "io.fluxzero.sdk.configuration.FluxzeroBuilder#disableScheduledCommandHandler",

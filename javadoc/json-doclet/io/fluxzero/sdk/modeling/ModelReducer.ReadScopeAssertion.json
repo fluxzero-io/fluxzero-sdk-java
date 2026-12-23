@@ -1,0 +1,211 @@
+{
+  "name" : "ReadScopeAssertion",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "record",
+  "modifiers" : [ "final", "static" ],
+  "annotations" : [ ],
+  "documentation" : "A validation-only check of the scopes an update merely reads, evaluated after everything a commit checks. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Record",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "context",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion.context",
+    "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "message",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion.message",
+    "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "reducer",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion.reducer",
+    "type" : "io.fluxzero.sdk.modeling.ModelReducer",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "stagedValues",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion.stagedValues",
+    "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "step",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion.step",
+    "type" : "int",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "ReadScopeAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#ReadScopeAssertion",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "step",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "context",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "reducer",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stagedValues",
+      "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "context",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#context",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "equals",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#equals",
+    "returnType" : "boolean",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "o",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hashCode",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#hashCode",
+    "returnType" : "int",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "message",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#message",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "reducer",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#reducer",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "stagedValues",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#stagedValues",
+    "returnType" : "java.util.Map<java.lang.String,java.lang.Object>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "step",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#step",
+    "returnType" : "int",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toString",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion#toString",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "final", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ {
+    "name" : "context",
+    "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "message",
+    "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "reducer",
+    "type" : "io.fluxzero.sdk.modeling.ModelReducer",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "stagedValues",
+    "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "step",
+    "type" : "int",
+    "annotations" : [ ],
+    "documentation" : null
+  } ],
+  "nestedTypes" : [ ]
+}

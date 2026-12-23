@@ -135,7 +135,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Runs the model assertions, apply interceptors, and applies declared for the given update and waits until the\n resulting model commit has been committed. If this application has no locally reachable model apply, immediate\n assertions and apply interceptors still run, after which the call logs a warning and returns without committing.\n <p>\n This enters the model-commit pipeline directly. It does not dispatch the update as a command and therefore can\n safely be called from an explicit {@link HandleCommand} handler for the same payload type.\n\n @param update the update payload or message to assert and apply\n"
+    "documentation" : " Runs the model assertions, apply interceptors, and applies declared for the given update and waits until the\n resulting model commit has been committed. If this application has no locally reachable model apply, immediate\n assertions and apply interceptors still run, after which the call logs a warning and returns without committing.\n <p>\n This enters the model-commit pipeline directly. It does not dispatch the update as a command and therefore can\n safely be called from an explicit {@link HandleCommand} handler for the same payload type.\n <p>\n The constraints of the payload are checked first, unless the payload is the command or query that is being\n handled: that one was validated before its handler was invoked. The other {@code assertAndApply} variants do the\n same. Payload validation can be turned off for the application with\n {@link io.fluxzero.sdk.configuration.FluxzeroBuilder#disablePayloadValidation()}.\n\n @param update the update payload or message to assert and apply\n @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint\n"
   }, {
     "name" : "assertAndApply",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#assertAndApply",
@@ -172,7 +172,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Runs and commits multiple independent model updates asynchronously. Every update remains a separate model commit\n with its own conflict handling and durability boundary. Implementations may batch commits that become ready\n together for transport, without making the updates atomic or delaying already-full transport batches.\n <p>\n All updates are converted to messages before this method returns, so metadata and context inherited from the\n current handler remain available to every asynchronous commit pipeline.\n\n @param updates independent update payloads or messages to assert and apply\n @return completion after every resulting model commit has been durably stored\n"
+    "documentation" : " Runs and commits multiple independent model updates asynchronously. Every update remains a separate model commit\n with its own payload validation, conflict handling and durability boundary. Implementations may batch commits that\n become ready together for transport, without making the updates atomic or delaying already-full transport batches.\n <p>\n All updates are converted to messages before this method returns, so metadata and context inherited from the\n current handler remain available to every asynchronous commit pipeline.\n\n @param updates independent update payloads or messages to assert and apply\n @return completion after every resulting model commit has been durably stored\n"
   }, {
     "name" : "assertAndApplyAsync",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#assertAndApplyAsync",
@@ -225,7 +225,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Runs apply interceptors and immediate model assertions declared for the given update without invoking applies or\n committing model changes.\n <p>\n Assertions marked with {@link io.fluxzero.sdk.modeling.AssertLegal#afterHandler()} are not invoked because this\n validation-only operation does not produce a post-apply model state. This enters the model pipeline directly and\n does not dispatch the update as a command.\n <p>\n Matching cascading rules on initially resolved targets establish a storage-current read boundary before loading\n the initial state. Nested checks retain the active operation's boundary and staged changes. A successful\n standalone check does not reserve that state against later changes.\n\n @param update the update payload or message to validate\n"
+    "documentation" : " Checks whether the given update may be applied now, and throws the error that\n {@link #assertAndApply(Object)} would throw if it may not. Nothing is stored or published.\n <p>\n This checks the constraints of the payload, that the targeted models exist or do not exist yet as the applies\n require, all immediate {@link io.fluxzero.sdk.modeling.AssertLegal} rules, and the parent constraints of\n {@link io.fluxzero.sdk.modeling.Parent}. To know the outcome, interceptors, applies and deadline methods run in\n memory as for a commit; their result is dropped. Rules marked with\n {@link io.fluxzero.sdk.modeling.AssertLegal#afterHandler()} are not invoked. This enters the model pipeline\n directly and does not dispatch the update as a command, so checks that belong to the command handler, such as\n required roles, are not made.\n <p>\n The check is stricter than a commit in one respect: it also runs the matching\n {@linkplain io.fluxzero.sdk.modeling.AssertLegal#cascade() cascading} rules of models that the update only reads,\n and of parents that an apply exempts with\n {@link io.fluxzero.sdk.persisting.eventsourcing.Apply#ancestorValidation()}. In the other direction, a model\n that an apply returns in a collection or as a dynamically typed value without having read it is not looked up:\n if it exists already, only the commit fails, with a conflict.\n <p>\n A check inside an active model operation sees the staged changes of that operation and leaves them as they are.\n It does not check parent constraints, deadlines, or the rules of models that a deletion would also delete.\n A payload is not validated again when it is the command or query that is being handled.\n <p>\n Matching cascading rules on initially resolved targets establish a storage-current read boundary before loading\n the initial state. Nested checks retain the active operation's boundary and staged changes. A successful\n standalone check does not reserve that state against later changes.\n\n @param update the update payload or message to validate\n @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint\n"
   }, {
     "name" : "assertLegal",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#assertLegal",
@@ -246,7 +246,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Runs apply interceptors and immediate model assertions with the supplied metadata, without invoking applies or\n committing model changes.\n\n @param update   the update payload to validate\n @param metadata metadata available to interceptors and assertions\n"
+    "documentation" : " Checks with the supplied metadata whether the given update may be applied now, without storing or publishing\n anything.\n\n @param update   the update payload to validate\n @param metadata metadata available to interceptors, assertions and applies\n @see #assertLegal(Object)\n"
   }, {
     "name" : "awaitModelCommit",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#awaitModelCommit",
@@ -657,7 +657,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Executes model apply interceptors and immediate assertions without applying or committing the update.\n <p>\n This is an infrastructure extension point used by {@link #assertLegal(Object)}. Custom Fluxzero implementations\n that support independent models should override it.\n\n @param update message containing the model update to validate\n @return completion of the validation-only model evaluation\n"
+    "documentation" : " Checks whether the update would be accepted, without storing or publishing anything.\n <p>\n This is an infrastructure extension point used by {@link #assertLegal(Object)}. Custom Fluxzero implementations\n that support independent models should override it.\n\n @param update message containing the model update to validate\n @return completion of the validation-only model evaluation\n"
   }, {
     "name" : "executeModelCommit",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#executeModelCommit",

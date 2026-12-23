@@ -190,6 +190,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "deferred",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeChecks#deferred",
+    "returnType" : "java.util.Map<java.lang.Integer,io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "readTypes",
+      "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The after-handler rules by update, evaluated against the final state. "
+  }, {
     "name" : "invoke",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeChecks#invoke",
     "returnType" : "void",

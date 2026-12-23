@@ -74,6 +74,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "cachedCheckRefused",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.cachedCheckRefused",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "cascadeInvocations",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.cascadeInvocations",
     "type" : "java.util.Map<java.lang.Integer,java.util.Set<io.fluxzero.sdk.modeling.ModelReducer.CascadeInvocation>>",
@@ -101,6 +109,14 @@
     "name" : "changes",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.changes",
     "type" : "java.util.List<io.fluxzero.sdk.modeling.Change>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "checkReadsOnly",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.checkReadsOnly",
+    "type" : "boolean",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -314,6 +330,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "nestedCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.nestedCheck",
+    "type" : "io.fluxzero.sdk.modeling.CommitAttempt.NestedCheck",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "preparationRetries",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.preparationRetries",
     "type" : "int",
@@ -357,6 +381,14 @@
     "name" : "readResolver",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.readResolver",
     "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepResolver",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "readScopeAssertions",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.readScopeAssertions",
+    "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.ReadScopeAssertion>",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -598,6 +630,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "cachedCheckRefused",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#cachedCheckRefused",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether a nested check may have refused only because it could not see a commit that already completed. "
+  }, {
     "name" : "captureGraphReads",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#captureGraphReads",
     "returnType" : "T",
@@ -690,6 +733,17 @@
       "varArgs" : false,
       "annotations" : [ ]
     } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "collectsApplyReads",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#collectsApplyReads",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
@@ -959,6 +1013,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "discardChanges",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#discardChanges",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "additionalReads",
+      "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Drops everything a validation-only evaluation staged, keeping the reads that order it after pending commits. "
+  }, {
     "name" : "durableReadsOnly",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#durableReadsOnly",
     "returnType" : "void",
@@ -969,6 +1039,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "enclosingEntities",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#enclosingEntities",
+    "returnType" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.Entity<?>>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The Models that the active mutation of a nested check has read or staged; empty for any other attempt. "
   }, {
     "name" : "ensureReadBoundary",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#ensureReadBoundary",
@@ -1584,6 +1665,33 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "nestedCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#nestedCheck",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt.NestedCheck",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "nestedCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#nestedCheck",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt.NestedCheck",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parent",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Marks this attempt as a check inside an active mutation; restore it once the check has finished. "
+  }, {
     "name" : "orderingModelIds",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#orderingModelIds",
     "returnType" : "java.util.Collection<java.lang.String>",
@@ -1773,6 +1881,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "readScopeAssertions",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#readScopeAssertions",
+    "returnType" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.ReadScopeAssertion>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "readStateIndex",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#readStateIndex",
     "returnType" : "long",
@@ -1931,6 +2050,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "refuseCachedCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#refuseCachedCheck",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Notes on the active mutation that a nested check refused on state whose boundary came from the cache. "
   }, {
     "name" : "replayGraphReads",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#replayGraphReads",
@@ -2118,6 +2248,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Retains only ordering evidence when evaluation rejects provisional state before producing an outcome. "
+  }, {
+    "name" : "retainReadScopeAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#retainReadScopeAssertion",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "check",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.ReadScopeAssertion",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "retainWriteOrigins",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#retainWriteOrigins",
@@ -2569,6 +2715,12 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$IncompatibleLoadedType",
     "kind" : "class",
     "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "NestedCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$NestedCheck",
+    "kind" : "class",
+    "modifiers" : [ "final", "static" ],
     "annotations" : [ ]
   }, {
     "name" : "ReadBoundaryConflict",

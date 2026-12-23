@@ -68,6 +68,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "readsCachedBoundary",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver#readsCachedBoundary",
+    "returnType" : "boolean",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the evaluation reads at a boundary that a cached Model supplied instead of storage. "
+  }, {
     "name" : "repository",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver#repository",
     "returnType" : "io.fluxzero.sdk.persisting.repository.ModelRepository",

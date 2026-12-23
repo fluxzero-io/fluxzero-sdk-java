@@ -257,7 +257,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Runs interceptors and immediate assertions without applying or committing. "
+    "documentation" : "Checks whether an update would be accepted, except for its after-handler assertions, without committing. "
   }, {
     "name" : "automaticHandler",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#automaticHandler",
@@ -333,6 +333,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "captureUpdateContext",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#captureUpdateContext",
+    "returnType" : "io.fluxzero.sdk.common.ThreadLocalContext.Snapshot",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Captures the current context for explicit updates that are asserted and applied on another thread. The update\n that is being handled stays known as validated there.\n"
   }, {
     "name" : "close",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#close",
@@ -696,6 +707,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Adds a registration-based ownership check for automatic local command handling. Explicit Model operations\n remain available to the owning handler. Configure before exposing the registry to dispatch.\n"
+  }, {
+    "name" : "withPayloadValidation",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#withPayloadValidation",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "validator",
+      "type" : "io.fluxzero.sdk.tracking.handling.validation.Validator",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Checks the constraints of every update that application code asserts or applies explicitly. Without this, or\n with {@code null}, explicit updates are not validated. Configure before exposing the registry to dispatch.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

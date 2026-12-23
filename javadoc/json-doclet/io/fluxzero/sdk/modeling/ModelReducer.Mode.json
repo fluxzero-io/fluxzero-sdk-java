@@ -10,14 +10,6 @@
   "superClass" : "java.lang.Enum<io.fluxzero.sdk.modeling.ModelReducer.Mode>",
   "interfaces" : [ ],
   "fields" : [ {
-    "name" : "applyHandlers",
-    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Mode.applyHandlers",
-    "type" : "boolean",
-    "modifiers" : [ "final", "private" ],
-    "annotations" : [ ],
-    "documentation" : null,
-    "constantValue" : null
-  }, {
     "name" : "assertions",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$Mode.assertions",
     "type" : "boolean",
@@ -51,11 +43,6 @@
     "parameters" : [ {
       "name" : "interceptionPhase",
       "type" : "io.fluxzero.sdk.modeling.ModelReducer.InterceptionPhase",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "applyHandlers",
-      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     }, {

@@ -41,6 +41,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "step",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$DeferredAssertion.step",
+    "type" : "int",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "DeferredAssertion",
@@ -49,6 +57,11 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "step",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "message",
       "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
       "varArgs" : false,
@@ -56,6 +69,16 @@
     }, {
       "name" : "reducer",
       "type" : "io.fluxzero.sdk.modeling.ModelReducer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "planned",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "elements",
+      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -76,16 +99,6 @@
     }, {
       "name" : "reducer",
       "type" : "io.fluxzero.sdk.modeling.ModelReducer",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "planned",
-      "type" : "boolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "elements",
-      "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.MutationPlan.ElementPlan>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -165,6 +178,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "step",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$DeferredAssertion#step",
+    "returnType" : "int",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$DeferredAssertion#toString",
     "returnType" : "java.lang.String",
@@ -195,6 +219,11 @@
   }, {
     "name" : "reducer",
     "type" : "io.fluxzero.sdk.modeling.ModelReducer",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "step",
+    "type" : "int",
     "annotations" : [ ],
     "documentation" : null
   } ],

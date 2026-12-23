@@ -333,6 +333,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "applies",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#applies",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "apply",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#apply",
     "returnType" : "java.util.List<io.fluxzero.sdk.modeling.Change>",
@@ -447,8 +458,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "deferred",
-      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "name" : "rules",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepRules",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -596,8 +607,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "deferred",
-      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "name" : "rules",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepRules",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -716,7 +727,7 @@
     "name" : "assertAfter",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertAfter",
     "returnType" : "void",
-    "modifiers" : [ "static" ],
+    "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -724,10 +735,82 @@
       "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "cascades",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeChecks",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "assertAfter",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertAfter",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "attempt",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "check",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DeferredAssertion",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "finalValues",
+      "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "reads",
+      "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascades",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "assertAfterHandler",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertAfterHandler",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "context",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "loader",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascades",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Runs this update's after-handler rules, with the given cascading rules ordered among them. "
   }, {
     "name" : "assertAll",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertAll",
@@ -758,6 +841,11 @@
     }, {
       "name" : "assertionLoader",
       "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "cascades",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -796,6 +884,11 @@
       "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "cascades",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -803,8 +896,8 @@
   }, {
     "name" : "assertCascades",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertCascades",
-    "returnType" : "void",
-    "modifiers" : [ "static" ],
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeChecks",
+    "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -820,7 +913,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Validates opted-in Model rules against each logical before-state and the complete final state. "
+    "documentation" : " Validates opted-in Model rules against each logical before-state. Returns the checks that hold the matching\n after-handler rules, or {@code null} when there are none.\n"
   }, {
     "name" : "assertElements",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertElements",
@@ -920,6 +1013,37 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "assertLegal",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertLegal",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "attempt",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolver",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepResolver",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "expansion",
+      "type" : "java.util.function.UnaryOperator<io.fluxzero.sdk.modeling.CommitAttempt>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Decides whether the update would be accepted, without its after-handler rules. Applies compute their result in\n memory: existence, later parts of a split update and the parents of a new Model are known only from there.\n The attempt that is returned holds no changes.\n\n @param expansion adds the consequences that a commit of these changes has, such as cascaded deletions\n"
+  }, {
     "name" : "assertMembers",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertMembers",
     "returnType" : "void",
@@ -1016,6 +1140,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "assertResults",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertResults",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "attempt",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "compiler",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.Compiler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Runs the rules that are known only once the applies returned: cascading rules of result-bound targets against\n their logical before-state, then every after-handler rule against the complete final state.\n"
   }, {
     "name" : "assertTypedResult",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#assertTypedResult",
@@ -1168,7 +1313,7 @@
   }, {
     "name" : "cascadeBefore",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#cascadeBefore",
-    "returnType" : "void",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue",
     "modifiers" : [ "private", "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
@@ -1225,7 +1370,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "Collects the immediate cascading rules that are known before the apply; the caller decides when they run. "
   }, {
     "name" : "cascadeValidationMessage",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#cascadeValidationMessage",
@@ -1653,6 +1798,11 @@
       "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "rules",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepRules",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -1690,49 +1840,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "deferred",
-      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "finishApply",
-    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#finishApply",
-    "returnType" : "java.util.List<io.fluxzero.sdk.modeling.Change>",
-    "modifiers" : [ "private" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "message",
-      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "beginState",
-      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "transitions",
-      "type" : "java.util.List<io.fluxzero.sdk.modeling.Change>",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "assertions",
-      "type" : "boolean",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "assertionLoader",
-      "type" : "io.fluxzero.sdk.modeling.ModelReducer.DependencyLoader",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "deferred",
-      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "name" : "rules",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepRules",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -1744,6 +1853,43 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "finishAssertions",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#finishAssertions",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "attempt",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolver",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepResolver",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "firstImmediatePriority",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#firstImmediatePriority",
+    "returnType" : "int",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "currentAsserted",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The priority of the first ordinary immediate rule; every cascading rule precedes an update without one. "
   }, {
     "name" : "incompatibleState",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#incompatibleState",
@@ -2432,6 +2578,67 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "substepRules",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#substepRules",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepRules",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "attempt",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "step",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "context",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "reducer",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resolver",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.SubstepResolver",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stagedValues",
+      "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "readIds",
+      "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "readTypes",
+      "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "mode",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.Mode",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "targetStateIndex",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#targetStateIndex",
     "returnType" : "long",
@@ -2600,6 +2807,12 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "CascadeQueue",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "DeferredAssertion",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$DeferredAssertion",
     "kind" : "record",
@@ -2657,6 +2870,12 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "ReadScopeAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion",
+    "kind" : "record",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "ResolvedSubstep",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ResolvedSubstep",
     "kind" : "record",
@@ -2677,5 +2896,11 @@
       "annotationType" : "java.lang.FunctionalInterface",
       "values" : {}
     } ]
+  }, {
+    "name" : "SubstepRules",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepRules",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
   } ]
 }

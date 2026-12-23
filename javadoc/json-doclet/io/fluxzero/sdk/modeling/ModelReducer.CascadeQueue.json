@@ -1,0 +1,149 @@
+{
+  "name" : "CascadeQueue",
+  "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue",
+  "packageName" : "io.fluxzero.sdk.modeling",
+  "kind" : "class",
+  "modifiers" : [ "final", "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : " Cascading rules of one update in one phase, by priority. They run interleaved with the ordinary rules of that\n update; at equal priority they go first and keep the order in which their owners were found.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "EMPTY",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.EMPTY",
+    "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeQueue",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "after",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.after",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "calls",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.calls",
+    "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.CascadeCall>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "checks",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.checks",
+    "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeChecks",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "next",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.next",
+    "type" : "int",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "readIds",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.readIds",
+    "type" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "readTypes",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.readTypes",
+    "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "state",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue.state",
+    "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "CascadeQueue",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue#CascadeQueue",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "checks",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.CascadeChecks",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "calls",
+      "type" : "java.util.List<io.fluxzero.sdk.modeling.ModelReducer.CascadeCall>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "state",
+      "type" : "java.util.Map<java.lang.String,java.lang.Object>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "after",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "readIds",
+      "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "readTypes",
+      "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "runAll",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue#runAll",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "runFrom",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue#runFrom",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "priority",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Runs the pending rules that an ordinary rule of the given priority must not precede. "
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

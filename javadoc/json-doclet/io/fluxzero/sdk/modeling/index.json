@@ -120,6 +120,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$IncompatibleLoadedType",
     "kind" : "class"
   }, {
+    "file" : "CommitAttempt.NestedCheck.json",
+    "name" : "CommitAttempt.NestedCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$NestedCheck",
+    "kind" : "class"
+  }, {
     "file" : "CommitAttempt.ReadBoundaryConflict.json",
     "name" : "CommitAttempt.ReadBoundaryConflict",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$ReadBoundaryConflict",
@@ -725,6 +730,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeOwner",
     "kind" : "record"
   }, {
+    "file" : "ModelReducer.CascadeQueue.json",
+    "name" : "ModelReducer.CascadeQueue",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$CascadeQueue",
+    "kind" : "class"
+  }, {
     "file" : "ModelReducer.DeferredAssertion.json",
     "name" : "ModelReducer.DeferredAssertion",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$DeferredAssertion",
@@ -770,6 +780,11 @@
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$PendingSubstep",
     "kind" : "record"
   }, {
+    "file" : "ModelReducer.ReadScopeAssertion.json",
+    "name" : "ModelReducer.ReadScopeAssertion",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ReadScopeAssertion",
+    "kind" : "record"
+  }, {
     "file" : "ModelReducer.ResolvedSubstep.json",
     "name" : "ModelReducer.ResolvedSubstep",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$ResolvedSubstep",
@@ -784,6 +799,11 @@
     "name" : "ModelReducer.SubstepResolver",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepResolver",
     "kind" : "interface"
+  }, {
+    "file" : "ModelReducer.SubstepRules.json",
+    "name" : "ModelReducer.SubstepRules",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer$SubstepRules",
+    "kind" : "record"
   }, {
     "file" : "ModelRoot.json",
     "name" : "ModelRoot",
