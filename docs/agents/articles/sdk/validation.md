@@ -18,6 +18,10 @@ public record CreateUser(
 }
 ```
 
+`Fluxzero.assertLegal(payload)`, `Fluxzero.assertAndApply(payload)` and `graph.assertAndApply(payload)` on a Model check
+the constraints as well and throw `ValidationException`. A command is not validated again when its own handler applies
+it. Replay does not validate. `disablePayloadValidation()` turns these checks off together with those before handlers.
+
 ### Fields before method constraints
 
 The default Fluxzero payload validator checks field constraints, including container-element constraints and

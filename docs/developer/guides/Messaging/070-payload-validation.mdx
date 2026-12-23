@@ -34,6 +34,9 @@ data class CreateUser(@field:NotBlank val name: String)
 
 A blank name is rejected. Kotlin's `@field:` makes the constraint apply to the backing field.
 
+`Fluxzero.assertLegal(payload)` and `Fluxzero.assertAndApply(payload)` check the constraints too. A command is not
+validated again when its own handler applies it.
+
 ## Nested values
 
 Use `@Valid` to validate the contents of a value object, and `@NotNull` when the value itself is required:

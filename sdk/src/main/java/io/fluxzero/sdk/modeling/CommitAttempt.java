@@ -123,6 +123,7 @@ public final class CommitAttempt {
 
     /** Establishes the namespace snapshot before exposing any additional transactional dependency. */
     public void ensureReadBoundary() {
+        if (cascadeParent != null) { cascadeParent.ensureReadBoundary(); }
         if (deferredBoundary != null) { deferredBoundary.verify(); }
     }
 
@@ -184,11 +185,13 @@ public final class CommitAttempt {
         deadlineOrigins = null;
         identityReads = null;
         deferredBoundary = null;
+        cachedCheckRefused = false;
         failedPreparationReads = null;
         protectedAssertions = false;
         cascadeInvocations = null;
         currentAssertions = null;
         afterAssertions = null;
+        readScopeAssertions = null;
         graphReadGeneration++;
         graphReadTypes = null;
         graphReadEntities = null;
@@ -270,6 +273,9 @@ public final class CommitAttempt {
 
     void joinReads(CommitAttempt parent) {
         readCollector = parent.readCollector;
+        // Applies that a nested check runs only inform that check. They are apply reads of the active mutation only
+        // when the check itself was started by one of its applies.
+        checkReadsOnly = parent.readCollector == null || parent.checkReadsOnly;
         bindGraphReads(parent.graphReadOwner);
         targets().forEach(target -> recordGraphValue(this, target.modelId(), target.modelType()));
         recordAncestorReads(readCollector != null);
@@ -530,6 +536,65 @@ public final class CommitAttempt {
         }
     }
 
+    private NestedCheck nestedCheck;
+
+    NestedCheck nestedCheck() { return nestedCheck; }
+
+    /** Marks this attempt as a check inside an active mutation; restore it once the check has finished. */
+    NestedCheck nestedCheck(CommitAttempt parent) { return nestedCheck = new NestedCheck(parent.graphReadOwner); }
+
+    /**
+     * Keeps what a nested check stages for itself out of the active mutation. A Graph read in the check returns the
+     * staged value; the mutation must keep the loaded revision instead, or it would take a preview for stored state.
+     */
+    static final class NestedCheck {
+        private final CommitAttempt owner;
+        private final Map<String, Entity<?>> known;
+        /** The loaded revisions of the staged Models; the value is null when there is none. */
+        private final Map<String, Entity<?>> origins = new LinkedHashMap<>();
+        private final Set<String> unread = new LinkedHashSet<>();
+
+        private NestedCheck(CommitAttempt owner) {
+            this.owner = owner;
+            if (owner == null) {
+                known = Map.of();
+            } else {
+                synchronized (owner) {
+                    known = owner.graphReadEntities == null ? Map.of() : new LinkedHashMap<>(owner.graphReadEntities);
+                }
+            }
+        }
+
+        /** Notes the changes before later parts of the check can read them. */
+        void stage(CommitAttempt context, List<Change> changes) {
+            if (owner == null) { return; }
+            synchronized (owner) {
+                for (Change change : changes) {
+                    String id = change.modelId();
+                    if (origins.containsKey(id)) { continue; }
+                    Entity<?> read = owner.graphReadEntities == null ? null : owner.graphReadEntities.get(id);
+                    Entity<?> loaded = context.entities.get(id);
+                    origins.put(id, loaded == null ? read : loaded);
+                    if (read == null) { unread.add(id); }
+                }
+            }
+        }
+
+        void restore() {
+            if (owner == null) { return; }
+            synchronized (owner) {
+                if (owner.graphReadEntities == null) { return; }
+                origins.forEach((id, origin) -> {
+                    Entity<?> current = owner.graphReadEntities.get(id);
+                    boolean read = current != null && current != (unread.contains(id) ? origin : known.get(id));
+                    Entity<?> retained = read && origin != null ? origin : known.get(id);
+                    if (retained == null) { owner.graphReadEntities.remove(id); }
+                    else { owner.graphReadEntities.put(id, retained); }
+                });
+            }
+        }
+    }
+
     private static void recordGraphValue(CommitAttempt context, String id, Class<?> type) {
         CommitAttempt owner = context.graphReadOwner;
         synchronized (owner) {
@@ -538,7 +603,7 @@ public final class CommitAttempt {
                 owner.graphApplyReads = new LinkedHashSet<>();
             }
             owner.graphReadTypes.putIfAbsent(id, type);
-            if (context.readCollector != null) {
+            if (context.collectsApplyReads()) {
                 owner.graphApplyReads.add(id);
             }
             if (owner.graphCaptures != null) {
@@ -611,7 +676,7 @@ public final class CommitAttempt {
             owner.graphAliases.add(alias);
             owner.graphAliasHeads.add(alias);
             owner.graphAliasHeads.add(resolvedId);
-            if (context.readCollector != null) {
+            if (context.collectsApplyReads()) {
                 owner.graphApplyAliases.add(alias);
                 owner.graphApplyAliasHeads.add(alias);
                 owner.graphApplyAliasHeads.add(resolvedId);
@@ -632,7 +697,7 @@ public final class CommitAttempt {
                 owner.graphApplyRelationships = new LinkedHashSet<>();
             }
             owner.graphRelationships.add(read);
-            if (context.readCollector != null) {
+            if (context.collectsApplyReads()) {
                 owner.graphApplyRelationships.add(read);
             }
             if (owner.graphCaptures != null) {
@@ -766,6 +831,7 @@ public final class CommitAttempt {
     private List<String> readModelIds = List.of();
     private List<String> applyReadModelIds = List.of();
     private Set<String> readCollector;
+    private boolean checkReadsOnly;
     private Map<String, Class<?>> readModelTypes = Map.of();
     private List<Step> steps = List.of();
     private List<Change> changes = List.of();
@@ -1076,6 +1142,8 @@ public final class CommitAttempt {
         return previous;
     }
 
+    private boolean collectsApplyReads() { return readCollector != null && !checkReadsOnly; }
+
     MutationPlan.DirectReferences references(EntityMetadata.ModelParameter parameter) {
         return resolution.references().get(parameter);
     }
@@ -1141,6 +1209,7 @@ public final class CommitAttempt {
         result.replayStorageFence = replayStorageFence;
         result.graphReadOwner = graphReadOwner;
         result.readCollector = readCollector;
+        result.checkReadsOnly = checkReadsOnly;
         if (graphUpdated != null) {
             graphUpdated.putAll(updated);
             result.graphOverlayEntities = immutable(graphUpdated);
@@ -1326,6 +1395,29 @@ public final class CommitAttempt {
         return afterAssertions == null ? List.of() : afterAssertions;
     }
 
+    private List<ModelReducer.ReadScopeAssertion> readScopeAssertions;
+
+    void retainReadScopeAssertion(ModelReducer.ReadScopeAssertion check) {
+        if (readScopeAssertions == null) { readScopeAssertions = new ArrayList<>(); }
+        readScopeAssertions.add(check);
+    }
+
+    List<ModelReducer.ReadScopeAssertion> readScopeAssertions() {
+        return readScopeAssertions == null ? List.of() : readScopeAssertions;
+    }
+
+    /** Drops everything a validation-only evaluation staged, keeping the reads that order it after pending commits. */
+    void discardChanges(Map<String, Class<?>> additionalReads) {
+        Map<String, Class<?>> types = new LinkedHashMap<>(readModelTypes);
+        additionalReads.forEach(types::putIfAbsent);
+        Set<String> reads = new LinkedHashSet<>(readModelIds);
+        reads.addAll(additionalReads.keySet());
+        evaluated(readStateIndex(), reads, List.of(), types, List.of());
+        cascadeRootIds = Set.of();
+        deadlineUpdates = List.of();
+        deadlineReevaluation = null;
+    }
+
     boolean markCascadeInvocation(int step, String id, java.lang.reflect.Executable method) {
         if (cascadeInvocations == null) { cascadeInvocations = new java.util.HashMap<>(); }
         return cascadeInvocations.computeIfAbsent(step, ignored -> new java.util.HashSet<>())
@@ -1334,6 +1426,19 @@ public final class CommitAttempt {
 
     private CommitAttempt cascadeParent;
     void cascadeParent(CommitAttempt parent) { cascadeParent = parent; }
+
+    /** The Models that the active mutation of a nested check has read or staged; empty for any other attempt. */
+    Map<String, Entity<?>> enclosingEntities() {
+        return cascadeParent == null ? Map.of() : cascadeParent.graphEntities();
+    }
+
+    private boolean cachedCheckRefused;
+
+    /** Notes on the active mutation that a nested check refused on state whose boundary came from the cache. */
+    void refuseCachedCheck() { (graphReadOwner == null ? this : graphReadOwner).cachedCheckRefused = true; }
+
+    /** Whether a nested check may have refused only because it could not see a commit that already completed. */
+    boolean cachedCheckRefused() { return cachedCheckRefused; }
 
     void protectAssertionReads() {
         protectedAssertions = true;

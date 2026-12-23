@@ -275,9 +275,15 @@ Checks use the state before each effective update, including earlier updates in 
 `afterHandler = true` uses the complete final state instead. For result-bound creation, moves and multi-Model applies,
 new routes and the final Apply policy can only be known after the pure apply returns; their immediate checks still
 use the logical before-state. Applies and assertions must remain deterministic and free of external effects.
-`Fluxzero.assertLegal` checks immediate rules conservatively for its resolved targets. It does not execute Apply
-methods or apply their exemptions; result-dependent routes/policies require `assertAndApply` or ordinary command
-handling. Event replay does not run assertions.
+`Fluxzero.assertLegal` runs the applies in memory too, so it also checks the routes that only their result reveals,
+and then drops that result. It checks the rules of every Model that the command names, also when an Apply disables them.
+Event replay does not run assertions.
+
+A rule with a higher `priority` runs first, also when it cascades. With the same priority, cascading rules run first,
+then the rules in the command, then the other rules on the Model. A route that only the result reveals, such as the
+parent of a child that the command creates, is checked after the immediate rules in the command. Rules with
+`afterHandler = true` are ordered in the same way among themselves, for each update. Checks that an interceptor
+retains with `assertCurrent` run before that interceptor, so before the cascading rules.
 
 When initially resolved targets or known result-bound write candidates have matching cascading rules, the operation
 opens a storage-current read boundary before loading its initial state. A cached child's cursor alone cannot prove
@@ -310,15 +316,13 @@ loading additional Models. The cost of active rules includes the required ancest
 ## Combine payload and Model handlers
 
 Keep action-specific handlers on the payload. Put genuinely cross-cutting state behavior on the Model when several
-payload types share it. Cascading rules prevalidate the resolved guarded scope before ordinary assertions;
-result-dependent routes are checked after the pure apply returns, against the logical before-state. For ordinary
-non-cascading handlers, Fluxzero evaluates the payload phase before
-the Model phase for each annotation family:
+payload types share it. Fluxzero evaluates the payload phase before the Model phase for each annotation family:
 
 1. payload `@InterceptApply`, then Model `@InterceptApply`;
-2. immediate `@AssertLegal` of payload and Model together, by `priority`; payload first at equal priority;
+2. immediate `@AssertLegal` rules by `priority`; at equal priority `cascade = true` rules, then payload, then Model;
 3. all payload `@Apply` results, then all Model `@Apply` results;
-4. `afterHandler = true` assertions of payload and Model together, in the same order.
+4. immediate `cascade = true` rules of parents that only the apply reveals, against the state before the apply;
+5. `afterHandler = true` assertions, in the order of step 2.
 
 A Model's own `@AssertLegal`, `@InterceptApply` and `@Apply` methods take part in a payload when the payload
 identifies that Model (a property named after its `@EntityId`, a typed `Id`, or the single `@Association` property
@@ -332,7 +336,7 @@ its own `@Apply` on the returned value, and `afterHandler` rules on the result, 
 own `@InterceptApply` does not run, and its own `@Apply` cannot inject other Models. Model-declared methods also do
 not run for a Model the payload addresses through several associations or reaches only through an ancestor.
 
-`@AssertLegal(priority)` orders assertions across payload and Model but only within a phase; `@InterceptApply`
+`@AssertLegal(priority)` orders assertions across payload, Model and parents but only within a phase; `@InterceptApply`
 and `@Apply` have no priority. Model applies receive the complete intermediate state produced by all
 payload applies. This lets an instance Model apply finalize a newly created Model and makes multi-Model finalization
 independent of Model-handler iteration order. Both phases are reduced to one atomic `Change` per Model ID. Static Model
@@ -353,7 +357,7 @@ Ancestors are resolved from the selected references. The original command remain
 
 Returned objects are traversed in the returning method's before/after phase. Use `@field:AssertLegal` to delegate a
 property's validation object in both phases; its nested methods determine timing, not `afterHandler` on the field.
-A no-arg assertion method is not called again after apply. `Fluxzero.assertLegal` runs only immediate checks. Nulls
+A no-arg assertion method is not called again after apply. `Fluxzero.assertLegal` skips the after phase. Nulls
 are ignored; collection order is preserved. Identity-based cycle detection visits an object once per payload or Model
 assertion phase; nesting beyond 256 levels fails. Direct accessor methods remain eligible even when their return value
 has already been traversed.
