@@ -554,6 +554,37 @@ The notes share the invoice's persistence boundary, including its stream, snapsh
 An update to a note therefore loads and updates its owning Model. Choose this because the lifecycle belongs to the
 invoice; searchability, update frequency and convenient whole-document storage do not determine that boundary.
 
+A command changes a member by addressing the invoice with its typed ID and returning the note from `@Apply`:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+record AddInvoiceNote(InvoiceId invoiceId, String noteId, String text) {
+    @Apply
+    InvoiceNote apply() {
+        return new InvoiceNote(noteId, text);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+data class AddInvoiceNote(val invoiceId: InvoiceId, val noteId: String, val text: String) {
+    @Apply
+    fun apply() = InvoiceNote(noteId, text)
+}
+```
+
+</TabItem>
+</Tabs>
+
+An `@Apply` that takes the existing note changes it, and one that returns `null` removes it. A command with an
+untyped invoice ID does not name its owner. It is handled when the invoice Model is registered as a handler, as
+Spring component scanning does; elsewhere apply it with `Fluxzero.loadGraph(invoiceId).assertAndApply(command)`.
+
 If a note needs its own history, retention, deletion or changing relationships, model it separately with `@Parent`.
 Changing an existing member into a Model requires a deliberate data migration; adding `@Model` alone does not
 transfer its history. Members also remain supported in [stateful handlers](./210-stateful-handlers.mdx#stateful-members).

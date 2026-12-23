@@ -88,6 +88,34 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         return List.copyOf(result);
     }
 
+    /**
+     * Returns whether the payload declares an {@code @Apply} method whose result is a member of a Model that the
+     * payload addresses with a typed ID. Such a payload is a command of its own, although its result is not a Model.
+     */
+    static boolean declaresMemberApply(Class<?> payloadType) {
+        return !EntityMetadata.of(payloadType).applyMethods().isEmpty()
+               && declaresMemberApply(payloadType, MutationPlan.referencedModelTypes(payloadType));
+    }
+
+    /**
+     * Returns whether the payload declares an {@code @Apply} method whose result is a member of one of the given
+     * Models. Used for a payload that addresses its owner with an untyped ID: the Models an application registers
+     * then stand in for the owner the payload does not name.
+     */
+    static boolean declaresMemberApply(Class<?> payloadType, Collection<Class<?>> modelTypes) {
+        List<EntityMetadata.HandlerMethod> applies = EntityMetadata.of(payloadType).applyMethods();
+        if (applies.isEmpty() || modelTypes.isEmpty()) {
+            return false;
+        }
+        // a member that declares its own @Apply is not a command; its owner tracks the payloads it names
+        return modelTypes.stream().map(EmbeddedModelPlan::structure)
+                .filter(structure -> structure.types().stream().noneMatch(type -> type.isAssignableFrom(payloadType)))
+                .anyMatch(structure -> applies.stream().anyMatch(
+                        method -> method.executable() instanceof java.lang.reflect.Method executable
+                                  && structure.types().stream()
+                                          .anyMatch(type -> type.isAssignableFrom(executable.getReturnType()))));
+    }
+
     static List<EntityMetadata.HandlerMethod> methods(Class<?> root) {
         return structure(root).types().stream().flatMap(type -> EntityMetadata.of(type).handlerMethods().stream())
                 .distinct().toList();

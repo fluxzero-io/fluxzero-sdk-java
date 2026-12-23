@@ -69,7 +69,21 @@ import java.lang.annotation.Target;
  * Explicitly addressed owners also support subtype-only handlers in open hierarchies, selected from the loaded
  * member value. Their dependencies share the commit boundary and use historical values during replay.
  * Automatic command subscriptions still need a discoverable handler contract; the SDK does not scan for arbitrary
- * implementations of an open member interface.
+ * implementations of an open member interface.</p>
+ * <p>A command that adds, changes or removes a member is handled automatically in two shapes:</p>
+ * <ul>
+ * <li>The member type declares the {@code @Apply} method and names the command as a parameter, for example
+ * {@code @Apply InvoiceLine apply(ChangeLine command)}, or returns {@code null} to remove the member. The owning
+ * Model must be registered as a handler; Spring component scanning does that.</li>
+ * <li>The command declares the {@code @Apply} method and returns the member, for example
+ * {@code @Apply InvoiceLine apply()} to add one or {@code @Apply InvoiceLine apply(InvoiceLine line)} to change one.
+ * The command must address the owning Model with a typed ID, such as an {@code InvoiceId} that extends
+ * {@link Id}{@code <Invoice>}; the command type is then discovered like a command that returns a Model. With an
+ * untyped owner ID the command does not name its owner. It is then handled when the owning Model is registered as
+ * a handler, which Spring component scanning does for a Model in the same scan; otherwise apply it with
+ * {@code Fluxzero.loadGraph(ownerId).assertAndApply(command)}.</li>
+ * </ul>
+ * <p>
  * Corrected member replay also applies to existing RC events; snapshots produced with previously skipped member
  * handlers must not be treated as equivalent to a fresh reconstruction of that history.</p>
  * <p>
