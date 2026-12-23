@@ -65,8 +65,11 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
         return (metadataReader, metadataReaderFactory) -> {
             AnnotationMetadata metadata = metadataReader.getAnnotationMetadata();
             if (metadata.hasAnnotation(Model.class.getName())
-                || metadata.hasMetaAnnotation(Model.class.getName())
-                || metadata.getAnnotatedMethods(Apply.class.getName()).stream()
+                || metadata.hasMetaAnnotation(Model.class.getName())) {
+                return true;
+            }
+            var applies = metadata.getAnnotatedMethods(Apply.class.getName());
+            if (applies.stream()
                         .anyMatch(method -> {
                             try {
                                 AnnotationMetadata resultMetadata =
@@ -81,7 +84,7 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
                 || metadata.hasAnnotatedMethods(InterceptApply.class.getName())) {
                 return true;
             }
-            if (metadata.getAnnotatedMethods(Apply.class.getName()).stream()
+            if (applies.stream()
                     .anyMatch(method -> method.getReturnTypeName().contains(".")
                                         && !method.getReturnTypeName().startsWith("java."))) {
                 memberApplyCandidates.add(metadata.getClassName());
