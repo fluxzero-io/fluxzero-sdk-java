@@ -198,6 +198,84 @@ class DefaultTrackingShutdownTest {
         }
     }
 
+    @Test
+    void batchIsReplayedWhenItsHandlerCancelsTheRegistrationsOfAllHandlers() throws Exception {
+        SlowEventHandler other = new SlowEventHandler();
+        SlowEventHandler cancelling = new SlowEventHandler();
+        SlowEventHandler replacement = new SlowEventHandler();
+        List.of(other, cancelling, replacement).forEach(SlowEventHandler::releaseFirstEvent);
+        CountDownLatch trackerStopped = new CountDownLatch(1);
+        var fluxzero = fixture(false, stopListener(trackerStopped)).getFluxzero();
+        try {
+            Registration registrations = fluxzero.registerHandlers(other);
+            registrations = registrations.merge(fluxzero.registerHandlers(cancelling));
+            cancelling.onFirstEvent = registrations::cancel;
+            fluxzero.eventGateway().publish(Guarantee.STORED, 1, 2).get(2, TimeUnit.SECONDS);
+            assertTrue(trackerStopped.await(2, TimeUnit.SECONDS));
+            assertEquals(List.of(1), other.handledEvents);
+            assertEquals(List.of(1, 2), cancelling.handledEvents);
+
+            fluxzero.registerHandlers(replacement);
+            assertTrue(replacement.bothEventsHandled.await(2, TimeUnit.SECONDS), "The other handler missed an event");
+        } finally {
+            fluxzero.close(true);
+        }
+    }
+
+    @Test
+    void workFromAnEarlierBatchDoesNotKeepThePositionOfTheActiveBatch() throws Exception {
+        CountDownLatch trackerStopped = new CountDownLatch(1);
+        CountDownLatch secondEventStarted = new CountDownLatch(1);
+        CountDownLatch releaseSecondEvent = new CountDownLatch(1);
+        CompletableFuture<ThreadLocalContext.Snapshot> firstBatch = new CompletableFuture<>();
+        List<Integer> replayed = new CopyOnWriteArrayList<>();
+        CountDownLatch thirdEventHandled = new CountDownLatch(1);
+        var fluxzero = TestFixture.createAsync(DefaultFluxzero.builder().configureDefaultConsumer(MessageType.EVENT,
+                c -> c.toBuilder().handlingMode(ConsumerHandlingMode.SYNC).batchInterceptor(stopListener(trackerStopped))
+                        .build())).suppressPendingConsumerWarning().getFluxzero();
+        try {
+            Registration registration = fluxzero.registerHandlers(new IntegerHandler(event -> {
+                if (event == 1) {
+                    firstBatch.complete(ThreadLocalContext.capture());
+                } else {
+                    secondEventStarted.countDown();
+                    releaseSecondEvent.await(5, TimeUnit.SECONDS);
+                }
+            }));
+            fluxzero.eventGateway().publish(Guarantee.STORED, 1).get(2, TimeUnit.SECONDS);
+            Runnable cancel = firstBatch.get(2, TimeUnit.SECONDS).wrap(registration::cancel);
+            fluxzero.eventGateway().publish(Guarantee.STORED, 2).get(2, TimeUnit.SECONDS);
+            assertTrue(secondEventStarted.await(2, TimeUnit.SECONDS));
+            Thread.currentThread().interrupt(); // lets cancel return while the second batch is still active
+            try {
+                cancel.run();
+            } finally {
+                Thread.interrupted();
+            }
+            releaseSecondEvent.countDown();
+            assertTrue(trackerStopped.await(2, TimeUnit.SECONDS));
+
+            fluxzero.registerHandlers(new IntegerHandler(event -> {
+                replayed.add(event);
+                if (event == 3) { thirdEventHandled.countDown(); }
+            }));
+            fluxzero.eventGateway().publish(Guarantee.STORED, 3).get(2, TimeUnit.SECONDS);
+            assertTrue(thirdEventHandled.await(2, TimeUnit.SECONDS));
+            assertEquals(List.of(2, 3), replayed);
+        } finally {
+            releaseSecondEvent.countDown();
+            fluxzero.close(true);
+        }
+    }
+
+    private static BatchInterceptor stopListener(CountDownLatch stopped) {
+        return new BatchInterceptor() {
+            @Override public java.util.function.Consumer<MessageBatch> intercept(
+                    java.util.function.Consumer<MessageBatch> consumer, Tracker tracker) { return consumer; }
+            @Override public void shutdown(Tracker tracker) { stopped.countDown(); }
+        };
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void stoppingPreservesTheConfiguredAsyncResultBoundary(boolean awaitResults) throws Exception {
@@ -591,6 +669,13 @@ class DefaultTrackingShutdownTest {
     }
     @Consumer(name = "shared-topics")
     private static class NoTopic {}
+
+    private record IntegerHandler(io.fluxzero.common.ThrowingConsumer<Integer> action) {
+        @HandleEvent
+        void handle(Integer event) throws Exception {
+            action.accept(event);
+        }
+    }
 
     private static class SlowEventHandler {
         private final CountDownLatch firstEventStarted = new CountDownLatch(1);

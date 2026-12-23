@@ -687,7 +687,7 @@ public class DefaultTracking implements Tracking {
     protected Consumer<List<SerializedMessage>> createConsumer(ConsumerConfiguration config,
                                                                List<Handler<DeserializingMessage>> handlers) {
         Map<String, ChunkedDeserializingMessage> activeChunkedMessages = new ConcurrentHashMap<>();
-        return (DefaultTracker.HandlerConsumer) serializedMessages -> {
+        return new HandlerBatchConsumer(handlers, serializedMessages -> {
             String topic = Tracker.current().orElseThrow().getTopic();
             TrackingClient trackingClient = Fluxzero.get().client().forNamespace(config.getNamespace())
                     .getTrackingClient(messageType, topic);
@@ -704,7 +704,21 @@ public class DefaultTracking implements Tracking {
                                 serializedMessages, topic, trackingClient, activeChunkedMessages,
                                 config.getMaxFetchSize()), handlers, config, false));
             }
-        };
+        });
+    }
+
+    private record HandlerBatchConsumer(List<Handler<DeserializingMessage>> handlers,
+                                        Consumer<List<SerializedMessage>> delegate)
+            implements DefaultTracker.HandlerConsumer {
+        @Override
+        public void accept(List<SerializedMessage> messages) {
+            delegate.accept(messages);
+        }
+
+        @Override
+        public long handlerRemovals() {
+            return handlers instanceof ActiveHandlers activeHandlers ? activeHandlers.removals() : 0L;
+        }
     }
 
     void handleBatch(Iterable<DeserializingMessage> messages, List<Handler<DeserializingMessage>> handlers,
@@ -913,9 +927,9 @@ public class DefaultTracking implements Tracking {
                 entries = current;
             }
         } else {
-            for (Handler<DeserializingMessage> handler : handlers) {
+            for (int i = 0; i < handlers.size(); i++) {
                 resultCompletions = addCompletion(
-                        resultCompletions, tryHandle(message, handler, config, reportResult));
+                        resultCompletions, tryHandle(message, handlers.get(i), config, reportResult));
             }
         }
         if (resultCompletions == null) {
