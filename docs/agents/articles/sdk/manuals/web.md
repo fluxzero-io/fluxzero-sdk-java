@@ -101,6 +101,17 @@ The file holds the body as a caller sends it, so without `@class`. There is `whe
 `expectWebResponse(response -> response.getStatus() == 403)` for the status. The rules themselves are tested on the
 command; an endpoint test shows that the request arrives as the right command or query.
 
+When the endpoint makes the ID itself, a next step can use it in its path:
+
+```java
+fixture.whenPostByUser(customer, "/api/orders", "/ordering/order-details.json")
+        .andThen()
+        .whenGet("/api/orders/{orderId}")
+        .expectResult(Order.class);
+```
+
+`{orderId}` is filled with the result of the step before it. This works in a path only, not in a JSON file.
+
 ## Edge cases
 
 - **A query parameter that is not sent.** The parameter is `null`, so an optional number is an `Integer`. An
