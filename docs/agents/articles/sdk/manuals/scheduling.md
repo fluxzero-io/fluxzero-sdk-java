@@ -117,8 +117,10 @@ again with the same ID replaces it.
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .whenTimeElapses(Duration.ofMinutes(30))
-        .expectCommands("/ordering/expire-order.json");
+        .expectEvents("/ordering/expire-order.json");
 ```
+
+The event shows that the order did expire. `expectCommands` also passes when a rule refuses the command.
 
 `whenTimeElapses` and `givenElapsedTime` move the clock and run what became due. `expectScheduledCommands(payload)`
 checks that a command was scheduled by the `when`. Test both sides of a deadline: that it comes, and that it does

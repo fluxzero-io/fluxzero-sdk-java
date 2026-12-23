@@ -110,8 +110,10 @@ A test checks state the way a user sees it: through a query. It does not load th
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .whenTimeElapses(Duration.ofMinutes(30))
-        .expectCommands("/ordering/expire-order.json");
+        .expectEvents("/ordering/expire-order.json");
 ```
+
+The event shows that the order did expire. `expectCommands` also passes when a rule refuses the command.
 
 Time in a test only moves when the test moves it. A schedule that is due runs when time passes it.
 

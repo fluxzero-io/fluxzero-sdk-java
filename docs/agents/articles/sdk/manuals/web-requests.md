@@ -68,8 +68,6 @@ test a failure.
 
 ## Edge cases
 
-- **Where the stub class is.** Put it in the test sources. The test then handles it apart from the application, so an
-  endpoint can wait for its answer.
 - **No stub in a test.** The request waits for a response that never comes and fails with a timeout.
 - **A failing call.** Throw when the status is not what was expected. The command or query then fails with a
   technical error, and an `@HandleError` method can react; see `/docs/sdk/manuals/errors`.
