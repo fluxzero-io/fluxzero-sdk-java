@@ -19,7 +19,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.fluxzero.sdk.Fluxzero;
 import lombok.SneakyThrows;
-import lombok.Synchronized;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 
@@ -29,6 +28,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.PublicKey;
@@ -41,6 +41,12 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
+
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 /**
  * JwtVerifier provides functionality to verify the cryptographic signature of a JSON Web Token (JWT) and validate its
@@ -49,17 +55,30 @@ import java.util.Objects;
  * This class relies on a JWKS (JSON Web Key Set) endpoint to resolve public keys used to verify the JWT signature. It
  * supports the RS256 algorithm for signature verification.
  * <p>
- * The public keys are cached after being fetched from the JWKS endpoint to reduce network calls.
+ * The public keys are cached after being fetched from the JWKS endpoint to reduce network calls. They are refreshed
+ * after 15 minutes, or earlier when a token refers to an unknown key, but never more than once per minute. A fetch that
+ * takes longer than 10 seconds fails.
+ * <p>
+ * Cached keys remain usable while a refresh is running or after it failed, so an unavailable JWKS endpoint does not
+ * cause tokens with a known key to be rejected. This is limited to 24 hours after the last successful fetch: from then
+ * on tokens are rejected until the keys can be fetched again. A key that has been removed from the JWKS is no longer
+ * accepted after the first successful refresh.
  */
 @Slf4j
 public final class JwtVerifier {
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration FETCH_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration MAX_KEY_AGE = Duration.ofHours(24);
+
     private final String jwksUrl;
     private final Clock clock;
+    private final Duration fetchTimeout;
 
     private final ObjectMapper mapper = new ObjectMapper();
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
     private final Duration keyRefreshFrequency = Duration.ofMinutes(15);
-    private volatile Map<String, PublicKey> keyCache = Map.of();
+    private final ReentrantLock refreshLock = new ReentrantLock();
+    private volatile CachedKeys keyCache = new CachedKeys(Map.of(), Instant.EPOCH);
     private volatile Instant nextScheduledRefresh = Instant.EPOCH;
     private volatile Instant nextAllowedFetch = Instant.EPOCH;
 
@@ -73,8 +92,13 @@ public final class JwtVerifier {
     }
 
     JwtVerifier(String jwksUrl, Clock clock) {
+        this(jwksUrl, clock, FETCH_TIMEOUT);
+    }
+
+    JwtVerifier(String jwksUrl, Clock clock, Duration fetchTimeout) {
         this.jwksUrl = jwksUrl;
         this.clock = Objects.requireNonNull(clock);
+        this.fetchTimeout = Objects.requireNonNull(fetchTimeout);
     }
 
     /**
@@ -135,17 +159,33 @@ public final class JwtVerifier {
 
     /**
      * Resolves a public key by key identifier from the cached JWKS, refreshing stale keys and forcing another
-     * refresh on a miss. Throws {@link SecurityException} if the identifier remains unknown; retrieval failures
+     * refresh on a miss. Throws {@link SecurityException} if the identifier remains unknown.
+     * <p>
+     * A cached key is returned without waiting for a refresh that is already running, and also if refreshing stale keys
+     * fails, provided that the last successful fetch was less than 24 hours ago. Otherwise, retrieval failures
      * propagate.
      */
     public PublicKey resolveKey(String kid) throws Exception {
-        refreshIfNeeded(false);
+        try {
+            refreshIfNeeded(kid, false);
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            CachedKeys keys = keyCache;
+            PublicKey cached = keys.get(kid);
+            if (cached == null) {
+                throw e;
+            }
+            log.warn("Failed to refresh JWKS from {}. Cached keys remain usable until {}.",
+                     jwksUrl, keys.usableUntil(), e);
+            return cached;
+        }
         PublicKey cached = keyCache.get(kid);
         if (cached != null) {
             return cached;
         }
         // On-demand refresh for rotations
-        refreshIfNeeded(true);
+        refreshIfNeeded(kid, true);
         cached = keyCache.get(kid);
         if (cached != null) {
             return cached;
@@ -153,33 +193,35 @@ public final class JwtVerifier {
         throw new SecurityException("Unknown kid");
     }
 
-    private void refreshIfNeeded(boolean force) throws Exception {
-        Instant now = Fluxzero.currentTime();
-        if (!force && now.isBefore(nextScheduledRefresh)) {
+    private void refreshIfNeeded(String kid, boolean force) throws Exception {
+        if (!isRefreshAllowed(Fluxzero.currentTime(), force)) {
             return;
         }
-        if (now.isBefore(nextAllowedFetch)) {
-            return; // rate limit applies always
+        if (keyCache.get(kid) == null) {
+            refreshLock.lock(); // the outcome of a running refresh decides whether the key is known
+        } else if (!refreshLock.tryLock()) {
+            return;
         }
-        doRefreshIfNeeded(force);
+        try {
+            Instant now = Fluxzero.currentTime();
+            if (!isRefreshAllowed(now, force)) {
+                return;
+            }
+            nextAllowedFetch = now.plusSeconds(60); // rate limit: don’t allow another fetch for 60s
+            JsonNode jwks = fetchJwks();
+            replaceCache(jwks, now.plus(MAX_KEY_AGE));
+            nextScheduledRefresh = Fluxzero.currentTime().plus(keyRefreshFrequency);
+        } finally {
+            refreshLock.unlock();
+        }
     }
 
-    @Synchronized
-    private void doRefreshIfNeeded(boolean force) throws Exception {
-        Instant now = Fluxzero.currentTime();
-        if (!force && now.isBefore(nextScheduledRefresh)) {
-            return;
-        }
-        if (now.isBefore(nextAllowedFetch)) {
-            return;
-        }
-        nextAllowedFetch = now.plusSeconds(60); // rate limit: don’t allow another fetch for 60s
-        JsonNode jwks = fetchJwks();
-        replaceCache(jwks);
-        nextScheduledRefresh = Fluxzero.currentTime().plus(keyRefreshFrequency);
+    private boolean isRefreshAllowed(Instant now, boolean force) {
+        return (force || !now.isBefore(nextScheduledRefresh))
+               && !now.isBefore(nextAllowedFetch); // rate limit applies always
     }
 
-    private void replaceCache(JsonNode jwks) throws Exception {
+    private void replaceCache(JsonNode jwks, Instant usableUntil) throws Exception {
         Map<String, PublicKey> newCache = new HashMap<>();
         for (JsonNode keyNode : jwks.get("keys")) {
             String keyKid = keyNode.get("kid").asText();
@@ -188,17 +230,32 @@ public final class JwtVerifier {
         if (newCache.isEmpty()) {
             throw new IOException("JWKS contained no keys");
         }
-        keyCache = Map.copyOf(newCache);
+        keyCache = new CachedKeys(Map.copyOf(newCache), usableUntil);
     }
 
     private JsonNode fetchJwks() throws Exception {
         log.info("Fetching JWKS from {}", jwksUrl);
         HttpRequest request = HttpRequest.newBuilder(URI.create(jwksUrl)).GET().build();
-        HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> resp = send(request);
         if (resp.statusCode() / 100 != 2) {
             throw new IOException("Failed to fetch JWKS: %s (status: %s)".formatted(resp.body(), resp.statusCode()));
         }
         return mapper.readTree(resp.body());
+    }
+
+    private HttpResponse<String> send(HttpRequest request) throws Exception {
+        // Before JDK 26, HttpRequest#timeout does not cover the response body, so bound the exchange as a whole
+        CompletableFuture<HttpResponse<String>> response =
+                http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            return response.get(fetchTimeout.toNanos(), NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw new HttpTimeoutException("Fetching JWKS took longer than " + fetchTimeout);
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof Exception cause ? cause : e;
+        } finally {
+            response.cancel(true); // releases the connection if the exchange has not completed
+        }
     }
 
     private PublicKey buildRsaKey(JsonNode keyNode) throws Exception {
@@ -218,6 +275,12 @@ public final class JwtVerifier {
             padded += "=";
         }
         return Base64.getDecoder().decode(padded);
+    }
+
+    private record CachedKeys(Map<String, PublicKey> keys, Instant usableUntil) {
+        PublicKey get(String kid) {
+            return Fluxzero.currentTime().isBefore(usableUntil) ? keys.get(kid) : null;
+        }
     }
 
     /**
