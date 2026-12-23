@@ -16,13 +16,22 @@
 
 package io.fluxzero.sdk.test;
 
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.tracking.MessageBatch;
+import io.fluxzero.common.api.tracking.SegmentRange;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
+import io.fluxzero.sdk.configuration.client.LocalClient;
+import io.fluxzero.sdk.publishing.DispatchInterceptor;
+import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.client.LocalTrackingClient;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.web.HandleGet;
@@ -31,9 +40,14 @@ import io.fluxzero.sdk.web.WebResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -126,10 +140,45 @@ class TestHandlerIsolationTest {
     }
 
     @Test
-    void asyncFixtureAllowsTheSameChainOnAConsumerWithMoreThreads() {
-        TestFixture.createAsync(builder(properties("2026.12.21", null)),
-                                new ThreadedEndpoint(), new ThreadedCommandHandler(), new ThreadedStub())
-                .whenWebRequest(WebRequest.get("/threaded").build())
+    void asyncFixtureAllowsTheSameChainOnAConsumerWithMoreThreads() throws InterruptedException {
+        var ready = new CountDownLatch(2);
+        Set<String> trackers = new HashSet<>();
+        var client = new LocalClient(Duration.ofMinutes(10)) {
+            @Override
+            protected GatewayClient createGatewayClient(MessageType type, String topic) {
+                if (type != MessageType.WEBREQUEST) { return super.createGatewayClient(type, topic); }
+                return new LocalTrackingClient(type, topic, Duration.ofMinutes(10)) {
+                    @Override
+                    public CompletableFuture<MessageBatch> read(String trackerId, Long lastIndex,
+                                                               ConsumerConfiguration config) {
+                        synchronized (trackers) {
+                            var result = super.read(trackerId, lastIndex, config);
+                            // Register real claims/waiters in order, including a renewed first read. Both idle
+                            // trackers can split their ranges before the outer blocking request pins either one.
+                            if (config.getName().equals("threaded-http") && trackers.add(trackerId)) { ready.countDown(); }
+                            return result;
+                        }
+                    }
+                };
+            }
+        };
+        var builder = builder(properties("2026.12.21", null)).addDispatchInterceptor(new DispatchInterceptor() {
+            @Override
+            public Message interceptDispatch(Message message, MessageType type, String topic) { return message; }
+
+            @Override
+            public SerializedMessage modifySerializedMessage(SerializedMessage serialized, Message message,
+                                                              MessageType type, String topic) {
+                // Random message-ID routing may send the nested request to the outer request's occupied tracker.
+                serialized.setSegment((EXTERNAL + "/threaded").equals(message.getMetadata().get(WebRequest.urlKey))
+                        ? SegmentRange.MAX_SEGMENT - 1 : 0);
+                return serialized;
+            }
+        }, MessageType.WEBREQUEST);
+        var fixture = TestFixture.createAsync(builder, client,
+                new ThreadedEndpoint(), new ThreadedCommandHandler(), new ThreadedStub());
+        assertTrue(ready.await(5, TimeUnit.SECONDS), "Both HTTP trackers must register their real read claims");
+        fixture.whenWebRequest(WebRequest.get("/threaded").build())
                 .<WebResponse>expectResult(response -> response.getStatus() == 204).expectNoErrors();
     }
 
