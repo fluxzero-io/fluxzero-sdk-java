@@ -119,7 +119,11 @@ class LocalAuthorizationTest {
             user = new MockUser();
             assertResponse(fluxzero, new EmptyRoleRequest(), "handled");
             user = null;
-            assertSkipped(fluxzero, new EmptyRoleRequest());
+            assertThrows(UnauthenticatedException.class,
+                         () -> fluxzero.commandGateway().sendAndWait(new EmptyRoleRequest()));
+            assertThrows(UnauthenticatedException.class,
+                         () -> fluxzero.queryGateway().sendAndWait(new EmptyRoleRequest()));
+            assertEquals(List.of("handled", "handled"), invocations);
         }
     }
 

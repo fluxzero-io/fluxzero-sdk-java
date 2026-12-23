@@ -600,9 +600,23 @@ public class ValidationUtils {
     }
 
     protected static RequiredRole[] getRequiredRoles(Collection<? extends Annotation> annotations) {
-        return annotations.stream().map(ValidationUtils::getRequiredRoles).filter(Objects::nonNull)
+        RequiredRole[] roles = annotations.stream().map(ValidationUtils::getRequiredRoles).filter(Objects::nonNull)
                 .reduce((a, b) -> concat(Arrays.stream(a), Arrays.stream(b))
                         .toArray(RequiredRole[]::new)).orElse(null);
+        // Empty role lists only count when no annotation at this level names roles or sets a user requirement.
+        return roles == null || roles.length > 0 ? roles
+                : annotations.stream().flatMap(a -> userRequirement(a).stream()).toArray(RequiredRole[]::new);
+    }
+
+    /**
+     * Returns what {@link RequiresAnyRole}, or an annotation that carries it, demands without naming a role: any
+     * user, as with {@link RequiresUser}.
+     */
+    private static Optional<RequiredRole> userRequirement(Annotation annotation) {
+        RequiresAnyRole requirement = annotation instanceof RequiresAnyRole a ? a
+                : annotation.annotationType().getAnnotation(RequiresAnyRole.class);
+        return Optional.ofNullable(requirement).map(r -> new RequiredRole(
+                null, throwIfUnauthorized(annotation).orElseGet(r::throwIfUnauthorized), true, false));
     }
 
     static RequiredRole[] getRequiredRoles(Annotation annotation) {
