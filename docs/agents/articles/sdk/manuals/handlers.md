@@ -40,7 +40,8 @@ A reaction that changes a Model sends a command, as here. That keeps one way in 
 | A fact that is not a change of a Model | Publish it with `Fluxzero.publishEvent(new PaymentReceived(orderId))` and handle that type |
 | The Model, the sender, the time | Parameters; see `/docs/sdk/manuals/parameters` |
 
-Every handler class that has a method for an event gets that event; the classes do not know of each other.
+Every handler class that has a method for an event gets that event; the classes do not know of each other. A
+reaction that needs the result of another reaction handles the event that the other one leads to.
 Within one class only the most specific method is called: with a method for `OrderEvent` and one for
 `MarkOrderPaid`, a `MarkOrderPaid` goes to the second only.
 
@@ -96,41 +97,7 @@ decide:
 | Fills a view or a document | Always; writing the same document again changes nothing |
 | Sends mail, or does something else that nobody can recognize | It cannot be excluded. First record the fact in a Model with a command as above and send from the event of that command; a repeat is then only possible when that one handler stops halfway |
 
-The first row, for a handler that marks a refund as paid when the payment provider reports it:
-
-```java
-public class RefundHandler {
-    @HandleEvent
-    void handle(PspRefundCompleted event) {
-        Fluxzero.sendCommandAndWait(new MarkRefundPaid(event.refundId()));
-    }
-}
-
-public record MarkRefundPaid(RefundId refundId) {
-    @Apply
-    Refund apply(Refund refund) {
-        return refund.paid() ? refund : refund.toBuilder().paid(true).build();
-    }
-}
-```
-
-The second time the refund is already paid, the Model stays as it is and no `MarkRefundPaid` event is published.
-With an `@AssertLegal` that throws instead, the second command is refused; that fails the event handler, and the
-failure is logged, see `/docs/sdk/manuals/errors`. Use the rule that throws when a repeat is a mistake of a caller,
-and the `@Apply` that changes nothing when a repeat is normal.
-
-The second row, for a handler that asks the payment provider for the refund:
-
-```java
-@HandleEvent
-void handle(RequestRefund event) {
-    Fluxzero.sendWebRequestAndWait(WebRequest.post("https://psp.example/refunds")
-            .header("Idempotency-Key", event.refundId().toString())
-            .payload(new PspRefund(event.amount())).build());
-}
-```
-
-The key is the ID of the refund, so it is the same every time this event is handled.
+Examples of the first two rows are in `/docs/sdk/deep-dives/handlers`.
 
 ## Options
 
@@ -138,28 +105,15 @@ The key is the ID of the refund, so it is the same every time this event is hand
 | --- | --- |
 | A handler class with its own position in the log, its own threads or its own error handling | `@Consumer(name = "notifications")` on the class; see `/docs/sdk/manuals/consumers` |
 | A handler that is called where the message is sent, in the same thread | `@LocalHandler` on the class or method |
-| A command handler whose result nobody waits for | `@HandleCommand(passive = true)` |
-| A result that comes later, such as from a call that is still running | Return a `CompletableFuture`; the sender gets its value, or its error |
 
 ## Edge cases
 
-- **Changing a Model from a handler.** A handler can apply a payload itself with
-  `Fluxzero.assertAndApply(payload)` instead of sending a command; see `/docs/sdk/manuals/apply`. Sending the
-  command is the standard.
 - **A Model parameter in a command handler.** When the Model does not exist, the command is refused with
   `Not found`. Take the Model as `@Nullable` when the handler has something to do without it, or gives an error of
   its own as in the example.
-- **A passive command handler in a test.** `whenCommand` waits for a result, and a passive handler gives none, so
-  the test fails with a timeout. Send the command with `whenExecuting(fluxzero ->
-  Fluxzero.sendAndForgetCommand(command))`.
-- **A handler that returns a `CompletableFuture`, in a test.** `TestFixture.create()` does not wait for a future
-  that is completed later by another thread: the test fails with `did not receive a dispatch result in time`. Test
-  such a handler with `TestFixture.createAsync()`.
 - **A handler that fails.** A failing event handler does not undo the command that led to the event; the command
   has succeeded and the event stays. What happens to the failed message is set by the error handling of the
   consumer; see `/docs/sdk/manuals/consumers`.
-- **The order between handlers.** Handlers of different classes run independently. A reaction that needs the
-  result of another reaction handles the event that the other one leads to.
 
 ## Do not
 
@@ -189,5 +143,7 @@ import org.springframework.stereotype.Component;
 
 ## More
 
-The other handler annotations (`@HandleNotification`, `@HandleSchedule`, `@HandleError`, `@HandleResult` and the web
-ones) are in `/docs/sdk/handlers`. The Javadoc of `HandleMessage` and `Consumer` lists every option.
+`/docs/sdk/deep-dives/handlers` has the less common situations: a handler that runs a second time, several handlers
+for one command, a passive handler, a result that comes later, and how certain a sent message is. The other handler
+annotations (`@HandleNotification`, `@HandleSchedule`, `@HandleError`, `@HandleResult` and the web ones) are in
+`/docs/sdk/handlers`. The Javadoc of `HandleMessage` and `Consumer` lists every option.

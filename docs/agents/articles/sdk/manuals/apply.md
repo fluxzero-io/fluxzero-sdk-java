@@ -89,8 +89,7 @@ The method takes what it needs as parameters. Nothing is loaded by hand.
 | `@Association("property")` Model | The Model that this property of the command points to |
 
 A Model parameter is found through the property of the command that has the same name as the ID field of that
-Model: `orderId` for `Order`. Use `@Association` only when the property has another name. With two parameters of the
-same Model type, the one without `@Association` is the Model that the command changes.
+Model: `orderId` for `Order`. Use `@Association` only when the property has another name.
 
 A new child reads its parent through the ID in the command:
 
@@ -126,17 +125,6 @@ public record PlaceOrder(@NotNull OrderId orderId, @NotNull @Valid OrderDetails 
 }
 ```
 
-Two Models of the same type:
-
-```java
-public record CopyDetails(@NotNull OrderId orderId, @NotNull OrderId fromOrderId) {
-    @Apply
-    Order apply(Order order, @Association("fromOrderId") Order from) {
-        return order.withDetails(from.details());
-    }
-}
-```
-
 ## Several Models in one command
 
 Write one `@Apply` method per Model that changes. All changes are stored together or not at all, and one event is
@@ -156,40 +144,7 @@ public record RedeemCoupon(@NotNull OrderId orderId, @NotNull CouponId couponId)
 }
 ```
 
-When the number of Models is not fixed, return a collection of Models that were read through a `Graph`:
-
-```java
-public record CancelShipments(@NotNull OrderId orderId) {
-    @Apply
-    List<Shipment> apply(Graph<Order> order) {
-        return order.childModels(Shipment.class).stream().map(shipment -> shipment.withCancelled(true)).toList();
-    }
-}
-```
-
-## A change on the Model
-
-`@Apply` can also be a method of the Model that takes the command. Use it when the Model is the better place to read
-the change, such as one transition that several commands share through an interface. A method that creates the Model
-is `static`.
-
-```java
-@Model
-public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
-    @Apply
-    static Order create(ImportOrder command) {
-        return new Order(command.orderId(), command.customerId(), command.details(), OrderStatus.PAID);
-    }
-
-    @Apply
-    Order apply(ChangeOrderDetails command) {
-        return withDetails(command.details());
-    }
-}
-```
-
-When the command and the Model both have an `@Apply`, the one in the command runs first and the one on the Model
-receives its result.
+When the number of Models is not fixed, return a collection; see `/docs/sdk/deep-dives/apply`.
 
 ## A handler that owns the command
 
@@ -206,41 +161,18 @@ public class Checkout {
 }
 ```
 
-## Options
-
-Leave these at their defaults unless a requirement names them.
-
-| Attribute | Use it to |
-| --- | --- |
-| `conflictPolicy` | Choose what happens when another command changed the Model at the same moment; by default the command is evaluated again on the new state |
-| `ancestorValidation` | `AncestorValidation.DISABLED` takes this change out of the `@AssertLegal(cascade = true)` rules of the Models above |
-| `eventPublication`, `publicationStrategy` | Change whether and how the command is published as event |
-| `automaticHandling` | Switch off the handling without a handler for this change |
-| `graphProjectionCompletion` | Let the result of the command wait for stored Graph projections |
-| `disableCompatibilityCheck` | Switch off the check that the Model exists or does not exist |
-
 ## Edge cases
 
 - **Replay.** `@Apply` runs again whenever the Model is rebuilt from its events. It may only use the command and its
   parameters. Do not search, call another system, read the clock or generate an ID in it. Take the time as
   `Instant` parameter, and generate an ID where the command is created.
-- **Publishing is refused.** A message or metric published from `@Apply` makes the command fail with
-  `FZ-SDK-0011`, and nothing is stored. With `TestFixture.createAsync` the result is a technical error and the
-  details are in the log.
 - **The sender.** Take the sender's ID as `UserId` parameter: it is stored with the event. `Sender` works too and
   gives the user as it was then, but every rebuild has to load that user again for each event.
 - **An empty ID.** When the ID of a Model that `@Apply` needs is `null` in the command, the command fails with a
   `ValidationException`, such as `The ID of the order is required.` For a Model that may be absent, make the
   parameter `@Nullable`.
-- **Changes at the same moment.** The Models that the method receives are part of what is stored together, so a
-  change in between is not overwritten.
 - **Only what is returned changes.** A Model that is a parameter is read. To change it too, return it from an
   `@Apply` method of its own.
-- **A handler that does not take over.** A command is applied twice when its handler has
-  `@LocalHandler(logMessage = true)` or runs in another application. Set
-  `@Apply(automaticHandling = AutomaticModelHandling.DISABLED)` for such a command.
-- **A Model from a collection.** A returned collection may not contain `null`; delete a Model from a `Graph` with
-  `Graph.delete()`.
 
 ## Do not
 
@@ -259,7 +191,6 @@ Leave these at their defaults unless a requirement names them.
 
 ```java
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.modeling.AncestorValidation;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.tracking.handling.Association;
@@ -268,7 +199,7 @@ import jakarta.annotation.Nullable;   // comes with the SDK; any annotation name
 
 ## More
 
-The Javadoc of `io.fluxzero.sdk.persisting.eventsourcing.Apply` has the exact contract for collections, the order of
-command and Model methods, and each option. For conflicts between commands see
-`/docs/sdk/deep-dives/concurrent-commands`. For the same constructs in one application, see
+`/docs/sdk/deep-dives/apply` has the less common forms: a number of Models that is not fixed, two Models of the same
+type, a parent without its ID in the command, `@Apply` on the Model, and the options. Two commands at the same moment
+are in `/docs/sdk/deep-dives/concurrent-commands`. For the same constructs in one application, see
 `/docs/sdk/essentials/example-app`.

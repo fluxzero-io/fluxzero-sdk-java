@@ -31,7 +31,7 @@ public record CancelOrder(@NotNull OrderId orderId) {
 
 The graph is found like a Model parameter: by the ID in the command that has the same name as the ID field of the
 Model. Children are loaded when they are asked for. An `@Apply` method can take a graph too and return the changed
-children; see `/docs/sdk/manuals/apply`.
+children; see `/docs/sdk/deep-dives/apply`.
 
 ## The Models around a Model in a query
 

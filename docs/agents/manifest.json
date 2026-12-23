@@ -7628,6 +7628,52 @@
       ]
     },
     {
+      "path": "/docs/sdk/deep-dives/apply",
+      "title": "@Apply in depth",
+      "summary": "The less common forms of @Apply: a number of Models that is not fixed, two Models of the same type, a parent without its ID in the command, @Apply on the Model, and the options.",
+      "source": "articles/sdk/deep-dives/apply.md",
+      "symbols": [
+        "collection of Models",
+        "bulk change",
+        "Graph.delete",
+        "@Association",
+        "@Apply on the Model",
+        "conflictPolicy",
+        "ModelConflictPolicy",
+        "ancestorValidation",
+        "automaticHandling",
+        "AutomaticModelHandling",
+        "eventPublication",
+        "EventPublication",
+        "publicationStrategy",
+        "EventPublicationStrategy",
+        "graphProjectionCompletion",
+        "disableCompatibilityCheck"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/apply",
+          "description": "Change a Model from a command"
+        },
+        {
+          "path": "/docs/sdk/manuals/intercept-apply",
+          "description": "Replace or split a command"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/assert-legal",
+          "description": "Less common forms of @AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Two commands at the same moment"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/deep-dives/assert-legal",
       "title": "@AssertLegal in depth",
       "summary": "The less common forms of @AssertLegal: a rule about the result, on a field or a returned value, a child that ignores cascade, the order of rules, and checking a command without executing it.",
@@ -7654,6 +7700,45 @@
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
           "description": "Two commands at the same moment"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/handlers",
+      "title": "Handlers in depth",
+      "summary": "The less common situations around handlers: a handler that runs a second time, several handlers for one command, a passive handler, a result that comes later, and how certain a sent message is.",
+      "source": "articles/sdk/deep-dives/handlers.md",
+      "symbols": [
+        "idempotency",
+        "Idempotency-Key",
+        "passive",
+        "@HandleCommand(passive = true)",
+        "CompletableFuture",
+        "Guarantee",
+        "Guarantee.SENT",
+        "Guarantee.STORED",
+        "fluxzero.publishing.defaultGuarantee"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/handlers",
+          "description": "Handlers"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again"
         }
       ]
     },
@@ -8605,8 +8690,20 @@
           "description": "Sign in users"
         },
         {
+          "path": "/docs/sdk/deep-dives/apply",
+          "description": "Less common forms of @Apply"
+        },
+        {
           "path": "/docs/sdk/deep-dives/assert-legal",
           "description": "Less common forms of @AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/handlers",
+          "description": "Less common situations around handlers"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Two commands at the same moment"
         }
       ]
     },
@@ -8649,7 +8746,7 @@
     {
       "path": "/docs/sdk/manuals/apply",
       "title": "@Apply",
-      "summary": "Manual for @Apply: the purpose, create, update, delete and upsert in the command, injectable parameters, several Models in one command, @Apply on the Model, a handler that owns the command, options and edge cases.",
+      "summary": "Manual for @Apply: the purpose, create, update, delete and upsert in the command, injectable parameters, several Models in one command, a handler that owns the command, and edge cases.",
       "source": "articles/sdk/manuals/apply.md",
       "symbols": [
         "Apply",
@@ -8662,11 +8759,7 @@
         "Fluxzero.assertAndApply",
         "@Association",
         "@Nullable",
-        "ModelErrors",
-        "conflictPolicy",
-        "ancestorValidation",
-        "automaticHandling",
-        "disableCompatibilityCheck"
+        "ModelErrors"
       ],
       "links": [
         {
@@ -8676,6 +8769,10 @@
         {
           "path": "/docs/sdk/manuals/assert-legal",
           "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/apply",
+          "description": "Less common forms of @Apply"
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
@@ -8897,6 +8994,10 @@
         {
           "path": "/docs/sdk/manuals/graph-history",
           "description": "The history of a Model"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/apply",
+          "description": "Less common forms of @Apply"
         }
       ]
     },
@@ -9015,13 +9116,16 @@
         "LocalHandler",
         "Fluxzero.sendCommandAndWait",
         "Fluxzero.sendAndForgetCommand",
-        "Fluxzero.publishEvent",
-        "CompletableFuture"
+        "Fluxzero.publishEvent"
       ],
       "links": [
         {
           "path": "/docs/sdk/essentials",
           "description": "What to use for what"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/handlers",
+          "description": "Less common situations around handlers"
         },
         {
           "path": "/docs/sdk/manuals/parameters",

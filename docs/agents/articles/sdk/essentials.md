@@ -172,7 +172,8 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/manuals/configuration` |
 | Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/manuals/json-utils` |
 | Money and other exact decimal values | `Decimal` | `/docs/sdk/manuals/decimal` |
-| Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/manuals/apply` |
+| Change or delete Models when their number is not fixed, such as all shipments of an order | An `@Apply` that returns a collection; to delete, an `@InterceptApply` that returns deleted Graphs | `/docs/sdk/deep-dives/apply` |
+| Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/deep-dives/concurrent-commands` |
 | Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/manuals/constraints` |
 | An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/manuals/errors` |
 | The errors of a domain | One interface per domain with each error as a constant, such as `OrderErrors.notPaid`; a static method when the message needs a value. Rules throw them and tests expect them | `/docs/sdk/essentials/example-app` |
@@ -197,8 +198,8 @@ does ask for one.
 | **Sending and handling messages** | | |
 | Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |
 | Handle all messages about the same thing in order | `@RoutingKey` on the property that identifies it; Model commands do this automatically | `/docs/sdk/manuals/routing-key` |
-| A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/manuals/handlers` |
-| Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/manuals/handlers` |
+| A handler whose result comes later | Return a `CompletableFuture` | `/docs/sdk/deep-dives/handlers` |
+| Observe a command or query without answering it | `passive = true` on the handler annotation | `/docs/sdk/deep-dives/handlers` |
 | A message that may only be handled inside this application | `@LocalOnly` on the payload | `/docs/sdk/manuals/local-handling` |
 | Handle in the thread that sends, without the message log | `@LocalHandler` on a handler class, method or package | `/docs/sdk/manuals/local-handling` |
 | Handle a self-handling payload through the message log instead of locally | `@TrackSelf` on the payload | `/docs/sdk/manuals/local-handling` |
