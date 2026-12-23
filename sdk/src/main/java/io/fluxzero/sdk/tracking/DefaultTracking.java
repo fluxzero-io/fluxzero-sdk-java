@@ -236,12 +236,36 @@ public class DefaultTracking implements Tracking {
                             Stream.of(new SimpleEntry<>(e.getKey(), converted));
                 }).collect(toMap(Entry::getKey, Entry::getValue));
 
-        Registration handlerRegistration = consumers.entrySet().stream()
-                .map(e -> registerConsumerHandlers(e.getKey(), e.getValue(), fluxzero))
-                .reduce(Registration::merge).orElse(Registration.noOp());
-        Registration registration = registrationWithHandlerTypes(handlerRegistration, handlerTypes);
-        shutdownFunction.updateAndGet(r -> r.merge(registration));
-        return registration;
+        List<Registration> activated = new ArrayList<>(consumers.size());
+        try {
+            for (var entry : consumers.entrySet()) {
+                activated.add(registerConsumerHandlers(entry.getKey(), entry.getValue(), fluxzero));
+            }
+            Registration registration = registrationWithHandlerTypes(() -> cancelRegistrations(activated), handlerTypes);
+            shutdownFunction.updateAndGet(previous -> () -> cancelRegistrations(List.of(previous, registration)));
+            return registration;
+        } catch (RuntimeException | Error failure) {
+            try {
+                cancelRegistrations(activated.reversed());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
+    }
+
+    private static void cancelRegistrations(List<Registration> registrations) {
+        Throwable failure = null;
+        for (Registration registration : registrations) {
+            try {
+                registration.cancel();
+            } catch (RuntimeException | Error e) {
+                if (failure == null) { failure = e; }
+                else if (failure != e) { failure.addSuppressed(e); }
+            }
+        }
+        if (failure instanceof RuntimeException e) { throw e; }
+        if (failure instanceof Error e) { throw e; }
     }
 
     private Registration registrationWithHandlerTypes(Registration handlerRegistration, Set<Class<?>> handlerTypes) {
@@ -257,6 +281,18 @@ public class DefaultTracking implements Tracking {
         };
     }
 
+    private static void removeHandlersByIdentity(List<Handler<DeserializingMessage>> active,
+                                                 List<Handler<DeserializingMessage>> removed) {
+        for (var handler : removed) {
+            for (int i = 0; i < active.size(); i++) {
+                if (active.get(i) == handler) {
+                    active.remove(i);
+                    break;
+                }
+            }
+        }
+    }
+
     private void unregisterHandlerTypes(Set<Class<?>> handlerTypes) {
         handlerTypes.forEach(type -> registeredHandlerTypes.computeIfPresent(
                 type, (ignored, count) -> count == 1 ? null : count - 1));
@@ -268,7 +304,17 @@ public class DefaultTracking implements Tracking {
         List<Handler<DeserializingMessage>> activeHandlers =
                 startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
         activeHandlers.addAll(addedHandlers);
-        List<String> retainedTopics = retainTrackingTopics(configuration, activeHandlers, addedHandlers, fluxzero);
+        List<String> retainedTopics;
+        try {
+            retainedTopics = retainTrackingTopics(configuration, activeHandlers, addedHandlers, fluxzero);
+        } catch (RuntimeException | Error failure) {
+            try {
+                unregisterConsumerHandlers(configuration, addedHandlers, List.of());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
         AtomicBoolean cancelled = new AtomicBoolean();
         return () -> {
             if (cancelled.compareAndSet(false, true)) {
@@ -281,13 +327,13 @@ public class DefaultTracking implements Tracking {
     private void unregisterConsumerHandlers(ConsumerConfiguration configuration,
                                             List<Handler<DeserializingMessage>> handlers,
                                             List<String> topics) {
-        releaseTrackingTopics(configuration, topics);
-        Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
-            activeHandlers.removeAll(handlers);
-            if (activeHandlers.isEmpty()) {
-                startedHandlers.remove(configuration);
-            }
-        });
+        cancelRegistrations(List.of(() -> releaseTrackingTopics(configuration, topics), () ->
+                Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
+                    removeHandlersByIdentity(activeHandlers, handlers);
+                    if (activeHandlers.isEmpty()) {
+                        startedHandlers.remove(configuration);
+                    }
+                })));
     }
 
     /**
@@ -515,10 +561,19 @@ public class DefaultTracking implements Tracking {
         Map<String, TopicTracker> activeTopics =
                 startedTopics.computeIfAbsent(configuration, ignored -> new LinkedHashMap<>());
         List<String> retainedTopics = new ArrayList<>();
-        for (String topic : topics) {
-            activeTopics.computeIfAbsent(topic,
-                    t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
-            retainedTopics.add(topic);
+        try {
+            for (String topic : topics) {
+                activeTopics.computeIfAbsent(topic,
+                        t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
+                retainedTopics.add(topic);
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                releaseTrackingTopics(configuration, retainedTopics.reversed());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
         }
         return retainedTopics;
     }
@@ -528,15 +583,18 @@ public class DefaultTracking implements Tracking {
         if (activeTopics == null) {
             return;
         }
+        List<Registration> released = new ArrayList<>();
         for (String topic : topics) {
             TopicTracker tracker = activeTopics.get(topic);
             if (tracker != null && tracker.release()) {
                 activeTopics.remove(topic);
+                released.add(tracker.registration);
             }
         }
         if (activeTopics.isEmpty()) {
             startedTopics.remove(configuration);
         }
+        cancelRegistrations(released);
     }
 
     protected Set<String> trackingTopics(List<Handler<DeserializingMessage>> handlers) {
@@ -577,7 +635,6 @@ public class DefaultTracking implements Tracking {
             if (references > 0) {
                 return false;
             }
-            registration.cancel();
             return true;
         }
     }
@@ -1240,8 +1297,7 @@ public class DefaultTracking implements Tracking {
     @Override
     @Synchronized
     public void close() {
-        shutdownFunction.get().merge(() -> waitForResults(Duration.ofSeconds(2), outstandingRequests))
-                .merge(messageHandlerExecutor::shutdown)
-                .cancel();
+        cancelRegistrations(List.of(shutdownFunction.getAndSet(Registration.noOp()),
+                () -> waitForResults(Duration.ofSeconds(2), outstandingRequests), messageHandlerExecutor::shutdown));
     }
 }
