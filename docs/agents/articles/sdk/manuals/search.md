@@ -77,8 +77,8 @@ the Models below it, so it finds an order by the carrier of one of its shipments
 children.
 
 By default the root and its children are put together at the moment of the search. A filter or a sort on a field first
-puts all candidates together, also when `fetch` asks for only 20. For a root with many children, or one that is
-searched often, let Fluxzero store the composed Graph:
+puts all candidates together, also when `fetch` asks for only 20. On the root of a large tree, let Fluxzero store the
+composed Graph. The Models below it need no option for this:
 
 ```java
 @Model(searchable = true, graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC))
@@ -92,7 +92,8 @@ public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails d
 | `ASYNC` | Stored, updated after the change | A Graph search can be a moment behind |
 | `AWAIT` | Stored | The result of the command waits for the stored Graph, so a Graph search sees the change |
 
-Choose `ASYNC` for a large graph, and `AWAIT` when a screen searches right after a command and must see the result.
+Choose `ASYNC` for the root of a large tree, and `AWAIT` when a screen searches right after a command and must
+see the result.
 
 ## Edge cases
 
@@ -111,7 +112,7 @@ Choose `ASYNC` for a large graph, and `AWAIT` when a screen searches right after
 | Do not | Use instead |
 | --- | --- |
 | Fetch everything and filter, sort or count in Java | The constraints, `sortBy` and `count` of the search |
-| Search a large graph without a stored Graph | `@GraphProjection` on the root |
+| Search a large tree without a stored Graph | `@GraphProjection` on the root of the tree |
 | Search inside `@Apply` | Pass the value in the command, or take a Model as parameter |
 | Search to load one Model by its ID | A Model parameter or `Fluxzero.loadModel(id)` |
 | Leave out the sender in a search for a user's own data | `match(senderId, "customerId")` |

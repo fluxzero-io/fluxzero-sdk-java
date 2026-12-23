@@ -39,7 +39,6 @@ has them, built on `@RequiresAnyRole` of the SDK. The same annotation goes on a 
 | The same for every payload of a feature | The annotation on the package, in `package-info.java` |
 | An exception inside such a package | The annotation on the payload; the most specific one counts |
 | No user needed | `@NoUserRequired` |
-| A different handler for one role than for everyone else, for the same message | Two methods in one handler class: one with `@RequiresAnyRole("admin")`, the other with `@ForbidsAnyRole("admin")` or without a role annotation |
 
 Put `@RequiresUser` on the root package of the application, so that nothing is open by accident.
 
@@ -87,22 +86,14 @@ public record GetMyOrders() implements Request<List<Order>> {
 - **Web endpoints.** A request has no payload class of its own, so there the annotation goes on the endpoint
   method or class: `@NoUserRequired` on a health check in a package with `@RequiresUser`. The commands and queries
   that an endpoint sends keep their own requirements.
-- **Two handlers for one message, by role.** Put them in one class, as two methods with the same parameters:
-  one with `@RequiresAnyRole("admin")`, the other with `@ForbidsAnyRole("admin")` or without a role annotation.
-  The method that fits the sender answers, whatever the order of the methods. In two classes it only works when
-  both annotations have `throwIfUnauthorized = false`; otherwise the sender gets an `UnauthorizedException` from
-  whichever class comes first. With `throwIfUnauthorized = false` on both, a message without a sender is skipped
-  by both and gets no answer.
+- **Event handlers.** These annotations have no effect on an event handler. The command that led to the event was
+  already checked.
 - **Order of the checks.** Authorization runs before validation and before the rules.
 - **Messages that the application sends itself.** A command that a handler sends without a user has the system
   user as its sender. What the system user may do is decided by the user provider of the application.
 - **In a test.** A message without `ByUser` is sent as the system user. A sender without the role is tested with
   `whenCommandByUser(customer, command)`; a message without a sender is described in
   `/docs/sdk/manuals/test-fixture`.
-- **The role of a user in a test.** The standard provider implements `ResolvesUsersById`, so the stored profile
-  determines the role, including when a test passes a constructed `Sender`. Create the profile with a JSON
-  command in `given` before a test that depends on its role. Whole-user metadata belongs to providers that do
-  not implement this standard or explicitly retain compatibility behavior.
 
 ## Do not
 
@@ -118,7 +109,6 @@ public record GetMyOrders() implements Request<List<Order>> {
 ## Types
 
 ```java
-import io.fluxzero.sdk.tracking.handling.authentication.ForbidsAnyRole;
 import io.fluxzero.sdk.tracking.handling.authentication.NoUserRequired;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresUser;
@@ -130,5 +120,5 @@ import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 ## More
 
 The user type and the user provider are in `/docs/sdk/manuals/users`; setting up roles and sign-in is in
-`/docs/sdk/authentication/authorization`. The Javadoc of
-`RequiresAnyRole`, `ForbidsAnyRole` and `ForbidsUser` lists the other annotations.
+`/docs/sdk/authentication/authorization`. `/docs/sdk/deep-dives/authorization` has the less common forms: another
+answer for one role, an annotation with your own roles, a command only without a user, and what a handler may send.

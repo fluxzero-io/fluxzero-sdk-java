@@ -119,17 +119,6 @@ public record ApplyCoupon(@NotNull OrderId orderId, @NotNull CouponId couponId) 
 }
 ```
 
-## An ID that is unique only below a parent
-
-When an ID only has meaning within its owner, such as line 1 of an order, set `parentScoped = true`. The same ID can
-then exist below two parents.
-
-```java
-@Model
-public record Note(@EntityId(parentScoped = true) NoteId noteId, @Parent OrderId orderId, String text) {
-}
-```
-
 ## The ID of the sender
 
 The ID class of users carries `@SenderId`. A parameter of that type in `@Apply`, `@AssertLegal` or a handler method
@@ -146,14 +135,8 @@ public class UserId extends Id<UserProfile> {
 
 ## Edge cases
 
-- **A command that names the Model by its alias.** A command with a property that holds the alias finds the
-  Model, as one with the ID does: `UseVoucher(String code)` finds the voucher whose `@Alias` field has that code.
 - **A `String` as ID.** The type of the ID is what finds the Model for a command and its rules. Use a typed ID,
   also for a Model that is never referred to by another.
-- **A Model with exactly one companion.** A Model that uses the ID of its owner as its own ID, such as the status of
-  an order, puts `@EntityId` and `@Parent` on the same field; see the Javadoc of `EntityId`.
-- **A field that can hold IDs of several types.** Declare it as `Id<?>`; it is then stored with the name of its
-  Model. See the Javadoc of `Id`.
 
 ## Do not
 
@@ -180,6 +163,7 @@ import io.fluxzero.sdk.tracking.handling.authentication.SenderId;
 
 ## More
 
-The Javadoc of `io.fluxzero.sdk.modeling.Id` and `io.fluxzero.sdk.modeling.EntityId` has the exact contract for
-prefixes, case, serialization and parent-scoped IDs. Related manuals: `/docs/sdk/manuals/model`,
+`/docs/sdk/deep-dives/ids` has the less common forms: an ID that is unique only below its owner, one companion Model
+per owner, a field that points to several types, and more about aliases. The Javadoc of `Id` and `EntityId` has the
+exact contract. Related manuals: `/docs/sdk/manuals/model`,
 `/docs/sdk/manuals/parent`.

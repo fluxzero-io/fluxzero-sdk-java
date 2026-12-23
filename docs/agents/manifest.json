@@ -8330,7 +8330,10 @@
         "pathInParent",
         "snapshotPeriod",
         "maxSnapshotCount",
-        "fluxzero.model.namePrefix"
+        "fluxzero.model.namePrefix",
+        "cached",
+        "publicationStrategy",
+        "conflictPolicy"
       ],
       "links": [
         {
@@ -8356,6 +8359,14 @@
         {
           "path": "/docs/sdk/models/migration-testing",
           "description": "Change the storage of a Model that has data"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/apply",
+          "description": "@Apply in depth"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/concurrent-commands",
+          "description": "Two commands on the same Model at the same time"
         }
       ]
     },
@@ -8510,6 +8521,103 @@
         {
           "path": "/docs/sdk/guides/erase-personal-data",
           "description": "Erase personal data"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/ids",
+      "title": "Typed IDs in depth",
+      "summary": "The less common forms of an ID: unique only below its owner, one companion Model per owner, a field that points to several types with Id<?>, a list of aliases and a prefix on an alias.",
+      "source": "articles/sdk/deep-dives/ids.md",
+      "symbols": [
+        "parentScoped",
+        "@EntityId(parentScoped)",
+        "@EntityId(prefix)",
+        "companion Model",
+        "Id<?>",
+        "polymorphic ID",
+        "Alias",
+        "@Alias",
+        "@Alias(prefix)",
+        "AliasCollisionException"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/parent",
+          "description": "@Parent in depth"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/test-fixture",
+      "title": "TestFixture in depth",
+      "summary": "The less common forms of a test: a result in the next step, generated IDs, a stand-in for an outside system, one field or the metadata of a message, beans and properties, errors in a test, and the synchronous versus the asynchronous fixture.",
+      "source": "articles/sdk/deep-dives/test-fixture.md",
+      "symbols": [
+        "TestFixture.createAsync",
+        "getResult",
+        "mapResult",
+        "expectEvent",
+        "expectNoEventsLike",
+        "withBean",
+        "withProperty",
+        "ignoringErrors",
+        "expectError",
+        "whenExecuting"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/web-requests",
+          "description": "Call another HTTP service"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "Test data in JSON files"
+        },
+        {
+          "path": "/docs/sdk/testing/http-authentication",
+          "description": "HTTP Authentication Boundary Testing"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/authorization",
+      "title": "Authorization in depth",
+      "summary": "The less common forms of authorization: another answer for one role, an annotation with the roles of the application, a command only without a user, what a handler may send, and skipping instead of refusing.",
+      "source": "articles/sdk/deep-dives/authorization.md",
+      "symbols": [
+        "ForbidsUser",
+        "@ForbidsUser",
+        "ForbidsAnyRole",
+        "@ForbidsAnyRole",
+        "throwIfUnauthorized",
+        "meta-annotation",
+        "system user"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Who may do what"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/manuals/sending",
+          "description": "Send messages"
         }
       ]
     },
@@ -8938,6 +9046,10 @@
         {
           "path": "/docs/sdk/deep-dives/web",
           "description": "Less common forms of a web endpoint"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/test-fixture",
+          "description": "Less common forms of a test"
         }
       ]
     },
@@ -9039,9 +9151,7 @@
         "Fluxzero.search",
         "searchable",
         "domain state",
-        "immutable record",
-        "persistence",
-        "snapshotPeriod"
+        "immutable record"
       ],
       "links": [
         {
@@ -9093,7 +9203,7 @@
     {
       "path": "/docs/sdk/manuals/ids",
       "title": "Typed IDs",
-      "summary": "Manual for typed IDs: an Id class per Model, @EntityId, generating IDs, meaningful and case-insensitive IDs, references, parent-scoped IDs and the sender ID.",
+      "summary": "Manual for typed IDs: an Id class per Model, @EntityId, generating IDs, meaningful and case-insensitive IDs, a second identifier, references and the sender ID.",
       "source": "articles/sdk/manuals/ids.md",
       "symbols": [
         "Id",
@@ -9102,9 +9212,10 @@
         "io.fluxzero.sdk.modeling.EntityId",
         "Fluxzero.generateId",
         "typed ID",
-        "parentScoped",
         "@SenderId",
-        "case-insensitive ID"
+        "case-insensitive ID",
+        "Alias",
+        "@Alias"
       ],
       "links": [
         {
@@ -9118,6 +9229,10 @@
         {
           "path": "/docs/sdk/manuals/model",
           "description": "@Model"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/ids",
+          "description": "Less common forms of an ID"
         }
       ]
     },
@@ -9175,6 +9290,10 @@
         {
           "path": "/docs/sdk/deep-dives/parent",
           "description": "Less common relations between Models"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/ids",
+          "description": "Less common forms of an ID"
         }
       ]
     },
@@ -9294,7 +9413,6 @@
         "TestFixture",
         "io.fluxzero.sdk.test.TestFixture",
         "TestFixture.create",
-        "TestFixture.createAsync",
         "givenCommands",
         "givenCommandsByUser",
         "whenCommand",
@@ -9331,6 +9449,10 @@
         {
           "path": "/docs/sdk/manuals/assert-legal",
           "description": "@AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/test-fixture",
+          "description": "Less common forms of a test"
         }
       ]
     },
@@ -9515,9 +9637,7 @@
         "NoUserRequired",
         "@NoUserRequired",
         "UnauthorizedException",
-        "UnauthenticatedException",
-        "ForbidsAnyRole",
-        "@ForbidsAnyRole"
+        "UnauthenticatedException"
       ],
       "links": [
         {
@@ -9551,6 +9671,10 @@
         {
           "path": "/docs/sdk/manuals/users",
           "description": "Users and the sender of a message"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/authorization",
+          "description": "Less common forms of authorization"
         }
       ]
     },

@@ -226,7 +226,7 @@ does ask for one.
 | Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/manuals/metrics` |
 | Timing and counts of handlers, searches and commits | Automatic; handle them with `@HandleMetrics` | `/docs/sdk/manuals/metrics` |
 | **Testing** | | |
-| Test with each consumer in its own thread, as the application runs | `TestFixture.createAsync()` | `/docs/sdk/manuals/test-fixture` |
+| Test with each consumer in its own thread, as the application runs | `TestFixture.createAsync()` | `/docs/sdk/deep-dives/test-fixture` |
 | Test an upcaster | `whenUpcasting(...)` | `/docs/sdk/manuals/versioning` |
 
 ## Do not

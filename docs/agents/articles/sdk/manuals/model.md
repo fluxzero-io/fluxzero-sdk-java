@@ -111,14 +111,9 @@ Leave these at their defaults unless a requirement names them.
 | Attribute | Use it to |
 | --- | --- |
 | `searchable` | Make the Model findable with `Fluxzero.search` |
-| `searchSettings` | Choose the collection, the time fields and whether children are part of the search |
 | `graphProjection` | On a root: store the Model with its children as one document, to keep Graph searches fast; see `/docs/sdk/manuals/search` |
 | `name` | Keep the stored name when the class is renamed; the default is the simple class name |
-| `persistence` | Store the current state as a document, besides or instead of the events |
-| `snapshotPeriod` | Take a snapshot every so many events, when a Model has a very long history |
-| `conflictPolicy` | Choose what happens when two commands change the Model at the same moment |
-| `eventPublication`, `publicationStrategy` | Change whether and how applied commands are published as events |
-| `cached` | Switch off caching of the latest state |
+| Storage, snapshots, events and caching | Meet a special requirement; see `/docs/sdk/deep-dives/model-storage` |
 
 ## Edge cases
 
@@ -126,10 +121,6 @@ Leave these at their defaults unless a requirement names them.
   in one application clash. When a class is renamed, set `name` to the old name.
 - **History.** The Model is rebuilt from its events, and its events are the commands that were applied. An older
   shape of a command needs `@Revision` and `@Upcast`; see `/docs/sdk/manuals/versioning`.
-- **`persistence = ModelPersistence.DOCUMENT`.** The Model is then loaded from its stored document instead of from
-  its events. The applied commands are still stored and published as events, so handlers, `previous()` and
-  `revisions()` keep working. Only a Model that also switches off its events with `eventPublication` loses its
-  earlier states.
 - **Annotation processing.** Models are found through an index that is made when the code is compiled. An
   application from the starter app has this switched on.
 - **A list inside a Model.** A list of values without identity of their own, such as tags, is a normal field. A list

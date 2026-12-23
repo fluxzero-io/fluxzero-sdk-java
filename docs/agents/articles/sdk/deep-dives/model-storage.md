@@ -41,6 +41,16 @@ Now only the current state is stored. No event is stored or published, so no eve
 The command itself still goes through the command log, so this does not keep a value out of the logs; for that see
 `/docs/sdk/manuals/protected-data`.
 
+## Other options
+
+| Attribute | Use it to |
+| --- | --- |
+| `snapshotPeriod = 100` | Load a Model with a very long history faster: the state is stored every hundred events |
+| `cached = false` | Switch off caching of the latest state |
+| `publicationStrategy` | Store the events without publishing them, or the reverse; one command can do this on its `@Apply`, see `/docs/sdk/deep-dives/apply` |
+| `conflictPolicy` | Choose what happens when two commands change the Model at the same moment; see `/docs/sdk/deep-dives/concurrent-commands` |
+| `searchSettings` | Choose the collection, the time fields and whether children are part of the search |
+
 ## Which Models a search of an owner finds
 
 `searchable = true` on an owner starts a search that takes in the Models below it. A child is part of it only when
@@ -75,8 +85,8 @@ public record Shipment(@EntityId ShipmentId shipmentId, @Parent(pathInParent = "
   query, see `/docs/sdk/manuals/authorization`.
 - **Snapshots only with events.** `snapshotPeriod` and `ignoreUnknownEvents` on a Model with only `DOCUMENT` stop the
   application at start, with a message that names the Model.
-- **Snapshots.** `snapshotPeriod = 100` stores the state every hundred events, so loading replays at most that many.
-  `maxSnapshotCount` says how many snapshots are kept, `1` by default; a negative number keeps all.
+- **How many snapshots.** `maxSnapshotCount` says how many snapshots are kept, `1` by default; a negative number
+  keeps all.
 - **The stored name.** A Model is stored under `name`, by default the simple class name. Applications that share a
   namespace set `fluxzero.model.namePrefix`, for example `billing`, so `Invoice` is stored as `billingInvoice`. Do
   not change the name or the prefix once there is data, unless the data is migrated.

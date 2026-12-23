@@ -117,16 +117,11 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 
 ## Edge cases
 
-- **An unexpected exception.** When a handler throws where no error was expected, the failure names the exception
-  and its message, and the trace shows the handler as `failed with` that exception. The exception itself is the
-  cause of the assertion error.
 - **A message without a sender.** A `when` or `given` without `ByUser` sends as the system user. To test what
   happens without a user, pass no user: `fixture.whenCommandByUser((User) null, command)`. A payload that requires
   a user is then refused with an `UnauthenticatedException`.
-- **Types in JSON.** The short name in `@class` works because the application registers its types with
-  `@RegisterType`, as the starter application does. Without that registration, give the full class name, such as
-  `com.example.shop.ordering.api.PlaceOrder`. When two types have the same short name, add the last part of the
-  package: `ordering.api.PlaceOrder`.
+- **An event handler that fails.** The command still succeeds, so a test with only `expectEvents` passes. Add
+  `expectNoErrors()` when an event handler is part of the test.
 - **Synchronous and asynchronous.** `TestFixture.create` runs every handler in the thread of the test.
   `TestFixture.createAsync` runs them as the application does, each consumer in its own thread; use it for
   behaviour that depends on that.
@@ -158,5 +153,6 @@ import org.junit.jupiter.api.Test;
 ## More
 
 The Javadoc of `Given`, `When` and `Then` lists every method, among them documents, schedules, web requests,
-metrics and custom topics. The testing articles under `/docs/sdk/testing` go deeper into web, sockets and longer
-scenarios.
+metrics and custom topics. `/docs/sdk/deep-dives/test-fixture` has the less common forms: a result in the next step,
+a stand-in for an outside system, beans and properties, errors, and the asynchronous fixture. The articles under
+`/docs/sdk/testing` go deeper into web, sockets and longer scenarios.

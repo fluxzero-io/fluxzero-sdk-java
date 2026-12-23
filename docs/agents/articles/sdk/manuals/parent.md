@@ -115,7 +115,7 @@ public record GiftCard(@EntityId GiftCardId giftCardId,
 
 ## Edge cases
 
-- **An ID that is unique only below the owner.** Use `@EntityId(parentScoped = true)`; see `/docs/sdk/manuals/ids`.
+- **An ID that is unique only below the owner.** Use `@EntityId(parentScoped = true)`; see `/docs/sdk/deep-dives/ids`.
 - **On a scheduled payload.** A `@Parent` on the ID field of a scheduled command or schedule cancels it when that
   Model is deleted: `public record ExpireOrder(@Parent OrderId orderId)`.
 - **Deleting for good.** `deleteOnParentDeletion` counts when `@Apply` returns `null`. A plan with

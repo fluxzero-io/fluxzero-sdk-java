@@ -67,6 +67,8 @@ difference.
 
 ## Edge cases
 
+- **Two types with the same short name.** Add the last part of the package: `ordering.api.PlaceOrder`. An application
+  that does not register its types with `@RegisterType` needs the full class name.
 - **A body of a web request has no `@class`.** It is what a caller sends, and the endpoint decides the type.
 - **A file that is not found** fails the test with `File not found` and the path.
 - **A file of the wrong type as expectation** fails with a message that the result has an unexpected type.
