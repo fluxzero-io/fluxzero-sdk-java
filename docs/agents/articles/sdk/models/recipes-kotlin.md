@@ -210,7 +210,7 @@ A child-stored `primary` flag is a valid alternative when that better expresses 
 
 | Intent | API | Boundary |
 | --- | --- | --- |
-| Preview immediate legality | `Fluxzero.assertLegal(command)` | Interceptors and before-assertions, no applies/commit |
+| Check whether an action is allowed now | `Fluxzero.assertLegal(command)` | Throws what executing it would throw, except from `afterHandler` rules; stores and publishes nothing |
 | Execute a local Model action | `Fluxzero.assertAndApply(command)` | Full Model pipeline; one atomic multi-Model action |
 | Dispatch a command and await its result | `Fluxzero.sendCommandAndWait(command)` | Normal dispatch, routing and handler selection |
 | Apply specifically to one Model | `graph.assertAndApply(command)` | Selected writes and Model-owned handlers; all applicable command assertions |

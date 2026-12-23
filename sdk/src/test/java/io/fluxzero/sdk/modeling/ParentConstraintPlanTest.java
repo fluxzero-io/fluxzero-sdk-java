@@ -228,7 +228,15 @@ class ParentConstraintPlanTest {
         if (capacity && !initiallyAllowed) { fixture.givenCommands(new CreateChild("blocker", "destination")); }
         assertTrue(polling.await(5, TimeUnit.SECONDS));
         SelectChild command = new SelectChild("a", "b", "destination");
-        fixture.whenExecuting(fc -> Fluxzero.assertLegal(command)).expectSuccessfulResult();
+        // Loads the candidates into the cache; the check refuses what sending the command would refuse at this point.
+        var check = fixture.whenExecuting(fc -> Fluxzero.assertLegal(command));
+        if (initiallyAllowed) {
+            check.expectSuccessfulResult();
+        } else {
+            check.expectExceptionalResult(capacity
+                    ? ModelErrors.maxChildrenExceeded(Root.class, Child.class) : ModelErrors.parentNotFound(Root.class));
+        }
+        check.expectNoEvents();
         Object change = capacity
                 ? initiallyAllowed ? new CreateChild("blocker", "destination") : new DeleteChild("blocker")
                 : initiallyAllowed ? new DeleteRoot("destination") : new CreateRoot("destination");

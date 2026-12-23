@@ -400,7 +400,8 @@ public interface FluxzeroBuilder extends FluxzeroConfiguration {
     FluxzeroBuilder disableMessageCorrelation();
 
     /**
-     * Disables payload validation.
+     * Disables payload validation, both before handlers are invoked and by {@link Fluxzero#assertLegal(Object)} and
+     * {@link Fluxzero#assertAndApply(Object)}.
      */
     FluxzeroBuilder disablePayloadValidation();
 
