@@ -193,6 +193,11 @@ public @interface Parent {
      * or a model which must remain independently addressable after this parent disappears. The policy is per edge:
      * another owning parent may still cascade deletion to the same child. This setting does not prevent parent
      * deletion or relax Graph cycle checks.
+     * <p>
+     * The policy applies to logical deletion only. A hard deletion planned with
+     * {@link io.fluxzero.common.api.modeling.ModelDeletionCascade#DESCENDANTS} follows every parent relationship and
+     * therefore also erases a child that has this set to {@code false}. Inspect the plan, and detach the child or
+     * delete exact models with {@link io.fluxzero.common.api.modeling.ModelDeletionCascade#NONE} when it must remain.
      */
     boolean deleteOnParentDeletion() default true;
 

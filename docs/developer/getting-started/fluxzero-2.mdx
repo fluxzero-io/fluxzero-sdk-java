@@ -2682,7 +2682,7 @@ Replicas of the same logical command owner share a consumer position and divide 
 
 #### Calling the pipeline from your own handler
 
-Keep an explicit handler when it has real work to coordinate. Invoke the Model pipeline with `Fluxzero.assertAndApply(command)` rather than manually loading and updating each Model. Disable the automatic entry point for that command when the explicit handler owns it. The same command can still contain its applies:
+Keep an explicit handler when it has real work to coordinate. Invoke the Model pipeline with `Fluxzero.assertAndApply(command)` rather than manually loading and updating each Model. A non-passive command handler in the same application takes the command over: automatic handling then leaves it alone, so the handler decides whether the applies run. Disable the automatic entry point as well when the handler lives in another application than the one that registers the command. The same command can still contain its applies:
 
 <Tabs syncKey="language">
 <TabItem label="Java">

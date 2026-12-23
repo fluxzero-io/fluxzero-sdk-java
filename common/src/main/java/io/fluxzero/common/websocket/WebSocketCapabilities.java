@@ -109,6 +109,14 @@ public final class WebSocketCapabilities {
                 .anyMatch("1"::equals);
     }
 
+    /** A tracking client that can decode compact mixed result batches advertises version 1. */
+    public static final String MIXED_TRACKING_RESULTS_HEADER = "Fluxzero-Mixed-Tracking-Results";
+
+    /** Missing and unknown versions retain the original result encoding. */
+    public static boolean supportsMixedTrackingResults(Map<String, List<String>> headers) {
+        return getHeaderValue(headers, MIXED_TRACKING_RESULTS_HEADER).filter("1"::equals).isPresent();
+    }
+
     /** Filter languages accepted by the server, including live refresh and independent scan/idle boundaries. */
     public static final String CONSUMER_FILTER_VERSIONS_HEADER = "Fluxzero-Consumer-Filter-Versions";
 

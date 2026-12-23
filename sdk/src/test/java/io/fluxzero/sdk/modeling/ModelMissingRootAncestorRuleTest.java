@@ -37,7 +37,7 @@ class ModelMissingRootAncestorRuleTest {
     TestFixture fixture(boolean async) {
         fixture = async ? TestFixture.createAsync() : TestFixture.create();
         fixture.givenCommands(new Join("m", false), new Join("s", true), new Lend("l", "m"), new Lend("ls", "s"),
-                              new OpenDesk("d"));
+                              new OpenDesk("d"), new CreateTag("t", "alias"));
         calls.clear();
         return fixture;
     }
@@ -53,6 +53,31 @@ class ModelMissingRootAncestorRuleTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void modelRuleIsSkippedWhenItsModelDoesNotExist(boolean async) {
         fixture(async).whenCommand(new Extend("ghost")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
+        assertEquals(List.of(), calls);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void rulesAreSkippedWhenTheIdIsOnlyAnAliasOfAnotherModelType(boolean async) {
+        fixture(async).whenCommand(new Renew("alias")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
+        fixture.whenCommand(new Extend("alias")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
+        assertEquals(List.of(), calls);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void creationUnderAnAliasOfAnotherModelTypeSkipsTheRuleLikeAnyCreation(boolean async) {
+        fixture(async).whenCommand(new OpenChecked("unused")).expectSuccessfulResult().expectNoErrors();
+        fixture.whenCommand(new OpenChecked("alias")).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> {
+                    assertEquals(new Desk("alias", 0), fc.modelRepository().load("alias", Desk.class).get());
+                    assertEquals(new Tag("t", "alias"), fc.modelRepository().load("t", Tag.class).get());
+                });
+        assertEquals(List.of(), calls);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anotherExistingTargetKeepsTheErrorBesideAnAliasOfAnotherModelType(boolean async) {
+        fixture(async).whenCommand(new AuditAndLend("d", "alias")).expectExceptionalResult(Exception.class)
+                .expectNoEvents();
         assertEquals(List.of(), calls);
     }
 
@@ -95,6 +120,18 @@ class ModelMissingRootAncestorRuleTest {
     }
     @Model(searchable = false)
     record Desk(@EntityId String deskId, int audits) {}
+    @Model(searchable = false)
+    record Tag(@EntityId String tagId, @Alias String label) {}
+    record CreateTag(String tagId, String label) { @Apply Tag apply() { return new Tag(tagId, label); } }
+    record OpenChecked(String deskId) {
+        @AssertLegal void assertMemberNotSuspended(Member member) { check("open", member); }
+        @Apply Desk apply() { return new Desk(deskId, 0); }
+    }
+    record AuditAndLend(String deskId, String loanId) {
+        @AssertLegal void assertMemberNotSuspended(Member member) { check("both", member); }
+        @Apply Desk apply(Desk desk) { return new Desk(deskId, desk.audits() + 1); }
+        @Apply Loan apply() { return new Loan(loanId, null, 0); }
+    }
     record Join(String memberId, boolean suspended) { @Apply Member apply() { return new Member(memberId, suspended); } }
     record Lend(String loanId, String memberId) { @Apply Loan apply() { return new Loan(loanId, memberId, 0); } }
     record OpenDesk(String deskId) { @Apply Desk apply() { return new Desk(deskId, 0); } }

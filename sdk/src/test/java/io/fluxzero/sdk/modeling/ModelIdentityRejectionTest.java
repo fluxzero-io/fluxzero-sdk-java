@@ -15,7 +15,9 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.common.MessageType;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
@@ -33,11 +35,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Writing a Model under a blank ID, or under an ID that another Model type already uses, is refused with a functional
@@ -206,6 +210,33 @@ class ModelIdentityRejectionTest {
     void anEventSourcedModelUnderAnAliasOfAnotherModelIsUnaffected(boolean async) {
         fixture(async).givenCommands(new CreateTagged(new TaggedId("t1"), "k"))
                 .whenCommand(new CreateShipment(new ShipmentId("k"))).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @Test
+    void aCreationInTheBatchThatGaveAnotherModelTheAliasIsUnaffected() {
+        // Inside a message batch the creation reads its target from the store, where the ID resolves through the
+        // alias that an earlier message of the batch gave to a Model of another type.
+        try (Fluxzero app = application(LocalClient.newInstance(), Map.of())) {
+            app.apply(fz -> {
+                var messages = Stream.of("first", "second").map(value -> {
+                    var message = new DeserializingMessage(new Message(value), MessageType.COMMAND, fz.serializer());
+                    message.getSerializedObject().setSegment(17);
+                    return message;
+                }).toList();
+                DeserializingMessage.forEachInBatch(messages, message -> {
+                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
+                        fz.executeModelCommit(Message.asMessage(new CreateTagged(new TaggedId("t1"), "k"))).join();
+                    } else {
+                        fz.executeModelCommit(Message.asMessage(new CreateShipment(new ShipmentId("k")))).join();
+                    }
+                });
+                return null;
+            });
+            assertEquals(new Shipment(new ShipmentId("k")),
+                         app.apply(fz -> Fluxzero.loadModel(new ShipmentId("k")).get()));
+            assertEquals(new Tagged(new TaggedId("t1"), "k"),
+                         app.apply(fz -> Fluxzero.loadModel(new TaggedId("t1")).get()));
+        }
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})

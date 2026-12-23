@@ -36,6 +36,7 @@ import io.fluxzero.common.api.tracking.ReadFromIndexResult;
 import io.fluxzero.common.api.tracking.ReadResult;
 import io.fluxzero.common.api.tracking.ResetPosition;
 import io.fluxzero.common.api.tracking.StorePosition;
+import io.fluxzero.common.api.tracking.MixedTrackingResultCodec;
 import io.fluxzero.common.api.tracking.TrackingWebSocketCodec;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.websocket.WebSocketPayloadCodec;
@@ -94,7 +95,13 @@ public class WebsocketTrackingClient extends AbstractWebsocketClient implements 
 
     @Override
     protected List<? extends WebSocketPayloadCodec> payloadCodecs() {
-        return List.of(TrackingWebSocketCodec.INSTANCE);
+        return List.of(TrackingWebSocketCodec.INSTANCE, MixedTrackingResultCodec.DECODER);
+    }
+
+    @Override
+    protected boolean supportsMixedTrackingResults() {
+        // A subclass can replace the transport independently of the payload codecs.
+        return getClass() == WebsocketTrackingClient.class;
     }
 
     public WebsocketTrackingClient(String endPointUrl, WebSocketClient client, MessageType type, String topic) {
