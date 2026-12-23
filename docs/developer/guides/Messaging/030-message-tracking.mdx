@@ -57,10 +57,13 @@ Cancellation waits at most one second per group of tracker threads. If handler p
 cancellation returns, the uncertain batch is left for replay, including work that may already have produced effects.
 
 A handler may cancel its own registration, for example after a one-time task. If that is the consumer's only
-registration, the active batch still finishes and its position is stored. The batch is delivered again if another
-registration of the consumer was cancelled during that batch, or if the handler closes tracking or the Fluxzero
-instance instead. If other registrations remain, the consumer continues without the cancelled handler, which does not
-receive the rest of the batch.
+registration, the active batch still finishes and its position is stored. The batch is delivered again if the handler
+closes tracking or the Fluxzero instance instead.
+
+If other registrations remain, the consumer continues without the cancelled handler, which does not receive the rest of
+the batch. If the consumer then also stops during that batch, for example because all its registrations are cancelled
+together, the batch is delivered again to every handler that is registered later. Register handlers together to give
+them one registration, which lets the active batch finish with all of them.
 
 Closing the client gives outstanding terminal releases a bounded grace period before closing the transport.
 The caching wrapper and WebSocket tracking client each wait at most two seconds; an already completed release

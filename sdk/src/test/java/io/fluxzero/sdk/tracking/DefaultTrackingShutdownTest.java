@@ -222,6 +222,88 @@ class DefaultTrackingShutdownTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchIsReplayedWhenAnotherThreadCancelsAllRegistrationsDuringTheBatch(boolean closeTracking)
+            throws Exception {
+        SlowEventHandler first = new SlowEventHandler();
+        SlowEventHandler second = new SlowEventHandler();
+        SlowEventHandler firstReplacement = new SlowEventHandler();
+        SlowEventHandler secondReplacement = new SlowEventHandler();
+        List.of(first, firstReplacement, secondReplacement).forEach(SlowEventHandler::releaseFirstEvent);
+        var fluxzero = fixture(false).getFluxzero();
+        var client = fluxzero.client().getTrackingClient(MessageType.EVENT);
+        try {
+            Registration firstRegistration = fluxzero.registerHandlers(first);
+            Registration secondRegistration = fluxzero.registerHandlers(second);
+            fluxzero.eventGateway().publish(Guarantee.STORED, 1, 2).get(2, TimeUnit.SECONDS);
+            second.awaitFirstEventStarted();
+            client.storePosition(second.consumerName, new int[]{0, 128}, 0L).get(2, TimeUnit.SECONDS);
+            Runnable cancelAll = closeTracking ? () -> {
+                firstRegistration.cancel();
+                fluxzero.tracking(MessageType.EVENT).close();
+            } : firstRegistration.merge(secondRegistration)::cancel;
+            try (var stop = new TestTask(cancelAll::run, second::releaseFirstEvent)) {
+                // The first handler is gone by now, while the tracker still gets time to finish the batch.
+                stop.awaitBlockedIn(DefaultTracker.class, "awaitCancellation", Duration.ofSeconds(1));
+                second.releaseFirstEvent();
+                stop.awaitCompletion(Duration.ofSeconds(2));
+            }
+            assertEquals(List.of(1), first.handledEvents);
+            assertEquals(List.of(1, 2), second.handledEvents);
+            assertEquals(0L, client.getPosition(second.consumerName)
+                    .lowestIndexForSegment(new int[]{0, 128}).orElseThrow(), "The first handler missed an event");
+
+            if (!closeTracking) {
+                fluxzero.registerHandlers(firstReplacement);
+                fluxzero.registerHandlers(secondReplacement);
+                assertTrue(firstReplacement.bothEventsHandled.await(2, TimeUnit.SECONDS));
+            }
+        } finally {
+            second.releaseFirstEvent();
+            fluxzero.close(true);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchKeepsItsPositionWhenOnlyOneRegistrationIsCancelled(boolean stopTracker) throws Exception {
+        SlowEventHandler removed = new SlowEventHandler();
+        SlowEventHandler remaining = new SlowEventHandler();
+        removed.releaseFirstEvent();
+        CountDownLatch trackerStopped = new CountDownLatch(1);
+        var fluxzero = fixture(false, stopListener(trackerStopped)).getFluxzero();
+        var client = fluxzero.client().getTrackingClient(MessageType.EVENT);
+        try {
+            Registration removedRegistration = fluxzero.registerHandlers(removed);
+            Registration remainingRegistration = fluxzero.registerHandlers(remaining);
+            if (stopTracker) {
+                // Stops one tracker only: the remaining registration still owns the consumer.
+                remaining.onFirstEvent = () -> DefaultTracker.currentTracker().orElseThrow().cancel();
+            }
+            fluxzero.eventGateway().publish(Guarantee.STORED, 1, 2).get(2, TimeUnit.SECONDS);
+            remaining.awaitFirstEventStarted();
+            client.storePosition(remaining.consumerName, new int[]{0, 128}, 0L).get(2, TimeUnit.SECONDS);
+            removedRegistration.cancel();
+            remaining.releaseFirstEvent();
+            assertTrue(remaining.bothEventsHandled.await(2, TimeUnit.SECONDS));
+            if (!stopTracker) {
+                // The next batch proves that the previous one has stored its position.
+                fluxzero.eventGateway().publish(Guarantee.STORED, 3, 4).get(2, TimeUnit.SECONDS);
+                assertTrue(remaining.thirdEventHandled.await(2, TimeUnit.SECONDS));
+                remainingRegistration.cancel();
+            }
+            assertTrue(trackerStopped.await(2, TimeUnit.SECONDS));
+            assertEquals(List.of(1), removed.handledEvents);
+            assertEquals(stopTracker ? List.of(1, 2) : List.of(1, 2, 3, 4), remaining.handledEvents);
+            assertEquals(remaining.lastIndex, client.getPosition(remaining.consumerName)
+                    .lowestIndexForSegment(new int[]{0, 128}).orElseThrow());
+        } finally {
+            remaining.releaseFirstEvent();
+            fluxzero.close(true);
+        }
+    }
+
     @Test
     void workFromAnEarlierBatchDoesNotKeepThePositionOfTheActiveBatch() throws Exception {
         CountDownLatch trackerStopped = new CountDownLatch(1);

@@ -108,6 +108,8 @@ public class DefaultTracker implements Runnable, Registration {
     private final FlowRegulator flowRegulator;
     private final MetricsGateway metricsGateway;
     private final AtomicBoolean cancellationRequested = new AtomicBoolean();
+    /** Set when the consumer is stopped as a whole, unlike a stop of only this tracker. */
+    private volatile boolean consumerCancelled;
     private final AtomicBoolean cancellationCompleted = new AtomicBoolean();
     private final AtomicBoolean disconnectRequested = new AtomicBoolean();
     private final CompletableFuture<Void> termination = new CompletableFuture<>();
@@ -278,7 +280,10 @@ public class DefaultTracker implements Runnable, Registration {
 
         private void cancel(boolean handlersKept) {
             // Stop every tracker from fetching another batch before awaiting any batch that is already processing.
-            trackers.forEach(DefaultTracker::requestCancellation);
+            trackers.forEach(tracker -> {
+                tracker.consumerCancelled = true;
+                tracker.requestCancellation();
+            });
             long threadStopDeadline = System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos();
             trackers.forEach(tracker -> tracker.awaitCancellation(threadStopDeadline, handlersKept));
         }
@@ -565,7 +570,7 @@ public class DefaultTracker implements Runnable, Registration {
     private void storePosition(Long index, int[] segment) {
         if (index != null) {
             lastProcessedIndex = index;
-            if (autoStorePosition) {
+            if (autoStorePosition && !missedByRemovedHandler()) {
                 if (tracker.getConfiguration().clientControlledIndex()) {
                     storeClientControlledPosition(index, segment);
                 } else {
@@ -573,6 +578,15 @@ public class DefaultTracker implements Runnable, Registration {
                 }
             }
         }
+    }
+
+    /**
+     * True if the consumer stops while a handler was removed during this batch. That handler did not receive the rest
+     * of the batch, and no later batch follows for the remaining handlers, so the batch must stay eligible for replay.
+     * While the consumer keeps running, a removed handler deliberately misses the rest of the batch.
+     */
+    private boolean missedByRemovedHandler() {
+        return consumerCancelled && handlerRemovals() != handlerRemovalsBeforeBatch;
     }
 
     private void storePositionSynchronously(Long index, int[] segment) {
@@ -690,8 +704,7 @@ public class DefaultTracker implements Runnable, Registration {
         } finally {
             if (trackerThread != null && trackerThread.isAlive()) {
                 if (processing && consumer instanceof HandlerConsumer
-                    && !(handlersKept && isCalledFromActiveBatch(trackerThread)
-                         && handlerRemovals() == handlerRemovalsBeforeBatch)) {
+                    && !(handlersKept && isCalledFromActiveBatch(trackerThread))) {
                     // Handler resources may now be released. Keep the uncertain batch eligible for replay.
                     autoStorePosition = false;
                 }
