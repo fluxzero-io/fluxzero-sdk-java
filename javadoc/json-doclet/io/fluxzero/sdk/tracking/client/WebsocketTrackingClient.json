@@ -666,6 +666,20 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "supportsMixedTrackingResults",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient#supportsMixedTrackingResults",
+    "returnType" : "boolean",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.WebsocketTrackingClient#toString",
     "returnType" : "java.lang.String",

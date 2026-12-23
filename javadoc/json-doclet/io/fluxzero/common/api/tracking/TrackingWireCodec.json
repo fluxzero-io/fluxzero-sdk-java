@@ -77,7 +77,7 @@
     "name" : "MAX_BATCH_SIZE",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec.MAX_BATCH_SIZE",
     "type" : "int",
-    "modifiers" : [ "final", "private", "static" ],
+    "modifiers" : [ "final", "static" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : 1000000
@@ -85,7 +85,7 @@
     "name" : "MAX_COLLECTION_SIZE",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec.MAX_COLLECTION_SIZE",
     "type" : "int",
-    "modifiers" : [ "final", "private", "static" ],
+    "modifiers" : [ "final", "static" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : 2000000
@@ -93,7 +93,7 @@
     "name" : "MAX_VALUE_BYTES",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec.MAX_VALUE_BYTES",
     "type" : "int",
-    "modifiers" : [ "final", "private", "static" ],
+    "modifiers" : [ "final", "static" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : 536870912
@@ -392,7 +392,7 @@
     "name" : "hasRoutes",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#hasRoutes",
     "returnType" : "boolean",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -405,10 +405,26 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "readPage",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#readPage",
+    "returnType" : "io.fluxzero.common.api.tracking.MessageBatch",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.common.api.internal.BinaryWire.Reader",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "readPosition",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#readPosition",
     "returnType" : "io.fluxzero.common.api.tracking.Position",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -424,7 +440,7 @@
     "name" : "readResultWireSize",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#readResultWireSize",
     "returnType" : "long",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -522,10 +538,31 @@
     "varArgs" : false,
     "documentation" : "Encodes routed native envelopes only for a peer that explicitly supports them. "
   }, {
+    "name" : "writePage",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#writePage",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "output",
+      "type" : "io.fluxzero.common.api.internal.BinaryWire.Writer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "batch",
+      "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "writePosition",
     "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#writePosition",
     "returnType" : "void",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "static" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -536,6 +573,27 @@
     }, {
       "name" : "position",
       "type" : "io.fluxzero.common.api.tracking.Position",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "writeResultHeader",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.TrackingWireCodec#writeResultHeader",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "output",
+      "type" : "io.fluxzero.common.api.internal.BinaryWire.Writer",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "result",
+      "type" : "io.fluxzero.common.api.RequestResult",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

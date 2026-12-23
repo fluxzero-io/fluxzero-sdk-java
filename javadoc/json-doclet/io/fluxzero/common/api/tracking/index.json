@@ -70,6 +70,11 @@
     "qualifiedName" : "io.fluxzero.common.api.tracking.MessageBatch$Metric",
     "kind" : "class"
   }, {
+    "file" : "MixedTrackingResultCodec.json",
+    "name" : "MixedTrackingResultCodec",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec",
+    "kind" : "enum"
+  }, {
     "file" : "Position.json",
     "name" : "Position",
     "qualifiedName" : "io.fluxzero.common.api.tracking.Position",

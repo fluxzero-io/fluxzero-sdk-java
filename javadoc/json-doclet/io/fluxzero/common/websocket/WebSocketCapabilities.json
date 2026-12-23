@@ -50,6 +50,14 @@
     "documentation" : "Highest native message envelope version this peer can read, including packed Model-event blocks. ",
     "constantValue" : "Fluxzero-Message-Envelope-Version"
   }, {
+    "name" : "MIXED_TRACKING_RESULTS_HEADER",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.MIXED_TRACKING_RESULTS_HEADER",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : "A tracking client that can decode compact mixed result batches advertises version 1. ",
+    "constantValue" : "Fluxzero-Mixed-Tracking-Results"
+  }, {
     "name" : "MODEL_IDENTITY_SELECTION_VERSION_HEADER",
     "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities.MODEL_IDENTITY_SELECTION_VERSION_HEADER",
     "type" : "java.lang.String",
@@ -501,6 +509,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Missing or unknown capability versions never permit live migration materialization. "
+  }, {
+    "name" : "supportsMixedTrackingResults",
+    "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#supportsMixedTrackingResults",
+    "returnType" : "boolean",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "headers",
+      "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Missing and unknown versions retain the original result encoding. "
   }, {
     "name" : "supportsModelIdentitySelection",
     "qualifiedName" : "io.fluxzero.common.websocket.WebSocketCapabilities#supportsModelIdentitySelection",

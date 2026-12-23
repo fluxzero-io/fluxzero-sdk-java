@@ -991,7 +991,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Creates a bounded, non-mutating plan for an explicit model hard deletion.\n <p>\n A descendant cascade must be planned and confirmed before execution. The returned published-event count makes\n clear that globally published events are outside the model-stream erasure boundary.\n Descendants include retained deleted-parent lineage after nested logical cascades, but not earlier ordinary\n detachments or moves. Inspect the plan before confirming it: upgrading cannot reconstruct missing lineage\n markers written by older store implementations.\n"
+    "documentation" : " Creates a bounded, non-mutating plan for an explicit model hard deletion.\n <p>\n A descendant cascade must be planned and confirmed before execution. The returned published-event count makes\n clear that globally published events are outside the model-stream erasure boundary.\n Descendants include retained deleted-parent lineage after nested logical cascades, but not earlier ordinary\n detachments or moves. The selection is independent of\n {@link io.fluxzero.sdk.modeling.Parent#deleteOnParentDeletion()}: a child that survives logical deletion of its\n parent is still part of a descendant plan, and the plan's {@code externallySharedModelCount}\n counts selected descendants that also have a parent outside the selection. Inspect the plan before confirming it: upgrading cannot reconstruct missing lineage\n markers written by older store implementations.\n"
   }, {
     "name" : "planDeletion",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.ModelRepository#planDeletion",

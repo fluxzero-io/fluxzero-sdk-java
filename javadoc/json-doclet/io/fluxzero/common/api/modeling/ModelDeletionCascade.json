@@ -53,7 +53,7 @@
     "name" : "DESCENDANTS",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelDeletionCascade.DESCENDANTS",
     "annotations" : [ ],
-    "documentation" : " Select the requested model and every current or parent-deletion-detached descendant.\n"
+    "documentation" : " Select the requested model and every current or parent-deletion-detached descendant.\n <p>\n This scope follows every parent relationship, whatever its logical deletion policy: a child whose relationship\n does not delete it with its parent, and everything below that child, is selected as well. The plan reports\n selected descendants that still have a parent outside the selection in\n the {@code externallySharedModelCount} of the {@link ModelDeletionPlan}. To keep such a child, detach it before\n planning or delete the other models one by one with {@link #NONE}.\n"
   }, {
     "name" : "NONE",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelDeletionCascade.NONE",

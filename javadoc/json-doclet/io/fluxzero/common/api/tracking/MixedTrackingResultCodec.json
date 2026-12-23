@@ -1,0 +1,206 @@
+{
+  "name" : "MixedTrackingResultCodec",
+  "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec",
+  "packageName" : "io.fluxzero.common.api.tracking",
+  "kind" : "enum",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " Response-only extension for a binary batch containing both reads and tracking control results.\n A peer must explicitly advertise support before the server selects the encoder. Pure reads keep\n their original representation. A single unsupported result leaves the whole batch to the normal codec.\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Enum<io.fluxzero.common.api.tracking.MixedTrackingResultCodec>",
+  "interfaces" : [ "io.fluxzero.common.websocket.WebSocketPayloadCodec" ],
+  "fields" : [ {
+    "name" : "ACK",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.ACK",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 2
+  }, {
+    "name" : "CLAIM",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.CLAIM",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 3
+  }, {
+    "name" : "HEADER_BYTES",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.HEADER_BYTES",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 41
+  }, {
+    "name" : "MAGIC",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.MAGIC",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 1180324946
+  }, {
+    "name" : "READ",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.READ",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 1
+  }, {
+    "name" : "VERSION",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.VERSION",
+    "type" : "int",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : 1
+  } ],
+  "constructors" : [ {
+    "name" : "MixedTrackingResultCodec",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#MixedTrackingResultCodec",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "oversized",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#oversized",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "position",
+      "type" : "io.fluxzero.common.api.tracking.Position",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "tryDecode",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#tryDecode",
+    "returnType" : "io.fluxzero.common.api.JsonType",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "bytes",
+      "type" : "byte[]",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "format",
+      "type" : "io.fluxzero.common.websocket.WebSocketTransportFormat",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "tryEncode",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#tryEncode",
+    "returnType" : "byte[]",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "io.fluxzero.common.api.JsonType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "format",
+      "type" : "io.fluxzero.common.websocket.WebSocketTransportFormat",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "tryEncode",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#tryEncode",
+    "returnType" : "byte[]",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "io.fluxzero.common.api.JsonType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "format",
+      "type" : "io.fluxzero.common.websocket.WebSocketTransportFormat",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "routed",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.io.IOException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "valueOf",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#valueOf",
+    "returnType" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "values",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec#values",
+    "returnType" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec[]",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "enumConstants" : [ {
+    "name" : "DECODER",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.DECODER",
+    "annotations" : [ ],
+    "documentation" : "Client side. Never changes the encoding of a request. "
+  }, {
+    "name" : "ENCODER",
+    "qualifiedName" : "io.fluxzero.common.api.tracking.MixedTrackingResultCodec.ENCODER",
+    "annotations" : [ ],
+    "documentation" : "Server side, for sessions with a compatible receiver. "
+  } ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

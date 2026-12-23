@@ -45,7 +45,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Whether this model is deleted when the referenced parent is logically deleted.\n <p>\n The default expresses parent-owned child lifecycle. Set this to {@code false} for a non-owning Graph relation\n or a model which must remain independently addressable after this parent disappears. The policy is per edge:\n another owning parent may still cascade deletion to the same child. This setting does not prevent parent\n deletion or relax Graph cycle checks.\n"
+    "documentation" : " Whether this model is deleted when the referenced parent is logically deleted.\n <p>\n The default expresses parent-owned child lifecycle. Set this to {@code false} for a non-owning Graph relation\n or a model which must remain independently addressable after this parent disappears. The policy is per edge:\n another owning parent may still cascade deletion to the same child. This setting does not prevent parent\n deletion or relax Graph cycle checks.\n <p>\n The policy applies to logical deletion only. A hard deletion planned with\n {@link io.fluxzero.common.api.modeling.ModelDeletionCascade#DESCENDANTS} follows every parent relationship and\n therefore also erases a child that has this set to {@code false}. Inspect the plan, and detach the child or\n delete exact models with {@link io.fluxzero.common.api.modeling.ModelDeletionCascade#NONE} when it must remain.\n"
   }, {
     "name" : "maxChildren",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Parent#maxChildren",

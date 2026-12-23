@@ -1000,6 +1000,37 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "createConnectionSetup",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#createConnectionSetup",
+    "returnType" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient.ConnectionSetup",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "clientConfig",
+      "type" : "io.fluxzero.sdk.configuration.client.WebSocketClient.ClientConfig",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "replacedSessionId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "transportMetricsEnabled",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "mixedResults",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "createPingScheduler",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#createPingScheduler",
     "returnType" : "io.fluxzero.common.TaskScheduler",
@@ -3230,6 +3261,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "supportsMixedTrackingResults",
+    "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#supportsMixedTrackingResults",
+    "returnType" : "boolean",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the client accepts mixed tracking result batches on this connection. "
   }, {
     "name" : "suppressIngressMetric",
     "qualifiedName" : "io.fluxzero.sdk.common.websocket.AbstractWebsocketClient#suppressIngressMetric",
