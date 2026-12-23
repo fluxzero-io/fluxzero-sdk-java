@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
@@ -115,6 +116,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
     private final List<Class<?>> registeredClassHandlers = new CopyOnWriteArrayList<>();
     // Types of handler instances that stand in for tracked handlers, as in a synchronous TestFixture
     private final List<Class<?>> standInHandlerTypes = new CopyOnWriteArrayList<>();
+    private final List<CommandOwner> commandOwners = new CopyOnWriteArrayList<>();
     private volatile boolean trackingStandIns;
 
     @Getter
@@ -172,6 +174,11 @@ public class LocalHandlerRegistry implements HandlerRegistry {
         }
         Optional<Handler<DeserializingMessage>> handler = handlerFactory.createHandler(
                 target, handlerFilter, emptyList());
+        Predicate<DeserializingMessage> declaration = handler.isPresent()
+                && handlerFactory instanceof DefaultHandlerFactory factory
+                ? factory.prepareCommandOwnership(target, handlerFilter) : null;
+        CommandOwner owner = declaration == null ? null
+                : new CommandOwner(declaration, handlerFilter instanceof LocalDispatchFilter);
         /*
             A stand-in instance of a payload class handles that payload as its own local self-handler, so the payload's
             self-handler is not added a second time.
@@ -180,6 +187,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                 ? target.getClass() : null;
         handler.ifPresent(h -> {
             localHandlers.add(h);
+            if (owner != null) { commandOwners.add(owner); }
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.add(targetClass);
             }
@@ -188,8 +196,9 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             }
             invalidatePlans();
         });
-        return () -> handler.ifPresent(h -> {
+        Registration cancellation = () -> handler.ifPresent(h -> {
             localHandlers.remove(h);
+            if (owner != null) { commandOwners.remove(owner); }
             if (target instanceof Class<?> targetClass) {
                 registeredClassHandlers.remove(targetClass);
             }
@@ -198,7 +207,31 @@ public class LocalHandlerRegistry implements HandlerRegistry {
             }
             invalidatePlans();
         });
+        if (owner == null) {
+            return cancellation;
+        }
+        AtomicBoolean cancelled = new AtomicBoolean();
+        return () -> {
+            if (cancelled.compareAndSet(false, true)) { cancellation.cancel(); }
+        };
     }
+
+    /**
+     * Whether a registered non-passive local declaration owns this command, independently of stateful instances.
+     * Simulated tracked handlers are owned by their effective tracking namespace, not by this local registry.
+     */
+    public boolean ownsCommand(DeserializingMessage message) {
+        if (message.getMessageType() != MessageType.COMMAND) { return false; }
+        for (CommandOwner owner : commandOwners) {
+            boolean owns = owner.trackingStandIn
+                    ? LocalDispatchFilter.inDispatch(message, false, () -> owner.declaration.test(message))
+                    : owner.declaration.test(message);
+            if (owns) { return true; }
+        }
+        return false;
+    }
+
+    private record CommandOwner(Predicate<DeserializingMessage> declaration, boolean trackingStandIn) {}
 
     /**
      * Replaces the filter for payloads that handle themselves and invalidates cached handler plans.

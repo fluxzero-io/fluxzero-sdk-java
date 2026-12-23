@@ -507,8 +507,13 @@ overrides. The Model type index enables state discovery, not automatic command o
 Put `@Consumer` on the self-applying command or its package when an explicit group is needed. Otherwise the configured
 unconfigured-handler policy applies; package grouping requires its configuration/defaults-version opt-in. It is not an
 unconditional default for all applications. A consumer on a separate Model class does not transfer automatically to
-self-applying command classes. When an explicit command handler owns orchestration, disable that command's automatic
-entry point and call `Fluxzero.assertAndApply` from the handler.
+self-applying command classes. A non-passive command handler registered in the same application and effective
+namespace reserves its declared command types: automatic handling skips them, so call `Fluxzero.assertAndApply` from
+the handler when a Model update is wanted. Registration reserves the types even when a `@Stateful` handler has no
+matching instance or its consumer type filter excludes the command. Cancellation releases that registration's
+reservation. Passive handlers do not reserve commands. A null namespace inherits the application's namespace;
+explicitly naming that namespace is equivalent, and the application's namespace need not be `public`.
+Disable the command's automatic entry point when its explicit handler runs in another application.
 
 See the [complete handling examples](https://fluxzero.io/docs/fluxzero-2-deep-dive#automatic-command-handling-and-existing-handlers).
 
