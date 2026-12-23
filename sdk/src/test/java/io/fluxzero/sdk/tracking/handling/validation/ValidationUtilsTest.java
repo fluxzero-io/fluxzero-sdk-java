@@ -19,8 +19,10 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole;
 import io.fluxzero.sdk.tracking.handling.authentication.ForbidsAnyRole;
+import io.fluxzero.sdk.tracking.handling.authentication.ForbidsUser;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
 import io.fluxzero.sdk.tracking.handling.authentication.NoUserRequired;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import jakarta.validation.Valid;
@@ -32,6 +34,8 @@ import lombok.Builder;
 import lombok.Value;
 import org.junit.jupiter.api.Test;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.Arrays;
@@ -203,6 +207,37 @@ class ValidationUtilsTest {
     }
 
     @Test
+    void emptyPositivePolicyOnlyRequiresAUser() {
+        assertThrows(UnauthenticatedException.class, () -> ValidationUtils.assertAuthorized(EmptyRoles.class, null));
+        assertTrue(ValidationUtils.assertAuthorized(EmptyRoles.class, new MockUser()));
+        assertFalse(ValidationUtils.canIgnoreSilently(EmptyRoles.class));
+        assertFalse(ValidationUtils.assertAuthorized(SilentEmptyRoles.class, null));
+        assertTrue(ValidationUtils.assertAuthorized(SilentEmptyRoles.class, new MockUser()));
+        assertTrue(ValidationUtils.canIgnoreSilently(SilentEmptyRoles.class));
+    }
+
+    @Test
+    void emptyPositivePolicyWithEmptyNegativePolicyRequiresAUser() {
+        assertThrows(UnauthenticatedException.class,
+                     () -> ValidationUtils.assertAuthorized(EmptyPositiveAndNegativeRoles.class, null));
+        assertTrue(ValidationUtils.assertAuthorized(EmptyPositiveAndNegativeRoles.class, new MockUser()));
+    }
+
+    @Test
+    void emptyPositivePolicyDoesNotChangeOtherRestrictionsOnTheSameElement() {
+        assertFalse(ValidationUtils.assertAuthorized(EmptyAndSilentRole.class, null));
+        assertFalse(ValidationUtils.assertAuthorized(EmptyAndSilentRole.class, new MockUser()));
+        assertTrue(ValidationUtils.assertAuthorized(EmptyAndSilentRole.class, new MockUser("admin")));
+        assertThrows(UnauthenticatedException.class,
+                     () -> ValidationUtils.assertAuthorized(SilentEmptyAndForbiddenRole.class, null));
+        assertFalse(ValidationUtils.canIgnoreSilently(SilentEmptyAndForbiddenRole.class));
+        assertTrue(ValidationUtils.assertAuthorized(EmptyAndPublic.class, null));
+        assertTrue(ValidationUtils.assertAuthorized(EmptyAndAnonymous.class, null));
+        assertThrows(UnauthorizedException.class,
+                     () -> ValidationUtils.assertAuthorized(EmptyAndAnonymous.class, new MockUser()));
+    }
+
+    @Test
     void explicitPublicPolicyStillOverridesPositiveAndNegativeRoles() {
         assertTrue(ValidationUtils.assertAuthorized(PublicRoles.class, null));
         assertTrue(ValidationUtils.assertAuthorized(PublicRoles.class, new MockUser("suspended")));
@@ -214,6 +249,40 @@ class ValidationUtilsTest {
 
     @ForbidsAnyRole
     private static class EmptyNegativeRoles {}
+
+    @RequiresAnyRole
+    private static class EmptyRoles {}
+
+    @RequiresAnyRole(throwIfUnauthorized = false)
+    private static class SilentEmptyRoles {}
+
+    @RequiresAnyRole
+    @ForbidsAnyRole
+    private static class EmptyPositiveAndNegativeRoles {}
+
+    @Retention(RetentionPolicy.RUNTIME)
+    @RequiresAnyRole
+    private @interface CustomRoles {
+        String[] value() default {};
+
+        boolean throwIfUnauthorized() default true;
+    }
+
+    @RequiresAnyRole
+    @CustomRoles(value = "admin", throwIfUnauthorized = false)
+    private static class EmptyAndSilentRole {}
+
+    @RequiresAnyRole(throwIfUnauthorized = false)
+    @ForbidsAnyRole("suspended")
+    private static class SilentEmptyAndForbiddenRole {}
+
+    @RequiresAnyRole
+    @NoUserRequired
+    private static class EmptyAndPublic {}
+
+    @RequiresAnyRole
+    @ForbidsUser
+    private static class EmptyAndAnonymous {}
 
     @NoUserRequired
     @RequiresAnyRole("admin")
