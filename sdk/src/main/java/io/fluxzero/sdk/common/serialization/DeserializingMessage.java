@@ -28,6 +28,7 @@ import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.web.ReceivedJsonBody;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.AccessLevel;
@@ -265,7 +266,7 @@ public class DeserializingMessage implements HasMessage {
                     m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(),
                     m.getMetadata().get(Schedule.scheduleIdMetadataKey),
                     index == null ? Fluxzero.currentTime() : IndexUtils.timestampFromIndex(index));
-            case WEBREQUEST -> new WebRequest(m);
+            case WEBREQUEST -> new WebRequest(m, ReceivedJsonBody.of(delegate.getSerializedObject()));
             case WEBRESPONSE -> new WebResponse(m);
             default -> m;
         };
@@ -350,7 +351,8 @@ public class DeserializingMessage implements HasMessage {
     @Override
     public <R> R getPayloadAs(Type type) {
         if (delegate != null) {
-            return delegate.getPayloadAs(type);
+            return messageType == MessageType.WEBREQUEST
+                    ? ReceivedJsonBody.getPayloadAs(delegate, type) : delegate.getPayloadAs(type);
         }
         return message == null ? null : message.getPayloadAs(type);
     }

@@ -46,8 +46,9 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  * <p>
  * This resolver is only applied to methods annotated with {@link HandleWeb} or any of its meta-annotations (e.g.
  * {@link HandlePost}). It converts the deserialized payload to the method parameter's declared type.
- * For raw request bodies such as {@code multipart/form-data}, this resolver can still provide the full body as
- * {@code byte[]} or {@code String}. Individual multipart fields and files are resolved via {@link FormParam}.
+ * A {@code String}, {@code byte[]} or {@link InputStream} parameter receives the full HTTP body exactly as the caller
+ * sent it, whatever its content type. A JSON body that is itself a string therefore keeps its quotes. Individual
+ * multipart fields and files are resolved via {@link FormParam}.
  * <p>
  * Optionally, the resolver can enforce validation and authorization:
  * <ul>
@@ -118,6 +119,11 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     }
 
     private boolean hasStreamingPayload(HasMessage message) {
+        // A JSON tree is never a stream. Decoding it here would reject a body that the parameter wants as it was sent.
+        if (message instanceof DeserializingMessage wire && !(wire instanceof ChunkedDeserializingMessage)
+            && wire.getSerializedObjectIfPresent().isPresent() && JsonNode.class.getName().equals(wire.getType())) {
+            return false;
+        }
         return message.toMessage().getPayload() instanceof InputStream;
     }
 
@@ -162,7 +168,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
         }
     }
 
-    private static boolean isRaw(Type type) {
+    static boolean isRaw(Type type) {
         return type == String.class || type == byte[].class
                || type instanceof Class<?> c && InputStream.class.isAssignableFrom(c);
     }

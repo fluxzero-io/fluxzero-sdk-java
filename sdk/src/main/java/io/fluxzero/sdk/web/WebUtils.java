@@ -22,6 +22,7 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import jakarta.annotation.Nullable;
 import lombok.NonNull;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.AnnotatedElement;
@@ -267,6 +268,9 @@ public class WebUtils {
         if (type == byte[].class) {
             return (R) (payload instanceof byte[] bytes ? bytes
                     : payload instanceof String s ? s.getBytes(StandardCharsets.UTF_8) : JsonUtils.asBytes(payload));
+        }
+        if (type == InputStream.class) {
+            return (R) new ByteArrayInputStream(convertPayload(payload, byte[].class, contentType));
         }
         return isJsonContentType(contentType) && (payload instanceof byte[] || payload instanceof String)
                 ? payload instanceof byte[] bytes ? JsonUtils.fromJson(bytes, type) : JsonUtils.fromJson((String) payload, type)

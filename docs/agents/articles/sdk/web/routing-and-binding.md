@@ -76,6 +76,13 @@ Name injected parameters explicitly when the route or public contract depends on
 Path parameters are percent-decoded once as UTF-8 after raw-path route matching and before type conversion.
 Literal `+` stays `+`; `%2F` is part of the parameter value, not a route separator. Do not decode injected values again.
 
+A `String`, `byte[]` (`ByteArray` in Kotlin) or `InputStream` body parameter receives the HTTP body exactly as sent,
+whatever its content type. Use one of these to verify a signature over the body, then parse the verified text. JSON is not decoded: whitespace and
+duplicate keys remain, and the JSON string `"hello"` keeps its quotes. Use `JsonNode` or a DTO for decoded values.
+An empty `application/json` body gives `null`. `WebRequest.getPayloadAs(String.class)` and `getPayloadAs(byte[].class)`
+also give the original body, but call one of them once: a large body can arrive as a stream. With a `WebRequest`
+parameter, malformed `application/json` returns HTTP 400 before the handler runs.
+
 With default binding, a zero-byte HTTP body gives a DTO parameter the value `null` for `application/json`,
 including parameters such as `charset=utf-8`, and for media types ending in `+json`.
 A nonempty body containing only spaces, tabs or line breaks returns HTTP 400. Whitespace around a JSON value is allowed.
