@@ -74,11 +74,20 @@ replay-safe recovery; closing from a result callback does not wait on that callb
 
 ## Controlled shutdown
 
-Canceling a tracking registration waits at most one second for its tracker threads, sharing that budget across
-parallel trackers. Active batches are not interrupted. If a worker remains blocked, cancellation returns so client
-shutdown can continue; the worker releases its segment and runs interceptor cleanup only after it actually exits.
-A timeout does not acknowledge unfinished work. Keep side effects replay-safe if the application closes before the
-batch completes. Custom interceptor cleanup must itself be bounded; this is not a global application-shutdown deadline.
+Canceling a tracking registration stops fetching new batches and waits at most one second for its tracker threads,
+sharing that budget across parallel trackers. Active batches are not interrupted. When handler tracking is stopped,
+in-flight callbacks retain their handlers; partial unregistration from a running consumer retains its existing behavior.
+If cancellation returns with handler processing unfinished, its entire uncertain batch remains eligible for replay,
+even if a later error-handler retry returns normally. Already executed effects may therefore repeat. A checkpoint
+already started after completed processing may still finish. Direct DefaultTracker/proxy callbacks retain their own
+completion policy, and `awaitAsyncResults=false` still permits acknowledgement before returned futures complete.
+Interceptor cleanup follows worker exit. Custom cleanup must itself be bounded; this is not a global shutdown deadline.
+A handler that cancels its own registration, also from an `ASYNC` worker, is the exception: when it was the consumer's
+last registration, its active batch finishes with all handlers and stores its position. The batch stays eligible for
+replay if another registration was removed from the consumer during that batch, or if the consumer still tracks other
+topics. Unfinished batches of its other tracker threads, and a batch whose handler closes tracking, are also replayed.
+If another registration still tracks the same topic, the consumer continues without the cancelled handler, which misses
+the rest of the active batch.
 
 An active batch requests release of its segment ownership after finishing
 with a `DisconnectTracker` using `STORED` delivery. This also applies when other consumers keep the client connected. Cancellation from

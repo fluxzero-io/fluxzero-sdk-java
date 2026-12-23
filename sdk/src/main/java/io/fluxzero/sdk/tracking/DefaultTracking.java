@@ -75,7 +75,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -149,7 +148,10 @@ public class DefaultTracking implements Tracking {
 
     private final Map<ConsumerConfiguration, List<Handler<DeserializingMessage>>> startedHandlers =
             new LinkedHashMap<>();
+    private final Map<ConsumerConfiguration, List<HandlerGroup>> startedHandlerGroups = new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, Map<String, TopicTracker>> startedTopics = new LinkedHashMap<>();
+    /** Whether all consumers are being stopped. Only used while holding the lock of the synchronized methods. */
+    private boolean closing;
     private final Set<CompletableFuture<?>> outstandingRequests = ConcurrentHashMap.newKeySet();
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
     private final ThreadLocal<SegmentedBatchHandlerQueue> batchHandlerQueue = new ThreadLocal<>();
@@ -236,12 +238,36 @@ public class DefaultTracking implements Tracking {
                             Stream.of(new SimpleEntry<>(e.getKey(), converted));
                 }).collect(toMap(Entry::getKey, Entry::getValue));
 
-        Registration handlerRegistration = consumers.entrySet().stream()
-                .map(e -> registerConsumerHandlers(e.getKey(), e.getValue(), fluxzero))
-                .reduce(Registration::merge).orElse(Registration.noOp());
-        Registration registration = registrationWithHandlerTypes(handlerRegistration, handlerTypes);
-        shutdownFunction.updateAndGet(r -> r.merge(registration));
-        return registration;
+        List<Registration> activated = new ArrayList<>(consumers.size());
+        try {
+            for (var entry : consumers.entrySet()) {
+                activated.add(registerConsumerHandlers(entry.getKey(), entry.getValue(), fluxzero));
+            }
+            Registration registration = registrationWithHandlerTypes(() -> cancelRegistrations(activated), handlerTypes);
+            shutdownFunction.updateAndGet(previous -> () -> cancelRegistrations(List.of(previous, registration)));
+            return registration;
+        } catch (RuntimeException | Error failure) {
+            try {
+                cancelRegistrations(activated.reversed());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
+    }
+
+    private static void cancelRegistrations(List<Registration> registrations) {
+        Throwable failure = null;
+        for (Registration registration : registrations) {
+            try {
+                registration.cancel();
+            } catch (RuntimeException | Error e) {
+                if (failure == null) { failure = e; }
+                else if (failure != e) { failure.addSuppressed(e); }
+            }
+        }
+        if (failure instanceof RuntimeException e) { throw e; }
+        if (failure instanceof Error e) { throw e; }
     }
 
     private Registration registrationWithHandlerTypes(Registration handlerRegistration, Set<Class<?>> handlerTypes) {
@@ -265,29 +291,84 @@ public class DefaultTracking implements Tracking {
     private Registration registerConsumerHandlers(ConsumerConfiguration configuration,
                                                   List<Handler<DeserializingMessage>> handlers, Fluxzero fluxzero) {
         var addedHandlers = List.copyOf(handlers);
+        HandlerGroup group = new HandlerGroup(addedHandlers);
         List<Handler<DeserializingMessage>> activeHandlers =
-                startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
+                startedHandlers.computeIfAbsent(configuration, ignored -> new ActiveHandlers());
         activeHandlers.addAll(addedHandlers);
-        List<String> retainedTopics = retainTrackingTopics(configuration, activeHandlers, addedHandlers, fluxzero);
+        startedHandlerGroups.computeIfAbsent(configuration, ignored -> new ArrayList<>()).add(group);
+        List<String> retainedTopics;
+        try {
+            retainedTopics = retainTrackingTopics(configuration, activeHandlers, addedHandlers, fluxzero);
+        } catch (RuntimeException | Error failure) {
+            try {
+                unregisterConsumerHandlers(configuration, group, List.of());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
         AtomicBoolean cancelled = new AtomicBoolean();
         return () -> {
             if (cancelled.compareAndSet(false, true)) {
-                unregisterConsumerHandlers(configuration, addedHandlers, retainedTopics);
+                unregisterConsumerHandlers(configuration, group, retainedTopics);
             }
         };
     }
 
     @Synchronized
     private void unregisterConsumerHandlers(ConsumerConfiguration configuration,
-                                            List<Handler<DeserializingMessage>> handlers,
+                                            HandlerGroup group,
                                             List<String> topics) {
-        releaseTrackingTopics(configuration, topics);
-        Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
-            activeHandlers.removeAll(handlers);
-            if (activeHandlers.isEmpty()) {
-                startedHandlers.remove(configuration);
+        List<Registration> cleanup = new ArrayList<>();
+        if (closing) {
+            // Other registrations may share these trackers. Stop them all before any registration gives up its handlers.
+            Optional.ofNullable(startedTopics.get(configuration)).ifPresent(
+                    trackers -> trackers.values().forEach(tracker -> cleanup.add(() -> tracker.stop(false))));
+        }
+        cleanup.add(() -> releaseTrackingTopics(configuration, topics));
+        cleanup.add(() -> removeHandlerGroup(configuration, group));
+        cancelRegistrations(cleanup);
+    }
+
+    private void removeHandlerGroup(ConsumerConfiguration configuration, HandlerGroup removed) {
+        List<HandlerGroup> groups = startedHandlerGroups.get(configuration);
+        if (groups == null) {
+            return;
+        }
+        int offset = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            HandlerGroup group = groups.get(i);
+            if (group == removed) {
+                boolean stopped = closing || isLastRegistration(configuration);
+                // A stopped tracker may still be processing a batch with this list. Leave its handlers in place then.
+                if (!stopped) {
+                    // A handler object may occur in multiple groups. Remove this group's exact occurrence range.
+                    startedHandlers.get(configuration).subList(offset, offset + group.handlers.size()).clear();
+                }
+                groups.remove(i);
+                if (groups.isEmpty()) {
+                    startedHandlerGroups.remove(configuration);
+                    startedHandlers.remove(configuration);
+                }
+                return;
             }
-        });
+            offset += group.handlers.size();
+        }
+    }
+
+    /** True if the consumer has no active trackers and only one registration left, whose handlers then stay in place. */
+    private boolean isLastRegistration(ConsumerConfiguration configuration) {
+        List<HandlerGroup> groups = startedHandlerGroups.get(configuration);
+        return !startedTopics.containsKey(configuration) && groups != null && groups.size() == 1;
+    }
+
+    /** Identity-owned registration slice; handler objects stay unchanged in the dispatch list. */
+    private static final class HandlerGroup {
+        private final List<Handler<DeserializingMessage>> handlers;
+
+        private HandlerGroup(List<Handler<DeserializingMessage>> handlers) {
+            this.handlers = handlers;
+        }
     }
 
     /**
@@ -515,10 +596,19 @@ public class DefaultTracking implements Tracking {
         Map<String, TopicTracker> activeTopics =
                 startedTopics.computeIfAbsent(configuration, ignored -> new LinkedHashMap<>());
         List<String> retainedTopics = new ArrayList<>();
-        for (String topic : topics) {
-            activeTopics.computeIfAbsent(topic,
-                    t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
-            retainedTopics.add(topic);
+        try {
+            for (String topic : topics) {
+                activeTopics.computeIfAbsent(topic,
+                        t -> new TopicTracker(startTracking(configuration, activeHandlers, t, fluxzero))).retain();
+                retainedTopics.add(topic);
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                releaseTrackingTopics(configuration, retainedTopics.reversed());
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
         }
         return retainedTopics;
     }
@@ -528,15 +618,19 @@ public class DefaultTracking implements Tracking {
         if (activeTopics == null) {
             return;
         }
+        List<TopicTracker> released = new ArrayList<>();
         for (String topic : topics) {
             TopicTracker tracker = activeTopics.get(topic);
             if (tracker != null && tracker.release()) {
                 activeTopics.remove(topic);
+                released.add(tracker);
             }
         }
         if (activeTopics.isEmpty()) {
             startedTopics.remove(configuration);
         }
+        boolean handlersKept = !closing && isLastRegistration(configuration);
+        cancelRegistrations(released.stream().<Registration>map(tracker -> () -> tracker.stop(handlersKept)).toList());
     }
 
     protected Set<String> trackingTopics(List<Handler<DeserializingMessage>> handlers) {
@@ -563,6 +657,7 @@ public class DefaultTracking implements Tracking {
     private static class TopicTracker {
         private final Registration registration;
         private int references;
+        private boolean stopped;
 
         private TopicTracker(Registration registration) {
             this.registration = registration;
@@ -574,18 +669,25 @@ public class DefaultTracking implements Tracking {
 
         boolean release() {
             references--;
-            if (references > 0) {
-                return false;
+            return references <= 0;
+        }
+
+        void stop(boolean handlersKept) {
+            if (!stopped) {
+                stopped = true;
+                if (handlersKept && registration instanceof DefaultTracker.TrackerRegistration trackers) {
+                    trackers.cancelKeepingHandlers();
+                } else {
+                    registration.cancel();
+                }
             }
-            registration.cancel();
-            return true;
         }
     }
 
     protected Consumer<List<SerializedMessage>> createConsumer(ConsumerConfiguration config,
                                                                List<Handler<DeserializingMessage>> handlers) {
         Map<String, ChunkedDeserializingMessage> activeChunkedMessages = new ConcurrentHashMap<>();
-        return serializedMessages -> {
+        return new HandlerBatchConsumer(handlers, serializedMessages -> {
             String topic = Tracker.current().orElseThrow().getTopic();
             TrackingClient trackingClient = Fluxzero.get().client().forNamespace(config.getNamespace())
                     .getTrackingClient(messageType, topic);
@@ -602,7 +704,21 @@ public class DefaultTracking implements Tracking {
                                 serializedMessages, topic, trackingClient, activeChunkedMessages,
                                 config.getMaxFetchSize()), handlers, config, false));
             }
-        };
+        });
+    }
+
+    private record HandlerBatchConsumer(List<Handler<DeserializingMessage>> handlers,
+                                        Consumer<List<SerializedMessage>> delegate)
+            implements DefaultTracker.HandlerConsumer {
+        @Override
+        public void accept(List<SerializedMessage> messages) {
+            delegate.accept(messages);
+        }
+
+        @Override
+        public long handlerRemovals() {
+            return handlers instanceof ActiveHandlers activeHandlers ? activeHandlers.removals() : 0L;
+        }
     }
 
     void handleBatch(Iterable<DeserializingMessage> messages, List<Handler<DeserializingMessage>> handlers,
@@ -798,19 +914,38 @@ public class DefaultTracking implements Tracking {
             message.putContext(ConsumerConfiguration.class, config);
         }
         List<CompletableFuture<Void>> resultCompletions = null;
-        for (int i = 0; i < handlers.size(); i++) {
-            CompletionStage<Void> completion = tryHandle(message, handlers.get(i), config, reportResult);
-            if (completion != completedReport) {
-                if (resultCompletions == null) {
-                    resultCompletions = new ArrayList<>();
-                }
-                resultCompletions.add(completion.toCompletableFuture());
+        if (handlers instanceof ActiveHandlers activeHandlers) {
+            ActiveHandlers.Entry[] entries = activeHandlers.entries();
+            int i = 0;
+            while (i < entries.length) {
+                ActiveHandlers.Entry entry = entries[i];
+                resultCompletions = addCompletion(
+                        resultCompletions, tryHandle(message, entry.handler(), config, reportResult));
+                ActiveHandlers.Entry[] current = activeHandlers.entries();
+                // Registrations may change while a handler runs. Continue with the handler that follows this one.
+                i = current == entries ? i + 1 : ActiveHandlers.indexAfter(current, entry, i);
+                entries = current;
+            }
+        } else {
+            for (int i = 0; i < handlers.size(); i++) {
+                resultCompletions = addCompletion(
+                        resultCompletions, tryHandle(message, handlers.get(i), config, reportResult));
             }
         }
         if (resultCompletions == null) {
             return completedReport;
         }
         return CompletableFuture.allOf(resultCompletions.toArray(CompletableFuture[]::new));
+    }
+
+    private static List<CompletableFuture<Void>> addCompletion(List<CompletableFuture<Void>> completions,
+                                                               CompletionStage<Void> completion) {
+        if (completion == completedReport) {
+            return completions;
+        }
+        List<CompletableFuture<Void>> result = completions == null ? new ArrayList<>() : completions;
+        result.add(completion.toCompletableFuture());
+        return result;
     }
 
     protected CompletionStage<Void> tryHandle(DeserializingMessage message, Handler<DeserializingMessage> handler,
@@ -1240,8 +1375,15 @@ public class DefaultTracking implements Tracking {
     @Override
     @Synchronized
     public void close() {
-        shutdownFunction.get().merge(() -> waitForResults(Duration.ofSeconds(2), outstandingRequests))
-                .merge(messageHandlerExecutor::shutdown)
-                .cancel();
+        if (closing) {
+            return; // Called back while this thread is already closing.
+        }
+        closing = true;
+        try {
+            cancelRegistrations(List.of(shutdownFunction.getAndSet(Registration.noOp()),
+                    () -> waitForResults(Duration.ofSeconds(2), outstandingRequests), messageHandlerExecutor::shutdown));
+        } finally {
+            closing = false;
+        }
     }
 }
