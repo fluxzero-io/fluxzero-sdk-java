@@ -779,8 +779,6 @@ public interface Graph<T> {
      * This independent operation is not allowed inside a Model mutation or on a staged/custom Graph.
      * Uses the application's configured namespace; consumer namespace overrides are not supported.
      * This is a direct state replacement, not an invocation of payload apply handlers or their assertions.
-     * Successful standalone {@link Fluxzero#assertLegal(Object)} checks from the same handler are reevaluated on
-     * this operation's durable snapshot and protect its commit. A failed comparison leaves those checks pending.
      */
     default boolean compareAndSet(@Nullable T replacement) {
         return AtomicGraphUpdate.compareAndSet(this, replacement);
@@ -802,8 +800,6 @@ public interface Graph<T> {
      * It reads committed state, not provisional changes from other commands in the current batch.
      * Uses the application's configured namespace; consumer namespace overrides are not supported.
      * This directly replaces state; run required validation in the function, without nested writes.
-     * Successful standalone {@link Fluxzero#assertLegal(Object)} checks from the same handler are also reevaluated
-     * on each attempt's durable snapshot and consumed only after a successful commit.
      * Return new immutable values: never modify a cached input value in place, even if the commit later fails.
      * Returned root values and revisions are retained. Lazy related-state reads still require available history.
      *

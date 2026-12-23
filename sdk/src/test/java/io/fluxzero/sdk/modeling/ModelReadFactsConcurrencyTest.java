@@ -51,7 +51,7 @@ import static org.mockito.Mockito.spy;
 @Timeout(15)
 class ModelReadFactsConcurrencyTest {
     @Test
-    void recoveredStandaloneAssertionSucceedsAndProtectsTheNextCommit() {
+    void standaloneAssertionAwaitsItsProvisionalProducerWithoutJoiningTheNextCommit() {
         RecordingClient client = new RecordingClient();
         try (Fluxzero app = application(client); Fluxzero other = application(client)) {
             run(app, new PutCounter("counter", 2));
@@ -82,12 +82,9 @@ class ModelReadFactsConcurrencyTest {
                         assertEquals(2, CheckCounter.invocations.get(), "The durable value must pass reevaluation");
 
                         Fluxzero.assertAndApply(new PutReceipt("receipt", 1));
-                        assertTrue(client.commits.getLast().getReadModelIds().contains("counter"),
-                                "The recovered standalone assertion must protect the next commit");
-                        assertEquals(2, CheckCounter.invocations.get(), "An unchanged assertion is retained without rerunning");
-                        Fluxzero.assertAndApply(new PutReceipt("receipt", 2));
                         assertFalse(client.commits.getLast().getReadModelIds().contains("counter"),
-                                "The accepted commit consumes its retained assertion");
+                                "A standalone assertion is not part of a later commit");
+                        assertEquals(2, CheckCounter.invocations.get(), "A later commit does not repeat the assertion");
                     } finally {
                         client.release.complete(null);
                     }
@@ -95,7 +92,7 @@ class ModelReadFactsConcurrencyTest {
                 return null;
             });
             assertEquals(5, app.apply(fc -> Fluxzero.loadModel("counter", Counter.class).get().value()).intValue());
-            assertEquals(2, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().value()).intValue());
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().value()).intValue());
         } finally {
             client.release.complete(null);
         }
@@ -260,6 +257,7 @@ class ModelReadFactsConcurrencyTest {
                     Fluxzero.assertAndApply(new ReadOldGeneration("counter"));
                     assertEquals(2, ReadOldGeneration.invocations.get());
                     assertTrue(physicalReads.get() > 0, "The old view must actually load its durable child on the worker");
+                    client.beforeValueRead = ignored -> {};
                     assertEquals(3, retainedLeaf(client, "leaf"),
                             "An old-generation Graph cannot refresh the active retry's handler unit");
                     assertFalse(client.commits.getLast().getReadModelIds().contains("leaf"),
@@ -276,10 +274,12 @@ class ModelReadFactsConcurrencyTest {
 
     /** The leaf that the next action of this handler starts from. A handler read would load the current one instead. */
     private static int retainedLeaf(RecordingClient client, String leafId) {
+        ObserveLeaf.firstObserved = null;
+        ObserveLeaf.reads = client.reads;
         int reads = client.reads.get();
-        Fluxzero.assertLegal(new ObserveLeaf(leafId));
-        assertEquals(reads, client.reads.get(), "The action must take the leaf from the handler's read unit");
-        return ObserveLeaf.observed;
+        Fluxzero.assertAndApply(new ObserveLeaf(leafId));
+        assertEquals(reads, ObserveLeaf.readsBefore, "The action must take the leaf from the handler's read unit");
+        return ObserveLeaf.firstObserved;
     }
 
     private static <T> T await(CompletableFuture<T> future) {
@@ -336,8 +336,17 @@ class ModelReadFactsConcurrencyTest {
     }
 
     record ObserveLeaf(String leafId) {
-        static volatile int observed;
-        @AssertLegal void check(Leaf leaf) { observed = leaf.value(); }
+        static volatile Integer firstObserved;
+        static volatile int readsBefore;
+        static volatile AtomicInteger reads;
+
+        /** An action that writes nothing verifies its inputs afterwards and can run again: keep what it started from. */
+        @AssertLegal void check(Leaf leaf) {
+            if (firstObserved == null) {
+                firstObserved = leaf.value();
+                readsBefore = reads.get();
+            }
+        }
     }
 
     record AddLeafOnWorker(String counterId) {

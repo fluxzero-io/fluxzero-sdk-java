@@ -36,7 +36,7 @@ import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -81,127 +81,36 @@ class ModelReadFactsEntryPointTest {
         }
     }
 
-    @Test
-    void graphTargetCommitValidatesAndConsumesTheStandaloneAssertion() {
-        RecordingClient client = new RecordingClient(true);
-        try (Fluxzero app = app(client)) {
-            run(app, new PutLeft("left", 2));
-            run(app, new PutRight("right", 3));
-            client.commits.clear();
-            CheckRight.assertions.set(0);
-            inMessage(app, () -> {
-                Fluxzero.assertLegal(new CheckRight("right", 3));
-                Fluxzero.loadGraph("left", Left.class).assertAndApply(new PutLeft("left", 4));
-                assertTrue(client.commits.getLast().getReadModelIds().contains("right"));
-                Fluxzero.assertAndApply(new PutLeft("left", 5));
-                assertFalse(client.commits.getLast().getReadModelIds().contains("right"),
-                            "The successful target commit consumes the pending assertion");
-            });
-            assertEquals(1, CheckRight.assertions.get(), "An unchanged assertion is not executed again");
-            assertEquals(2, client.commits.size());
-        }
-    }
-
-    @Test
-    void graphTargetCommitCannotIgnoreAChangedStandaloneAssertion() {
-        RecordingClient client = new RecordingClient(true);
-        try (Fluxzero app = app(client); Fluxzero other = app(client)) {
-            run(app, new PutLeft("left", 2));
-            run(app, new PutRight("right", 3));
-            CheckRight.assertions.set(0);
-            AtomicInteger handlers = new AtomicInteger();
-            assertThrows(RuntimeException.class, () -> inMessage(app, () -> {
-                handlers.incrementAndGet();
-                Fluxzero.assertLegal(new CheckRight("right", 3));
-                run(other, new PutRight("right", 5));
-                Fluxzero.loadGraph("left", Left.class).assertAndApply(new PutLeft("left", 4));
-            }));
-            assertEquals(1, handlers.get());
-            assertEquals(2, CheckRight.assertions.get());
-            app.cache().clear();
-            assertEquals(2L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
-        }
-    }
-
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void atomicReplacementCannotIgnoreAChangedStandaloneAssertion(boolean compareAndSet) {
+    @EnumSource(GraphCommit.class)
+    void graphCommitDoesNotRepeatAStandaloneCheck(GraphCommit commit) {
         RecordingClient client = new RecordingClient(true);
         try (Fluxzero app = app(client); Fluxzero other = app(client)) {
             run(app, new PutLeft("left", 2));
             run(app, new PutRight("right", 3));
-            inMessage(app, () -> {
-                Graph<Left> target = Fluxzero.loadGraph("left", Left.class);
-                assertEquals(2, target.get().value());
-                Fluxzero.assertLegal(new CheckRight("right", 3));
-                run(other, new PutRight("right", 5));
-                boolean accepted;
-                try {
-                    if (compareAndSet) {
-                        accepted = target.compareAndSet(new Left("left", 4));
-                    } else {
-                        target.updateAndGet(graph -> graph.update(before -> new Left("left", 4)));
-                        accepted = true;
-                    }
-                } catch (IllegalCommandException | ModelCommitConflictException rejected) {
-                    accepted = false;
-                }
-                assertFalse(accepted, "An explicitly executed assertion protects the next atomic replacement too");
-            });
-            app.cache().clear();
-            assertEquals(2L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void acceptedAtomicReplacementValidatesAndConsumesTheStandaloneAssertion(boolean compareAndSet) {
-        RecordingClient client = new RecordingClient(true);
-        try (Fluxzero app = app(client)) {
-            run(app, new PutLeft("left", 2));
-            run(app, new PutRight("right", 3));
-            client.commits.clear();
             CheckRight.assertions.set(0);
             inMessage(app, () -> {
                 Fluxzero.assertLegal(new CheckRight("right", 3));
-                Graph<Left> target = Fluxzero.loadGraph("left", Left.class);
-                if (compareAndSet) {
-                    assertTrue(target.compareAndSet(new Left("left", 4)));
-                } else {
-                    assertEquals(4, target.updateAndGet(graph -> graph.update(before -> new Left("left", 4)))
-                            .get().value());
-                }
-                assertTrue(client.commits.getLast().getReadModelIds().contains("right"));
-                assertEquals(2, CheckRight.assertions.get(), "Atomic preparation rechecks at its fresh durable boundary");
-                Fluxzero.assertAndApply(new PutLeft("left", 5));
-                assertFalse(client.commits.getLast().getReadModelIds().contains("right"),
-                            "Only the accepted atomic replacement consumes the pending assertion");
+                run(other, new PutRight("right", 5));
+                commit.execute(Fluxzero.loadGraph("left", Left.class));
+                assertFalse(client.commits.getLast().getReadModelIds().contains("right"));
             });
-            assertEquals(2, CheckRight.assertions.get());
-            assertEquals(2, client.commits.size());
+            assertEquals(1, CheckRight.assertions.get());
             app.cache().clear();
-            assertEquals(5L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
+            assertEquals(4L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
         }
     }
 
-    @Test
-    void failedAtomicComparisonRetainsTheStandaloneAssertionForTheNextCommit() {
-        RecordingClient client = new RecordingClient(true);
-        try (Fluxzero app = app(client); Fluxzero other = app(client)) {
-            run(app, new PutLeft("left", 2));
-            run(app, new PutRight("right", 3));
-            inMessage(app, () -> {
-                Graph<Left> stale = Fluxzero.loadGraph("left", Left.class);
-                assertEquals(2, stale.get().value());
-                Fluxzero.assertLegal(new CheckRight("right", 3));
-                run(other, new PutLeft("left", 3));
-                assertFalse(stale.compareAndSet(new Left("left", 4)));
-                run(other, new PutRight("right", 5));
-                assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new PutLeft("left", 6)));
-            });
-            app.cache().clear();
-            assertEquals(3L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
-        }
+    enum GraphCommit {
+        TARGET { void execute(Graph<Left> target) { target.assertAndApply(new PutLeft("left", 4)); } },
+        COMPARE_AND_SET { void execute(Graph<Left> target) { assertTrue(target.compareAndSet(new Left("left", 4))); } },
+        UPDATE {
+            void execute(Graph<Left> target) {
+                target.updateAndGet(graph -> graph.update(before -> new Left("left", before.value() + 2)));
+            }
+        };
+
+        abstract void execute(Graph<Left> target);
     }
 
     @Test
@@ -211,7 +120,7 @@ class ModelReadFactsEntryPointTest {
         Clock clock = Clock.fixed(start, ZoneOffset.UTC);
         client.setClock(clock);
         try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
-                .configureModelConflictHandling(ModelConflictPolicy.FAIL, ModelConflictResolver.retryIfAllowed(), 0)
+                .configureModelConflictHandling(ModelConflictPolicy.RETRY, ModelConflictResolver.retryIfAllowed(), 1)
                 .build(client); Fluxzero other = app(client)) {
             app.withClock(clock);
             other.withClock(clock);

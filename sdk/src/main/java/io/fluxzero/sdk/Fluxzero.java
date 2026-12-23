@@ -607,9 +607,7 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * Matching cascading rules on initially resolved targets establish a storage-current read boundary before loading
      * the initial state. Nested checks retain the active operation's boundary and staged changes. A successful
-     * standalone check does not reserve that state against later changes. During a message handler, its consumed
-     * reads join the next Model commit and the check is repeated if that commit is reevaluated. A standalone rejection
-     * does not first verify the freshness of locally retained reads.
+     * standalone check does not reserve that state against later changes, and a later commit does not repeat it.
      *
      * @param update the update payload or message to validate
      * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
@@ -640,9 +638,9 @@ public interface Fluxzero extends AutoCloseable {
      * This enters the model-commit pipeline directly. It does not dispatch the update as a command and therefore can
      * safely be called from an explicit {@link HandleCommand} handler for the same payload type.
      * The action can start from current event-sourced state that the message handler or an earlier action already
-     * read; the reads it consumes are validated at commit. A rejection against stale provisional facts causes coherent
-     * reevaluation; handler code and earlier accepted commits are never repeated. Each explicit call remains its own
-     * atomic commit.
+     * read, unless its conflict policy cannot retry; the reads it consumes are validated at commit. A rejection against
+     * stale provisional facts causes coherent reevaluation; handler code and earlier accepted commits are never
+     * repeated. Each explicit call remains its own atomic commit.
      * <p>
      * The constraints of the payload are checked first, unless the payload is the command or query that is being
      * handled: that one was validated before its handler was invoked. The other {@code assertAndApply} variants do the

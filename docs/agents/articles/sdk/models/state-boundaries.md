@@ -94,12 +94,12 @@ disconnected cache tracker and same-head source rewrites. Missing evidence falls
 DOCUMENT-only Models keep one direct value. A historical Graph may have a predecessor *view* even when
 the previous document body is unavailable.
 
-With a supporting Runtime, Model actions in the default repository share one local read unit per message handler,
-even with `cached = false`. Handler reads can supply later actions, but only facts consumed by assertions,
-interceptors and applies are validated at commit. Reads in handler code itself are never answered from that unit,
-because no commit validates them: a repeated `loadModel`, `loadGraph` or `loadCurrentGraph` loads again, through the
-shared cache when enabled. In Model-event handlers `loadModel` and `loadGraph` keep the event's boundary; use
-`loadCurrentGraph` for later state, such as the result of an awaited command.
+With a supporting Runtime, Model actions that retry on conflict share one local read unit per message handler in the
+default repository, even with `cached = false`. Handler reads can supply later actions, but only facts consumed by
+assertions, interceptors and applies are validated at commit. Reads in handler code itself are never answered from
+that unit, because no commit validates them: a repeated `loadModel`, `loadGraph` or `loadCurrentGraph` loads again,
+through the shared cache when enabled. In Model-event handlers `loadModel` and `loadGraph` keep the event's boundary;
+use `loadCurrentGraph` for later state, such as the result of an awaited command.
 
 Accepted writes replace the unit's values; a coherent retry refreshes its inputs. Separate explicit commits remain
 independent, and retries do not rerun handler code. Current actions may use cached revisions without prior head

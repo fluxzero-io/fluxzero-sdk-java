@@ -81,8 +81,8 @@ class ModelReadFactsTest {
     void externalPublicationFallbackReevaluatesAssertionsWithoutConsumingConflictBudget() {
         RecordingClient client = new RecordingClient(true);
         try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
-                     .configureModelConflictHandling(io.fluxzero.common.api.modeling.ModelConflictPolicy.FAIL,
-                             ModelConflictResolver.retryIfAllowed(), 0).build(client)) {
+                     .configureModelConflictHandling(io.fluxzero.common.api.modeling.ModelConflictPolicy.RETRY,
+                             ModelConflictResolver.retryIfAllowed(), 1).build(client)) {
             run(app, new PutLeft("left", 2));
             run(app, new PutRight("right", 3));
             inMessage(app, () -> {
@@ -90,15 +90,21 @@ class ModelReadFactsTest {
                 run(app, new PutRight("right", 4));
                 client.commits.clear();
                 client.coherentFallback = true;
+                client.beforeCommit = commit -> {
+                    if (client.commits.size() == 2) { run(app, new PutRight("right", 5)); }
+                };
                 AddPair.assertions.set(0);
                 Fluxzero.assertAndApply(new AddPair("left", "right"));
                 return null;
             });
-            assertEquals(2, client.commits.size());
+            // The fallback, the conflicting attempt, the write that conflicts with it and the only permitted retry.
+            assertEquals(4, client.commits.size());
             assertTrue(client.commits.getFirst().hasReadStateIndices());
-            assertFalse(client.commits.getLast().hasReadStateIndices());
+            assertFalse(client.commits.get(1).hasReadStateIndices());
+            assertEquals(client.commits.getFirst().getCommitId(), client.commits.get(1).getCommitId());
             assertEquals(client.commits.getFirst().getCommitId(), client.commits.getLast().getCommitId());
-            assertEquals(2, AddPair.assertions.get());
+            assertEquals(3, AddPair.assertions.get());
+            assertEquals(7L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
         }
     }
 
@@ -200,63 +206,39 @@ class ModelReadFactsTest {
     }
 
     @Test
-    void standaloneAssertionIsValidatedByTheNextCommitWithoutRepeatingItWhenUnchanged() {
-        RecordingClient client = new RecordingClient(true);
-        try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
-            run(app, new PutLeft("left", 2));
-            run(app, new PutRight("right", 3));
-            CheckRight.assertions.set(0);
-            app.apply(fc -> new io.fluxzero.sdk.common.serialization.DeserializingMessage(
-                    Message.asMessage("handler"), io.fluxzero.common.MessageType.COMMAND, fc.serializer()).apply(message -> {
-                Fluxzero.assertLegal(new CheckRight("right", 3));
-                Fluxzero.assertAndApply(new PutLeft("left", 4));
-                assertTrue(client.commits.getLast().getReadModelIds().contains("right"));
-                Fluxzero.assertAndApply(new PutLeft("left", 5));
-                assertFalse(client.commits.getLast().getReadModelIds().contains("right"), "Consumed assertion is not retained forever");
-                return null;
-            }));
-            assertEquals(1, CheckRight.assertions.get());
-        }
-    }
-
-    @Test
-    void staleStandaloneAssertionIsRepeatedOnConflictWithoutRepeatingTheHandler() {
+    void standaloneCheckNeitherJoinsNorBlocksTheNextCommit() {
         RecordingClient client = new RecordingClient(true);
         try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
              Fluxzero other = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
             run(app, new PutLeft("left", 2));
             run(app, new PutRight("right", 3));
             CheckRight.assertions.set(0);
-            AtomicInteger handlers = new AtomicInteger();
-            assertThrows(RuntimeException.class, () -> app.apply(fc -> new io.fluxzero.sdk.common.serialization.DeserializingMessage(
-                    Message.asMessage("handler"), io.fluxzero.common.MessageType.COMMAND, fc.serializer()).apply(message -> {
-                handlers.incrementAndGet();
+            inMessage(app, () -> {
                 Fluxzero.assertLegal(new CheckRight("right", 3));
                 run(other, new PutRight("right", 5));
                 Fluxzero.assertAndApply(new PutLeft("left", 4));
+                assertFalse(client.commits.getLast().getReadModelIds().contains("right"));
                 return null;
-            })));
-            assertEquals(1, handlers.get());
-            assertEquals(2, CheckRight.assertions.get());
-            assertEquals(2L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
+            });
+            assertEquals(1, CheckRight.assertions.get(), "A commit never repeats a check that handler code made");
+            assertEquals(4L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
         }
     }
 
     @Test
-    void standaloneRejectionDoesNotValidateStaleFacts() {
+    void standaloneCheckJudgesCurrentStateInsteadOfAnEarlierRead() {
         RecordingClient client = new RecordingClient(true);
         try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
              Fluxzero other = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
             run(app, new PutRight("right", 5));
-            app.apply(fc -> new io.fluxzero.sdk.common.serialization.DeserializingMessage(
-                    Message.asMessage("handler"), io.fluxzero.common.MessageType.COMMAND, fc.serializer()).apply(message -> {
+            inMessage(app, () -> {
                 assertEquals(5, Fluxzero.loadModel("right", Right.class).get().value());
                 run(other, new PutRight("right", 3));
-                int before = client.reads.get();
+                Fluxzero.assertLegal(new CheckRight("right", 3));
+                run(other, new PutRight("right", 4));
                 assertThrows(RuntimeException.class, () -> Fluxzero.assertLegal(new CheckRight("right", 3)));
-                assertEquals(before, client.reads.get(), "Standalone rejection has no prevalidation");
                 return null;
-            }));
+            });
         }
     }
 
@@ -304,26 +286,6 @@ class ModelReadFactsTest {
             ((io.fluxzero.sdk.persisting.repository.DefaultModelRepository) Fluxzero.get().modelRepository()).endCurrentGraphSharing();
             long latest = Fluxzero.loadCurrentGraph(leftId, Left.class).get().value();
             return new Right(rightId, latest + old.get().value());
-        }
-    }
-
-    @Test
-    void aNoOpDoesNotConsumeAnUncommittedStandaloneAssertion() {
-        RecordingClient client = new RecordingClient(true);
-        try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
-             Fluxzero other = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
-            run(app, new PutLeft("left", 2));
-            run(app, new PutRight("right", 3));
-            inMessage(app, () -> {
-                Fluxzero.assertLegal(new CheckRight("right", 3));
-                int commits = client.commits.size();
-                Fluxzero.assertAndApply(new PutLeft("left", 2));
-                assertEquals(commits, client.commits.size());
-                run(other, new PutRight("right", 5));
-                assertThrows(RuntimeException.class, () -> Fluxzero.assertAndApply(new PutLeft("left", 4)));
-                return null;
-            });
-            assertEquals(2L, app.apply(fc -> Fluxzero.loadModel("left", Left.class).get().value()).longValue());
         }
     }
 

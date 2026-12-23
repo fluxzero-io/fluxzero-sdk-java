@@ -78,10 +78,11 @@ observation and replay at the boundary immediately before the accepted commit. T
 index lists only when observations differ. Homogeneous reads keep the existing compact request and cached planning.
 Alias ownership remains a separate validated observation. No message metadata is interpreted by Runtime.
 
-A current event-sourced action can reuse reads from its handler, cache and earlier accepted explicit actions.
-Handler code itself does not: its repeated reads load again.
-A successful standalone `assertLegal` in that handler joins the next accepted commit. Its assertion is rerun on
-reevaluation; a no-op does not discard it. Only actual assertion/interceptor/apply reads become dependencies.
+A current event-sourced action that retries on conflict can reuse reads from its handler, cache and earlier accepted
+explicit actions. That requires an effective `RETRY` policy, the default resolver and a retry budget: with `FAIL`,
+`ACCEPT` or a custom resolver an older read could not be repaired, so the action loads its starting state as usual.
+Handler code and standalone `assertLegal` never reuse those reads, and no later commit repeats a standalone check.
+Only actual assertion/interceptor/apply reads become dependencies.
 Explicit `Graph.stateIndex()` requires coherent reevaluation. Document and ancestor constraints retain their
 existing coherent path. Complete parallel reads before the action returns; detached work cannot join a finished attempt.
 
@@ -123,7 +124,7 @@ Starting with four Tasks instead, A stages successfully but B sees five and reje
 A storage conflict under RETRY reruns the entire operation against a fresh attempt boundary; it does not retry only
 B against leftover staged A. When an action rejects provisional local facts, their freshness is checked first;
 stale facts cause coherent reevaluation. A rejection against refreshed state remains final. Standalone `assertLegal`
-rejections do not trigger this freshness check.
+does not start from such facts.
 Put the capacity assertion on AddTask: an assertion matching only the intercepted wrapper does not protect its
 replacement payloads. Separately dispatched commands remain separate operations, even inside one handler.
 Keep outgoing HTTP, scheduling and other external effects outside retryable assertions, interceptors and applies.

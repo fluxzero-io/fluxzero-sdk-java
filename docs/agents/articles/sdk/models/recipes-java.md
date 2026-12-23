@@ -21,9 +21,6 @@ does not inherit the Model's `RETRY`/`ACCEPT` policy. Only a definitively reject
 application errors, unavailable pinned DOCUMENT state and uncertain transport outcomes propagate. Technical
 failures must not be interpreted as a definite lost CAS.
 
-Successful standalone `Fluxzero.assertLegal` checks in the same handler are reevaluated on this operation's durable
-snapshot and protect its commit too. Only an accepted commit consumes them; a failed comparison leaves them pending.
-
 The function returns its input, `current.update(...)` or `current.delete()`, never a different target, a null
 Graph or an independently loaded Graph. Validate required invariants inside the callback. Consumed Model values,
 aliases and relationship memberships are commit dependencies, including empty child collections. Search results

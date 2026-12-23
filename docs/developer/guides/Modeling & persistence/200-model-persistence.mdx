@@ -391,6 +391,7 @@ the boundary of its event.
 Only reads consumed by assertions, interceptors and applies become commit dependencies; an unrelated handler read
 does not. Runtime validates each consumed Model or relationship against its own observation. A conflict reruns the
 action, not the handler or an earlier successful commit. Separate explicit commits remain independently atomic.
+Actions with the `FAIL` or `ACCEPT` policy do not start from earlier reads, because nothing would repair an outdated one.
 Older Runtimes and custom repositories retain the coherent preparation path.
 
 Disable shared caching with `cached = false`; actions can still start from the handler's earlier reads. Event-bound reads,

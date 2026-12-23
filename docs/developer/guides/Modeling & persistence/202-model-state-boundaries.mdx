@@ -119,9 +119,9 @@ FAIL reports the conflict. With a supporting Runtime, current event-sourced acti
 reads. If domain code rejects those provisional reads, the SDK checks their freshness and reevaluates the action
 when they are stale. A rejection against the refreshed state remains final.
 
-A standalone `Fluxzero.assertLegal` does not perform that freshness check. During a message handler, a successful
-standalone check joins the next Model commit: its reads are validated there, and a retry reruns the check. It reserves
-nothing before that commit. Handler code and earlier successful explicit commits are never rerun.
+A standalone `Fluxzero.assertLegal` is a check at that moment. It judges current state, possibly from the shared cache,
+and not what the handler read earlier. It reserves nothing: a later commit does not repeat it. Put a rule that must hold
+at commit on the action itself. Handler code and earlier successful explicit commits are never rerun.
 
 ## Read boundaries are not interchangeable
 

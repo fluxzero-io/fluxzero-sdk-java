@@ -187,7 +187,6 @@ final class ModelPipeline {
     private <T> CompletableFuture<Void> atomicGraphUpdate(AtomicGraphUpdate<T> operation, Message update) {
         DeserializingMessage message = Commit.EventCause.mark(
                 new DeserializingMessage(update, MessageType.COMMAND, serializer));
-        shareAssertions(message, true);
         try {
             if (!repository.sharesReadContext(operation.repository)) {
                 throw new UnsupportedOperationException(
@@ -197,16 +196,10 @@ final class ModelPipeline {
             CommitLoader loader = new CommitLoader(null);
             loader.durableOnly = true;
             loader.requiresStorageBoundary = true;
-            var pending = message.getContext(AssertionInputs.class).map(AssertionInputs::assertions).orElse(List.of());
-            // Atomic callbacks use a fresh durable snapshot. Retained checks must use that same snapshot;
-            // this does not discover or invoke assertions on the callback's replacement payload.
-            List<CommitAttempt> proofs = evaluateAssertions(pending, loader);
             CommitAttempt context = loader.resolveGraph(operation.modelId, operation.modelType, null, Map.of()).context();
             CommitAttempt evaluation;
             try {
-                CommitAttempt evaluated = operation.evaluate(context, loader, message);
-                proofs.forEach(evaluated::retainAssertion);
-                evaluation = validateCascadingAssertions(expandCascadeDeletes(evaluated, message));
+                evaluation = validateCascadingAssertions(expandCascadeDeletes(operation.evaluate(context, loader, message), message));
             } catch (Exception failure) {
                 Exception translated = repository.preparationFailure(
                         message.getMessageId(), context.readStateIndex(), failure);
@@ -227,7 +220,6 @@ final class ModelPipeline {
                     operation.rejected = new ModelCommitConflictException(committed);
                     throw operation.rejected;
                 }
-                consumeAssertions(message);
                 operation.after = repository.committedGraph(
                         prepared.get(), committed, operation.modelId, operation.previous);
             });
@@ -316,43 +308,6 @@ final class ModelPipeline {
         });
     }
 
-    private static final class AssertionUnit {
-        final Map<ModelPipeline, List<RetainedAssertion>> assertions = new java.util.IdentityHashMap<>();
-    }
-    private record RetainedAssertion(DeserializingMessage message, CommitAttempt proof) {}
-    private record AssertionInputs(AssertionUnit unit, List<RetainedAssertion> assertions) {}
-    private record AssertionEvaluation(CommitAttempt proof) {}
-
-    private void shareAssertions(DeserializingMessage action, boolean includePending) {
-        DeserializingMessage current = DeserializingMessage.getCurrent();
-        if (current == null) { return; }
-        AssertionUnit unit = includePending ? current.getContext(AssertionUnit.class).orElse(null)
-                : current.computeContextIfAbsent(AssertionUnit.class, ignored -> new AssertionUnit());
-        if (unit == null) { return; }
-        action.putContext(AssertionUnit.class, unit);
-        if (includePending) { snapshotAssertions(action); }
-    }
-
-    private void snapshotAssertions(DeserializingMessage action) {
-        action.getContext(AssertionUnit.class).ifPresent(unit -> {
-            synchronized (unit) {
-                List<RetainedAssertion> pending = unit.assertions.get(this);
-                if (pending != null && !pending.isEmpty()) {
-                    action.putContext(AssertionInputs.class, new AssertionInputs(unit, List.copyOf(pending)));
-                }
-            }
-        });
-    }
-
-    private void consumeAssertions(DeserializingMessage message) {
-        message.getContext(AssertionInputs.class).ifPresent(inputs -> {
-            synchronized (inputs.unit()) {
-                var pending = inputs.unit().assertions.get(this);
-                if (pending != null) { pending.removeAll(inputs.assertions()); }
-            }
-        });
-    }
-
     private CompletableFuture<Void> assertAndApply(
             Message update,
             ModelCommitBatchingClient.ModelCommitBatch transportBatch,
@@ -372,7 +327,6 @@ final class ModelPipeline {
             ModelCommitBatchingClient.ModelCommitBatch transportBatch,
             int transportSlot) {
         repository.shareCurrentReads(message);
-        shareAssertions(message, true);
         try {
             return execute(
                     new ExecutionRequest(message, transportBatch, transportSlot, Mode.LIVE), null)
@@ -443,22 +397,9 @@ final class ModelPipeline {
                 ModelReducer.assertWithin(message, parent);
                 return COMPLETED_VOID;
             }
-            repository.shareCurrentReads(message);
-            shareAssertions(message, false);
-            ExecutionRequest request = new ExecutionRequest(message, null, -1, Mode.ASSERT);
-            // The request can evaluate a copy that holds the clock of a commit: the proof belongs to that copy.
-            DeserializingMessage evaluated = request.message();
-            return execute(request, null)
-                    .thenApply(ignored -> {
-                        evaluated.getContext(AssertionUnit.class).ifPresent(unit -> {
-                            CommitAttempt proof = evaluated.getContext(AssertionEvaluation.class).orElseThrow().proof();
-                            synchronized (unit) {
-                                unit.assertions.computeIfAbsent(this, key -> new ArrayList<>())
-                                        .add(new RetainedAssertion(evaluated, proof));
-                            }
-                        });
-                        return null;
-                    });
+            // No commit validates this answer: judge the current state instead of what the handler read earlier.
+            return execute(new ExecutionRequest(message, null, -1, Mode.ASSERT), null)
+                    .thenApply(ignored -> null);
         } catch (Throwable failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -579,8 +520,12 @@ final class ModelPipeline {
         CommitAttempt original = request.message().getContext(CommitAttempt.class).orElse(null);
         try {
             CommitAttempt result = evaluate(request, attempt, false, batched);
-            if (request.mode() != Mode.ASSERT && result.readFacts != null && result.transitions().stream().noneMatch(Change::active)
-                       && result.readFactsChanged(eventStoreClient)) {
+            // Without a write no commit validates the facts. A policy that applies only through a later read or an
+            // apply cannot repair a stale start either, so verify those facts now.
+            if (result.readFacts != null && !result.readFacts.coherent
+                && (result.transitions().stream().noneMatch(Change::active)
+                    || result.conflictPolicy(conflictPolicy) != ModelConflictPolicy.RETRY)
+                && result.readFactsChanged(eventStoreClient)) {
                 result.readFacts.boundaryFailure = new CommitAttempt.CoherentReadRequired();
                 throw result.readFacts.boundaryFailure;
             }
@@ -593,7 +538,7 @@ final class ModelPipeline {
                 && !(failure instanceof java.util.concurrent.CancellationException)
                 && !(failure instanceof ModelCommitConflictException)
                 && (attempt.readFacts.boundaryFailure != null || failure instanceof CommitAttempt.CoherentReadRequired
-                    || request.mode() != Mode.ASSERT && attempt.readFactsChanged(eventStoreClient))) {
+                    || attempt.readFactsChanged(eventStoreClient))) {
                 // A stale cached value must not produce a definitive domain rejection. Reevaluate the action
                 // coherently, including assertions; never rerun the enclosing message handler.
                 if (original == null) { request.message().withoutContext(CommitAttempt.class); }
@@ -671,9 +616,8 @@ final class ModelPipeline {
             case ASSERT -> {
                 CommitLoader loader = new CommitLoader(null);
                 loader.assertionsOnly = true;
-                CommitAttempt result = assertLegal(attempt, request.message(), loader);
-                request.message().putContext(AssertionEvaluation.class, new AssertionEvaluation(result));
-                yield result;
+                yield ModelReducer.assertLegal(attempt, request.message(), loader,
+                                               evaluation -> expandCascadeDeletes(evaluation, request.message(), false));
             }
             case REPLAY, MIGRATE -> ModelReducer.reapply(
                     attempt, List.of(request.message()),
@@ -778,7 +722,7 @@ final class ModelPipeline {
                 evaluation.conflictPolicy(conflictPolicy);
         if (evaluation.readFacts != null) {
             evaluation.coherentRetry = boundary -> reevaluate(entry, message, () ->
-                    validateCascadingAssertions(expandCascadeDeletes(retryWithAssertions(message,
+                    validateCascadingAssertions(expandCascadeDeletes(ModelReducer.retry(message,
                             coherentLoader(boundary, evaluation),
                             CommitModelsResult.rebase(0L, message.getMessageId(), List.of(), boundary)), message)));
         }
@@ -818,13 +762,8 @@ final class ModelPipeline {
             commitAdmission.release(admissionSession);
             committed = CompletableFuture.failedFuture(failure);
         }
-        return committed.handle((commitResult, failure) -> {
-            Object result = finishEvaluation(evaluation, effectiveConflictPolicy, failure);
-            if (failure == null) {
-                if (commitResult.isPresent() && commitResult.get().isAccepted()) { consumeAssertions(message); }
-            }
-            return result;
-        });
+        return committed.handle((ignored, failure) ->
+                finishEvaluation(evaluation, effectiveConflictPolicy, failure));
     }
 
     static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -1144,7 +1083,7 @@ final class ModelPipeline {
                         staleEvaluation,
                         conflict);
         return reevaluate(entry, message, () -> validateCascadingAssertions(expandCascadeDeletes(
-                retryWithAssertions(message, new CommitLoader(
+                ModelReducer.retry(message, new CommitLoader(
                         retryStateIndex, false, false, readsDocumentModel(staleEvaluation)), conflict), message)));
     }
 
@@ -1166,8 +1105,7 @@ final class ModelPipeline {
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
             boolean mayAssumeAbsent) {
-        if (initialMessage.getContext(AssertionInputs.class).isPresent()
-            || initialMessage.getContext(EagerReadBoundary.class).isPresent()) {
+        if (initialMessage.getContext(EagerReadBoundary.class).isPresent()) {
             return evaluate(attempt, initialMessage, null);
         }
         PrefetchSlot cached = initialMessage.getContext(ExplicitModelTarget.class).isPresent()
@@ -1227,43 +1165,8 @@ final class ModelPipeline {
             PrefetchSlot prefetched) {
         CommitLoader loader = new CommitLoader(null, false, false, false, initialMessage, prefetched);
         loader.requiresStorageBoundary = initialMessage.getContext(EagerReadBoundary.class).isPresent();
-        var pending = initialMessage.getContext(AssertionInputs.class).map(AssertionInputs::assertions).orElse(List.of());
-        boolean repeat = !pending.isEmpty() && (loader.requiresStorageBoundary
-                         || !eventStoreClient.supportsModelReadFacts());
-        List<CommitAttempt> proofs = pending.isEmpty() ? List.of() : repeat ? evaluateAssertions(pending, loader)
-                : pending.stream().map(RetainedAssertion::proof).toList();
-        CommitAttempt result = ModelReducer.apply(attempt, List.of(initialMessage), loader);
-        proofs.forEach(result::retainAssertion);
-        return validateCascadingAssertions(expandCascadeDeletes(result, initialMessage));
-    }
-
-    private List<CommitAttempt> evaluateAssertions(List<RetainedAssertion> assertions, CommitLoader loader) {
-        if (assertions.isEmpty()) { return List.of(); }
-        List<CommitAttempt> proofs = new ArrayList<>(assertions.size());
-        for (RetainedAssertion assertion : assertions) {
-            loader.requiresStorageBoundary = true;
-            loader.assertionsOnly = true;
-            CommitAttempt proof = assertLegal(new CommitAttempt(), assertion.message(), loader);
-            loader.assertionsOnly = false;
-            loader.pinnedStateIndex = proof.readStateIndex();
-            proofs.add(proof);
-        }
-        return proofs;
-    }
-
-    /** A check that is repeated for a commit must reach the same answer as the check that the handler called. */
-    private CommitAttempt assertLegal(CommitAttempt attempt, DeserializingMessage message, CommitLoader loader) {
-        return ModelReducer.assertLegal(attempt, message, loader,
-                                        evaluation -> expandCascadeDeletes(evaluation, message, false));
-    }
-
-    private CommitAttempt retryWithAssertions(DeserializingMessage message, CommitLoader loader,
-                                               CommitModelsResult conflict) {
-        var pending = message.getContext(AssertionInputs.class).map(AssertionInputs::assertions).orElse(List.of());
-        List<CommitAttempt> proofs = evaluateAssertions(pending, loader);
-        CommitAttempt result = ModelReducer.retry(message, loader, conflict);
-        proofs.forEach(result::retainAssertion);
-        return result;
+        return validateCascadingAssertions(expandCascadeDeletes(
+                ModelReducer.apply(attempt, List.of(initialMessage), loader), initialMessage));
     }
 
     private CommitAttempt validateCascadingAssertions(CommitAttempt evaluation) {
@@ -1587,7 +1490,7 @@ final class ModelPipeline {
                     || EagerReadBoundary.storage(substep);
             if (facts != null && requiresStorageBoundary) { requireCoherentFacts(); }
             if (requestedStateIndex == null && pinnedStateIndex == null && prefetched == null && !applyOnly && !migration
-                && !durableOnly && !requiresStorageBoundary
+                && !durableOnly && !assertionsOnly && !requiresStorageBoundary
                 && substep.getContext(EagerReadBoundary.class).isEmpty()
                 && repository.getClass() == DefaultModelRepository.class
                 && eventStoreClient.supportsModelReadFacts()) {
@@ -1827,6 +1730,19 @@ final class ModelPipeline {
             return result;
         }
 
+        /**
+         * Whether a conflict on these Models is repaired by a reevaluation. Facts that the handler or an earlier action
+         * read can be outdated by then, so an operation that reports or accepts the conflict must not start from them.
+         */
+        private boolean repairsStaleReads(MutationPlan.Resolution resolution) {
+            return maxConflictRetries > 0 && conflictResolver == DefaultModelConflictResolver.INSTANCE
+                   && resolution.models().stream().allMatch(target -> {
+                       ModelConflictPolicy policy = EntityMetadata.validate(target.modelType())
+                               .rootConfiguration().orElseThrow().conflictPolicy();
+                       return (policy == ModelConflictPolicy.DEFAULT ? conflictPolicy : policy) == ModelConflictPolicy.RETRY;
+                   });
+        }
+
         private void requireCoherentFacts() {
             if (facts.boundaryFailure == null) { facts.boundaryFailure = new CommitAttempt.CoherentReadRequired(); }
             throw facts.boundaryFailure;
@@ -1942,7 +1858,8 @@ final class ModelPipeline {
                                && !metadata.hasAliases() && metadata.parentReferences().isEmpty()
                                && (policy == ModelConflictPolicy.DEFAULT || policy == ModelConflictPolicy.RETRY);
                     });
-            if (factMode && (requiresStorageBoundary || resolution.hasAncestorDependencies()
+            if (factMode && (requiresStorageBoundary || !repairsStaleReads(resolution)
+                    || resolution.hasAncestorDependencies()
                     || resolution.models().stream().anyMatch(target -> !EntityMetadata.validate(target.modelType())
                             .rootConfiguration().orElseThrow().eventSourced()))) {
                 if (facts != null) { requireCoherentFacts(); }
@@ -2082,7 +1999,6 @@ final class ModelPipeline {
             DeserializingMessage message,
             ModelCommitPolicy commitPolicy,
             ModelBatchScope.CommitCoordination preparedEntry) {
-        snapshotAssertions(message);
         message.putContext(AutomaticExecution.class, AutomaticExecution.INSTANCE);
         ExecutionRequest request = new ExecutionRequest(
                 message, null, -1, Mode.AUTOMATIC);

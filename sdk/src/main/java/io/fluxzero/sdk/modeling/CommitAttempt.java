@@ -151,49 +151,6 @@ public final class CommitAttempt {
         return !readFacts.relationships.isEmpty();
     }
 
-    /** Adds a successful standalone assertion to the next commit's validation set, never to its replay actions. */
-    void retainAssertion(CommitAttempt assertion) {
-        LinkedHashSet<String> ids = new LinkedHashSet<>(readModelIds);
-        ids.addAll(assertion.readModelIds(ModelConflictPolicy.RETRY));
-        readModelIds = List.copyOf(ids);
-        Map<String, Class<?>> types = new LinkedHashMap<>(readModelTypes);
-        types.putAll(assertion.readModelTypes);
-        readModelTypes = Map.copyOf(types);
-        if (graphRelationships == null) { graphRelationships = new LinkedHashSet<>(); }
-        graphRelationships.addAll(assertion.readRelationships(ModelConflictPolicy.RETRY));
-        if (graphAliases == null) { graphAliases = new LinkedHashSet<>(); }
-        graphAliases.addAll(assertion.readAliasIds(ModelConflictPolicy.RETRY));
-        if (identityReads == null) { identityReads = new LinkedHashMap<>(); }
-        assertion.identityReads().forEach(read -> identityReads.putIfAbsent(read.alias(), read));
-        protectAssertionReads();
-        if (readFacts == null) {
-            readFacts = new ReadFacts();
-            readFacts.coherent = true;
-            readModelIds.forEach(id -> readFacts.models.put(id, readStateIndex()));
-        }
-        boolean coherent = readFacts.coherent;
-        for (String id : assertion.readModelIds(ModelConflictPolicy.RETRY)) {
-            long index = assertion.readFacts == null ? assertion.readStateIndex()
-                    : assertion.readFacts.models.getOrDefault(id, assertion.readStateIndex());
-            readFacts.models.merge(id, index, Math::min);
-            if (coherent && index != readStateIndex()) { readFacts.boundaryFailure = new CoherentReadRequired(); }
-        }
-        for (ModelRelationshipRead read : assertion.readRelationships(ModelConflictPolicy.RETRY)) {
-            long index = assertion.readFacts == null ? assertion.readStateIndex()
-                    : assertion.readFacts.relationships.getOrDefault(read, assertion.readStateIndex());
-            readFacts.relationships.merge(read, index, Math::min);
-            if (coherent && index != readStateIndex()) { readFacts.boundaryFailure = new CoherentReadRequired(); }
-        }
-        if (assertion.readFacts != null) {
-            assertion.readFacts.revisions.forEach((id, revision) -> readFacts.revisions.merge(id, revision, Math::max));
-            assertion.readFacts.aliases.forEach((id, alias) -> {
-                AliasRead previous = readFacts.aliases.putIfAbsent(id, alias);
-                if (previous != null && !previous.equals(alias)) { readFacts.inconsistentAliases = true; }
-            });
-        }
-        checkReadBoundary();
-    }
-
     /** Conservative compatibility index; per-fact peers use each attached observation instead. */
     public long commitReadStateIndex() {
         if (readFacts == null) { return readStateIndex(); }
