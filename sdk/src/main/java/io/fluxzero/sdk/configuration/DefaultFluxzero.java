@@ -291,6 +291,15 @@ public class DefaultFluxzero implements Fluxzero {
     }
 
     @Override
+    public CompletableFuture<Void> executeModelApply(Message update, String modelId, Class<?> modelType) {
+        ModelCommitHandlerRegistry executor = modelCommitExecutor.get();
+        if (executor == null) {
+            return Fluxzero.super.executeModelApply(update, modelId, modelType);
+        }
+        return executor.apply(update, modelId, modelType);
+    }
+
+    @Override
     public CompletableFuture<Void> executeModelCommits(List<Message> updates) {
         ModelCommitHandlerRegistry executor = modelCommitExecutor.get();
         if (executor == null) {

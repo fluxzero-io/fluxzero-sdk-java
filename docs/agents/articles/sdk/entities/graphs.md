@@ -38,8 +38,12 @@ ongoing mutation's boundary. Outside mutations, ordinary event reads stay event-
 a fresh view for reconciliation, such as checking current schedule intent. See `/docs/sdk/entities/assert-legal`
 for binding, conflict policy and the limits of separate search/state reads.
 
-Use `graph.delete()` to stage logical deletion of a selected node; return or explicitly commit that resulting graph
-according to the surrounding handler contract.
+Writes on a Graph that application code loaded are stored when the call returns: `graph.apply(update)` (no
+assertions), `graph.update(...)`, `graph.delete()` and `graph.assertAndApply(update)` are each one durable Model commit
+and need no `commit()`. The entity of `Fluxzero.loadModel(...)` behaves the same. Inside a running Model operation
+(`@Apply`, assertion, `@InterceptApply`, atomic callback) `apply` only previews and `update`/`delete` stage a change
+that the interceptor returns. `graph.immutable()` gives that preview-and-stage behaviour anywhere; its `commit()` stores
+all staged changes, also across Models, as one atomic commit.
 
 Use `optional()`, `map(...)`, `mapIfPresent(...)` or `filterPresent()` for wrapper/value handling that must not load
 relationships. `stream()` walks every placement lazily in deterministic order; `find(idOrAlias)` and

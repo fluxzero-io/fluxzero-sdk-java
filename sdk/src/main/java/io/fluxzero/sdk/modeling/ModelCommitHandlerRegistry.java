@@ -163,6 +163,11 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
         return pipeline.assertAndApply(update, modelId, modelType);
     }
 
+    /** Applies one explicit update to the selected persisted model without running its assertions. */
+    public CompletableFuture<Void> apply(Message update, String modelId, Class<?> modelType) {
+        return pipeline.apply(update, modelId, modelType);
+    }
+
     /** Executes independent explicit updates with shared transport batching. */
     public CompletableFuture<Void> assertAndApplyAll(List<Message> updates) {
         return pipeline.assertAndApplyAll(updates);
@@ -278,6 +283,25 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
                         handler.executable().getDeclaringClass(), handler.executable()))
                 .flatMap(handler -> commandPayloadTypes(handler).stream())
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
+    }
+
+    /**
+     * Returns whether the given payload type declares an {@code @Apply} method that creates, changes or removes a
+     * {@link Member} of a Model which the payload addresses with a typed ID. Registering such a payload type as a
+     * handler tracks its commands, like a payload whose {@code @Apply} returns a Model. A payload that addresses the
+     * owner with an untyped ID does not name its owner; see {@link #declaresMemberApply(Class, Collection)}.
+     */
+    public static boolean declaresMemberApply(Class<?> payloadType) {
+        return EmbeddedModelPlan.declaresMemberApply(payloadType);
+    }
+
+    /**
+     * Returns whether the given payload type declares an {@code @Apply} method that creates, changes or removes a
+     * {@link Member} of one of the given Models. This recognizes a payload that addresses its owner with an untyped
+     * ID, for which the Models that an application registers as handlers are the possible owners.
+     */
+    public static boolean declaresMemberApply(Class<?> payloadType, Collection<Class<?>> modelTypes) {
+        return EmbeddedModelPlan.declaresMemberApply(payloadType, modelTypes);
     }
 
     private static List<Class<?>> commandPayloadTypes(EntityMetadata.HandlerMethod handler) {

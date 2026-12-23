@@ -59,7 +59,9 @@ Important settings:
 - `checkpointPeriod`: bounds repeated replay work within one reconstruction session.
 - `cached` and `cachingDepth`: a cached event-sourced Model retains its current revision and up to ten previous revisions by default, counting each change within a commit.
 - `conflictPolicy`: `ACCEPT`, `RETRY`, `FAIL` or inherited `DEFAULT` for concurrent writes.
-- `commitPolicy`: controls commit timing and completion-phase concurrency; normally keep `DEFAULT`.
+- `commitPolicy`: controls commit timing and completion-phase concurrency of automatic handling; normally keep
+  `DEFAULT`. Explicit writes (`Fluxzero.assertAndApply`, a Graph or `Fluxzero.loadModel` entity) ignore it and commit
+  at the call.
 - `automaticHandling`: opt out when an explicit command handler must call `Fluxzero.assertAndApply`.
 - `graphProjection.mode`: independent from search activation. `NONE` (default) stores no complete Graph document and
   composes indexed nodes live when read; it does not disable Graph search. `ASYNC` stores a composed Graph; `AWAIT`

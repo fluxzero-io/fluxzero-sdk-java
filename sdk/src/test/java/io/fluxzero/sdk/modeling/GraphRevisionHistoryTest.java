@@ -142,7 +142,7 @@ class GraphRevisionHistoryTest {
     void nonEmptyProvisionalGraphRemainsInHistory() {
         TestFixture.create().whenExecuting(fc -> {
             Item value = new Item("provisional", "draft");
-            Graph<Item> provisional = Fluxzero.loadGraph(value.itemId(), Item.class).update(ignored -> value);
+            Graph<Item> provisional = Fluxzero.loadGraph(value.itemId(), Item.class).immutable().update(ignored -> value);
             assertEquals(-1, provisional.sequenceNumber());
             assertEquals(-1, provisional.revisionStateIndex());
             assertEquals(List.of(value), provisional.revisions().map(Graph::get).toList());

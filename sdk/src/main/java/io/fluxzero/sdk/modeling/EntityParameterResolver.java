@@ -301,7 +301,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 if (model.graphWrapped()) { return graph; }
                 // Ordinary Model/Entity parameters keep strict values, without materializing unrelated Graph targets.
                 Entity<?> entity = binding.strictEntity(graph, fallback);
-                if (model.entityWrapped()) { return entity; }
+                if (model.entityWrapped()) { return applicationEntity(entity); }
                 if (entity.isPresent() || isNullable(parameter)) { return entity.get(); }
                 throw missingModel(input, new IllegalStateException(
                         "Model parameter %s resolved to a missing or deleted model".formatted(parameter)));
@@ -312,7 +312,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
         Entity<?> entity = context == null ? null
                 : context.resolve(model.modelType(), model.associationProperty());
         if (model.entityWrapped()) {
-            return entity;
+            return applicationEntity(entity);
         }
         if (model.graphWrapped()) {
             if (entity == null) {
@@ -761,5 +761,14 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             });
             return result == NO_ENTITY ? null : (Entity<?>) result;
         }
+    }
+
+    /**
+     * An ordinary handler receives the writing handle on a Model, like {@code Fluxzero.loadModel}. Applies, assertions
+     * and apply interceptors keep receiving the immutable revision of their commit attempt.
+     */
+    private static Entity<?> applicationEntity(Entity<?> entity) {
+        return entity instanceof ImmutableModelRoot<?> && !CommitAttempt.insideEvaluation()
+                ? ModifiableModelRoot.of(entity) : entity;
     }
 }

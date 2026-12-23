@@ -1333,7 +1333,7 @@ class GraphMetadataNavigationTest {
                 Graph<Root> graph = Graphs.lazy("other", Root.class, app.modelRepository());
                 assertEquals(new Root("other", 1), graph.get());
                 assertEquals(1, graph.namedChildren("foreign", false).size());
-                Graph<Root> updated = graph.update(root -> new Root(root.rootId(), 2));
+                Graph<Root> updated = graph.immutable().update(root -> new Root(root.rootId(), 2));
                 assertEquals("foreign", updated.children().getFirst().id());
                 assertEquals("leaf", updated.children().getFirst().children().getFirst().id());
                 assertEquals(new Root("other", 2), updated.get());
@@ -1349,7 +1349,7 @@ class GraphMetadataNavigationTest {
                 commit(app, new CreateAliased("root", "alias", 1));
                 commit(app, new CreateAliasChild("child", "root"));
                 inPendingBatch(app, client, new DeleteAliased("root"), () -> {
-                    Graph<Aliased> graph = Graphs.lazy("root", Aliased.class, app.modelRepository());
+                    Graph<Aliased> graph = Graphs.lazy("root", Aliased.class, app.modelRepository()).immutable();
                     if (idFirst) {
                         assertEquals("root", graph.id());
                     }

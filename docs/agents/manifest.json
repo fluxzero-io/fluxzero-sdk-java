@@ -7644,6 +7644,9 @@
       "summary": "Choose plain references, owning or non-owning Graph relations, SDK parent validation shorthands and per-edge deletion policy; load lazy Graphs and observe changes in Java.",
       "source": "articles/sdk/models/graphs-java.md",
       "symbols": [
+        "Graph.immutable",
+        "Entity.immutable",
+        "ModifiableModelRoot",
         "@Parent",
         "@Association",
         "Graph",
@@ -7905,6 +7908,9 @@
       "summary": "Choose plain references, owning or non-owning Graph relations, SDK parent validation shorthands and per-edge deletion policy; load lazy Graphs and observe changes in Kotlin.",
       "source": "articles/sdk/models/graphs-kotlin.md",
       "symbols": [
+        "Graph.immutable",
+        "Entity.immutable",
+        "ModifiableModelRoot",
         "@Parent",
         "@Association",
         "Graph",
@@ -8010,6 +8016,9 @@
       "path": "/docs/sdk/entities/graphs",
       "source": "articles/sdk/entities/graphs.md",
       "symbols": [
+        "Graph.immutable",
+        "Entity.immutable",
+        "ModifiableModelRoot",
         "Graph",
         "Fluxzero.loadModel",
         "Fluxzero.loadGraph"

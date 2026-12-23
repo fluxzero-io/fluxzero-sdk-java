@@ -700,11 +700,26 @@ public interface Entity<T> {
      * updated value. Returning {@code null} from the function removes a member from its owner. A managed
      * member updates its root through the existing commit policy; retain the root handle when continuing after
      * removal, since the returned member may be {@code null}.
+     * <p>
+     * On the entity of {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)} the new value is stored as its own durable Model
+     * commit before this method returns. On an {@link #immutable()} entity it is only computed.
      *
      * @param function the unary operator to apply to the current entity's value
      * @return the updated entity, or {@code null} if it no longer exists in the hierarchy
      */
     Entity<T> update(UnaryOperator<T> function);
+
+    /**
+     * Returns the immutable revision behind this entity. Its {@link #apply(Object)}, {@link #update(UnaryOperator)}
+     * and {@link #assertAndApply(Object)} only compute a new revision in memory: nothing is stored or published.
+     * An entity that is already immutable returns itself.
+     * <p>
+     * Use this to preview an update on an entity from {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)} or
+     * {@link io.fluxzero.sdk.Fluxzero#loadAggregate(Object, Class)}, whose own writes are stored.
+     */
+    default Entity<T> immutable() {
+        return this;
+    }
 
     /**
      * Applies the given events to reconstruct or update the entity's state.
@@ -763,6 +778,10 @@ public interface Entity<T> {
 
     /**
      * Applies the given message to the entity.
+     * <p>
+     * An aggregate buffers the update and commits it when the current handler or batch completes. The entity of
+     * {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)} stores it, without running assertions, as its own durable Model commit
+     * before this method returns. An {@link #immutable()} entity only computes the result.
      *
      * @param eventMessage the message representing the event to be applied
      * @return the updated or newly created Entity of type T
@@ -773,6 +792,9 @@ public interface Entity<T> {
      * Commits the current state of the entity, persisting any changes made to it. This method ensures that the
      * modifications are saved. Typically, it is unnecessary to invoke this manually as it is automatically invoked
      * after the current handler or consumer batch has completed.
+     * <p>
+     * This concerns aggregates. On the entity of {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)} every write is already
+     * stored when it returns, so this method does nothing there; on an {@link #immutable()} entity it stores nothing.
      *
      * @return The updated entity after the commit operation is successfully completed.
      */
@@ -792,6 +814,9 @@ public interface Entity<T> {
     /**
      * Verifies that the provided update is legal given the current state of the aggregate and on success applies it to
      * the aggregate. If not, it throws an appropriate exception.
+     * <p>
+     * On the entity of {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)} this runs through the Model pipeline and returns after
+     * its durable commit, like {@link io.fluxzero.sdk.Fluxzero#assertAndApply(Graph, Object)}.
      *
      * @param payloadOrMessage the input object to be applied; can be a payload or a message
      * @return the resulting entity after application
@@ -815,6 +840,9 @@ public interface Entity<T> {
     /**
      * Applies a number of updates to the current entity after performing necessary legality assertions. If any of the
      * updates is not legal, it rolls back the entity and throws an appropriate exception.
+     * <p>
+     * On the entity of {@link io.fluxzero.sdk.Fluxzero#loadModel(Object, Class)} every update is its own durable commit: updates
+     * before a rejected one stay stored.
      *
      * @param updates an array of updates to be processed and applied to the entity
      * @return an updated Entity instance after applying the provided updates

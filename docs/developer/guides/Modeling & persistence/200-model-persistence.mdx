@@ -283,7 +283,9 @@ projections may continue asynchronously unless `AWAIT` was selected.
 `commitPolicy` controls when the automatic atomic commit starts and when handler or batch completion awaits it. The
 default starts after Model apply handlers and awaits all started commits at batch completion. Keep `DEFAULT` unless an
 application has a measured ordering, latency or concurrency reason to choose another `ModelCommitPolicy`; the policy
-does not split one multi-Model action into separate commits.
+does not split one multi-Model action into separate commits. The policy covers automatic handling only: a write your
+own code makes with `Fluxzero.assertAndApply`, on a Graph or on a `Fluxzero.loadModel` entity is committed and awaited
+at that call, so a conflict or storage failure is thrown there.
 
 ## Searchable Model documents
 

@@ -622,4 +622,9 @@ public class ModifiableAggregateRoot<T> extends DelegatingEntity<T> implements A
         CompletableFuture<Void> handle(Entity<?> model, List<AppliedEvent> unpublished, Entity<?> beforeUpdate);
     }
 
+
+    @Override
+    public Entity<T> immutable() {
+        return getDelegate().immutable();
+    }
 }

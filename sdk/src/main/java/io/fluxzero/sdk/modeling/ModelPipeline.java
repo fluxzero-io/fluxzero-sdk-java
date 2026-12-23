@@ -258,6 +258,23 @@ final class ModelPipeline {
     }
 
     /**
+     * Applies an update to one explicitly selected persisted model without running its assertions. Apply interceptors,
+     * applies, event publication and the durable commit are those of
+     * {@link #assertAndApply(Message, String, Class)}.
+     */
+    public CompletableFuture<Void> apply(Message update, String modelId, Class<?> modelType) {
+        requireNoAtomicCallback();
+        requireReplayableGraph(update);
+        Objects.requireNonNull(modelId, "modelId");
+        Objects.requireNonNull(modelType, "modelType");
+        DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
+                Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer))
+                .putContext(ExplicitModelTarget.class, new ExplicitModelTarget(modelId, modelType))
+                .putContext(ModelReducer.WithoutAssertions.class, ModelReducer.WithoutAssertions.INSTANCE);
+        return assertAndApply(message, null, -1);
+    }
+
+    /**
      * Executes independent updates concurrently and batches only the transport of commits that become ready together.
      * Each update keeps its own commit, conflict handling, and durability completion.
      */
@@ -932,9 +949,13 @@ final class ModelPipeline {
                 retryStateIndex(
                         staleEvaluation,
                         conflict);
-        return reevaluate(entry, message, () -> validateCascadingAssertions(expandCascadeDeletes(
-                ModelReducer.retry(message, new CommitLoader(
-                        retryStateIndex, false, false, readsDocumentModel(staleEvaluation)), conflict), message)));
+        return reevaluate(entry, message, () -> {
+            CommitAttempt retried = expandCascadeDeletes(
+                    ModelReducer.retry(message, new CommitLoader(
+                            retryStateIndex, false, false, readsDocumentModel(staleEvaluation)), conflict), message);
+            return message.getContext(ModelReducer.WithoutAssertions.class).isPresent()
+                    ? retried : validateCascadingAssertions(retried);
+        });
     }
 
     private static long retryStateIndex(
@@ -1010,12 +1031,14 @@ final class ModelPipeline {
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
             PrefetchSlot prefetched) {
-        return validateCascadingAssertions(expandCascadeDeletes(
+        CommitAttempt applied = expandCascadeDeletes(
                 ModelReducer.apply(
                         attempt, List.of(initialMessage),
                         new CommitLoader(
                                 null, false, false, false,
-                                initialMessage, prefetched)), initialMessage));
+                                initialMessage, prefetched)), initialMessage);
+        return initialMessage.getContext(ModelReducer.WithoutAssertions.class).isPresent()
+                ? applied : validateCascadingAssertions(applied);
     }
 
     private CommitAttempt validateCascadingAssertions(CommitAttempt evaluation) {

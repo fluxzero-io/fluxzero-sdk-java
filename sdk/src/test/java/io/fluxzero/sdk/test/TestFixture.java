@@ -2662,7 +2662,8 @@ public class TestFixture implements Given<TestFixture>, When {
         }
         Class<?> payloadClass = message.getPayloadClass();
         boolean automaticHandler = ClientUtils.isSelfTracking(payloadClass)
-                                   || hasAutomaticModelHandler(payloadClass);
+                                   || hasAutomaticModelHandler(payloadClass)
+                                   || appliesToMemberOfRegisteredModel(payloadClass);
         if (automaticHandler && matchesTrackSelfConditions(payloadClass)) {
             var existing = automaticRegistration(payloadClass);
             if (existing != null && existing.isDone()) {
@@ -2728,11 +2729,25 @@ public class TestFixture implements Given<TestFixture>, When {
                                      && !handler.targetModelTypes().isEmpty());
     }
 
+    /**
+     * A command that returns a member and addresses its owner with an untyped ID is handled when that owner is
+     * registered, as in an application and in the synchronous fixture.
+     */
+    private boolean appliesToMemberOfRegisteredModel(Class<?> payloadClass) {
+        if (EntityMetadata.of(payloadClass).applyMethods().isEmpty()) {
+            return false;
+        }
+        List<Class<?>> models = automaticHandlerRegistrations.keySet().stream()
+                .filter(type -> EntityMetadata.of(type).isModel()).toList();
+        return ModelCommitHandlerRegistry.declaresMemberApply(payloadClass, models);
+    }
+
     static boolean hasAutomaticModelHandler(Class<?> payloadClass) {
         return EntityMetadata.of(payloadClass).handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
-                                        && (!handler.targetModelTypes().isEmpty() || handler.dynamicApplyResult()));
+                                        && (!handler.targetModelTypes().isEmpty() || handler.dynamicApplyResult()))
+               || ModelCommitHandlerRegistry.declaresMemberApply(payloadClass);
     }
 
     private boolean matchesTrackSelfConditions(Class<?> payloadClass) {
