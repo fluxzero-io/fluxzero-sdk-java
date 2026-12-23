@@ -674,10 +674,13 @@ to repeat. Closing the Fluxzero instance also closes its owned tracking resource
 shutdown budget of `fluxzero.shutdown.trackingTimeoutMillis`, ten seconds by default, instead of one second each.
 
 A handler may cancel its own registration, for example after a one-time task. If that is the consumer's only
-registration, the active batch still finishes and its position is stored. The batch is delivered again if another
-registration of the consumer was cancelled during that batch, or if the handler closes tracking or the Fluxzero
-instance instead. If other registrations remain, the consumer continues without the cancelled handler, which does not
-receive the rest of the batch.
+registration, the active batch still finishes and its position is stored. The batch is delivered again if the handler
+closes tracking or the Fluxzero instance instead.
+
+If other registrations remain, the consumer continues without the cancelled handler, which does not receive the rest of
+the batch. If the consumer then also stops during that batch, for example because all its registrations are cancelled
+together, the batch is delivered again to every handler that is registered later. Register handlers together to give
+them one registration, which lets the active batch finish with all of them.
 
 The existing async-result settings still determine what counts as completed processing. Low-level `DefaultTracker`
 callbacks retain their own completion policy.
