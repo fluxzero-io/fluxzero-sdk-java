@@ -73,8 +73,11 @@ already started after completed processing may still finish. Direct DefaultTrack
 completion policy, and `awaitAsyncResults=false` still permits acknowledgement before returned futures complete.
 Interceptor cleanup follows worker exit. Custom cleanup must itself be bounded; this is not a global shutdown deadline.
 A handler that cancels its own registration, also from an `ASYNC` worker, is the exception: when it was the consumer's
-last registration, its active batch finishes with all handlers and stores its position. If the consumer still tracks
-other topics, the batch stays eligible for replay. Closing tracking from a handler also keeps the batch for replay.
+last registration, its active batch finishes with all handlers and stores its position. The batch stays eligible for
+replay if another registration was removed from the consumer during that batch, or if the consumer still tracks other
+topics. Unfinished batches of its other tracker threads, and a batch whose handler closes tracking, are also replayed.
+If another registration still tracks the same topic, the consumer continues without the cancelled handler, which misses
+the rest of the active batch.
 
 An active batch requests release of its segment ownership after finishing
 with a `DisconnectTracker` using `STORED` delivery. This also applies when other consumers keep the client connected. Cancellation from

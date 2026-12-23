@@ -128,6 +128,9 @@ public class DefaultTracker implements Runnable, Registration {
     private boolean lastStoredBatchCaughtUp;
 
     private volatile boolean processing;
+    /** The batch that is being processed, only set until its processing stack has unwound. */
+    private volatile MessageBatch activeBatch;
+    private volatile long handlerRemovalsBeforeBatch;
     /** Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. */
     private volatile boolean stopBudgetExhausted;
     private volatile boolean exiting;
@@ -278,7 +281,15 @@ public class DefaultTracker implements Runnable, Registration {
 
     /** Internal marker for batch callbacks whose handler registrations may be released during cancellation. */
     @FunctionalInterface
-    public interface HandlerConsumer extends Consumer<List<SerializedMessage>> {}
+    public interface HandlerConsumer extends Consumer<List<SerializedMessage>> {
+        /**
+         * Returns how often handlers were removed while this consumer could be using them. A batch during which this
+         * number changes was not necessarily handled by all handlers.
+         */
+        default long handlerRemovals() {
+            return 0L;
+        }
+    }
 
     /** A tracker registration with a local lifecycle query that performs no Runtime I/O. */
     public interface TrackerRegistration extends Registration {
@@ -287,8 +298,9 @@ public class DefaultTracker implements Runnable, Registration {
 
         /**
          * Cancels like {@link #cancel()}, while the caller keeps the handlers available until active batches finish.
-         * A batch from which this is called then still stores its position. That batch cannot finish before
-         * cancellation returns, so it would otherwise be delivered again after every restart.
+         * A batch from which this is called then still stores its position, unless other handlers were removed during
+         * that batch. The batch cannot finish before cancellation returns, so it would otherwise be delivered again
+         * after every restart.
          */
         default void cancelKeepingHandlers() {
             cancel();
@@ -484,11 +496,14 @@ public class DefaultTracker implements Runnable, Registration {
         if (batch == null) {
             return;
         }
+        handlerRemovalsBeforeBatch = handlerRemovals();
+        activeBatch = batch;
         Tracker.current.set(tracker.withMessageBatch(batch));
         try {
             processor.accept(batch);
         } finally {
             // Keep the original batch through interceptor unwind, but not during flow control or the next long poll.
+            activeBatch = null;
             Tracker.current.set(tracker);
             ThreadLocalContext.discardStaleSnapshot();
         }
@@ -853,7 +868,8 @@ public class DefaultTracker implements Runnable, Registration {
         } finally {
             if (trackerThread != null && trackerThread.isAlive()) {
                 if (processing && consumer instanceof HandlerConsumer
-                    && !(handlersKept && isCalledFromOwnBatch(trackerThread))) {
+                    && !(handlersKept && isCalledFromActiveBatch(trackerThread)
+                         && handlerRemovals() == handlerRemovalsBeforeBatch)) {
                     // Handler resources may now be released. Keep the uncertain batch eligible for replay.
                     autoStorePosition = false;
                 }
@@ -864,14 +880,18 @@ public class DefaultTracker implements Runnable, Registration {
         }
     }
 
-    private boolean isCalledFromOwnBatch(Thread trackerThread) {
+    private boolean isCalledFromActiveBatch(Thread trackerThread) {
         if (currentThread().equals(trackerThread)) {
             return true;
         }
         // Handlers may run on a worker thread that carries the context of the batch.
         Tracker current = Tracker.current.get();
-        return current != null && current.getMessageBatch() != null
-               && current.getTrackerId().equals(tracker.getTrackerId());
+        MessageBatch batch = activeBatch;
+        return current != null && batch != null && current.getMessageBatch() == batch;
+    }
+
+    private long handlerRemovals() {
+        return consumer instanceof HandlerConsumer handlers ? handlers.handlerRemovals() : 0L;
     }
 
     private void completeCancellation() {
