@@ -133,6 +133,8 @@ public record GiftCard(@EntityId GiftCardId giftCardId,
 - **An ID that is unique only below the owner.** Use `@EntityId(parentScoped = true)`; see `/docs/sdk/manuals/ids`.
 - **On a scheduled payload.** A `@Parent` on the ID field of a scheduled command or schedule cancels it when that
   Model is deleted: `public record ExpireOrder(@Parent OrderId orderId)`.
+- **Deleting for good.** `deleteOnParentDeletion` counts when `@Apply` returns `null`. A plan with
+  `ModelDeletionCascade.DESCENDANTS` takes every child; see `/docs/sdk/guides/erase-personal-data`.
 - **An empty parent.** A `null` ID means the Model has no owner at this moment. It is allowed unless
   `required = true`.
 

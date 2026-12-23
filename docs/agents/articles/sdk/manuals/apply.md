@@ -227,10 +227,11 @@ Leave these at their defaults unless a requirement names them.
 - **Publishing is refused.** A message or metric published from `@Apply` makes the command fail with
   `FZ-SDK-0011`, and nothing is stored. With `TestFixture.createAsync` the result is a technical error and the
   details are in the log.
-- **The sender.** Take the sender's ID as `UserId` parameter. Do not take `Sender` in `@Apply`; during a rebuild
-  there is no user, and the ID comes from the event.
-- **A required Model with an empty ID.** A Model parameter without `@Nullable` whose ID in the command is `null`
-  gives a technical error. Put `@NotNull` on that ID, or make the parameter `@Nullable`.
+- **The sender.** Take the sender's ID as `UserId` parameter: it is stored with the event. Do not take `Sender` in
+  `@Apply`. A rebuild looks the user up again, so a role that changed since then would change the Model.
+- **An empty ID.** When the ID of a Model that `@Apply` needs is `null` in the command, the command fails with a
+  `ValidationException`, such as `The ID of the order is required.` For a Model that may be absent, make the
+  parameter `@Nullable`.
 - **Changes at the same moment.** The Models that the method receives are part of what is stored together, so a
   change in between is not overwritten.
 - **Only what is returned changes.** A Model that is a parameter is read. To change it too, return it from an

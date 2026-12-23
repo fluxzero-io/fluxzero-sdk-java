@@ -51,7 +51,7 @@ have only one field. A small query may use its constructor. For example, `/order
 
 A second file takes the first one and changes what differs:
 `{"@extends": "/ordering/place-order.json", "orderId": "o2"}`. More about the files is in
-`/docs/sdk/testing/json-fixtures`.
+`/docs/sdk/manuals/test-json`.
 
 ## Given
 
@@ -74,7 +74,7 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 | Time goes by | `whenTimeElapses(Duration)`, `whenTimeAdvancesTo(Instant)` |
 | A call with a result | `whenApplying(fluxzero -> Fluxzero.queryAndWait(new GetOrder(orderId)).status())` |
 | A call without a result | `whenExecuting(fluxzero -> ...)` |
-| A web request | `whenGet(path)`, `whenPost(path, body)` and the other methods; see `/docs/sdk/testing/http` |
+| A web request | `whenGet(path)`, `whenPost(path, body)` and the other methods; see `/docs/sdk/manuals/web` |
 
 ## Then
 
@@ -110,7 +110,7 @@ A test checks state the way a user sees it: through a query. It does not load th
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .whenTimeElapses(Duration.ofMinutes(30))
-        .expectEvents(CancelOrder.class);
+        .expectCommands("/ordering/expire-order.json");
 ```
 
 Time in a test only moves when the test moves it. A schedule that is due runs when time passes it.
@@ -118,8 +118,8 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 ## Edge cases
 
 - **An applied command as event.** A handler of an applied command is tested by sending the command with
-  `whenCommand`, not by giving the command to `whenEvent`: a handler that takes the Model as parameter is not
-  called for it.
+  `whenCommand`. `whenEvent` with the command applies nothing: a handler that takes the Model as parameter gets it
+  without the change, and is not called when the Model does not exist.
 - **An unexpected exception.** When a handler throws where no error was expected, the failure names the exception
   and its message, and the trace shows the handler as `failed with` that exception. The exception itself is the
   cause of the assertion error.
