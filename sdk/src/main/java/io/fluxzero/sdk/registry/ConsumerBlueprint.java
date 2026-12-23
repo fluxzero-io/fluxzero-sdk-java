@@ -59,7 +59,16 @@ public final class ConsumerBlueprint implements AutoCloseable {
         this.revisions = revisions;
         this.inputProjection = java.util.Objects.requireNonNull(inputProjection);
         this.serializerRegistration = serializer.observeConsumerFilters(this::refresh);
-        refresh();
+        try {
+            refresh();
+        } catch (RuntimeException | Error failure) {
+            try {
+                serializerRegistration.cancel();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
     }
 
     /** Current immutable projection, including its monotonic application-local revision. */
@@ -113,7 +122,10 @@ public final class ConsumerBlueprint implements AutoCloseable {
 
     @Override
     public void close() {
-        serializerRegistration.cancel();
-        listeners.clear();
+        try {
+            serializerRegistration.cancel();
+        } finally {
+            listeners.clear();
+        }
     }
 }

@@ -27,6 +27,7 @@ import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.Parent;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.tracking.BatchInterceptor;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
@@ -39,6 +40,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -179,13 +181,43 @@ class TestFixtureScheduleWaitTest {
 
     @Test
     @org.junit.jupiter.api.Timeout(2)
-    void lateConsumerDoesNotWaitForAnExcludedSchedule() {
-        TestFixture fixture = TestFixture.createAsync().atFixedTime(NOW).given(fc ->
+    void lateConsumerDoesNotWaitForAnExcludedSchedule() throws Exception {
+        // A running batch counts as busy even when filtering excluded every message.
+        // Hold the late consumer before its first read so it cannot clear a wrongly pending schedule.
+        var firstRead = new CountDownLatch(1);
+        var commandScan = new CountDownLatch(1);
+        var allowRead = new CompletableFuture<Void>();
+        var nextRead = new CountDownLatch(1);
+        var builder = DefaultFluxzero.builder()
+                .configureDefaultConsumer(MessageType.SCHEDULE, config -> config.toBuilder().flowRegulator(() -> {
+                    if (allowRead.isDone()) {
+                        nextRead.countDown();
+                    } else {
+                        firstRead.countDown();
+                        allowRead.join();
+                    }
+                    return Optional.empty();
+                }).build())
+                .addBatchInterceptor(BatchInterceptor.preservingConsumerFilter((consumer, tracker) -> batch -> {
+                    commandScan.countDown();
+                    consumer.accept(batch);
+                }), MessageType.SCHEDULE);
+        TestFixture fixture = TestFixture.createAsync(builder).atFixedTime(NOW).given(fc ->
                 fc.messageScheduler().schedule(new Schedule(new IgnoredSchedule(), "ignored", DEADLINE)));
-        fixture.registerHandlers(List.of(new Object() {
-            @HandleSchedule void handle(AcceptedSchedule schedule) {}
-        }));
-        fixture.whenTimeAdvancesTo(DEADLINE).expectNoErrors();
+        try {
+            fixture.registerHandlers(List.of(new Object() {
+                @HandleSchedule void handle(AcceptedSchedule schedule) {}
+            }));
+            firstRead.await();
+            fixture.whenTimeAdvancesTo(DEADLINE).expectNoErrors();
+            // The built-in scheduled command consumer independently scans the same log.
+            commandScan.await();
+            fixture.waitForConsumers();
+            assertTrue(fixture.checkConsumers());
+        } finally {
+            allowRead.complete(null);
+        }
+        nextRead.await();
         assertTrue(fixture.checkConsumers());
     }
 

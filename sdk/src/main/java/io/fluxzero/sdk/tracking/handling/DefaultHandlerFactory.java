@@ -217,8 +217,17 @@ public class DefaultHandlerFactory implements HandlerFactory {
         HandlerDecorator handlerDecorator =
                 ObjectUtils.concat(extraInterceptors.stream(), Stream.of(defaultDecorator))
                         .reduce(HandlerDecorator::andThen).orElseThrow();
-        Optional<Handler<DeserializingMessage>> result = Optional.of(handlerAnnotation)
-                .map(a -> HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(a)
+        Optional<Handler<DeserializingMessage>> result = Optional.of(configuration(handlerFilter))
+                .filter(config -> isHandler(targetClass, config))
+                .map(config -> createHandler(target, config, handlerDecorator));
+        return result.isPresent() || fallbackFactory == null
+                ? result
+                : fallbackFactory.createHandler(
+                        target, handlerFilter, extraInterceptors);
+    }
+
+    private HandlerConfiguration<DeserializingMessage> configuration(HandlerFilter handlerFilter) {
+        return HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(handlerAnnotation)
                         .handlerFilter(handlerFilter).messageFilter(handlerFilter instanceof LocalDispatchFilter split
                                 ? split.restrict(messageFilter) : handlerFilter instanceof TrackedHandlerFilter tracked
                                 ? tracked.restrict(messageFilter) : messageFilter)
@@ -227,13 +236,61 @@ public class DefaultHandlerFactory implements HandlerFactory {
                                 : AuthenticatingInterceptor::requiresResolvedInput)
                         .describeParameterRoles(method -> (messageType == MessageType.EVENT
                                 || messageType == MessageType.NOTIFICATION)
-                                && GraphChangeHandlerDecorator.describesParameters(method)).build())
-                .filter(config -> isHandler(targetClass, config))
-                .map(config -> createHandler(target, config, handlerDecorator));
-        return result.isPresent() || fallbackFactory == null
-                ? result
-                : fallbackFactory.createHandler(
-                        target, handlerFilter, extraInterceptors);
+                                && GraphChangeHandlerDecorator.describesParameters(method)).build();
+    }
+
+    /**
+     * Returns whether the handler of the given target comes from the fallback factory, because the target has no
+     * handler methods of its own for this message type. Such a handler, like the automatic handler of a command with
+     * an {@code @Apply} method, gives way to another handler of the same message.
+     */
+    public boolean usesFallback(Object target, HandlerFilter handlerFilter) {
+        return fallbackFactory != null && !isHandler(asClass(target), configuration(handlerFilter));
+    }
+
+    /**
+     * Prepares the command types reserved by this registration, without resolving arguments, loading stateful
+     * instances, or invoking handler decorators. A registered {@link Stateful} handler reserves its declared
+     * commands even when its repository contains no matching instance. Passive methods do not reserve commands;
+     * the ordinary method preference order still applies when a passive and active declaration overlap.
+     * <p>
+     * Returns {@code null} for a non-command factory, or when a custom factory or an opaque parameter resolver
+     * prevents structural selection.
+     * Callers must retain their ordinary handler-selection path in that case. Custom resolvers can provide a
+     * structural boundary through {@link ParameterResolver#mayApply(java.lang.reflect.Parameter, Annotation, Class)};
+     * an explicit {@link HandleCommand#allowedClasses()} restriction also supplies a command-type boundary.
+     * Runtime authorization, expiry and segment checks are deliberately not ownership checks.
+     *
+     * @param target registered target or target class
+     * @param handlerFilter the registration's method filter
+     * @return a prepared ownership predicate, or {@code null} for non-command or opaque custom selection
+     */
+    public Predicate<DeserializingMessage> prepareCommandOwnership(Object target, HandlerFilter handlerFilter) {
+        if (getClass() != DefaultHandlerFactory.class || target instanceof Handler<?>) {
+            return null;
+        }
+        if (messageType != MessageType.COMMAND) {
+            return null;
+        }
+        MessageFilter<? super DeserializingMessage> filter = new PayloadFilter();
+        filter = handlerFilter instanceof LocalDispatchFilter local ? local.restrict(filter)
+                : handlerFilter instanceof TrackedHandlerFilter tracked ? tracked.restrict(filter) : filter;
+        var config = HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(handlerAnnotation)
+                .handlerFilter(handlerFilter).messageFilter(filter)
+                .requiresResolvedInput(authentication == null ? (type, method) -> false
+                        : AuthenticatingInterceptor::requiresResolvedInput).build();
+        var result = CommandOwnership.prepare(target, config, parameterResolvers);
+        Class<?> type = asClass(target);
+        if (result != null && ifClass(target) != null
+            && ReflectionUtils.getTypeAnnotation(type, Stateful.class) == null
+            && (ReflectionUtils.getTypeAnnotation(type, TrackSelf.class) != null
+                || type.getPackage() != null
+                   && ReflectionUtils.getPackageAnnotation(type.getPackage(), TrackSelf.class).isPresent())) {
+            return message -> type.isAssignableFrom(message.getPayloadClass())
+                              && !hasMoreSpecificTrackSelfHandlerType(type, message.getPayloadClass())
+                              && result.test(message);
+        }
+        return result;
     }
 
     private Handler<DeserializingMessage> createHandler(Object target, HandlerConfiguration<DeserializingMessage> config,

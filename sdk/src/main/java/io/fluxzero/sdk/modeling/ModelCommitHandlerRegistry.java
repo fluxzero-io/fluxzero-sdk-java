@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -68,6 +69,16 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
     private final DispatchInterceptor commandDispatchInterceptor;
     private volatile boolean localHandlingEnabled;
     private volatile boolean restrictedLocalHandlingEnabled;
+    private Predicate<DeserializingMessage> commandOwnership = ignored -> false;
+
+    /**
+     * Adds a registration-based ownership check for automatic local command handling. Explicit Model operations
+     * remain available to the owning handler. Configure before exposing the registry to dispatch.
+     */
+    public ModelCommitHandlerRegistry withCommandOwnership(Predicate<DeserializingMessage> ownership) {
+        commandOwnership = commandOwnership.or(Objects.requireNonNull(ownership, "ownership"));
+        return this;
+    }
 
     /**
      * Creates the automatic model registration facade and its single execution pipeline.
@@ -184,7 +195,9 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
 
     @Override
     public Optional<CompletableFuture<Object>> handle(DeserializingMessage message, boolean allowExternalPublication) {
-        if (!(allowExternalPublication ? localHandlingEnabled : restrictedLocalHandlingEnabled)) {
+        if (!(allowExternalPublication ? localHandlingEnabled : restrictedLocalHandlingEnabled)
+            || message.getMessageType() == MessageType.COMMAND
+               && definitions.get(message.getPayloadClass()).automatic() && commandOwnership.test(message)) {
             return Optional.empty();
         }
         HandlerInvoker invoker = decoratedHandler.getInvokerOrNull(message);
@@ -213,7 +226,8 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
     public boolean canHandle(DeserializingMessage message) {
         return localHandlingEnabled
                && message.getMessageType() == MessageType.COMMAND
-               && definitions.get(message.getPayloadClass()).automatic();
+               && definitions.get(message.getPayloadClass()).automatic()
+               && !commandOwnership.test(message);
     }
 
     ModelCommitPolicy commitPolicyFor(Class<?> payloadType) {

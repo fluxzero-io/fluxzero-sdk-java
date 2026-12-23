@@ -446,7 +446,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
             }
         }
         ConnectionSetup connectionSetup = createConnectionSetup(
-                clientConfig, replacedSessionId, transportMetricsEnabled);
+                clientConfig, replacedSessionId, transportMetricsEnabled, supportsMixedTrackingResults());
         return TimingUtils.callAndWait(
                 () -> connector.connect(sdkRuntimeEndpoint, connectionSetup.options(), endpointUri),
                 clientConfig.getConnectionTimeout().plus(getConnectionTimeoutFailsafeGrace()));
@@ -2023,10 +2023,23 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
 
     static ConnectionSetup createConnectionSetup(ClientConfig clientConfig, String replacedSessionId,
                                                   boolean transportMetricsEnabled) {
+        return createConnectionSetup(clientConfig, replacedSessionId, transportMetricsEnabled, false);
+    }
+
+    /** Whether the client accepts mixed tracking result batches on this connection. */
+    protected boolean supportsMixedTrackingResults() {
+        return false;
+    }
+
+    private static ConnectionSetup createConnectionSetup(ClientConfig clientConfig, String replacedSessionId,
+                                                          boolean transportMetricsEnabled, boolean mixedResults) {
         ClientHandshakeConfigurator configurator = new ClientHandshakeConfigurator(
                 WebSocketCapabilities.newShortSessionId(), clientConfig, replacedSessionId);
         Map<String, List<String>> headers = new java.util.LinkedHashMap<>();
         configurator.beforeRequest(headers);
+        if (mixedResults) {
+            headers.put(WebSocketCapabilities.MIXED_TRACKING_RESULTS_HEADER, List.of("1"));
+        }
         Map<String, Object> userProperties = new java.util.LinkedHashMap<>();
         userProperties.put(CLIENT_HANDSHAKE_CONFIGURATOR_USER_PROPERTY, configurator);
         userProperties.put(JdkWebSocketSession.SDK_RUNTIME_DATA_DISPATCH_USER_PROPERTY, true);

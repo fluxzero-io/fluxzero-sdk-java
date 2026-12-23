@@ -403,6 +403,11 @@ graph TD
     INDEX_CHECK -->|Yes| STOP[Stop tracker]
 ```
 
+On a binary WebSocket connection, Runtime can send a page of messages together with position acknowledgements
+or segment claims in one compact response. The Java and Kotlin SDKs negotiate this per connection. Older peers
+continue to use the existing encoding. The order of replies and the point at which a position is acknowledged
+stay the same.
+
 Trackers aren’t only useful for consuming commands or events — they also enable request–response communication between services, without direct endpoints.
 
 ## Consumer filtering and idle reads

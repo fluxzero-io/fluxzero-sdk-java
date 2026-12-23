@@ -115,13 +115,32 @@ public class ClientUtils {
      */
     public static final Marker ignoreMarker = LogMarkers.ignoreError;
 
+    /**
+     * Resolves a namespace selection to the concrete namespace addressed by the supplied client.
+     * A {@code null} selection inherits the application namespace, including when {@code client} is a namespace view.
+     * An unspecified namespace on the selected client denotes the Runtime default {@code public}.
+     * Resolve this at registration or configuration boundaries when the result is used on a message-processing path.
+     *
+     * @param client the client that owns namespace selection
+     * @param namespace an explicit namespace, or {@code null} to select the application namespace
+     * @return the effective namespace, without changing the original selection or client
+     */
+    public static String resolveNamespace(Client client, String namespace) {
+        return concreteNamespace(client.forNamespace(namespace));
+    }
+
+    private static String concreteNamespace(Client client) {
+        String namespace = client.namespace();
+        return namespace == null ? "public" : namespace;
+    }
+
     /** Returns the concrete namespace used for protected references, including the default WebSocket namespace. */
     public static String protectedNamespace(Client client) {
-        String namespace = client.namespace();
-        if (namespace != null && namespace.isBlank()) {
+        String namespace = concreteNamespace(client);
+        if (namespace.isBlank()) {
             throw new IllegalArgumentException("Protected values require a non-blank namespace");
         }
-        return namespace == null ? "public" : namespace;
+        return namespace;
     }
 
     /**

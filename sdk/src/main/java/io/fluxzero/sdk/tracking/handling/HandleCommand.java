@@ -34,6 +34,11 @@ import java.lang.annotation.Target;
  * This annotation is a concrete specialization of {@link HandleMessage} for commands.
  * </p>
  *
+ * A registered, non-passive tracked handler reserves its declared command types against automatic Model handling
+ * in the same application and effective namespace. Reservation lasts until cancellation, including when a
+ * {@code @Stateful} handler has no matching instance or the consumer's type filter excludes the command.
+ * A passive handler does not reserve commands.
+ *
  * @see HandleMessage
  * @see MessageType#COMMAND
  */
