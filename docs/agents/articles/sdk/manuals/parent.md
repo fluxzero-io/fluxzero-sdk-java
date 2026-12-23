@@ -113,23 +113,8 @@ public record GiftCard(@EntityId GiftCardId giftCardId,
 }
 ```
 
-## Options
-
-| Attribute | Use it to |
-| --- | --- |
-| `pathInParent` | Name the list of children in the nested document of the owner |
-| `deleteOnParentDeletion` | `false` keeps the child when this owner is deleted |
-| `required`, `maxChildren`, `preventParentDeletion` | The rules above |
-| `validateAncestors` | `false` takes the child out of the `cascade` rules of the Models above; see `/docs/sdk/deep-dives/assert-legal` |
-| `propagateSearch` | `false` keeps the child out of the search of a searchable owner |
-| `value`, `types` | Name the owner type when the field is not one typed ID |
-
 ## Edge cases
 
-- **Several owners of one kind.** The field can be a collection of IDs, such as `Set<OrderId>`; the Model is then a
-  child of each of them, and is deleted when one of them is deleted.
-- **The same type as owner.** A Model can have its own type as parent, such as a folder in a folder. A circle is
-  refused when the change is stored.
 - **An ID that is unique only below the owner.** Use `@EntityId(parentScoped = true)`; see `/docs/sdk/manuals/ids`.
 - **On a scheduled payload.** A `@Parent` on the ID field of a scheduled command or schedule cancels it when that
   Model is deleted: `public record ExpireOrder(@Parent OrderId orderId)`.
@@ -161,5 +146,6 @@ import io.fluxzero.sdk.Fluxzero;
 
 ## More
 
-The Javadoc of `io.fluxzero.sdk.modeling.Parent` has the exact contract for search, documents, deletion and
-polymorphic owners. Related manuals: `/docs/sdk/manuals/model`, `/docs/sdk/manuals/ids`, `/docs/sdk/manuals/apply`.
+A set of owners, owners of different types, two owners of the same type, a tree, and the other options are in
+`/docs/sdk/deep-dives/parent`. Related manuals: `/docs/sdk/manuals/model`, `/docs/sdk/manuals/ids`,
+`/docs/sdk/manuals/apply`.

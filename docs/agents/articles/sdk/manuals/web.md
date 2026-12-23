@@ -47,7 +47,7 @@ public class OrderEndpoint {
 
 | Part | What it does |
 | --- | --- |
-| `@Path` on the class | The start of the path of every method. A value that starts with `/` is the whole path; one without it comes after the `@Path` of the package |
+| `@Path` on the class | The start of the path of every method |
 | `@HandleGet`, `@HandlePost`, `@HandlePut`, `@HandlePatch`, `@HandleDelete` | The method and the rest of the path |
 | A parameter without annotation | The body, read from JSON into that type |
 | `@PathParam`, `@QueryParam` | A value from the path or the query string, converted to the type of the parameter, also an ID or an enum |
@@ -78,8 +78,8 @@ A technical error gives only `An unexpected error occurred.`, so nothing of the 
 | --- | --- |
 | A Model with its children as JSON | Return its `Graph<T>`; see `/docs/sdk/manuals/graph` |
 | Another status, headers or content type | Return a `WebResponse`: `WebResponse.builder().status(201).header("Location", url).payload(body).build()` |
-| A header, a cookie, a form field | `@HeaderParam`, `@CookieParam`, `@FormParam` on a parameter |
-| One field of a JSON body | `@BodyParam` on a parameter with the name of the field; `null` when the field is missing |
+| A header | `@HeaderParam` on a parameter |
+| A cookie, a form, a file, or one field of a JSON body | See `/docs/sdk/deep-dives/web` |
 | An endpoint without a user, such as a health check | `@NoUserRequired` on the method |
 | An open connection to the browser | `@SocketEndpoint`; see `/docs/sdk/manuals/websocket` |
 | A parameter that must be there or have a form | A constraint on it: `@QueryParam @NotBlank String term` |
@@ -150,8 +150,7 @@ import org.springframework.stereotype.Component;
 
 ## More
 
-Routing and the other parameter annotations are in `/docs/sdk/web/routing-and-binding`, API documentation in
-`/docs/sdk/manuals/api-doc`, static files in `/docs/sdk/manuals/serve-static`, transport in
-`/docs/sdk/web/advanced-transport`, and testing in `/docs/sdk/testing/http`. Calling the HTTP API of another party
-is in `/docs/sdk/manuals/web-requests`. An endpoint that another system calls is in
-`/docs/sdk/guides/receive-webhooks`.
+Paths per package, files, downloads and a stricter body are in `/docs/sdk/deep-dives/web`, API documentation in
+`/docs/sdk/manuals/api-doc`, static files in `/docs/sdk/manuals/serve-static`, and testing in
+`/docs/sdk/testing/http`. Calling the HTTP API of another party is in `/docs/sdk/manuals/web-requests`. An endpoint
+that another system calls is in `/docs/sdk/guides/receive-webhooks`.

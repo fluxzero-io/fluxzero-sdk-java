@@ -56,7 +56,6 @@ A constraint with a `null` value is left out, so optional filters need no `if`.
 | Only the first | `fetchFirstOrNull()` |
 | How many | `count()` |
 | How many per category | `@Facet` on the field and `facetStats()` |
-| Statistics of a number | `aggregate("total")` |
 | A field that a search must not find | `@SearchExclude` on the field; the value stays in the Model and in the result |
 | Children of a parent | `whereParent(orderId)` on the search of the child Model |
 
@@ -77,23 +76,8 @@ public record FindOrdersByCarrier(@NotBlank String carrier) implements Request<L
 the Models below it, so it finds an order by the carrier of one of its shipments. It returns the order with its
 children.
 
-By default the order and its children are put together at the moment of the search. For a root that is searched
-often or in large numbers, let Fluxzero store the composed Graph:
-
-```java
-@Model(searchable = true, graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC))
-public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
-}
-```
-
-| Mode | The composed Graph | After a command |
-| --- | --- | --- |
-| `NONE`, the default | Not stored; composed at each search | A Graph search sees the change |
-| `ASYNC` | Stored, updated after the change | A Graph search can be a moment behind |
-| `AWAIT` | Stored | The result of the command waits for the stored Graph, so a Graph search sees the change |
-
-Choose `ASYNC` for a root with many children or broad searches, and `AWAIT` when a screen searches right after a
-command and must see the result.
+By default the order and its children are put together at the moment of the search. When that is too slow for a root
+with many children, let Fluxzero store the composed Graph; see `/docs/sdk/deep-dives/search`.
 
 ## Edge cases
 
@@ -101,11 +85,9 @@ command and must see the result.
   field use `ContainsConstraint.contains`; for what a user types use `lookAhead` or `query`.
 - **A search right after a change.** The result of a command that changes a Model comes back after the change
   is stored. A search of that Model that follows `Fluxzero.sendCommandAndWait` therefore sees the change. A view in
-  a stateful handler follows the event and can be a moment behind, and so can a Graph search on a root with
-  `GraphProjectionMode.ASYNC`.
+  a stateful handler follows the event and can be a moment behind.
 - **`@SearchExclude` takes out everything below it.** No text search and no `match` finds the field or anything
-  inside it. To keep one field of a class findable, put `@SearchExclude` on the class and `@SearchInclude` on that
-  field.
+  inside it.
 - **Search in a rule.** A rule that must hold, such as a unique name, is not decided by a search. Give the thing
   that must be unique its own Model and ID; see `/docs/sdk/manuals/ids`.
 
@@ -129,15 +111,12 @@ import io.fluxzero.common.search.SearchExclude;
 import io.fluxzero.common.search.Sortable;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.Graph;
-import io.fluxzero.sdk.modeling.GraphProjection;
-import io.fluxzero.sdk.modeling.GraphProjectionMode;
 import io.fluxzero.sdk.persisting.search.Search;
 ```
 
 ## More
 
-The Javadoc of `Search` lists every constraint and way to fetch. Data that is not a Model or a stateful handler,
-such as a document from another system, is stored with `Fluxzero.prepareIndex`; see
-`/docs/sdk/manuals/documents`. Sorting is in `/docs/sdk/search/sorting`, facets
-in `/docs/sdk/search/facets`, a worked list with count in `/docs/recipes/search-list-count`, views in
-`/docs/sdk/manuals/stateful`, and Graph search with its stored projection in `/docs/sdk/entities/graph-search`.
+How text is compared, sorting on more fields, a page with a total, statistics, search through relations and the
+stored Graph are in `/docs/sdk/deep-dives/search`. The Javadoc of `Search` lists every constraint and way to fetch.
+Data that is not a Model or a stateful handler, such as a document from another system, is stored with
+`Fluxzero.prepareIndex`; see `/docs/sdk/manuals/documents`. Views are in `/docs/sdk/manuals/stateful`.

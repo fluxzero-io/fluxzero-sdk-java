@@ -8361,6 +8361,159 @@
       ]
     },
     {
+      "path": "/docs/sdk/deep-dives/web",
+      "title": "Web endpoints in depth",
+      "summary": "The less common forms of a web endpoint: how the paths of package, class and method combine, patterns in a path, cookies, forms and files, downloads, and a stricter JSON body with a size limit.",
+      "source": "articles/sdk/deep-dives/web.md",
+      "symbols": [
+        "@Path on a package",
+        "@FormParam",
+        "WebFormPart",
+        "@CookieParam",
+        "@HeaderParam",
+        "@BodyParam",
+        "BodyParam",
+        "BodyBinding",
+        "bodyBinding",
+        "BodyBinding.EXACT",
+        "BodyBinding.STRICT",
+        "maxBodyBytes",
+        "Content-Disposition"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/serve-static",
+          "description": "Static files"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/graph",
+      "title": "Graph<T> in depth",
+      "summary": "The less common forms of a graph: computed fields with @GraphProperty, a value from outside the graph, returning a part of a graph, what a handler of every change gets for a move or a deletion, and the moment that a graph shows.",
+      "source": "articles/sdk/deep-dives/graph.md",
+      "symbols": [
+        "GraphProperty",
+        "@GraphProperty",
+        "io.fluxzero.sdk.modeling.GraphProperty",
+        "withContext",
+        "Graph.context",
+        "selectPaths",
+        "filterNodes",
+        "filterBranches",
+        "Graph.current",
+        "Graph.previous"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/graph",
+          "description": "Graph<T>"
+        },
+        {
+          "path": "/docs/sdk/manuals/graph-history",
+          "description": "The history of a Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Hide data from a user"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/search",
+          "description": "Less common forms of a search"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/search",
+      "title": "Search in depth",
+      "summary": "The less common forms of a search: how text is compared, sorting on more fields, a page with a total, facet counts and totals per category, search through relations, which children a search covers, and the stored composed Graph (NONE, ASYNC, AWAIT).",
+      "source": "articles/sdk/deep-dives/search.md",
+      "symbols": [
+        "GraphProjection",
+        "@GraphProjection",
+        "GraphProjectionMode",
+        "facetStats",
+        "FacetStats",
+        "groupBy",
+        "aggregate",
+        "FieldStats",
+        "whereChild",
+        "whereDescendant",
+        "whereAncestor",
+        "whereParent",
+        "MatchConstraint",
+        "propagateSearch",
+        "SearchSettings",
+        "includeDescendants",
+        "includeOnly",
+        "Search.NullOrder",
+        "SearchInclude",
+        "@SearchInclude"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Collections of your own for documents that are not a Model"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/parent",
+      "title": "@Parent in depth",
+      "summary": "The less common relations between Models: a set of owners, an owner of one type or another, two owners of the same type with @Association, a tree of one type, what the rules on the relation check exactly, and what stays when an owner is deleted.",
+      "source": "articles/sdk/deep-dives/parent.md",
+      "symbols": [
+        "@Parent(types)",
+        "polymorphic parent",
+        "@Association",
+        "Graph.parents",
+        "required",
+        "maxChildren",
+        "preventParentDeletion",
+        "deleteOnParentDeletion",
+        "validateAncestors",
+        "propagateSearch"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
+        },
+        {
+          "path": "/docs/sdk/manuals/ids",
+          "description": "Typed IDs"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/search",
+          "description": "Less common forms of a search"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/assert-legal",
+          "description": "Less common forms of @AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/models/contract-diagnostics",
       "title": "Model contract diagnostics and replay qualification",
       "summary": "Distinguish missing local contracts, invalid data and application failures; compare bounded stream/Graph metadata without importing or replaying it.",
@@ -8773,6 +8926,14 @@
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
           "description": "Two commands at the same moment"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/search",
+          "description": "Less common forms of a search"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/graph",
+          "description": "Less common forms of a graph"
         }
       ]
     },
@@ -8959,7 +9120,7 @@
     {
       "path": "/docs/sdk/manuals/parent",
       "title": "@Parent",
-      "summary": "Manual for @Parent: a Model that belongs to another, what the relation gives, reading children, nested documents with pathInParent, several owners, moving a child, rules on the relation with their errors, options and edge cases.",
+      "summary": "Manual for @Parent: a Model that belongs to another, what the relation gives, reading children, nested documents with pathInParent, several owners, moving a child, rules on the relation with their errors, and edge cases.",
       "source": "articles/sdk/manuals/parent.md",
       "symbols": [
         "Parent",
@@ -9006,6 +9167,10 @@
         {
           "path": "/docs/sdk/deep-dives/assert-legal",
           "description": "Less common forms of @AssertLegal"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/parent",
+          "description": "Less common relations between Models"
         }
       ]
     },
@@ -9026,10 +9191,7 @@
         "hasChanged",
         "previous",
         "ApiDocResponse",
-        "modelGraph",
-        "GraphProperty",
-        "@GraphProperty",
-        "io.fluxzero.sdk.modeling.GraphProperty"
+        "modelGraph"
       ],
       "links": [
         {
@@ -9057,16 +9219,16 @@
           "description": "Generated API documentation"
         },
         {
-          "path": "/docs/sdk/entities/graph-events",
-          "description": "Handlers of every graph change"
-        },
-        {
           "path": "/docs/sdk/manuals/graph-history",
           "description": "The history of a Model"
         },
         {
           "path": "/docs/sdk/deep-dives/apply",
           "description": "Less common forms of @Apply"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/graph",
+          "description": "Less common forms of a graph"
         }
       ]
     },
@@ -9573,9 +9735,7 @@
         "WebResponse",
         "whenGet",
         "whenPost",
-        "expectWebResponse",
-        "BodyParam",
-        "@BodyParam"
+        "expectWebResponse"
       ],
       "links": [
         {
@@ -9607,20 +9767,12 @@
           "description": "Web in depth"
         },
         {
-          "path": "/docs/sdk/web/routing-and-binding",
-          "description": "Routing and binding"
-        },
-        {
           "path": "/docs/sdk/web/outbound-requests",
           "description": "Outbound requests"
         },
         {
           "path": "/docs/sdk/web/api-discovery",
           "description": "API documentation"
-        },
-        {
-          "path": "/docs/sdk/web/advanced-transport",
-          "description": "Static files and transport"
         },
         {
           "path": "/docs/sdk/testing/http",
@@ -9645,13 +9797,17 @@
         {
           "path": "/docs/sdk/manuals/websocket",
           "description": "WebSocket"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/web",
+          "description": "Less common forms of a web endpoint"
         }
       ]
     },
     {
       "path": "/docs/sdk/manuals/search",
       "title": "Search",
-      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging, counting and statistics; searching a root with its children and storing the composed Graph (NONE, ASYNC, AWAIT); exact match versus text; what not to do.",
+      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging and counting; searching a root with its children; exact match versus text; what not to do.",
       "source": "articles/sdk/manuals/search.md",
       "symbols": [
         "Search",
@@ -9668,9 +9824,6 @@
         "fetch",
         "count",
         "Fluxzero.searchGraph",
-        "GraphProjection",
-        "@GraphProjection",
-        "GraphProjectionMode",
         "whereParent",
         "ContainsConstraint",
         "SearchExclude",
@@ -9700,24 +9853,12 @@
           "description": "IDs"
         },
         {
-          "path": "/docs/sdk/search/sorting",
-          "description": "Sorting"
-        },
-        {
-          "path": "/docs/sdk/search/facets",
-          "description": "Facets"
-        },
-        {
-          "path": "/docs/recipes/search-list-count",
-          "description": "List with count"
-        },
-        {
-          "path": "/docs/sdk/entities/graph-search",
-          "description": "Graph search"
-        },
-        {
           "path": "/docs/sdk/manuals/documents",
           "description": "Collections of your own for documents that are not a Model"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/search",
+          "description": "Less common forms of a search"
         }
       ]
     },

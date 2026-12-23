@@ -112,7 +112,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Make a Model findable by more than its ID | `@Model(searchable = true)` | `/docs/sdk/manuals/model` |
-| Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/manuals/search` |
+| Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/deep-dives/search` |
 | Find, filter, sort, page or count | `Fluxzero.search(Type.class)` in a query | `/docs/sdk/manuals/search` |
 | Sort or filter by range on a field | `@Sortable` on the field | `/docs/sdk/manuals/search` |
 | Filter on categories and count per category | `@Facet` on the field | `/docs/sdk/manuals/search` |
@@ -193,7 +193,7 @@ does ask for one.
 | A rule that belongs to a value inside several commands | `@AssertLegal` on that field of the command; the rules are `@AssertLegal` methods in the class of the value | `/docs/sdk/deep-dives/assert-legal` |
 | A rule on something that the command selects from the Model, such as one order line | An `@AssertLegal` method that returns that object; the `@AssertLegal` methods of the returned object are then checked | `/docs/sdk/deep-dives/assert-legal` |
 | Replace, correct or split a command before it is applied | `@InterceptApply` in the command | `/docs/sdk/manuals/intercept-apply` |
-| A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/manuals/graph` |
+| A field in the nested document from `Fluxzero.loadGraph` that is derived from a parent or child | `@GraphProperty` on a method of the Model | `/docs/sdk/deep-dives/graph` |
 | Earlier states of a Model and its relations | `Graph.revisions()`, `previous()` and `Fluxzero.loadGraphAt(...)` | `/docs/sdk/manuals/graph-history` |
 | **Sending and handling messages** | | |
 | Send a command without waiting for it | `Fluxzero.sendAndForgetCommand(...)` | `/docs/sdk/manuals/sending` |

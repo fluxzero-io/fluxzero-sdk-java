@@ -1,6 +1,6 @@
 # Graph<T>
 
-`io.fluxzero.sdk.modeling.Graph`, `io.fluxzero.sdk.modeling.GraphProperty`
+`io.fluxzero.sdk.modeling.Graph`
 
 ## Purpose
 
@@ -85,22 +85,8 @@ A screen or API that shows an owner with its children needs no result type of it
 this document with `@ApiDocResponse(status = 200, modelGraph = Order.class)` on the endpoint; see
 `/docs/sdk/web/api-discovery`.
 
-## A field in that document that comes from another Model
-
-```java
-@Model
-public record Shipment(@EntityId ShipmentId shipmentId, @Parent(pathInParent = "shipments") OrderId orderId,
-                       String carrier) {
-    @GraphProperty
-    String address(Graph<Order> order) {
-        return order.get().details().address();
-    }
-}
-```
-
-A `@GraphProperty` method adds a field to the Model in the document: here every shipment gets an `address`. The
-method takes the graph of its own Model or of an owner, so the value is kept in one place and not copied into the
-child. The name of the field is the name of the method, or the value of the annotation.
+A field in this document that comes from another Model, or only a part of the document, is in
+`/docs/sdk/deep-dives/graph`.
 
 ## What changed, in an event handler
 
@@ -133,7 +119,7 @@ public class OrderProjector {
 An `@HandleEvent` method whose only payload parameter is a `Graph<T>` is called for every change of that Model
 and of the Models below it, whatever command made the change. Use it for what has to follow every change, such as
 keeping a copy elsewhere up to date. `previous()` is the graph before the change; it is `null` when the change
-created the Model. More is in `/docs/sdk/entities/graph-events`.
+created the Model. What it gets for a move or a deletion is in `/docs/sdk/deep-dives/graph`.
 
 ## Edge cases
 
@@ -141,11 +127,6 @@ created the Model. More is in `/docs/sdk/entities/graph-events`.
   the load.
 - **Only what is reachable through `@Parent`.** A graph follows `@Parent` fields. A Model that only holds the ID of
   another Model, without `@Parent`, is not in its graph; load it by its own ID.
-- **A `@GraphProperty` is only in the document of a graph.** It is computed when a `Graph<T>` becomes JSON, also
-  in the results of `Fluxzero.searchGraph`. It is not stored: a Model that is returned without its graph does not
-  have the field, and a search does not find its value.
-- **Changing through a graph.** `graph.assertAndApply(command)` exists for a handler that owns a command, but
-  `Fluxzero.assertAndApply(command)` does the same without loading anything first; see `/docs/sdk/manuals/apply`.
 
 ## Do not
 
@@ -164,7 +145,6 @@ created the Model. More is in `/docs/sdk/entities/graph-events`.
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.modeling.Graph;
-import io.fluxzero.sdk.modeling.GraphProperty;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
@@ -176,6 +156,6 @@ import io.fluxzero.sdk.web.PathParam;
 
 ## More
 
-The Javadoc of `Graph` lists every method, among them selecting part of a graph (`selectPaths`, `filterNodes`),
-walking it (`stream`), and earlier states (`playBackToCondition`). Showing the history of a Model with `revisions`
-is in `/docs/sdk/manuals/graph-history`. The limits of loading are in `Graph.Options`.
+Computed fields, a part of a graph, deletions and the moment that a graph shows are in `/docs/sdk/deep-dives/graph`.
+Showing the history of a Model with `revisions` is in `/docs/sdk/manuals/graph-history`. The Javadoc of `Graph` lists
+every method.
