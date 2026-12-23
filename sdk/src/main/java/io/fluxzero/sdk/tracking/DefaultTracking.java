@@ -633,7 +633,7 @@ public class DefaultTracking implements Tracking {
             // Stop every topic even if one callback fails, then release ownership and handler/filter state.
             cancelRegistrations(List.of(() -> Optional.ofNullable(startedTopics.get(configuration))
                             .ifPresent(trackers -> cancelRegistrations(trackers.values().stream()
-                                    .<Registration>map(tracker -> tracker::stop).toList())),
+                                    .<Registration>map(tracker -> () -> tracker.stop(false)).toList())),
                     () -> releaseTrackingTopics(configuration, topics),
                     () -> removeConsumerHandlers(configuration, group)));
         } else {
@@ -652,7 +652,7 @@ public class DefaultTracking implements Tracking {
             HandlerGroup group = groups.get(i);
             if (group == removed) {
                 List<Handler<DeserializingMessage>> activeHandlers = startedHandlers.get(configuration);
-                boolean detached = closing.get() || (!startedTopics.containsKey(configuration) && groups.size() == 1);
+                boolean detached = closing.get() || isLastRegistration(configuration);
                 // Stopped callbacks may still be using this list. Drop ownership without removing their handlers.
                 if (!detached) {
                     activeHandlers.subList(offset, offset + group.handlers.size()).clear();
@@ -675,6 +675,12 @@ public class DefaultTracking implements Tracking {
             }
             offset += group.handlers.size();
         }
+    }
+
+    /** True if the consumer has no active trackers and only one registration left, whose handlers then stay in place. */
+    private boolean isLastRegistration(ConsumerConfiguration configuration) {
+        List<HandlerGroup> groups = startedHandlerGroups.get(configuration);
+        return !startedTopics.containsKey(configuration) && groups != null && groups.size() == 1;
     }
 
     /** Identity-owned registration slice; handler objects stay unchanged in the dispatch list. */
@@ -1035,18 +1041,19 @@ public class DefaultTracking implements Tracking {
         if (activeTopics == null) {
             return;
         }
-        List<Registration> released = new ArrayList<>();
+        List<TopicTracker> released = new ArrayList<>();
         for (String topic : topics) {
             TopicTracker tracker = activeTopics.get(topic);
             if (tracker != null && tracker.release()) {
                 activeTopics.remove(topic);
-                released.add(tracker::stop);
+                released.add(tracker);
             }
         }
         if (activeTopics.isEmpty()) {
             startedTopics.remove(configuration);
         }
-        cancelRegistrations(released);
+        boolean handlersKept = !closing.get() && isLastRegistration(configuration);
+        cancelRegistrations(released.stream().<Registration>map(tracker -> () -> tracker.stop(handlersKept)).toList());
     }
 
     protected Set<String> trackingTopics(List<Handler<DeserializingMessage>> handlers) {
@@ -1091,10 +1098,14 @@ public class DefaultTracking implements Tracking {
             return true;
         }
 
-        void stop() {
+        void stop(boolean handlersKept) {
             if (!stopped) {
                 stopped = true;
-                registration.cancel();
+                if (handlersKept && registration instanceof DefaultTracker.TrackerRegistration trackers) {
+                    trackers.cancelKeepingHandlers();
+                } else {
+                    registration.cancel();
+                }
             }
         }
     }
