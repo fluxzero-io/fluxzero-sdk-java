@@ -1031,7 +1031,7 @@ class ModelCommitEngineTest {
                 id, new ReceiverOrder(id, "initial"));
         CommitAttempt begin = context(command, handlers, order);
 
-        ModelReducer.assertLegal(
+        CommitAttempt checked = ModelReducer.assertLegal(
                 new CommitAttempt(),
                 message(command),
                 (substep, requestedStateIndex, stagedValues) ->
@@ -1039,9 +1039,11 @@ class ModelCommitEngineTest {
                                 begin, new ModelReducer(
                                         compiler.compileHandlers(handlers), null)));
 
+        // The apply computes its result in memory only, to know whether the update would be accepted.
         assertEquals(
-                List.of("intercept-initial", "assert-initial"),
+                List.of("intercept-initial", "assert-initial", "apply-initial"),
                 observations);
+        assertTrue(checked.steps().isEmpty());
         assertEquals(new ReceiverOrder(id, "initial"), order.get());
     }
 
@@ -1149,7 +1151,7 @@ class ModelCommitEngineTest {
             ModelReducer.SubstepResolver resolver) {
         CommitAttempt attempt = ModelReducer.apply(new CommitAttempt(), List.of(message), resolver);
         // Match the pipeline's operation-completion phase; assertions below retain their exact expectations.
-        ModelReducer.assertAfter(attempt);
+        ModelReducer.assertResults(attempt, compiler);
         return attempt;
     }
 

@@ -42,6 +42,8 @@ import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.DiscardedEventValues;
 import io.fluxzero.sdk.tracking.handling.Invocation;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
+import io.fluxzero.sdk.tracking.handling.validation.Validator;
 import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Modifier;
@@ -71,6 +73,11 @@ final class ModelPipeline {
     static final Executor ASYNC_EXECUTOR = io.fluxzero.common.ObjectUtils.newWorkerExecutor("fluxzero-model-async-");
     private static final CompletableFuture<Void> COMPLETED_VOID =
             CompletableFuture.completedFuture(null);
+    /** The message types whose payload the application validates before it invokes a handler. */
+    private static final Set<MessageType> VALIDATED_BEFORE_HANDLING =
+            Set.of(MessageType.COMMAND, MessageType.QUERY, MessageType.CUSTOM);
+    /** The validated payload of the local invocation that started an asynchronous update. */
+    private static final ThreadLocal<Object> startedWithPayload = ThreadLocalContext.create();
 
     private final DefaultModelRepository repository;
     private final EventStoreClient eventStoreClient;
@@ -87,6 +94,7 @@ final class ModelPipeline {
     private final BiFunction<Class<?>, Class<?>, MutationPlan> definitions;
     private final java.util.function.BooleanSupplier localHandlingEnabled;
     private final ModelCommitAdmission commitAdmission = new ModelCommitAdmission();
+    private volatile Validator payloadValidator;
 
     ModelPipeline(
             DefaultModelRepository repository,
@@ -250,6 +258,11 @@ final class ModelPipeline {
         requireReplayableGraph(update);
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(modelType, "modelType");
+        try {
+            assertValid(update);
+        } catch (Throwable failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
         DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
                 Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer))
                 .putContext(ExplicitModelTarget.class,
@@ -299,6 +312,11 @@ final class ModelPipeline {
             Message update,
             ModelCommitBatchingClient.ModelCommitBatch transportBatch,
             int transportSlot) {
+        try {
+            assertValid(update);
+        } catch (Throwable failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
         return assertAndApply(Commit.EventCause.mark(new DeserializingMessage(
                 Objects.requireNonNull(update, "update"),
                 MessageType.COMMAND, serializer)), transportBatch, transportSlot);
@@ -318,7 +336,51 @@ final class ModelPipeline {
     }
 
     /**
-     * Runs apply interceptors and immediate model assertions without invoking applies or committing model changes.
+     * Checks the constraints of an update that application code hands to the pipeline. A handled request was validated
+     * before its handler ran, so applying that same payload does not validate it again. Stored events and Graph
+     * operations are not requests and are never validated here.
+     */
+    private void assertValid(Message update) {
+        Validator validator = payloadValidator;
+        Object payload = update.getPayload();
+        if (validator == null || payload == null || payload instanceof Graph<?> || Entity.isLoading()) {
+            return;
+        }
+        if (payload != validatedPayload() && payload != startedWithPayload.get()) {
+            ValidationUtils.assertValid(payload, validator);
+        }
+    }
+
+    /** The payload of the request that this thread is handling, or null. */
+    private static Object validatedPayload() {
+        DeserializingMessage handled = DeserializingMessage.getCurrent();
+        return handled != null && VALIDATED_BEFORE_HANDLING.contains(handled.getMessageType())
+               && handled.isDeserialized() ? handled.getPayload() : null;
+    }
+
+    /**
+     * Captures the context for updates that continue on another thread. A payload-first local invocation is confined
+     * to its own thread, so the payload it validated is passed on separately.
+     */
+    static ThreadLocalContext.Snapshot captureUpdateContext() {
+        Object payload = DeserializingMessage.hasThreadLocalContext() ? null : validatedPayload();
+        Object previous = startedWithPayload.get();
+        if (payload == null || payload == previous) { return ThreadLocalContext.capture(); }
+        startedWithPayload.set(payload);
+        try {
+            return ThreadLocalContext.capture();
+        } finally {
+            if (previous == null) { startedWithPayload.remove(); } else { startedWithPayload.set(previous); }
+        }
+    }
+
+    /** Enables constraint checks for explicit updates; without a validator the application disabled them. */
+    void payloadValidator(Validator validator) { payloadValidator = validator; }
+
+    /**
+     * Checks whether the update would be accepted, without committing model changes: constraints, apply interceptors,
+     * immediate model assertions, the state its applies require and the constraints on parents. Applies only compute
+     * their result in memory. Assertions that run after the handler are excluded.
      * Regular command handlers and command handler decorators are deliberately bypassed.
      *
      * @param update model assertion message
@@ -326,7 +388,7 @@ final class ModelPipeline {
      */
     public CompletableFuture<Void> assertLegal(Message update) {
         try {
-            Objects.requireNonNull(update, "update");
+            assertValid(Objects.requireNonNull(update, "update"));
             DeserializingMessage message =
                     new DeserializingMessage(update, MessageType.COMMAND, serializer);
             CommitAttempt parent = CommitAttempt.currentReadContext(repository);
@@ -482,9 +544,39 @@ final class ModelPipeline {
         }
     }
 
-    private enum EagerReadBoundary { INSTANCE }
+    private enum EagerReadBoundary {
+        INSTANCE,
+        /** Also reads the initial state at the current boundary of the storage, although the cache holds it. */
+        STORAGE;
 
-    private CommitAttempt evaluate(
+        private static boolean storage(DeserializingMessage message) {
+            return message.getContext(EagerReadBoundary.class).filter(STORAGE::equals).isPresent();
+        }
+    }
+
+    private CommitAttempt evaluate(ExecutionRequest request, CommitAttempt attempt, boolean retry, boolean batched) {
+        DeserializingMessage message = request.message();
+        CommitAttempt original = message.getContext(CommitAttempt.class).orElse(null);
+        EagerReadBoundary requested = message.getContext(EagerReadBoundary.class).orElse(null);
+        try {
+            return evaluateOnce(request, attempt, retry, batched);
+        } catch (Throwable failure) {
+            if (requested == EagerReadBoundary.STORAGE || !attempt.cachedCheckRefused()
+                || !ModelBatchScope.canReevaluate(failure)) { throw failure; }
+            // Nothing was staged or submitted: decide on the current state whether the nested check really refuses.
+            if (original == null) { message.withoutContext(CommitAttempt.class); }
+            else { original.attachTo(message); }
+            message.putContext(EagerReadBoundary.class, EagerReadBoundary.STORAGE);
+            try {
+                return evaluateOnce(request, attempt, true, batched);
+            } finally {
+                if (requested == null) { message.withoutContext(EagerReadBoundary.class); }
+                else { message.putContext(EagerReadBoundary.class, requested); }
+            }
+        }
+    }
+
+    private CommitAttempt evaluateOnce(
             ExecutionRequest request,
             CommitAttempt attempt,
             boolean retry,
@@ -493,7 +585,8 @@ final class ModelPipeline {
             case ASSERT -> {
                 CommitLoader loader = new CommitLoader(null);
                 loader.assertionsOnly = true;
-                yield ModelReducer.assertLegal(attempt, request.message(), loader);
+                yield ModelReducer.assertLegal(attempt, request.message(), loader,
+                                               evaluation -> expandCascadeDeletes(evaluation, request.message(), false));
             }
             case REPLAY, MIGRATE -> ModelReducer.reapply(
                     attempt, List.of(request.message()),
@@ -529,7 +622,8 @@ final class ModelPipeline {
             int transportSlot,
             Mode mode) {
         private ExecutionRequest {
-            if ((mode == Mode.LIVE || mode == Mode.AUTOMATIC)
+            // A check uses the clock of a commit, so that both reach the same answer for an older message.
+            if ((mode == Mode.LIVE || mode == Mode.AUTOMATIC || mode == Mode.ASSERT)
                 && message.getMessageType() != io.fluxzero.common.MessageType.EVENT) {
                 message = Commit.EventCreationTime.now().forEvaluation(message);
             }
@@ -1019,8 +1113,7 @@ final class ModelPipeline {
     }
 
     private CommitAttempt validateCascadingAssertions(CommitAttempt evaluation) {
-        ModelReducer.assertAfter(evaluation);
-        ModelReducer.assertCascades(evaluation, compiler);
+        ModelReducer.assertResults(evaluation, compiler);
         return evaluation;
     }
 
@@ -1061,11 +1154,16 @@ final class ModelPipeline {
      * The ordinary evaluation path only pays the single final-value scan below; graph reconstruction is exclusive to
      * actual logical deletions.
      */
-    @lombok.SneakyThrows
     private CommitAttempt expandCascadeDeletes(
             CommitAttempt evaluation, DeserializingMessage message) {
+        return expandCascadeDeletes(evaluation, message, true);
+    }
+
+    @lombok.SneakyThrows
+    private CommitAttempt expandCascadeDeletes(
+            CommitAttempt evaluation, DeserializingMessage message, boolean schedule) {
         try {
-            return parentConstraints.evaluate(deadlines.evaluate(expandCascadeDeletes(evaluation), message));
+            return parentConstraints.evaluate(deadlines.evaluate(expandCascadeDeletes(evaluation), message, schedule));
         } catch (Exception failure) {
             throw repository.preparationFailure(message.getMessageId(), evaluation.readStateIndex(), failure);
         }
@@ -1248,7 +1346,7 @@ final class ModelPipeline {
 
         @Override
         public DeserializingMessage interceptEvent(DeserializingMessage update) {
-            return applyOnly || migration || assertionsOnly || update.getMessageType() == MessageType.EVENT
+            return applyOnly || migration || update.getMessageType() == MessageType.EVENT
                     ? update : repositoryCommit.interceptEvent(update);
         }
 
@@ -1259,6 +1357,7 @@ final class ModelPipeline {
         private final DeserializingMessage directMessage;
         private final PrefetchSlot prefetched;
         private boolean requiresStorageBoundary;
+        private boolean readsCachedBoundary;
         private boolean assertionsOnly;
         private boolean durableOnly;
         private boolean permitsDeferredBoundary;
@@ -1271,6 +1370,8 @@ final class ModelPipeline {
         private record AncestorPlan(List<MutationPlan.ResolvedModel> targets,
                                     ModelAncestorResolver.AncestorReads reads) {
         }
+
+        @Override public boolean readsCachedBoundary() { return readsCachedBoundary; }
 
         private CommitLoader(Long pinnedStateIndex) {
             this(pinnedStateIndex, false, false, false, null, null);
@@ -1325,7 +1426,8 @@ final class ModelPipeline {
                                 .formatted(pinnedStateIndex, boundary));
             }
             MutationPlan definition = definitionFor(substep);
-            requiresStorageBoundary |= definition.reducer().requiresStorageBoundary();
+            requiresStorageBoundary |= definition.reducer().requiresStorageBoundary()
+                    || EagerReadBoundary.storage(substep);
             permitsDeferredBoundary = substep == directMessage && definition.reducer().permitsDeferredBoundary()
                     && substep.getContext(EagerReadBoundary.class).isEmpty();
             if (substep == directMessage && prefetched != null && prefetched.assumedAbsent != null
@@ -1341,6 +1443,7 @@ final class ModelPipeline {
                 && requestedStateIndex == null
                 && stagedValues.isEmpty()) {
                 MutationPlan.ResolvedModel target = prefetched.target;
+                readsCachedBoundary = true;
                 CommitAttempt context = CommitAttempt.createSingle(
                         prefetched.stateIndex, target.modelId(), target.modelType(), target.access(),
                         target.sourceProperties(), prefetched.entity);
@@ -1664,6 +1767,7 @@ final class ModelPipeline {
                                && !metadata.hasAliases() && metadata.parentReferences().isEmpty()
                                && (policy == ModelConflictPolicy.DEFAULT || policy == ModelConflictPolicy.RETRY);
                     });
+            readsCachedBoundary |= boundary == null && (deferred || !requiresStorageBoundary && !documentOnly);
             CommitAttempt loaded = deferred ? repository.loadDeferredDocumentContext(resolution)
                     : boundary == null && (requiresStorageBoundary || documentOnly) && !migration
                     ? repository.loadCurrentContext(resolution, stagedValues, !durableOnly)
@@ -1810,6 +1914,7 @@ final class ModelPipeline {
     }
 
     private PrefetchSlot prefetch(DeserializingMessage message) {
+        if (EagerReadBoundary.storage(message)) { return null; }
         MutationPlan definition = definitionFor(message.getPayloadClass());
         MutationPlan.TargetPlan targets = definition.targets();
         if (!targets.isDirectSingleTarget() || definition.reducer().requiresStorageBoundary()) {

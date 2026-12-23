@@ -118,7 +118,7 @@ import java.lang.annotation.Target;
  * their own {@link #afterHandler()} timing. A method is invoked only in its declared phase, even when it is a no-arg
  * accessor. To share one validation object between before and after checks, expose it through an annotated field
  * rather than relying on a before-method being invoked again after apply. {@link io.fluxzero.sdk.Fluxzero#assertLegal(Object)}
- * performs only immediate checks. Rebase under ACCEPT and event replay do not rerun assertions.</p>
+ * does not run rules with {@link #afterHandler()}. Rebase under ACCEPT and event replay do not rerun assertions.</p>
  *
  * <h2>Interaction with intercepted updates</h2>
  * {@link io.fluxzero.sdk.persisting.eventsourcing.InterceptApply @InterceptApply} resolves the effective update or
@@ -137,15 +137,22 @@ import java.lang.annotation.Target;
  * {@code fluxzero.interceptApply.assertCurrent} overrides it. Explicit annotation settings win.</p>
  *
  * <h2>Ordering</h2>
- * Cascading rules prevalidate resolved scopes before ordinary assertions; result-dependent routes are checked
- * after the pure apply returns, against the logical before-state. Multiple ordinary legality methods may be invoked.
- * For independently stored models, ordinary assertions declared on the payload and on the model are ordered together
- * by {@link #priority()}, with higher values taking precedence, so a high-priority model assertion runs before a
- * default-priority payload assertion. At equal priority, payload assertions run before model assertions; within
- * each of those groups methods are invoked in deterministic order by method name and signature. Without explicit
- * priorities all payload assertions therefore precede all model assertions. Immediate assertions see the state
- * before apply; deferred assertions use the same order against the fully composed state. Priority does not move an
- * assertion across the immediate and deferred phases, nor relative to cascading rules.
+ * For independently stored models, all immediate rules of an update are ordered together by {@link #priority()}, with
+ * higher values taking precedence: rules on the payload, rules on the Model, and {@link #cascade() cascading} rules of
+ * the Model and its parents. At equal priority cascading rules run first, then payload rules, then the other rules on
+ * the Model. Within each of those groups the order is deterministic, by method name and signature; cascading rules
+ * run from the Model up to its parents. Immediate rules see the state before apply. Rules on embedded
+ * {@link Member} values belong to the apply of those values and run after these rules, whatever their priority.
+ * <p>A cascading rule of a parent that only the result of the apply reveals, such as the parent of a Model that the
+ * payload creates, runs once that apply has returned, against the same state before apply. It therefore runs after
+ * the immediate rules on the payload, whatever its priority. Several such rules are ordered by priority among
+ * themselves, also across parents. The same holds for a parent when an apply for the Model sets
+ * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply#ancestorValidation()} to {@code DISABLED}, because the applies
+ * then decide together whether the parent counts.</p>
+ * <p>Current-input checks of an interceptor run before that interceptor, and thus before the cascading rules, which
+ * guard the updates that come out of it.</p>
+ * <p>Rules with {@link #afterHandler()} run after all immediate rules, in the same order among themselves for each
+ * update, against the fully composed state. Priority does not move a rule from one phase to the other.</p>
  * <p>A Model's own assertion methods run for a payload that identifies the Model, through a property named after
  * the Model's {@link EntityId}, a typed {@link Id}, or the single association property through which the payload's
  * own handlers inject it, when a selected handler names the Model as its single
@@ -174,9 +181,10 @@ public @interface AssertLegal {
     /**
      * Determines the order of assertions if there are multiple annotated methods (or fields on independent Models).
      * A method with higher priority will be
-     * invoked before methods with a lower priority, whether it is declared on the payload or on the Model. Use
-     * {@link #HIGHEST_PRIORITY} to ensure that the check is performed first. At equal priority payload assertions
-     * precede Model assertions; within each, order is deterministic by method name and signature.
+     * invoked before methods with a lower priority, whether it is declared on the payload, on the Model or, with
+     * {@link #cascade()}, on a parent. Use {@link #HIGHEST_PRIORITY} to ensure that the check is performed first. At
+     * equal priority cascading rules run first, then payload rules, then the other rules on the Model. See the
+     * ordering section of this annotation for parents that only the apply reveals.
      */
     int priority() default DEFAULT_PRIORITY;
 

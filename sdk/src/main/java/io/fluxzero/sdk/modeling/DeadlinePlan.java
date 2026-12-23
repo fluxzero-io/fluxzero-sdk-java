@@ -139,13 +139,19 @@ final class DeadlinePlan {
         this.knownTypes = knownTypes;
     }
 
-    CommitAttempt evaluate(CommitAttempt attempt, DeserializingMessage message) {
+    /**
+     * Evaluates the deadlines of the changed Models.
+     *
+     * @param schedule whether to prepare the schedules for a commit. Preparing them passes dispatch interceptors and
+     *                 stores protected values, which a check must not do.
+     */
+    CommitAttempt evaluate(CommitAttempt attempt, DeserializingMessage message, boolean schedule) {
         Instant referenceTime = Fluxzero.currentTime();
-        return evaluate(attempt, message, referenceTime, referenceTime.toEpochMilli());
+        return evaluate(attempt, message, referenceTime, referenceTime.toEpochMilli(), schedule);
     }
 
     private CommitAttempt evaluate(CommitAttempt attempt, DeserializingMessage message,
-                                   Instant referenceTime, long cutoff) {
+                                   Instant referenceTime, long cutoff, boolean schedule) {
         List<CommitAttempt.Step> originalSteps = attempt.steps();
         Map<String, Change> first = new LinkedHashMap<>(), last = new LinkedHashMap<>();
         for (Change change : attempt.transitions()) {
@@ -294,7 +300,8 @@ final class DeadlinePlan {
                     }
                     if (systemUser != null) { metadata = provider.addToMetadata(metadata, systemUser); }
                 }
-                Schedule schedule =
+                if (!schedule) { continue; }
+                Schedule prepared =
                         new Schedule(
                                 next.getPayload(),
                                 metadata,
@@ -302,14 +309,14 @@ final class DeadlinePlan {
                                 Fluxzero.currentTime(),
                                 scheduleId,
                                 next.getDeadline());
-                var prepared =
+                var serialized =
                         Fluxzero.get()
                                 .messageScheduler()
                                 .forNamespace(ClientUtils.getConsumerNamespace(message))
-                                .prepareDeadline(schedule, declaration.command());
+                                .prepareDeadline(prepared, declaration.command());
                 updates.add(
                         new ModelDeadlineUpdate(
-                                id, category, previousId, prepared, declaration.cancelOnDeletion(),
+                                id, category, previousId, serialized, declaration.cancelOnDeletion(),
                                 old == null || oldTime == null ? null : oldTime.toEpochMilli()));
             }
             planned.put(id, Map.copyOf(desired));
@@ -341,7 +348,7 @@ final class DeadlinePlan {
         attempt.finishDeadlineReads();
         attempt.deadlineReevaluation(nextCutoff -> {
             attempt.deadlineSteps(originalSteps);
-            evaluate(attempt, message, referenceTime, Math.max(cutoff, nextCutoff));
+            evaluate(attempt, message, referenceTime, Math.max(cutoff, nextCutoff), schedule);
         });
         return attempt;
     }

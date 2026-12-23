@@ -533,9 +533,15 @@ Checks use the state before each effective update, including earlier updates in 
 `afterHandler = true` uses the complete final state instead. For result-bound creation, moves and multi-Model applies,
 new routes and the final Apply policy can only be known after the pure apply returns; their immediate checks still
 use the logical before-state. Applies and assertions must remain deterministic and free of external effects.
-`Fluxzero.assertLegal` checks immediate rules conservatively for its resolved targets. It does not execute Apply
-methods or apply their exemptions; result-dependent routes/policies require `assertAndApply` or ordinary command
-handling. Event replay does not run assertions.
+`Fluxzero.assertLegal` runs the applies in memory too, so it also checks the routes that only their result reveals,
+and then drops that result. It checks the rules of every Model that the command names, also when an Apply disables them.
+Event replay does not run assertions.
+
+A rule with a higher `priority` runs first, also when it cascades. With the same priority, cascading rules run first,
+then the rules in the command, then the other rules on the Model. A route that only the result reveals, such as the
+parent of a child that the command creates, is checked after the immediate rules in the command. Rules with
+`afterHandler = true` are ordered in the same way among themselves, for each update. Checks that an interceptor
+retains with `assertCurrent` run before that interceptor, so before the cascading rules.
 
 When initially resolved targets or known result-bound write candidates have matching cascading rules, the operation
 opens a storage-current read boundary before loading its initial state. A cached child's cursor alone cannot prove

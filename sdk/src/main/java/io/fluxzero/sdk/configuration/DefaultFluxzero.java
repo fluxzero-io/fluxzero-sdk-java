@@ -1394,7 +1394,8 @@ public class DefaultFluxzero implements Fluxzero {
                     modelConflictResolver,
                     configuredMaxModelConflictRetries(),
                     configuredAutomaticModelHandling(),
-                    configuredGraphProjectionCompletion());
+                    configuredGraphProjectionCompletion())
+                    .withPayloadValidation(disablePayloadValidation ? null : validator);
             commandModelRepository.configureModelTypes(
                     modelCommitHandlerRegistry::knownModelTypes);
             commandModelRepository.configureAutomaticModelRouting(automaticModelRouting);
