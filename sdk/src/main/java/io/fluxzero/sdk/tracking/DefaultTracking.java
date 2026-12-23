@@ -149,6 +149,7 @@ public class DefaultTracking implements Tracking {
 
     private final Map<ConsumerConfiguration, List<Handler<DeserializingMessage>>> startedHandlers =
             new LinkedHashMap<>();
+    private final Map<ConsumerConfiguration, List<HandlerGroup>> startedHandlerGroups = new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, Map<String, TopicTracker>> startedTopics = new LinkedHashMap<>();
     private final Set<CompletableFuture<?>> outstandingRequests = ConcurrentHashMap.newKeySet();
     private final ExecutorService messageHandlerExecutor = newWorkerPool("tracking-message-handler", 8);
@@ -281,18 +282,6 @@ public class DefaultTracking implements Tracking {
         };
     }
 
-    private static void removeHandlersByIdentity(List<Handler<DeserializingMessage>> active,
-                                                 List<Handler<DeserializingMessage>> removed) {
-        for (var handler : removed) {
-            for (int i = 0; i < active.size(); i++) {
-                if (active.get(i) == handler) {
-                    active.remove(i);
-                    break;
-                }
-            }
-        }
-    }
-
     private void unregisterHandlerTypes(Set<Class<?>> handlerTypes) {
         handlerTypes.forEach(type -> registeredHandlerTypes.computeIfPresent(
                 type, (ignored, count) -> count == 1 ? null : count - 1));
@@ -301,15 +290,17 @@ public class DefaultTracking implements Tracking {
     private Registration registerConsumerHandlers(ConsumerConfiguration configuration,
                                                   List<Handler<DeserializingMessage>> handlers, Fluxzero fluxzero) {
         var addedHandlers = List.copyOf(handlers);
+        HandlerGroup group = new HandlerGroup(addedHandlers);
         List<Handler<DeserializingMessage>> activeHandlers =
                 startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
         activeHandlers.addAll(addedHandlers);
+        startedHandlerGroups.computeIfAbsent(configuration, ignored -> new ArrayList<>()).add(group);
         List<String> retainedTopics;
         try {
             retainedTopics = retainTrackingTopics(configuration, activeHandlers, addedHandlers, fluxzero);
         } catch (RuntimeException | Error failure) {
             try {
-                unregisterConsumerHandlers(configuration, addedHandlers, List.of());
+                unregisterConsumerHandlers(configuration, group, List.of());
             } catch (RuntimeException | Error cleanup) {
                 if (cleanup != failure) { failure.addSuppressed(cleanup); }
             }
@@ -318,22 +309,48 @@ public class DefaultTracking implements Tracking {
         AtomicBoolean cancelled = new AtomicBoolean();
         return () -> {
             if (cancelled.compareAndSet(false, true)) {
-                unregisterConsumerHandlers(configuration, addedHandlers, retainedTopics);
+                unregisterConsumerHandlers(configuration, group, retainedTopics);
             }
         };
     }
 
     @Synchronized
     private void unregisterConsumerHandlers(ConsumerConfiguration configuration,
-                                            List<Handler<DeserializingMessage>> handlers,
+                                            HandlerGroup group,
                                             List<String> topics) {
-        cancelRegistrations(List.of(() -> releaseTrackingTopics(configuration, topics), () ->
-                Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
-                    removeHandlersByIdentity(activeHandlers, handlers);
-                    if (activeHandlers.isEmpty()) {
-                        startedHandlers.remove(configuration);
-                    }
-                })));
+        cancelRegistrations(List.of(() -> releaseTrackingTopics(configuration, topics),
+                () -> removeHandlerGroup(configuration, group)));
+    }
+
+    private void removeHandlerGroup(ConsumerConfiguration configuration, HandlerGroup removed) {
+        List<HandlerGroup> groups = startedHandlerGroups.get(configuration);
+        if (groups == null) {
+            return;
+        }
+        int offset = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            HandlerGroup group = groups.get(i);
+            if (group == removed) {
+                // A handler object may occur in multiple groups. Remove this group's exact occurrence range.
+                startedHandlers.get(configuration).subList(offset, offset + group.handlers.size()).clear();
+                groups.remove(i);
+                if (groups.isEmpty()) {
+                    startedHandlerGroups.remove(configuration);
+                    startedHandlers.remove(configuration);
+                }
+                return;
+            }
+            offset += group.handlers.size();
+        }
+    }
+
+    /** Identity-owned registration slice; handler objects stay unchanged in the dispatch list. */
+    private static final class HandlerGroup {
+        private final List<Handler<DeserializingMessage>> handlers;
+
+        private HandlerGroup(List<Handler<DeserializingMessage>> handlers) {
+            this.handlers = handlers;
+        }
     }
 
     /**

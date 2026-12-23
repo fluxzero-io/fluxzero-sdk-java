@@ -159,6 +159,83 @@ class DefaultTrackingRegistrationLifecycleTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancellingEitherGroupPreservesTheOtherGroupsHandlerOrder(boolean cancelFirst) {
+        try (Fluxzero app = application(); TestTracking tracking = new TestTracking()) {
+            var a = new NamedHandler("a");
+            var b = new NamedHandler("a");
+            Registration first = tracking.start(app, List.of(a, b));
+            Registration second = tracking.start(app, List.of(a));
+            var active = tracking.latestHandlers.get("a:first");
+            assertEquals(List.of(a, b, a), active);
+
+            Registration cancelled = cancelFirst ? first : second;
+            cancelled.cancel();
+            cancelled.cancel();
+            assertEquals(cancelFirst ? List.of(a) : List.of(a, b), active);
+            assertTrue(tracking.cancelled.isEmpty());
+
+            (cancelFirst ? second : first).cancel();
+            assertTrue(tracking.active.isEmpty());
+            assertEquals(List.of("a:first"), tracking.cancelled);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void repeatedHandlersInDifferentGroupPositionsKeepTheirOriginalOrder(boolean cancelFirst) {
+        try (Fluxzero app = application(); TestTracking tracking = new TestTracking()) {
+            var a = new NamedHandler("a");
+            var b = new NamedHandler("a");
+            var c = new NamedHandler("a");
+            Registration first = tracking.start(app, List.of(a, b));
+            Registration second = tracking.start(app, List.of(c, a));
+            var active = tracking.latestHandlers.get("a:first");
+            assertEquals(List.of(a, b, c, a), active);
+
+            (cancelFirst ? first : second).cancel();
+            assertEquals(cancelFirst ? List.of(c, a) : List.of(a, b), active);
+            assertTrue(tracking.cancelled.isEmpty());
+
+            Registration third = tracking.start(app, List.of(b, a));
+            assertEquals(cancelFirst ? List.of(c, a, b, a) : List.of(a, b, b, a), active);
+            (cancelFirst ? second : first).cancel();
+            assertEquals(List.of(b, a), active);
+            third.cancel();
+            assertTrue(tracking.active.isEmpty());
+            assertEquals(List.of("a:first"), tracking.cancelled);
+        }
+    }
+
+    @Test
+    void failedAdditionalTopicRestoresTheExistingGroupsHandlerOrder() {
+        try (Fluxzero app = application(); TestTracking tracking = new TestTracking()) {
+            var a = new NamedHandler("a");
+            var b = new NamedHandler("a");
+            Registration existing = tracking.start(app, List.of(a, b));
+            var active = tracking.latestHandlers.get("a:first");
+            tracking.topics = List.of("first", "second");
+            tracking.failActivation = 2;
+
+            assertSame(tracking.activationFailure, assertThrows(IllegalStateException.class,
+                    () -> tracking.start(app, List.of(a))));
+            assertEquals(List.of(a, b), active);
+            assertEquals(Set.of("a:first"), tracking.active);
+            assertTrue(tracking.cancelled.isEmpty());
+
+            tracking.topics = List.of("first");
+            tracking.failActivation = 0;
+            Registration replacement = tracking.start(app, List.of(b, a));
+            assertEquals(List.of(a, b, b, a), active);
+            replacement.cancel();
+            assertEquals(List.of(a, b), active);
+            existing.cancel();
+            assertTrue(tracking.active.isEmpty());
+            assertEquals(List.of("a:first"), tracking.cancelled);
+        }
+    }
+
     @Test
     void closingTrackingCancelsSeparatelyRegisteredGroupsAfterTheFirstFailure() {
         try (Fluxzero app = application()) {
