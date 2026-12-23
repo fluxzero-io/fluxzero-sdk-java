@@ -58,7 +58,7 @@
     "name" : "DISABLED",
     "qualifiedName" : "io.fluxzero.sdk.modeling.AutomaticModelHandling.DISABLED",
     "annotations" : [ ],
-    "documentation" : " Require an explicit command handler, which may still invoke {@code Fluxzero.assertAndApply(update)}.\n"
+    "documentation" : " Require an explicit command handler, which may still invoke {@code Fluxzero.assertAndApply(update)}. A\n non-passive command handler in the same application takes a command over without this setting.\n"
   }, {
     "name" : "ENABLED",
     "qualifiedName" : "io.fluxzero.sdk.modeling.AutomaticModelHandling.ENABLED",

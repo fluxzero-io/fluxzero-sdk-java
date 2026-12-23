@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "commandOwnership",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.commandOwnership",
+    "type" : "java.util.function.Predicate<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "decoratedHandler",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.decoratedHandler",
     "type" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
@@ -672,6 +680,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "withCommandOwnership",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#withCommandOwnership",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "ownership",
+      "type" : "java.util.function.Predicate<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Adds a registration-based ownership check for automatic local command handling. Explicit Model operations\n remain available to the owning handler. Configure before exposing the registry to dispatch.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

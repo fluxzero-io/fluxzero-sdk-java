@@ -296,6 +296,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "configuration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#configuration",
+    "returnType" : "io.fluxzero.common.handling.HandlerConfiguration<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handlerFilter",
+      "type" : "io.fluxzero.common.handling.HandlerFilter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "createDefaultHandler",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#createDefaultHandler",
     "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
@@ -738,6 +754,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "prepareCommandOwnership",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#prepareCommandOwnership",
+    "returnType" : "java.util.function.Predicate<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handlerFilter",
+      "type" : "io.fluxzero.common.handling.HandlerFilter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Prepares the command types reserved by this registration, without resolving arguments, loading stateful\n instances, or invoking handler decorators. A registered {@link Stateful} handler reserves its declared\n commands even when its repository contains no matching instance. Passive methods do not reserve commands;\n the ordinary method preference order still applies when a passive and active declaration overlap.\n <p>\n Returns {@code null} for a non-command factory, or when a custom factory or an opaque parameter resolver\n prevents structural selection.\n Callers must retain their ordinary handler-selection path in that case. Custom resolvers can provide a\n structural boundary through {@link ParameterResolver#mayApply(java.lang.reflect.Parameter, Annotation, Class)};\n an explicit {@link HandleCommand#allowedClasses()} restriction also supplies a command-type boundary.\n Runtime authorization, expiry and segment checks are deliberately not ownership checks.\n\n @param target registered target or target class\n @param handlerFilter the registration's method filter\n @return a prepared ownership predicate, or {@code null} for non-command or opaque custom selection\n"
+  }, {
     "name" : "setRegisteredHandlerTypePredicate",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#setRegisteredHandlerTypePredicate",
     "returnType" : "void",
@@ -777,6 +814,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "usesFallback",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#usesFallback",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "target",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handlerFilter",
+      "type" : "io.fluxzero.common.handling.HandlerFilter",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the handler of the given target comes from the fallback factory, because the target has no\n handler methods of its own for this message type. Such a handler, like the automatic handler of a command with\n an {@code @Apply} method, gives way to another handler of the same message.\n"
   }, {
     "name" : "withFallback",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.DefaultHandlerFactory#withFallback",

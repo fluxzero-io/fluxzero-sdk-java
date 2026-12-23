@@ -94,6 +94,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "concreteNamespace",
+    "qualifiedName" : "io.fluxzero.sdk.common.ClientUtils#concreteNamespace",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.configuration.client.Client",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "determineRelationSearchCollection",
     "qualifiedName" : "io.fluxzero.sdk.common.ClientUtils#determineRelationSearchCollection",
     "returnType" : "java.lang.String",
@@ -638,6 +654,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "resolveNamespace",
+    "qualifiedName" : "io.fluxzero.sdk.common.ClientUtils#resolveNamespace",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.configuration.client.Client",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Resolves a namespace selection to the concrete namespace addressed by the supplied client.\n A {@code null} selection inherits the application namespace, including when {@code client} is a namespace view.\n An unspecified namespace on the selected client denotes the Runtime default {@code public}.\n Resolve this at registration or configuration boundaries when the result is used on a message-processing path.\n\n @param client the client that owns namespace selection\n @param namespace an explicit namespace, or {@code null} to select the application namespace\n @return the effective namespace, without changing the original selection or client\n"
   }, {
     "name" : "runInLocalHandlerNamespace",
     "qualifiedName" : "io.fluxzero.sdk.common.ClientUtils#runInLocalHandlerNamespace",

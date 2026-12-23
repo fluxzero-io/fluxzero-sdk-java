@@ -330,6 +330,11 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$CombinedPlanKey",
     "kind" : "record"
   }, {
+    "file" : "LocalHandlerRegistry.CommandOwner.json",
+    "name" : "LocalHandlerRegistry.CommandOwner",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$CommandOwner",
+    "kind" : "record"
+  }, {
     "file" : "LocalHandlerRegistry.DeferredCompletion.json",
     "name" : "LocalHandlerRegistry.DeferredCompletion",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$DeferredCompletion",

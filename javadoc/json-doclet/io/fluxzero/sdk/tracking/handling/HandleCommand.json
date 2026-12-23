@@ -23,7 +23,7 @@
       "value" : "COMMAND"
     }
   } ],
-  "documentation" : " Marks a method or constructor as a handler for command messages ({@link MessageType#COMMAND}).\n <p>\n Command handlers typically represent intent to perform an action or change state. They often return a result,\n which is published to the result log unless marked {@code passive}.\n </p>\n\n <p>\n This annotation is a concrete specialization of {@link HandleMessage} for commands.\n </p>\n\n @see HandleMessage\n @see MessageType#COMMAND\n",
+  "documentation" : " Marks a method or constructor as a handler for command messages ({@link MessageType#COMMAND}).\n <p>\n Command handlers typically represent intent to perform an action or change state. They often return a result,\n which is published to the result log unless marked {@code passive}.\n </p>\n\n <p>\n This annotation is a concrete specialization of {@link HandleMessage} for commands.\n </p>\n\n A registered, non-passive tracked handler reserves its declared command types against automatic Model handling\n in the same application and effective namespace. Reservation lasts until cancellation, including when a\n {@code @Stateful} handler has no matching instance or the consumer's type filter excludes the command.\n A passive handler does not reserve commands.\n\n @see HandleMessage\n @see MessageType#COMMAND\n",
   "typeParameters" : [ ],
   "superClass" : null,
   "interfaces" : [ "java.lang.annotation.Annotation" ],

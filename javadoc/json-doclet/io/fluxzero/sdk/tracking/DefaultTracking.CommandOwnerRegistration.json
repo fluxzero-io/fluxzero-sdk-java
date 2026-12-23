@@ -1,0 +1,41 @@
+{
+  "name" : "CommandOwnerRegistration",
+  "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwnerRegistration",
+  "packageName" : "io.fluxzero.sdk.tracking",
+  "kind" : "class",
+  "modifiers" : [ "final", "private", "static" ],
+  "annotations" : [ ],
+  "documentation" : "Identity-scoped group: duplicate registrations of the same Handler keep independent lifecycles. ",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "owners",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwnerRegistration.owners",
+    "type" : "java.util.List<io.fluxzero.sdk.tracking.DefaultTracking.CommandOwner>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "CommandOwnerRegistration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwnerRegistration#CommandOwnerRegistration",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "owners",
+      "type" : "java.util.List<io.fluxzero.sdk.tracking.DefaultTracking.CommandOwner>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

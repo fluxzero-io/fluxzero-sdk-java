@@ -77,6 +77,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "commandOwners",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.commandOwners",
+    "type" : "java.util.List<io.fluxzero.sdk.tracking.DefaultTracking.CommandOwnerRegistration>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "completedReport",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.completedReport",
     "type" : "java.util.concurrent.CompletionStage<java.lang.Void>",
@@ -208,6 +216,14 @@
     "name" : "shutdownTimeout",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.shutdownTimeout",
     "type" : "java.time.Duration",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "startedHandlerGroups",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking.startedHandlerGroups",
+    "type" : "java.util.Map<io.fluxzero.sdk.tracking.ConsumerConfiguration,java.util.List<io.fluxzero.sdk.tracking.DefaultTracking.HandlerGroup>>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -446,6 +462,22 @@
     }, {
       "name" : "config",
       "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "cancelRegistrations",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#cancelRegistrations",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "registrations",
+      "type" : "java.util.List<io.fluxzero.common.Registration>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1498,6 +1530,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "prepareCommandOwnership",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#prepareCommandOwnership",
+    "returnType" : "java.util.function.Predicate<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "client",
+      "type" : "io.fluxzero.sdk.configuration.client.Client",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Prepares a declaration-only ownership check for local automatic commands in the selected namespace.\n Namespace selection happens once; registrations and cancellations remain visible to the returned predicate.\n Opaque custom handlers retain ordinary invocation-based selection instead of gaining structural ownership.\n"
+  }, {
     "name" : "processError",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#processError",
     "returnType" : "java.lang.Object",
@@ -1753,6 +1806,27 @@
     }, {
       "name" : "topics",
       "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "removeConsumerHandlers",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#removeConsumerHandlers",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "configuration",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "removed",
+      "type" : "io.fluxzero.sdk.tracking.DefaultTracking.HandlerGroup",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -2392,8 +2466,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "handlers",
-      "type" : "java.util.List<io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>>",
+      "name" : "group",
+      "type" : "io.fluxzero.sdk.tracking.DefaultTracking.HandlerGroup",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -2421,10 +2495,49 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "yieldingToOwners",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#yieldingToOwners",
+    "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "namespace",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Lets a fallback command handler skip a command that another, non-passive handler of this application handles, as\n local handling does. Without owners the handler is used as is.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
   "nestedTypes" : [ {
+    "name" : "CommandOwner",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwner",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "CommandOwnerRegistration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwnerRegistration",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "HandlerGroup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerGroup",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "PreparedHandler",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$PreparedHandler",
     "kind" : "record",

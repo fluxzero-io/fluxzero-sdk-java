@@ -32,6 +32,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "commandOwners",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.commandOwners",
+    "type" : "java.util.List<io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.CommandOwner>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "deferredLookup",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry.deferredLookup",
     "type" : "java.lang.ScopedValue<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
@@ -665,6 +673,22 @@
     "varArgs" : false,
     "documentation" : " Whether this match may have to wait for an earlier local responder.\n @hidden\n"
   }, {
+    "name" : "ownsCommand",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#ownsCommand",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether a registered non-passive local declaration owns this command, independently of stateful instances.\n Simulated tracked handlers are owned by their effective tracking namespace, not by this local registry.\n"
+  }, {
     "name" : "payloadClass",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry#payloadClass",
     "returnType" : "java.lang.Class<?>",
@@ -823,6 +847,12 @@
   }, {
     "name" : "CombinedPlanKey",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$CombinedPlanKey",
+    "kind" : "record",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "CommandOwner",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry$CommandOwner",
     "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]

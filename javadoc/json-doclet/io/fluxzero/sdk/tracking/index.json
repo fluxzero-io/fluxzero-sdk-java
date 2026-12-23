@@ -40,6 +40,21 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking",
     "kind" : "class"
   }, {
+    "file" : "DefaultTracking.CommandOwner.json",
+    "name" : "DefaultTracking.CommandOwner",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwner",
+    "kind" : "record"
+  }, {
+    "file" : "DefaultTracking.CommandOwnerRegistration.json",
+    "name" : "DefaultTracking.CommandOwnerRegistration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwnerRegistration",
+    "kind" : "class"
+  }, {
+    "file" : "DefaultTracking.HandlerGroup.json",
+    "name" : "DefaultTracking.HandlerGroup",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerGroup",
+    "kind" : "class"
+  }, {
     "file" : "DefaultTracking.PreparedHandler.json",
     "name" : "DefaultTracking.PreparedHandler",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$PreparedHandler",
