@@ -227,8 +227,8 @@ Leave these at their defaults unless a requirement names them.
 - **Publishing is refused.** A message or metric published from `@Apply` makes the command fail with
   `FZ-SDK-0011`, and nothing is stored. With `TestFixture.createAsync` the result is a technical error and the
   details are in the log.
-- **The sender.** Take the sender's ID as `UserId` parameter: it is stored with the event. Do not take `Sender` in
-  `@Apply`. A rebuild looks the user up again, so a role that changed since then would change the Model.
+- **The sender.** Take the sender's ID as `UserId` parameter: it is stored with the event. `Sender` works too and
+  gives the user as it was then, but every rebuild has to load that user again for each event.
 - **An empty ID.** When the ID of a Model that `@Apply` needs is `null` in the command, the command fails with a
   `ValidationException`, such as `The ID of the order is required.` For a Model that may be absent, make the
   parameter `@Nullable`.

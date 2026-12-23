@@ -32,26 +32,26 @@ none is stored.
 | `this` | The command as it is |
 | A payload of another type | That payload, with its own `@InterceptApply`, `@AssertLegal` and `@Apply` |
 | A list | Each item in order, each with its own rules and `@Apply` |
-| Another instance of the same type | That instance, such as the command with a trimmed name |
+| Another instance of the same type | That instance, such as the command with the code in capitals |
 | `null` or an empty list | Nothing: no event, and the sender gets no error |
 
 ## A command that is corrected
 
 ```java
-public record RenameProduct(@NotNull ProductId productId, @NotBlank String name) {
+public record ChangeProductCode(@NotNull ProductId productId, @NotBlank String code) {
     @InterceptApply
-    RenameProduct trimmed() {
-        return name.equals(name.strip()) ? this : new RenameProduct(productId, name.strip());
+    ChangeProductCode inCapitals() {
+        return new ChangeProductCode(productId, code.toUpperCase(Locale.ROOT));
     }
 
     @Apply
     Product apply(Product product) {
-        return product.withDetails(product.details().withName(name));
+        return product.withDetails(product.details().withCode(code));
     }
 }
 ```
 
-The event is the corrected command. A rename to the name that the product already has needs no
+The event is the corrected command. A change to the code that the product already has needs no
 `@InterceptApply`: a Model records no event for an `@Apply` that changes nothing.
 
 ## Options

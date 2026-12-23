@@ -145,7 +145,8 @@ what is stored instead, with `null`.
 - **Adding `@ProtectData` later does not clean up.** A message that was stored while the field had no annotation
   holds the value itself, and deleting the Model leaves that message as it is.
 - **The plan takes every child**, also one with `@Parent(deleteOnParentDeletion = false)`. To keep a child, first
-  send a command that sets its `@Parent` field to `null`; a plan made after that does not hold it.
+  send a command that sets its `@Parent` field to `null`; a plan made after that does not hold it. Or delete the
+  customer without a plan, with `ModelDeletionCascade.NONE`: all children stay, so delete each child that must go too.
 - **A value that another Model also uses stays** until that Model is deleted too.
 - **With an older defaults version protected data is not erased.** Deleting then removes the Models and leaves
   the protected values. Set `fluxzero.protectedData.manageLifecycle` and

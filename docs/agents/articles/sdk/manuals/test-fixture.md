@@ -70,7 +70,7 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 | --- | --- |
 | A command | `whenCommand(command)`, `whenCommandByUser(user, command)` |
 | A query | `whenQuery(query)`, `whenQueryByUser(user, query)` |
-| A fact from outside | `whenEvent(event)` |
+| An event from another party, such as after a webhook | `whenEvent(event)` |
 | Time goes by | `whenTimeElapses(Duration)`, `whenTimeAdvancesTo(Instant)` |
 | A call with a result | `whenApplying(fluxzero -> Fluxzero.queryAndWait(new GetOrder(orderId)).status())` |
 | A call without a result | `whenExecuting(fluxzero -> ...)` |
@@ -117,9 +117,6 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 
 ## Edge cases
 
-- **An applied command as event.** A handler of an applied command is tested by sending the command with
-  `whenCommand`. `whenEvent` with the command applies nothing: a handler that takes the Model as parameter gets it
-  without the change, and is not called when the Model does not exist.
 - **An unexpected exception.** When a handler throws where no error was expected, the failure names the exception
   and its message, and the trace shows the handler as `failed with` that exception. The exception itself is the
   cause of the assertion error.
@@ -140,6 +137,7 @@ Time in a test only moves when the test moves it. A schedule that is due runs wh
 | --- | --- |
 | Check the stored state of a Model | A query after the change |
 | Put a Model in place for a test | The commands that lead to that state |
+| Give a command of the application to `whenEvent` | `whenCommand(command)`; its event follows by itself |
 | Test a rule only for the case that it refuses | Also the case that it passes |
 | Expect an error by its message text | The error constant, such as `OrderErrors.cancelled` |
 | Wait or sleep for something that happens later | `whenTimeElapses` |

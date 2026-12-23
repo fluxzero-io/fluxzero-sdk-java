@@ -68,9 +68,8 @@ test a failure.
 
 ## Edge cases
 
-- **Where the stub class is.** Put it in the test sources. The fixture gives it a consumer of its own there, so an
-  endpoint that waits for the stub gets its answer. With a defaults version before `2026.12.22` a stub in the
-  package of the endpoint needs `@Consumer(name = "partner-stub")`; without it the test fails with a deadlock.
+- **Where the stub class is.** Put it in the test sources. The test then handles it apart from the application, so an
+  endpoint can wait for its answer.
 - **No stub in a test.** The request waits for a response that never comes and fails with a timeout.
 - **A failing call.** Throw when the status is not what was expected. The command or query then fails with a
   technical error, and an `@HandleError` method can react; see `/docs/sdk/manuals/errors`.
