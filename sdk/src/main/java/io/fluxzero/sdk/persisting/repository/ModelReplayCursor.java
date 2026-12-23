@@ -3131,8 +3131,11 @@ final class ModelReplayCursor {
                 Map<String, Object> staged = stagedValues;
                 if (staged != null && dependency.assertion() && dependency.association() == null
                     && roots.stream().noneMatch(root -> staged.containsKey(root)
-                        ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted())) {
-                    // No Model exists to hang the ancestor from. The assertion is left without this dependency and
+                        ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted()
+                                && resolution.models().stream().noneMatch(target -> target.modelId().equals(root)
+                                        && aliasOfOtherModel(target, root, heads.get(root))))) {
+                    // No Model exists to hang the ancestor from: an ID that is only an alias of another Model type
+                    // is as absent as an unused one. The assertion is left without this dependency and
                     // is skipped, so the apply reports its own missing Model. Applies and interceptors keep the
                     // error, as does an explicit qualifier that matches nothing: it names a property or path.
                     continue;
