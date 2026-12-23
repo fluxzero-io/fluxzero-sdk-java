@@ -10,7 +10,7 @@ in the command are enough for most cases.
 | Need | Use |
 | --- | --- |
 | Change Models when their number is not fixed | An `@Apply` that returns a collection |
-| Delete Models when their number is not fixed | An `@InterceptApply` that returns deleted Graphs |
+| Delete Models when their number is not fixed | An `@Apply` that returns deleted Graphs |
 | Read a second Model of the same type | `@Association` on that parameter |
 | Change the parent when the command only has the ID of the child | The parent as parameter and as return type |
 | One change for several commands | `@Apply` on the Model |
@@ -32,19 +32,19 @@ public record CancelShipments(OrderId orderId) {
 Read the Models that are changed through the `Graph`, as here. A Model that was not read is created; when it exists
 already, the command fails and nothing is stored. An empty collection changes nothing and publishes no event.
 
-A collection may not contain `null`, so an `@Apply` cannot delete this way. Use `@InterceptApply`:
+A collection may not contain `null`. To delete Models, return their Graphs after `delete()`:
 
 ```java
 public record RemoveShipments(OrderId orderId) {
-    @InterceptApply
-    List<Graph<Shipment>> remove(Graph<Order> order) {
+    @Apply
+    List<Graph<Shipment>> apply(Graph<Order> order) {
         return order.children(Shipment.class).stream().map(Graph::delete).toList();
     }
 }
 ```
 
-This also publishes one event, `RemoveShipments`. When every shipment needs an event of its own, return a list of
-`RemoveShipment` commands instead; see `/docs/sdk/manuals/intercept-apply`.
+This also publishes one event, `RemoveShipments`. When every shipment needs an event of its own, split the command
+into `RemoveShipment` commands; see `/docs/sdk/manuals/intercept-apply`.
 
 ## Two Models of the same type
 

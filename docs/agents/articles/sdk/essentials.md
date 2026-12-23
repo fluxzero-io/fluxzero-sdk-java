@@ -172,7 +172,7 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | Configuration values and secrets | `ApplicationProperties.getProperty(...)` and `requireProperty(...)` | `/docs/sdk/manuals/configuration` |
 | Convert objects to and from JSON | `JsonUtils` | `/docs/sdk/manuals/json-utils` |
 | Money and other exact decimal values | `Decimal` | `/docs/sdk/manuals/decimal` |
-| Change or delete Models when their number is not fixed, such as all shipments of an order | An `@Apply` that returns a collection; to delete, an `@InterceptApply` that returns deleted Graphs | `/docs/sdk/deep-dives/apply` |
+| Change or delete Models when their number is not fixed, such as all shipments of an order | An `@Apply` that returns a collection of Models, or of deleted Graphs | `/docs/sdk/deep-dives/apply` |
 | Two commands that decide on the same state at the same time | Nothing; the later one is evaluated again on the new state | `/docs/sdk/deep-dives/concurrent-commands` |
 | Common formats without a custom validator | `@Length`, `@Range`, `@URL`, `@UUID`, `@UniqueElements` from the SDK | `/docs/sdk/manuals/constraints` |
 | An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/manuals/errors` |
