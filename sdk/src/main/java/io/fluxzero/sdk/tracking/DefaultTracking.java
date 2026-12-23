@@ -323,7 +323,7 @@ public class DefaultTracking implements Tracking {
         if (closing) {
             // Other registrations may share these trackers. Stop them all before any registration gives up its handlers.
             Optional.ofNullable(startedTopics.get(configuration)).ifPresent(
-                    trackers -> trackers.values().forEach(tracker -> cleanup.add(tracker::stop)));
+                    trackers -> trackers.values().forEach(tracker -> cleanup.add(() -> tracker.stop(false))));
         }
         cleanup.add(() -> releaseTrackingTopics(configuration, topics));
         cleanup.add(() -> removeHandlerGroup(configuration, group));
@@ -339,7 +339,7 @@ public class DefaultTracking implements Tracking {
         for (int i = 0; i < groups.size(); i++) {
             HandlerGroup group = groups.get(i);
             if (group == removed) {
-                boolean stopped = closing || (!startedTopics.containsKey(configuration) && groups.size() == 1);
+                boolean stopped = closing || isLastRegistration(configuration);
                 // A stopped tracker may still be processing a batch with this list. Leave its handlers in place then.
                 if (!stopped) {
                     // A handler object may occur in multiple groups. Remove this group's exact occurrence range.
@@ -354,6 +354,12 @@ public class DefaultTracking implements Tracking {
             }
             offset += group.handlers.size();
         }
+    }
+
+    /** True if the consumer has no active trackers and only one registration left, whose handlers then stay in place. */
+    private boolean isLastRegistration(ConsumerConfiguration configuration) {
+        List<HandlerGroup> groups = startedHandlerGroups.get(configuration);
+        return !startedTopics.containsKey(configuration) && groups != null && groups.size() == 1;
     }
 
     /** Identity-owned registration slice; handler objects stay unchanged in the dispatch list. */
@@ -612,18 +618,19 @@ public class DefaultTracking implements Tracking {
         if (activeTopics == null) {
             return;
         }
-        List<Registration> released = new ArrayList<>();
+        List<TopicTracker> released = new ArrayList<>();
         for (String topic : topics) {
             TopicTracker tracker = activeTopics.get(topic);
             if (tracker != null && tracker.release()) {
                 activeTopics.remove(topic);
-                released.add(tracker::stop);
+                released.add(tracker);
             }
         }
         if (activeTopics.isEmpty()) {
             startedTopics.remove(configuration);
         }
-        cancelRegistrations(released);
+        boolean handlersKept = !closing && isLastRegistration(configuration);
+        cancelRegistrations(released.stream().<Registration>map(tracker -> () -> tracker.stop(handlersKept)).toList());
     }
 
     protected Set<String> trackingTopics(List<Handler<DeserializingMessage>> handlers) {
@@ -665,10 +672,14 @@ public class DefaultTracking implements Tracking {
             return references <= 0;
         }
 
-        void stop() {
+        void stop(boolean handlersKept) {
             if (!stopped) {
                 stopped = true;
-                registration.cancel();
+                if (handlersKept && registration instanceof DefaultTracker.TrackerRegistration trackers) {
+                    trackers.cancelKeepingHandlers();
+                } else {
+                    registration.cancel();
+                }
             }
         }
     }

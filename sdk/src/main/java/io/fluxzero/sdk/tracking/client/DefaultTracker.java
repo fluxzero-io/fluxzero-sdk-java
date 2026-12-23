@@ -231,6 +231,15 @@ public class DefaultTracker implements Runnable, Registration {
     public interface TrackerRegistration extends Registration {
         /** True while all registered tracker workers are running and have not been asked to stop. */
         boolean isRunning();
+
+        /**
+         * Cancels like {@link #cancel()}, while the caller keeps the handlers available until active batches finish.
+         * A batch from which this is called then still stores its position. That batch cannot finish before
+         * cancellation returns, so it would otherwise be delivered again after every restart.
+         */
+        default void cancelKeepingHandlers() {
+            cancel();
+        }
     }
 
     private record WorkerGroup(List<DefaultTracker> trackers) implements TrackerRegistration {
@@ -247,10 +256,19 @@ public class DefaultTracker implements Runnable, Registration {
 
         @Override
         public void cancel() {
+            cancel(false);
+        }
+
+        @Override
+        public void cancelKeepingHandlers() {
+            cancel(true);
+        }
+
+        private void cancel(boolean handlersKept) {
             // Stop every tracker from fetching another batch before awaiting any batch that is already processing.
             trackers.forEach(DefaultTracker::requestCancellation);
             long threadStopDeadline = System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos();
-            trackers.forEach(tracker -> tracker.awaitCancellation(threadStopDeadline));
+            trackers.forEach(tracker -> tracker.awaitCancellation(threadStopDeadline, handlersKept));
         }
     }
 
@@ -620,7 +638,7 @@ public class DefaultTracker implements Runnable, Registration {
     @Override
     public void cancel() {
         requestCancellation();
-        awaitCancellation(System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos());
+        awaitCancellation(System.nanoTime() + TRACKER_THREAD_STOP_TIMEOUT.toNanos(), false);
     }
 
     private void requestCancellation() {
@@ -638,7 +656,7 @@ public class DefaultTracker implements Runnable, Registration {
         }
     }
 
-    private void awaitCancellation(long threadStopDeadline) {
+    private void awaitCancellation(long threadStopDeadline, boolean handlersKept) {
         Thread trackerThread = thread.get();
         try {
             if (trackerThread != null && !currentThread().equals(trackerThread)) {
@@ -656,7 +674,8 @@ public class DefaultTracker implements Runnable, Registration {
             currentThread().interrupt();
         } finally {
             if (trackerThread != null && trackerThread.isAlive()) {
-                if (processing && consumer instanceof HandlerConsumer) {
+                if (processing && consumer instanceof HandlerConsumer
+                    && !(handlersKept && isCalledFromOwnBatch(trackerThread))) {
                     // Handler resources may now be released. Keep the uncertain batch eligible for replay.
                     autoStorePosition = false;
                 }
@@ -665,6 +684,16 @@ public class DefaultTracker implements Runnable, Registration {
                 completeCancellation();
             }
         }
+    }
+
+    private boolean isCalledFromOwnBatch(Thread trackerThread) {
+        if (currentThread().equals(trackerThread)) {
+            return true;
+        }
+        // Handlers may run on a worker thread that carries the context of the batch.
+        Tracker current = Tracker.current.get();
+        return current != null && current.getMessageBatch() != null
+               && current.getTrackerId().equals(tracker.getTrackerId());
     }
 
     private void completeCancellation() {
