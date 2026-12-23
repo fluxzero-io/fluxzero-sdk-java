@@ -29,6 +29,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "activeBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.activeBatch",
+    "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : "The batch that is being processed, only set until its processing stack has unwound. ",
+    "constantValue" : null
+  }, {
     "name" : "autoStorePosition",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.autoStorePosition",
     "type" : "boolean",
@@ -105,6 +113,14 @@
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.flowRegulator",
     "type" : "io.fluxzero.sdk.tracking.FlowRegulator",
     "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "handlerRemovalsBeforeBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker.handlerRemovalsBeforeBatch",
+    "type" : "long",
+    "modifiers" : [ "private", "volatile" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -325,6 +341,11 @@
       "type" : "long",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "handlersKept",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
@@ -492,6 +513,33 @@
     "parameters" : [ {
       "name" : "batch",
       "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "handlerRemovals",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#handlerRemovals",
+    "returnType" : "long",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isCalledFromActiveBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.DefaultTracker#isCalledFromActiveBatch",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "trackerThread",
+      "type" : "java.lang.Thread",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

@@ -1409,6 +1409,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isLastRegistration",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#isLastRegistration",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "configuration",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "True if the consumer has no active trackers and only one registration left, whose handlers then stay in place. "
+  }, {
     "name" : "logShutdownOutcome",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#logShutdownOutcome",
     "returnType" : "void",
@@ -2550,6 +2566,12 @@
     "name" : "CommandOwnerRegistration",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$CommandOwnerRegistration",
     "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
+    "name" : "HandlerBatchConsumer",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking$HandlerBatchConsumer",
+    "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
