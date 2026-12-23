@@ -161,10 +161,6 @@
           "description": "Navigate pinned relationships and history"
         },
         {
-          "path": "/docs/sdk/deep-dives/model-commands",
-          "description": "What each step of a Model command sees"
-        },
-        {
           "path": "/docs/sdk/entities/ids",
           "description": "Keep functional and repository IDs distinct"
         }
@@ -7412,10 +7408,6 @@
           "path": "/docs/sdk/models/state-java"
         },
         {
-          "description": "What each step of a Model command sees",
-          "path": "/docs/sdk/deep-dives/model-commands"
-        },
-        {
           "description": "Model relationships and lazy Graphs (Java)",
           "path": "/docs/sdk/models/graphs-java"
         },
@@ -7537,10 +7529,6 @@
           "path": "/docs/sdk/deep-dives/concurrent-commands"
         },
         {
-          "description": "What each step of a Model command sees",
-          "path": "/docs/sdk/deep-dives/model-commands"
-        },
-        {
           "description": "Model relationships and lazy Graphs",
           "path": "/docs/sdk/models/graphs-java"
         },
@@ -7563,39 +7551,6 @@
         {
           "path": "/docs/sdk/models/recipes-java",
           "description": "Use companions, derived preferences and explicit execution boundaries"
-        }
-      ]
-    },
-    {
-      "path": "/docs/sdk/deep-dives/model-commands",
-      "title": "What each step of a Model command sees",
-      "summary": "How intermediate state flows through split payloads and Model applies, why final-state rules see later changes, and where rollback ends.",
-      "source": "articles/sdk/deep-dives/model-commands.md",
-      "symbols": [
-        "@Apply",
-        "@AssertLegal",
-        "@InterceptApply",
-        "afterHandler",
-        "intermediate state",
-        "final state",
-        "atomic Model operation"
-      ],
-      "links": [
-        {
-          "path": "/docs/sdk/manuals/apply",
-          "description": "Read first: Apply"
-        },
-        {
-          "path": "/docs/sdk/manuals/assert-legal",
-          "description": "Read first: AssertLegal"
-        },
-        {
-          "path": "/docs/sdk/manuals/intercept-apply",
-          "description": "Read first: InterceptApply"
-        },
-        {
-          "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Conflict checks after evaluation"
         }
       ]
     },
@@ -7653,10 +7608,6 @@
         {
           "description": "Model state and lifecycle",
           "path": "/docs/sdk/models/state-java"
-        },
-        {
-          "description": "What each step of a Model command sees",
-          "path": "/docs/sdk/deep-dives/model-commands"
         },
         {
           "path": "/docs/sdk/entities/graph-search",
@@ -8101,10 +8052,6 @@
         {
           "path": "/docs/sdk/models",
           "description": "Model concepts and related topics"
-        },
-        {
-          "path": "/docs/sdk/deep-dives/model-commands",
-          "description": "What each step of a Model command sees"
         }
       ],
       "title": "Testing Model Transitions",
@@ -8714,10 +8661,6 @@
         {
           "path": "/docs/sdk/manuals/graph",
           "description": "Graph<T>"
-        },
-        {
-          "path": "/docs/sdk/deep-dives/model-commands",
-          "description": "What each step of a Model command sees"
         }
       ]
     },
