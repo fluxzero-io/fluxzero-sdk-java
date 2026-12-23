@@ -73,6 +73,9 @@ carries the value then checks it. The command itself only has what is its own:
   constraint that is added later does not refuse what was already stored.
 - **Null and the other constraints.** Most constraints accept `null`. Add `@NotNull` when the value is required;
   `@Email String contactEmail` alone allows a missing address.
+- **Empty texts and spaces.** When Fluxzero reads a message, it removes the spaces around a text, and an empty text
+  or one with only spaces becomes `null`. The synchronous fixture does not do that for a command that the test builds
+  with a constructor; it does for a JSON file.
 
 ## Do not
 
