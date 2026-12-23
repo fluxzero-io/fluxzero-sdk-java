@@ -53,7 +53,21 @@ public class ClaimSegmentResult extends AbstractRequestResult {
     /**
      * The system time (epoch milliseconds) when the segment claim was created.
      */
-    long timestamp = System.currentTimeMillis();
+    long timestamp;
+
+    /** Creates a response with the current time. */
+    @java.beans.ConstructorProperties({"requestId", "position", "segment"})
+    public ClaimSegmentResult(long requestId, Position position, int[] segment) {
+        this(requestId, position, segment, System.currentTimeMillis());
+    }
+
+    /** Reconstructs a response with its original creation time. */
+    public ClaimSegmentResult(long requestId, Position position, int[] segment, long timestamp) {
+        this.requestId = requestId;
+        this.position = position;
+        this.segment = segment;
+        this.timestamp = timestamp;
+    }
 
     /**
      * Returns a compact metric representation of this claim for monitoring purposes.
