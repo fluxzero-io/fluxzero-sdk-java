@@ -583,12 +583,27 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Runs apply interceptors and immediate model assertions declared for the given update without invoking applies or
-     * committing model changes.
+     * Checks whether the given update may be applied now, and throws the error that
+     * {@link #assertAndApply(Object)} would throw if it may not. Nothing is stored or published.
      * <p>
-     * Assertions marked with {@link io.fluxzero.sdk.modeling.AssertLegal#afterHandler()} are not invoked because this
-     * validation-only operation does not produce a post-apply model state. This enters the model pipeline directly and
-     * does not dispatch the update as a command.
+     * This checks the constraints of the payload, that the targeted models exist or do not exist yet as the applies
+     * require, all immediate {@link io.fluxzero.sdk.modeling.AssertLegal} rules, and the parent constraints of
+     * {@link io.fluxzero.sdk.modeling.Parent}. To know the outcome, interceptors, applies and deadline methods run in
+     * memory as for a commit; their result is dropped. Rules marked with
+     * {@link io.fluxzero.sdk.modeling.AssertLegal#afterHandler()} are not invoked. This enters the model pipeline
+     * directly and does not dispatch the update as a command, so checks that belong to the command handler, such as
+     * required roles, are not made.
+     * <p>
+     * The check is stricter than a commit in one respect: it also runs the matching
+     * {@linkplain io.fluxzero.sdk.modeling.AssertLegal#cascade() cascading} rules of models that the update only reads,
+     * and of parents that an apply exempts with
+     * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply#ancestorValidation()}. In the other direction, a model
+     * that an apply returns in a collection or as a dynamically typed value without having read it is not looked up:
+     * if it exists already, only the commit fails, with a conflict.
+     * <p>
+     * A check inside an active model operation sees the staged changes of that operation and leaves them as they are.
+     * It does not check parent constraints, deadlines, or the rules of models that a deletion would also delete.
+     * A payload is not validated again when it is the command or query that is being handled.
      * <p>
      * Matching cascading rules on initially resolved targets establish a storage-current read boundary before loading
      * the initial state. Nested checks retain the active operation's boundary and staged changes. A successful
@@ -597,17 +612,19 @@ public interface Fluxzero extends AutoCloseable {
      * does not first verify the freshness of locally retained reads.
      *
      * @param update the update payload or message to validate
+     * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
      */
     static void assertLegal(Object update) {
         awaitModelCommit(get().executeModelAssertions(modelMessage(update)));
     }
 
     /**
-     * Runs apply interceptors and immediate model assertions with the supplied metadata, without invoking applies or
-     * committing model changes.
+     * Checks with the supplied metadata whether the given update may be applied now, without storing or publishing
+     * anything.
      *
      * @param update   the update payload to validate
-     * @param metadata metadata available to interceptors and assertions
+     * @param metadata metadata available to interceptors, assertions and applies
+     * @see #assertLegal(Object)
      */
     static void assertLegal(Object update, Metadata metadata) {
         Message message = modelMessage(update);
@@ -623,11 +640,17 @@ public interface Fluxzero extends AutoCloseable {
      * This enters the model-commit pipeline directly. It does not dispatch the update as a command and therefore can
      * safely be called from an explicit {@link HandleCommand} handler for the same payload type.
      * The action can start from current event-sourced state that the message handler or an earlier action already
-     * read; the reads it consumes are validated at commit. A rejection
-     * against stale provisional facts causes coherent reevaluation; handler code and earlier accepted commits are
-     * never repeated. Each explicit call remains its own atomic commit.
+     * read; the reads it consumes are validated at commit. A rejection against stale provisional facts causes coherent
+     * reevaluation; handler code and earlier accepted commits are never repeated. Each explicit call remains its own
+     * atomic commit.
+     * <p>
+     * The constraints of the payload are checked first, unless the payload is the command or query that is being
+     * handled: that one was validated before its handler was invoked. The other {@code assertAndApply} variants do the
+     * same. Payload validation can be turned off for the application with
+     * {@link io.fluxzero.sdk.configuration.FluxzeroBuilder#disablePayloadValidation()}.
      *
      * @param update the update payload or message to assert and apply
+     * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
      */
     static void assertAndApply(Object update) {
         awaitModelCommit(get().executeModelCommit(modelMessage(update)));
@@ -730,8 +753,8 @@ public interface Fluxzero extends AutoCloseable {
 
     /**
      * Runs and commits multiple independent model updates asynchronously. Every update remains a separate model commit
-     * with its own conflict handling and durability boundary. Implementations may batch commits that become ready
-     * together for transport, without making the updates atomic or delaying already-full transport batches.
+     * with its own payload validation, conflict handling and durability boundary. Implementations may batch commits that
+     * become ready together for transport, without making the updates atomic or delaying already-full transport batches.
      * <p>
      * All updates are converted to messages before this method returns, so metadata and context inherited from the
      * current handler remain available to every asynchronous commit pipeline.
@@ -749,7 +772,7 @@ public interface Fluxzero extends AutoCloseable {
         }
         Fluxzero fluxzero = get();
         io.fluxzero.sdk.modeling.CommitAttempt.requireNoAtomicCallback(fluxzero.modelRepository());
-        ThreadLocalContext.Snapshot context = ThreadLocalContext.capture();
+        ThreadLocalContext.Snapshot context = io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.captureUpdateContext();
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread.ofVirtual().name("Fluxzero-model-commit-batch").start(context.wrap(() -> {
             try {
@@ -769,7 +792,7 @@ public interface Fluxzero extends AutoCloseable {
 
     private static CompletableFuture<Void> startModelCommit(Fluxzero fluxzero, Message message) {
         io.fluxzero.sdk.modeling.CommitAttempt.requireNoAtomicCallback(fluxzero.modelRepository());
-        ThreadLocalContext.Snapshot context = ThreadLocalContext.capture();
+        ThreadLocalContext.Snapshot context = io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.captureUpdateContext();
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread.ofVirtual().name("Fluxzero-model-commit").start(context.wrap(() -> {
             try {
@@ -2160,7 +2183,7 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Executes model apply interceptors and immediate assertions without applying or committing the update.
+     * Checks whether the update would be accepted, without storing or publishing anything.
      * <p>
      * This is an infrastructure extension point used by {@link #assertLegal(Object)}. Custom Fluxzero implementations
      * that support independent models should override it.

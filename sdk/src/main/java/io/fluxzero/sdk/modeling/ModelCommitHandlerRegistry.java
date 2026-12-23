@@ -25,6 +25,7 @@ import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
@@ -36,6 +37,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalDispatchFilter;
+import io.fluxzero.sdk.tracking.handling.validation.Validator;
 
 import java.lang.reflect.Parameter;
 import java.time.Instant;
@@ -78,6 +80,23 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
     public ModelCommitHandlerRegistry withCommandOwnership(Predicate<DeserializingMessage> ownership) {
         commandOwnership = commandOwnership.or(Objects.requireNonNull(ownership, "ownership"));
         return this;
+    }
+
+    /**
+     * Checks the constraints of every update that application code asserts or applies explicitly. Without this, or
+     * with {@code null}, explicit updates are not validated. Configure before exposing the registry to dispatch.
+     */
+    public ModelCommitHandlerRegistry withPayloadValidation(Validator validator) {
+        pipeline.payloadValidator(validator);
+        return this;
+    }
+
+    /**
+     * Captures the current context for explicit updates that are asserted and applied on another thread. The update
+     * that is being handled stays known as validated there.
+     */
+    public static ThreadLocalContext.Snapshot captureUpdateContext() {
+        return ModelPipeline.captureUpdateContext();
     }
 
     /**
@@ -168,7 +187,7 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
         return pipeline.assertAndApplyAll(updates);
     }
 
-    /** Runs interceptors and immediate assertions without applying or committing. */
+    /** Checks whether an update would be accepted, except for its after-handler assertions, without committing. */
     public CompletableFuture<Void> assertLegal(Message update) {
         return pipeline.assertLegal(update);
     }

@@ -866,7 +866,8 @@ public interface Graph<T> {
     <E extends Exception> Graph<T> assertLegal(Object update) throws E;
 
     /**
-     * Verifies and applies the supplied update. For an independent {@link Model}, applies are restricted to the
+     * Verifies and applies the supplied update. For an independent {@link Model}, the constraints of the payload are
+     * checked as in {@link Fluxzero#assertAndApply(Object)}, and applies are restricted to the
      * selected Model type and Model-owned handlers retain their target filtering. If multiple Models inherit an
      * apply that returns the receiver's own Model type, the graph selects the matching registration.
      * Assertions on the update payload run, including assertions that read other Models; their reads participate

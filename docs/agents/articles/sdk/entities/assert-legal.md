@@ -27,6 +27,29 @@ For Models, injected state and actual Graph navigation participate in the evalua
 for assertion invariants; `ACCEPT` retains apply dependencies only. Empty child scopes count, whereas arbitrary
 search/query results are not automatically protected. Read Model and Graph conflicts for the precise boundaries.
 
+## Order
+
+A rule with a higher `priority` runs first. With the same priority, rules with `cascade = true` run first, then the
+rules in the command, then the other rules on the Model. The parent of a child that a command creates is known only
+after `@Apply`, so its `cascade` rules run after the rules in the command. Rules with `afterHandler = true` run last,
+in the same order among themselves. Checks that an interceptor retains with `assertCurrent` run before that interceptor,
+so before the `cascade` rules.
+
+## Check a command without sending it
+
+`Fluxzero.assertLegal(command)` throws the error that `Fluxzero.assertAndApply(command)` would throw: a violated
+constraint, a missing or already existing Model, a refused rule or a parent constraint. Nothing is stored or
+published. Rules with `afterHandler = true` do not run. The state can change before the command is sent, so sending it
+can still fail. Role annotations on the command are checked only when it is sent.
+
+Interceptors, applies and `@Deadline` methods run in memory during the check, so keep them free of side effects. The
+check is stricter than sending in one respect: it also runs the matching `cascade` rules of Models that the command only
+reads, and of parents that an apply exempts with `ancestorValidation = DISABLED`.
+
+Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
+without reading it is not looked up, so an existing one gives a conflict later. A check inside a rule or interceptor
+also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it unchecked.
+
 ## A separately addressed Model invariant
 
 An independent Product must remain active when a Reservation is committed. Bind its ID explicitly in the command;

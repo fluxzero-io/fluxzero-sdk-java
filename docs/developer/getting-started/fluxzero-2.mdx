@@ -2727,7 +2727,7 @@ This example shows the explicit alternative, not an extra handler to add beside 
 | --- | --- |
 | `sendCommandAndWait(command)` | Dispatches through normal command routing and waits for the result. Separately dispatched commands remain separate operations. |
 | `Fluxzero.assertAndApply(command)` | Runs assertions and applies locally through the Model pipeline; related changes share the operation's commit. |
-| `Fluxzero.assertLegal(command)` | Checks legality only. It applies no changes and commits nothing; later execution must still validate its own state. |
+| `Fluxzero.assertLegal(command)` | Throws what `assertAndApply` would throw, except from `afterHandler` rules. It stores and publishes nothing; later execution must still validate its own state. |
 
 ## An example: home automation
 

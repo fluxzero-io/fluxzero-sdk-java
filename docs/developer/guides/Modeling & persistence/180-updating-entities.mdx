@@ -651,8 +651,8 @@ Return values are visited in the returning method's phase: before-methods visit 
 visit nested after-methods against the fully composed state. A no-arg accessor is still a method and is not invoked
 again in the other phase. To expose one validator in both phases, use an `@AssertLegal` field (or an annotated record
 component). Fields delegate in both phases regardless of the field's `afterHandler` value; the nested methods choose
-their own timing. Field and method priorities apply within each payload/Model phase; nested checks run immediately
-when encountered. `Fluxzero.assertLegal(...)` performs only immediate checks, without applying or committing.
+their own timing. Fields and methods are ordered together by priority within the before or after phase; nested checks
+run immediately when encountered. `Fluxzero.assertLegal(...)` skips the after phase and stores nothing.
 
 Null values are ignored. Collection elements are visited in encounter order. Object identity prevents cycles and
 repeated visits within a payload or Model assertion phase, without calling domain `equals` or `hashCode`. Direct

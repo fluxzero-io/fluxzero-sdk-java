@@ -53,6 +53,8 @@ data class DeleteAccount(val userId: String)
     You can use enum-based roles too. See how [here](#enum-based-role-annotations).
 </Aside>
 
+Without roles, `@RequiresAnyRole` behaves like [`@RequiresUser`](#requiresuser): any authenticated user is allowed. The same applies to your own role annotation when it names no roles.
+
 ## @ForbidsAnyRole
 
 This annotation **prevents** message handling if the user has any of the specified roles. With a nonempty role list, the default throwing policy also rejects an absent user with `UnauthenticatedException`. An empty list allows every authenticated user and silently skips anonymous users regardless of `throwIfUnauthorized`.
