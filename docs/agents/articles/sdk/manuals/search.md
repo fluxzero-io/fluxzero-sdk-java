@@ -76,8 +76,23 @@ public record FindOrdersByCarrier(@NotBlank String carrier) implements Request<L
 the Models below it, so it finds an order by the carrier of one of its shipments. It returns the order with its
 children.
 
-By default the order and its children are put together at the moment of the search. When that is too slow for a root
-with many children, let Fluxzero store the composed Graph; see `/docs/sdk/deep-dives/search`.
+By default the root and its children are put together at the moment of the search. A filter or a sort on a field first
+puts all candidates together, also when `fetch` asks for only 20. For a root with many children, or one that is
+searched often, let Fluxzero store the composed Graph:
+
+```java
+@Model(searchable = true, graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC))
+public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
+}
+```
+
+| Mode | The composed Graph | After a command |
+| --- | --- | --- |
+| `NONE`, the default | Not stored; composed at each search | A Graph search sees the change |
+| `ASYNC` | Stored, updated after the change | A Graph search can be a moment behind |
+| `AWAIT` | Stored | The result of the command waits for the stored Graph, so a Graph search sees the change |
+
+Choose `ASYNC` for a large graph, and `AWAIT` when a screen searches right after a command and must see the result.
 
 ## Edge cases
 
@@ -96,6 +111,7 @@ with many children, let Fluxzero store the composed Graph; see `/docs/sdk/deep-d
 | Do not | Use instead |
 | --- | --- |
 | Fetch everything and filter, sort or count in Java | The constraints, `sortBy` and `count` of the search |
+| Search a large graph without a stored Graph | `@GraphProjection` on the root |
 | Search inside `@Apply` | Pass the value in the command, or take a Model as parameter |
 | Search to load one Model by its ID | A Model parameter or `Fluxzero.loadModel(id)` |
 | Leave out the sender in a search for a user's own data | `match(senderId, "customerId")` |
@@ -111,12 +127,14 @@ import io.fluxzero.common.search.SearchExclude;
 import io.fluxzero.common.search.Sortable;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.modeling.GraphProjection;
+import io.fluxzero.sdk.modeling.GraphProjectionMode;
 import io.fluxzero.sdk.persisting.search.Search;
 ```
 
 ## More
 
-How text is compared, sorting on more fields, a page with a total, statistics, search through relations and the
-stored Graph are in `/docs/sdk/deep-dives/search`. The Javadoc of `Search` lists every constraint and way to fetch.
+How text is compared, sorting on more fields, a page with a total, statistics and search through relations are in
+`/docs/sdk/deep-dives/search`. The Javadoc of `Search` lists every constraint and way to fetch.
 Data that is not a Model or a stateful handler, such as a document from another system, is stored with
 `Fluxzero.prepareIndex`; see `/docs/sdk/manuals/documents`. Views are in `/docs/sdk/manuals/stateful`.

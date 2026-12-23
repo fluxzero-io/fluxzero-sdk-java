@@ -112,7 +112,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Need | Use | Reference |
 | --- | --- | --- |
 | Make a Model findable by more than its ID | `@Model(searchable = true)` | `/docs/sdk/manuals/model` |
-| Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/deep-dives/search` |
+| Keep searches on a root with its children fast | `graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC)` on the root Model, which stores the composed Graph | `/docs/sdk/manuals/search` |
 | Find, filter, sort, page or count | `Fluxzero.search(Type.class)` in a query | `/docs/sdk/manuals/search` |
 | Sort or filter by range on a field | `@Sortable` on the field | `/docs/sdk/manuals/search` |
 | Filter on categories and count per category | `@Facet` on the field | `/docs/sdk/manuals/search` |

@@ -12,6 +12,7 @@ This article has the less common forms of delayed and repeating work. Start with
 | A deadline that depends on the parent or the children | A parent or `Graph<T>` parameter |
 | A schedule by hand that ends with a Model | `@Parent` on the ID in the payload |
 | Repeating work that waits longer after an error, or stops | `delayAfterError`, `continueOnError`, `CancelPeriodic` |
+| Run again, or at another moment, from the handler | The value that a `@HandleSchedule` method returns |
 | Repeating work that differs per environment | A property in `cron` |
 
 ## More about deadlines
@@ -69,6 +70,40 @@ public record SendSurvey(@Parent OrderId orderId) {
 
 A change of the Model does not cancel it. When the work depends on the state of the Model, use `@Deadline`.
 
+## What a schedule handler returns
+
+The value that a `@HandleSchedule` method returns decides what happens next:
+
+| The method returns | A single schedule | A `@Periodic` schedule |
+| --- | --- | --- |
+| Nothing or `null` | Is done | Runs again at its usual time |
+| A `Duration` | Runs again that long after the planned time | The same, then in its usual rhythm |
+| An `Instant` | Runs again at that moment | The same, then in its usual rhythm |
+| A payload of the same type | Runs again with that payload, after the same delay as before | The next runs have that payload |
+| A `Schedule` | That schedule is set | That schedule is set; the repetition ends |
+| Another value | Is done | Runs again at its usual time |
+
+A payload of the same type carries what the next run needs to know, such as the number of attempts:
+
+```java
+public record CheckExport(ExportId exportId, int attempt) {
+}
+
+public class Exports {
+    @HandleSchedule
+    CheckExport on(CheckExport schedule) {
+        boolean ready = Fluxzero.queryAndWait(new IsExportReady(schedule.exportId()));
+        if (ready || schedule.attempt() == 5) {
+            return null;
+        }
+        return new CheckExport(schedule.exportId(), schedule.attempt() + 1);
+    }
+}
+```
+
+`Fluxzero.schedule(new CheckExport(exportId, 1), Duration.ofMinutes(10))` starts it; it then runs every 10 minutes, at
+most five times. In a stateful handler these values do not change the stored instance.
+
 ## More about repeating work
 
 | Need | Use |
@@ -76,7 +111,6 @@ A change of the Model does not cancel it. When the work depends on the state of 
 | Run at once when the application starts | `initialDelay = 0`; by default the first run is after the delay |
 | Try again sooner after an error | `delayAfterError = 1`, in the same time unit as `delay` |
 | Stop after an error | `continueOnError = false`; by default it continues |
-| Choose the next moment in the handler | Return a `Duration` or an `Instant`; it counts once |
 | Stop from the handler | `throw new CancelPeriodic()`; returning `null` does not stop it |
 | Start it by hand | `autoStart = false` and `Fluxzero.schedulePeriodic(new RefreshRates())` |
 | Switch it off in an environment | A property that is absent there: `@Periodic(cron = "${rates.cron:-}")` |

@@ -1,6 +1,6 @@
 # Search in depth
 
-`io.fluxzero.sdk.persisting.search.Search`, `io.fluxzero.sdk.modeling.GraphProjection`
+`io.fluxzero.sdk.persisting.search.Search`
 
 ## Purpose
 
@@ -13,7 +13,6 @@ This article has the less common forms of a search. Start with `/docs/sdk/manual
 | Counts for the filters next to a list | `facetStats()` |
 | Totals per category | `groupBy("status").aggregate("total")` |
 | Owners by what their children contain | `whereChild`, `whereDescendant` |
-| Faster search of a root with many children | A stored Graph: `@GraphProjection` |
 
 ## How text is compared
 
@@ -114,27 +113,6 @@ then also be searched by themselves.
 `searchable = false` on the child does not do this. A child that is kept out is also missing in the results of
 `searchGraph`; it is still there with `Fluxzero.loadGraph`.
 
-## Store the composed Graph
-
-By default the root and its children are put together at the moment of the search. For a root that is searched often
-or in large numbers, let Fluxzero store the result:
-
-```java
-@Model(searchable = true, graphProjection = @GraphProjection(mode = GraphProjectionMode.ASYNC))
-public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails details, OrderStatus status) {
-}
-```
-
-| Mode | The composed Graph | After a command |
-| --- | --- | --- |
-| `NONE`, the default | Not stored; composed at each search | A Graph search sees the change |
-| `ASYNC` | Stored, updated after the change | A Graph search can be a moment behind |
-| `AWAIT` | Stored | The result of the command waits for the stored Graph, so a Graph search sees the change |
-
-Choose `ASYNC` for a root with many children or broad searches, and `AWAIT` when a screen searches right after a
-command and must see the result. With `NONE`, a filter or a sort on a field first puts all candidates together, also
-when `fetch` asks for only 20. A `whereChild` that leaves few roots avoids that.
-
 ## Edge cases
 
 - **One findable field in a class that is excluded.** `@SearchExclude` on the class and `@SearchInclude` on the field.
@@ -147,7 +125,6 @@ when `fetch` asks for only 20. A `whereChild` that leaves few roots avoids that.
 | --- | --- |
 | Count by fetching everything | `count()`, `facetStats()` or `groupBy` |
 | Two calls of `whereChild` for one child with both values | One `whereChild` with both constraints |
-| Use `AWAIT` on every root | `NONE` until a search is slow |
 
 ## More
 

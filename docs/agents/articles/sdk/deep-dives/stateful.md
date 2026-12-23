@@ -8,36 +8,9 @@ This article has the less common forms of a stateful handler. Start with `/docs/
 
 | Need | Use |
 | --- | --- |
-| One message names the identifier differently | `@Association("property")` on the handler method |
-| The identifier is not in the payload | `@Association("field")` on a parameter |
 | Split an instance, or give it another ID | A method that returns a collection, or an instance with the new ID |
 | Parts of a process that handle messages themselves | `@Member` |
 | Ask again until an outside system is ready | A `@HandleSchedule` method that returns a `Duration` |
-
-## Which instance gets the message
-
-By default a property of the message is compared with the field of the same name that has `@EntityId` or
-`@Association`. When one message uses another name, name it on the method:
-
-```java
-@HandleEvent
-@Association("externalCode")
-PaymentProcess on(PspRefundReported event) {
-    return null;
-}
-```
-
-The value of `externalCode` is compared with the associated fields of the stored instances. When the value is not in
-the payload, associate a parameter. This reaches the instance whose `userId` equals the ID of the sender:
-
-```java
-@HandleEvent
-Onboarding on(CompleteProfile event, @Association("userId") Sender sender) {
-    return withProfileCompleted(true);
-}
-```
-
-On a Model parameter `@Association` selects the Model, as in a rule. It does not select the instance.
 
 ## What a method returns
 

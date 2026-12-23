@@ -136,4 +136,4 @@ void handle(ShipOrder event, Graph<Order> order) {
 ## More
 
 The Javadoc of `Graph` lists every method. Earlier states are in `/docs/sdk/manuals/graph-history`, and searching
-graphs is in `/docs/sdk/deep-dives/search`.
+graphs is in `/docs/sdk/manuals/search`.

@@ -7745,11 +7745,9 @@
     {
       "path": "/docs/sdk/deep-dives/stateful",
       "title": "@Stateful in depth",
-      "summary": "The less common forms of a stateful handler: other ways to find the instance, what a method returns, splitting an instance, parts with @Member, and asking again until an outside system is ready.",
+      "summary": "The less common forms of a stateful handler: what a method returns, splitting an instance, parts with @Member, and asking again until an outside system is ready.",
       "source": "articles/sdk/deep-dives/stateful.md",
       "symbols": [
-        "@Association on a method",
-        "@Association on a parameter",
         "@Member in @Stateful",
         "commitInBatch",
         "saga",
@@ -7773,7 +7771,7 @@
     {
       "path": "/docs/sdk/deep-dives/scheduling",
       "title": "Deadlines and scheduling in depth",
-      "summary": "The less common forms of delayed and repeating work: a cron expression, a deadline that depends on the parent, a schedule that ends with a Model, repeating work after an error, and periodic schedules in a test.",
+      "summary": "The less common forms of delayed and repeating work: a cron expression, a deadline that depends on the parent, a schedule that ends with a Model, what a @HandleSchedule method returns, repeating work after an error, and periodic schedules in a test.",
       "source": "articles/sdk/deep-dives/scheduling.md",
       "symbols": [
         "@Deadline(cron)",
@@ -7786,7 +7784,8 @@
         "initialDelay",
         "autoStart",
         "Fluxzero.schedulePeriodic",
-        "timeZone"
+        "timeZone",
+        "@HandleSchedule return value"
       ],
       "links": [
         {
@@ -8428,18 +8427,19 @@
         {
           "path": "/docs/sdk/deep-dives/search",
           "description": "Less common forms of a search"
+        },
+        {
+          "path": "/docs/sdk/manuals/search",
+          "description": "Search a root with its children"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/search",
       "title": "Search in depth",
-      "summary": "The less common forms of a search: how text is compared, sorting on more fields, a page with a total, facet counts and totals per category, search through relations, which children a search covers, and the stored composed Graph (NONE, ASYNC, AWAIT).",
+      "summary": "The less common forms of a search: how text is compared, sorting on more fields, a page with a total, facet counts and totals per category, search through relations, and which children a search covers.",
       "source": "articles/sdk/deep-dives/search.md",
       "symbols": [
-        "GraphProjection",
-        "@GraphProjection",
-        "GraphProjectionMode",
         "facetStats",
         "FacetStats",
         "groupBy",
@@ -9620,7 +9620,9 @@
         "@HandleSchedule",
         "commitInBatch",
         "HandleSchedule",
-        "always"
+        "always",
+        "@Association on a method",
+        "@Association on a parameter"
       ],
       "links": [
         {
@@ -9811,7 +9813,7 @@
     {
       "path": "/docs/sdk/manuals/search",
       "title": "Search",
-      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging and counting; searching a root with its children; exact match versus text; what not to do.",
+      "summary": "Manual for search: make a Model findable, a search inside a query with optional filters, text, facets, ranges, sorting, paging and counting; searching a root with its children; storing the composed Graph (NONE, ASYNC, AWAIT); exact match versus text; what not to do.",
       "source": "articles/sdk/manuals/search.md",
       "symbols": [
         "Search",
@@ -9833,7 +9835,10 @@
         "SearchExclude",
         "@SearchExclude",
         "query",
-        "stream"
+        "stream",
+        "GraphProjection",
+        "@GraphProjection",
+        "GraphProjectionMode"
       ],
       "links": [
         {

@@ -158,5 +158,5 @@ import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 ## More
 
 `/docs/sdk/deep-dives/scheduling` has the less common forms: a cron expression, a deadline that depends on the
-parent, a schedule that ends with a Model, repeating work after an error, and periodic schedules in a test. A worked
-example is in `/docs/sdk/guides/schedule-and-cancel-deadline`.
+parent, a schedule that ends with a Model, what a schedule handler returns, repeating work after an error, and
+periodic schedules in a test. A worked example is in `/docs/sdk/guides/schedule-and-cancel-deadline`.

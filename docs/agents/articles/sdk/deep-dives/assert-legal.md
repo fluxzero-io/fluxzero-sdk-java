@@ -135,7 +135,8 @@ Fluxzero.assertLegal(new ShipOrder(shipmentId, orderId, carrier));
 ```
 
 This throws the error that sending the command would give. Nothing is stored or published. Rules with
-`afterHandler = true` do not run. The state can change before the command is sent, so sending it can still fail.
+`afterHandler = true` do not run, and a role annotation on the command is checked only when it is sent. The state can
+change before the command is sent, so sending it can still fail.
 
 ## Edge cases
 

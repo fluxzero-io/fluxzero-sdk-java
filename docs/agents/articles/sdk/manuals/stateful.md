@@ -70,6 +70,31 @@ With `sendAndForgetCommand` the process would be deleted while the payment was n
 The timeout is a message that the process schedules for itself. It carries the payment ID, so it comes back to the
 same instance. When the process is already done and deleted, the schedule finds no instance and nothing happens.
 
+## Which instance gets the message
+
+By default a property of the message is compared with the field of the same name that has `@EntityId` or
+`@Association`. When one message uses another name, name it on the method:
+
+```java
+@HandleEvent
+@Association("externalCode")
+PaymentProcess on(PspRefundReported event) {
+    return null;
+}
+```
+
+When the value is not in the payload, associate a parameter. This reaches the instance whose `userId` equals the ID
+of the sender:
+
+```java
+@HandleEvent
+Onboarding on(CompleteProfile event, @Association("userId") Sender sender) {
+    return withProfileCompleted(true);
+}
+```
+
+On a Model parameter `@Association` selects the Model, as in a rule. It does not select the instance.
+
 ## Handlers that come and go
 
 ```java
@@ -134,7 +159,7 @@ public record GetOrderTimeline(@NotNull OrderId orderId) implements Request<Orde
 
 | Need | Use |
 | --- | --- |
-| The property in the message has another name than the field | `@Association("reference")` on the field |
+| The property has another name than the field in every message | `@Association("reference")` on the field |
 | Every stored instance gets the message | `@Association(always = true)` on the handler method |
 | Its own consumer | `@Consumer(name = "payments")` on the class; see `/docs/sdk/manuals/consumers` |
 | Register the class | In a Spring application it is found by itself; in a test pass the class: `TestFixture.create(PaymentProcess.class)` |
@@ -175,7 +200,7 @@ import io.fluxzero.sdk.tracking.handling.Stateful;
 
 ## More
 
-`/docs/sdk/deep-dives/stateful` has the less common forms: other ways to find the instance, splitting an instance,
-parts that handle messages with `@Member`, and asking again until an outside system is ready. Views are in
+`/docs/sdk/deep-dives/stateful` has the less common forms: splitting an instance, parts that handle messages with
+`@Member`, and asking again until an outside system is ready. Views are in
 `/docs/sdk/search/current-projections`, and scheduling is in `/docs/sdk/manuals/scheduling`. How the answer of an
 outside system comes in is in `/docs/sdk/guides/receive-webhooks`.
