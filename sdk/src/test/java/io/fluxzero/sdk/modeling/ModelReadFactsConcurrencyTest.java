@@ -114,10 +114,8 @@ class ModelReadFactsConcurrencyTest {
                 Fluxzero.assertAndApply(new AddLeafOnWorker("counter"));
                 assertEquals(7, Fluxzero.loadModel("counter", Counter.class).get().value(),
                         "The action must consume the coherently loaded child on its joined worker");
-                int reads = client.reads.get();
-                assertEquals(5, Fluxzero.loadModel("leaf", Leaf.class).get().value(),
+                assertEquals(5, retainedLeaf(client, "leaf"),
                         "The worker's authoritative read must refresh the owning handler's earlier fact");
-                assertEquals(reads, client.reads.get(), "The refreshed value must already belong to the read unit");
                 return null;
             }));
         }
@@ -136,16 +134,15 @@ class ModelReadFactsConcurrencyTest {
                 }
                 client.valueReads.clear();
                 Fluxzero.assertAndApply(new AddLeavesOnWorker("counter"));
-                assertEquals(38, Fluxzero.loadModel("counter", Counter.class).get().value());
                 List<List<String>> leafReads = client.valueReads.stream()
                         .filter(ids -> ids.stream().anyMatch(id -> id.startsWith("leaf-"))).toList();
                 assertEquals(1, leafReads.size(), "All child histories must remain in one batched value read");
                 assertEquals(Set.of("leaf-1", "leaf-2", "leaf-3"), Set.copyOf(leafReads.getFirst()));
-                int reads = client.reads.get();
+                assertEquals(38, Fluxzero.loadModel("counter", Counter.class).get().value());
                 for (int i = 1; i <= 3; i++) {
-                    assertEquals(i + 10, Fluxzero.loadModel("leaf-" + i, Leaf.class).get().value());
+                    assertEquals(i + 10, retainedLeaf(client, "leaf-" + i),
+                            "Every consumed durable child must refresh its existing unit fact");
                 }
-                assertEquals(reads, client.reads.get(), "Every consumed durable child must refresh its existing unit fact");
                 return null;
             }));
         }
@@ -178,7 +175,7 @@ class ModelReadFactsConcurrencyTest {
                         assertFalse(client.commits.getLast().getReadModelIds().contains("leaf"));
                         releaseRead.complete(null);
                         assertEquals(5, await(EscapedLeafRead.pending).intValue());
-                        assertEquals(3, Fluxzero.loadModel("leaf", Leaf.class).get().value(),
+                        assertEquals(3, retainedLeaf(client, "leaf"),
                                 "An escaped physical read must not publish into its completed action's unit");
                         assertFalse(client.commits.getLast().getReadModelIds().contains("leaf"),
                                 "Completing escaped work cannot extend an already submitted readset");
@@ -224,7 +221,7 @@ class ModelReadFactsConcurrencyTest {
                     };
                     Fluxzero.assertAndApply(new ReadAfterWorkerFailure("counter"));
                     assertFalse(fail.get(), "The physical child read must reach the injected failure");
-                    assertEquals(4, Fluxzero.loadModel("independent-leaf", Leaf.class).get().value(),
+                    assertEquals(4, retainedLeaf(client, "independent-leaf"),
                             "A later unscoped load on the same worker must not inherit the failed Graph read's unit");
                     return null;
                 }));
@@ -263,7 +260,7 @@ class ModelReadFactsConcurrencyTest {
                     Fluxzero.assertAndApply(new ReadOldGeneration("counter"));
                     assertEquals(2, ReadOldGeneration.invocations.get());
                     assertTrue(physicalReads.get() > 0, "The old view must actually load its durable child on the worker");
-                    assertEquals(3, Fluxzero.loadModel("leaf", Leaf.class).get().value(),
+                    assertEquals(3, retainedLeaf(client, "leaf"),
                             "An old-generation Graph cannot refresh the active retry's handler unit");
                     assertFalse(client.commits.getLast().getReadModelIds().contains("leaf"),
                             "The old-generation value is not a dependency of the retry");
@@ -275,6 +272,14 @@ class ModelReadFactsConcurrencyTest {
                 ReadOldGeneration.invocations.set(0);
             }
         }
+    }
+
+    /** The leaf that the next action of this handler starts from. A handler read would load the current one instead. */
+    private static int retainedLeaf(RecordingClient client, String leafId) {
+        int reads = client.reads.get();
+        Fluxzero.assertLegal(new ObserveLeaf(leafId));
+        assertEquals(reads, client.reads.get(), "The action must take the leaf from the handler's read unit");
+        return ObserveLeaf.observed;
     }
 
     private static <T> T await(CompletableFuture<T> future) {
@@ -328,6 +333,11 @@ class ModelReadFactsConcurrencyTest {
             invocations.incrementAndGet();
             if (counter.value() > maximum) { throw new IllegalCommandException("Counter exceeds the maximum"); }
         }
+    }
+
+    record ObserveLeaf(String leafId) {
+        static volatile int observed;
+        @AssertLegal void check(Leaf leaf) { observed = leaf.value(); }
     }
 
     record AddLeafOnWorker(String counterId) {

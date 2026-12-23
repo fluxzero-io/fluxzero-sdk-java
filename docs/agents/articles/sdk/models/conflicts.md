@@ -79,6 +79,7 @@ index lists only when observations differ. Homogeneous reads keep the existing c
 Alias ownership remains a separate validated observation. No message metadata is interpreted by Runtime.
 
 A current event-sourced action can reuse reads from its handler, cache and earlier accepted explicit actions.
+Handler code itself does not: its repeated reads load again.
 A successful standalone `assertLegal` in that handler joins the next accepted commit. Its assertion is rerun on
 reevaluation; a no-op does not discard it. Only actual assertion/interceptor/apply reads become dependencies.
 Explicit `Graph.stateIndex()` requires coherent reevaluation. Document and ancestor constraints retain their

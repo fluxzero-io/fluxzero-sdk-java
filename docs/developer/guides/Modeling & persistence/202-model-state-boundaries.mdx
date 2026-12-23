@@ -140,9 +140,9 @@ recorded value. Use canonical Model IDs for dynamic lookups that must survive re
 Storage resolves dynamic aliases through the current alias owner. Explicit `loadCurrent` and `loadCurrentState`
 remain independent reads.
 
-Outside mutations, ordinary Model-event reads use the event's boundary. Eligible current event-sourced reads can
-reuse facts already consumed during the same message handler. Inside mutations, current shortcuts reuse the active
-attempt and its staged changes. An explicit `Graph.stateIndex()` requires one coherent boundary; the SDK reevaluates
+Outside mutations, ordinary Model-event reads use the event's boundary. Other current reads load again on every
+call, so a handler can see what other messages committed in the meantime. Inside mutations, current shortcuts reuse
+the active attempt and its staged changes. An explicit `Graph.stateIndex()` requires one coherent boundary; the SDK reevaluates
 before exposing it when the inputs came from different observations. Historical views retain their selected boundary.
 Do not treat a detached Graph from another operation as a reservation of its old state.
 

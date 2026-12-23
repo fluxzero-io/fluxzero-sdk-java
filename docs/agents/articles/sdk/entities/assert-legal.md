@@ -96,9 +96,9 @@ nothing before that commit. Handler code and earlier successful explicit commits
 | Search / `loadCurrentModelState` | Search/document read contract, not a commit dependency or an event-bound Graph |
 | Historical `previous()` / `at...` | Historical view, not a current invariant dependency |
 
-Outside mutations, ordinary Model-event reads use the event's boundary. Eligible current event-sourced reads can
-reuse facts already consumed during the same message handler. Inside mutations, current shortcuts reuse the active
-attempt and its staged changes. An explicit `Graph.stateIndex()` requires one coherent boundary; the SDK reevaluates
+Outside mutations, ordinary Model-event reads use the event's boundary. Other current reads load again on every
+call, so a handler can see what other messages committed in the meantime. Inside mutations, current shortcuts reuse
+the active attempt and its staged changes. An explicit `Graph.stateIndex()` requires one coherent boundary; the SDK reevaluates
 before exposing it when the inputs came from different observations. Historical views retain their selected boundary.
 Do not treat a detached Graph from another operation as a reservation of its old state.
 Consumed Graph alias lookups also protect the selected mapping (including absence), canonical-ID precedence and

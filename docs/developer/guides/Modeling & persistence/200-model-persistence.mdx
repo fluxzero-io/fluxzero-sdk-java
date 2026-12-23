@@ -218,8 +218,8 @@ reads retain that boundary. Untyped root discovery still requires a locally know
 changes when values are reconstructed, not their authoritative persistence/replay contract or transaction scope.
 
 Outside a mutation, a new `loadCurrentGraph` resolves relationship metadata at a storage boundary; an older root
-value alone cannot prove unchanged relationships. With a supporting Runtime, current event-sourced values already
-consumed during the same message handler may be reused. Event-sourced root values remain lazy.
+value alone cannot prove unchanged relationships. Calling it again in the same handler reads again, so it includes
+what another message committed in between. Event-sourced root values remain lazy.
 While one message is handled, a repeated `loadCurrentGraph` of the same Model returns the Graph resolved first,
 until this application instance starts a Model mutation, commits or deletes a Model, or its Model update tracking
 reports a newer change. A change made by another instance can be missing from that repeated call for a brief
@@ -383,14 +383,17 @@ or retention limit of historical truth: `EVENT_SOURCED` can reconstruct earlier 
 the depth only when measured historical reads warrant it. `DOCUMENT` alone has no durable previous versions; do not
 make `previous()`-based business logic depend on a coincidentally warm cache.
 
-With a supporting Runtime, the default repository reuses current event-sourced reads throughout one message handler,
-including successive explicit Model actions. Accepted writes replace that handler's local values immediately.
+With a supporting Runtime, Model actions in one message handler can start from current event-sourced state that the
+handler or an earlier action already read. Accepted writes replace those local values immediately. Reads in handler
+code itself are never answered from them. After `sendCommandAndWait`, `loadCurrentGraph` returns what that command
+committed; `loadModel` loads again too, through the shared cache when enabled. In an event handler `loadModel` keeps
+the boundary of its event.
 Only reads consumed by assertions, interceptors and applies become commit dependencies; an unrelated handler read
 does not. Runtime validates each consumed Model or relationship against its own observation. A conflict reruns the
 action, not the handler or an earlier successful commit. Separate explicit commits remain independently atomic.
 Older Runtimes and custom repositories retain the coherent preparation path.
 
-Disable shared caching with `cached = false`; eligible reads still share the handler's local unit. Event-bound reads,
+Disable shared caching with `cached = false`; actions can still start from the handler's earlier reads. Event-bound reads,
 explicit historical reads and document-only Models retain their existing boundaries and authority.
 
 ## Snapshots and checkpoints

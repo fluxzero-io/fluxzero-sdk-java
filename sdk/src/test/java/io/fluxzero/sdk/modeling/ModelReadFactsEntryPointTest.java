@@ -69,11 +69,10 @@ class ModelReadFactsEntryPointTest {
                 assertEquals(2, Fluxzero.loadModel("left", Left.class).get().value());
                 Graph<Left> updated = Fluxzero.loadGraph("left", Left.class)
                         .assertAndApply(new PutLeft("left", 5));
-                int readsAfterCommit = client.reads.get();
                 assertEquals(5, updated.get().value());
-                assertEquals(5, Fluxzero.loadModel("left", Left.class).get().value());
-                assertEquals(readsAfterCommit, client.reads.get(), "Accepted state is retained in the handler unit");
-                Fluxzero.assertAndApply(new PutLeft("left", 8));
+                int readsAfterCommit = client.reads.get();
+                Fluxzero.assertAndApply(new AddLeft("left", 3));
+                assertEquals(readsAfterCommit, client.reads.get(), "The next action starts from the accepted state");
                 assertEquals(8, Fluxzero.loadModel("left", Left.class).get().value());
             });
             assertEquals(2, client.commits.size());
@@ -256,6 +255,10 @@ class ModelReadFactsEntryPointTest {
     private static void inMessage(Fluxzero app, Runnable action) {
         app.apply(fc -> new DeserializingMessage(Message.asMessage("handler"), MessageType.COMMAND, fc.serializer())
                 .apply(message -> { action.run(); return null; }));
+    }
+
+    record AddLeft(String leftId, long quantity) {
+        @Apply Left apply(Left before) { return new Left(leftId, before.value() + quantity); }
     }
 
     record CheckRight(String rightId, long maximum) {

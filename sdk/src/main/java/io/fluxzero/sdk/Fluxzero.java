@@ -622,7 +622,8 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * This enters the model-commit pipeline directly. It does not dispatch the update as a command and therefore can
      * safely be called from an explicit {@link HandleCommand} handler for the same payload type.
-     * Eligible current event-sourced reads are reused within the message handler and validated at commit. A rejection
+     * The action can start from current event-sourced state that the message handler or an earlier action already
+     * read; the reads it consumes are validated at commit. A rejection
      * against stale provisional facts causes coherent reevaluation; handler code and earlier accepted commits are
      * never repeated. Each explicit call remains its own atomic commit.
      *

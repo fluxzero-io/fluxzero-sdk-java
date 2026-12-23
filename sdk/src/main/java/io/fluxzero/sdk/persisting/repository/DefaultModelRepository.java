@@ -1002,7 +1002,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 List.of(metadata.entityId().orElseThrow().name()));
         var resolution = new MutationPlan.Resolution(List.of(target), List.of());
         if (handlerBoundary == null && !boundary.historical() && probe == null
-            && shareableCurrentFacts(metadata)) {
+            && reusesReadFacts(metadata)) {
             return loadFactContext(resolution);
         }
         CommitAttempt context = coveredReplayContext(resolution, boundary, handlerBoundary);
@@ -1011,6 +1011,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                                        handlerBoundary != null, probe);
         }
         pin(handlerBoundary, context.readStateIndex());
+        if (handlerBoundary == null && !boundary.historical()) { retainHandlerReads(context, metadata); }
         return context;
     }
 
@@ -1054,9 +1055,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         MutationPlan.Access.READ_ONLY,
                         List.of(idProperty)))
                 .toList();
-        CommitAttempt context = handlerBoundary() == null && shareableCurrentFacts(metadata)
+        boolean current = handlerBoundary() == null;
+        CommitAttempt context = current && reusesReadFacts(metadata)
                 ? loadFactContext(new MutationPlan.Resolution(targets, List.of()))
                 : loadContext(new MutationPlan.Resolution(targets, List.of()));
+        if (current) { retainHandlerReads(context, metadata); }
         return context.modelIds().stream()
                 .map(context::entity)
                 .map(DefaultModelRepository::<T>cast)
@@ -1304,7 +1307,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         EntityMetadata metadata = EntityMetadata.of(modelType);
         boolean exact = resolution.exact();
         String primary = resolution.primaryId(modelId, modelType);
-        if (!historical && !selected.historical() && modelType != Object.class && shareableCurrentFacts(metadata)) {
+        if (!historical && !selected.historical() && modelType != Object.class && reusesReadFacts(metadata)) {
             Map<String, ReadFact> unit = currentFacts(false);
             ReadFact known = unit == null ? null : unit.get(primary);
             if (known != null && modelType.isAssignableFrom(known.entity().type())) {
@@ -1367,7 +1370,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private ModelGraphResolver.Value loadGraphValueWithPolicy(
             Object modelId, ModelIdResolution resolution, Class<?> modelType, ModelReadBoundary boundary, boolean historical) {
         if (!historical && !boundary.historical() && !boundary.before()
-            && modelType != Object.class && shareableCurrentFacts(EntityMetadata.of(modelType))) {
+            && modelType != Object.class && reusesReadFacts(EntityMetadata.of(modelType))) {
             Map<String, ReadFact> unit = currentFacts(false);
             ReadFact known = unit == null ? null : unit.get(resolution.primaryId(modelId, modelType));
             if (known != null && modelType.isAssignableFrom(known.entity().type())) {
@@ -1867,7 +1870,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 });
             }
         } else if (shareableCurrentFacts(metadata)) {
-            currentFacts(true).putIfAbsent(entity.id().toString(), new ReadFact(entity, boundary.stateIndex()));
+            retainNewest(currentFacts(true), entity.id().toString(), entity, boundary.stateIndex());
         }
     }
 
@@ -1900,6 +1903,28 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                && CommitAttempt.currentReplayContext(this) == null && !metadata.hasAliases()
                && metadata.rootConfiguration().orElseThrow().eventSourced()
                && client.getEventStoreClient().supportsModelReadFacts();
+    }
+
+    /**
+     * Whether a read may be answered from the message's retained facts. Only an action can do that: its commit validates
+     * every fact it consumed. Nothing validates what handler code reads itself, so those reads always load again.
+     */
+    private boolean reusesReadFacts(EntityMetadata metadata) {
+        return CommitAttempt.currentReadContext(this) != null && shareableCurrentFacts(metadata);
+    }
+
+    /** Retains what handler code just loaded for its later actions, without answering later handler reads from it. */
+    private void retainHandlerReads(CommitAttempt context, EntityMetadata metadata) {
+        if (CommitAttempt.currentReadContext(this) != null || !shareableCurrentFacts(metadata)) { return; }
+        Map<String, ReadFact> unit = currentFacts(true);
+        context.entities().forEach((id, entity) -> {
+            if (!context.isProvisionalRead(id)) { retainNewest(unit, id, entity, context.readStateIndex()); }
+        });
+    }
+
+    private static void retainNewest(Map<String, ReadFact> unit, String id, Entity<?> entity, long stateIndex) {
+        unit.compute(id, (ignored, previous) -> previous != null && previous.stateIndex() > stateIndex
+                ? previous : new ReadFact(entity, stateIndex));
     }
 
     private record ReadFact(Entity<?> entity, long stateIndex) {}
