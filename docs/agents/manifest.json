@@ -8934,6 +8934,10 @@
         {
           "path": "/docs/sdk/deep-dives/graph",
           "description": "Less common forms of a graph"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/web",
+          "description": "Less common forms of a web endpoint"
         }
       ]
     },

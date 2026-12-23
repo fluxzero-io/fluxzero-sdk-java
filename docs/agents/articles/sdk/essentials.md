@@ -211,11 +211,11 @@ does ask for one.
 | Trace which message caused which | Automatic; read it with `Fluxzero.currentCorrelationData()` | `/docs/sdk/manuals/parameters` |
 | **Search** | | |
 | Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/manuals/search` |
-| Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/manuals/search` |
+| Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/deep-dives/search` |
 | Store a searchable document that is not a Model or stateful handler | `Fluxzero.prepareIndex(...)` | `/docs/sdk/manuals/documents` |
 | Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/manuals/documents` |
 | **Web** | | |
-| Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/manuals/web` |
+| Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/deep-dives/web` |
 | Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/manuals/serve-static` |
 | OpenAPI documentation for endpoints | `@ApiDoc` | `/docs/sdk/manuals/api-doc` |
 | **Data protection and versioning** | | |
