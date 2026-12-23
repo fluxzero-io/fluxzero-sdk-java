@@ -390,6 +390,27 @@
     "documentation" : " Creates tracking with an optional shutdown timeout.\n\n @param shutdownTimeout total time {@link #close()} gives batches that are already processing and outstanding\n                        asynchronous results to finish; {@code null} keeps the fixed waits. See\n                        {@link #SHUTDOWN_TIMEOUT_PROPERTY}.\n"
   } ],
   "methods" : [ {
+    "name" : "addCompletion",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#addCompletion",
+    "returnType" : "java.util.List<java.util.concurrent.CompletableFuture<java.lang.Void>>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "completions",
+      "type" : "java.util.List<java.util.concurrent.CompletableFuture<java.lang.Void>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "completion",
+      "type" : "java.util.concurrent.CompletionStage<java.lang.Void>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "assignHandlersToConsumers",
     "qualifiedName" : "io.fluxzero.sdk.tracking.DefaultTracking#assignHandlersToConsumers",
     "returnType" : "java.util.Map<io.fluxzero.sdk.tracking.ConsumerConfiguration,java.util.List<java.lang.Object>>",
