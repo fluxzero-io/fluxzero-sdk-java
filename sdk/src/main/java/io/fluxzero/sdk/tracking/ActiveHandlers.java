@@ -37,6 +37,7 @@ import java.util.Spliterator;
 final class ActiveHandlers extends AbstractList<Handler<DeserializingMessage>> {
 
     private volatile Entry[] entries = new Entry[0];
+    private volatile long removals;
     private long nextPosition;
 
     /**
@@ -44,6 +45,11 @@ final class ActiveHandlers extends AbstractList<Handler<DeserializingMessage>> {
      */
     Entry[] entries() {
         return entries;
+    }
+
+    /** Returns how often entries were removed. Changes after the removal is visible in {@link #entries()}. */
+    long removals() {
+        return removals;
     }
 
     /**
@@ -82,6 +88,7 @@ final class ActiveHandlers extends AbstractList<Handler<DeserializingMessage>> {
         System.arraycopy(current, 0, updated, 0, fromIndex);
         System.arraycopy(current, toIndex, updated, fromIndex, current.length - toIndex);
         entries = updated;
+        removals++;
     }
 
     @Override
