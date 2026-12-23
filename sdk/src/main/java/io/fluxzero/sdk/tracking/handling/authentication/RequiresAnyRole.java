@@ -64,6 +64,11 @@ public @interface RequiresAnyRole {
     /**
      * One or more role names (case-sensitive) that grant access. At least one of the listed roles must be held by the
      * user for access to be granted.
+     * <p>
+     * Without roles, this annotation behaves like {@link RequiresUser}: every authenticated user is allowed and an
+     * absent user is refused as set by {@link #throwIfUnauthorized()}. The same applies to an annotation that uses
+     * {@code @RequiresAnyRole} as meta-annotation and names no roles. If another annotation on the same element
+     * names roles or sets a user requirement, only that annotation applies.
      */
     String[] value() default {};
 
