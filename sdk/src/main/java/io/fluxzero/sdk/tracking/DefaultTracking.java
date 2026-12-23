@@ -172,6 +172,7 @@ public class DefaultTracking implements Tracking {
             new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, ConsumerBlueprint> consumerBlueprints = new LinkedHashMap<>();
     private final AtomicLong blueprintRevisions = new AtomicLong();
+    private final Map<ConsumerConfiguration, List<HandlerGroup>> startedHandlerGroups = new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, Map<String, TopicTracker>> startedTopics = new LinkedHashMap<>();
     private final Map<ConsumerConfiguration, DocumentMessageReader> documentReaders = new ConcurrentHashMap<>();
     private final AtomicBoolean closing = new AtomicBoolean();
@@ -576,30 +577,6 @@ public class DefaultTracking implements Tracking {
         };
     }
 
-    private static void removeHandlersByIdentity(List<Handler<DeserializingMessage>> active,
-                                                 List<Handler<DeserializingMessage>> removed) {
-        for (var handler : removed) {
-            for (int i = 0; i < active.size(); i++) {
-                if (active.get(i) == handler) {
-                    active.remove(i);
-                    break;
-                }
-            }
-        }
-    }
-
-    private static boolean ownsAllHandlers(List<Handler<DeserializingMessage>> owned,
-                                           List<Handler<DeserializingMessage>> active) {
-        Map<Handler<DeserializingMessage>, Integer> counts = new IdentityHashMap<>();
-        owned.forEach(handler -> counts.merge(handler, 1, Integer::sum));
-        for (var handler : active) {
-            int remaining = counts.getOrDefault(handler, 0);
-            if (remaining == 0) { return false; }
-            counts.put(handler, remaining - 1);
-        }
-        return true;
-    }
-
     private void unregisterHandlerTypes(Set<Class<?>> handlerTypes) {
         handlerTypes.forEach(type -> registeredHandlerTypes.computeIfPresent(
                 type, (ignored, count) -> count == 1 ? null : count - 1));
@@ -608,9 +585,11 @@ public class DefaultTracking implements Tracking {
     private Registration registerConsumerHandlers(ConsumerConfiguration configuration,
                                                   List<Handler<DeserializingMessage>> handlers, Fluxzero fluxzero) {
         var addedHandlers = List.copyOf(handlers);
+        HandlerGroup group = new HandlerGroup(addedHandlers);
         List<Handler<DeserializingMessage>> activeHandlers =
                 startedHandlers.computeIfAbsent(configuration, ignored -> new CopyOnWriteArrayList<>());
         activeHandlers.addAll(addedHandlers);
+        startedHandlerGroups.computeIfAbsent(configuration, ignored -> new ArrayList<>()).add(group);
         List<String> retainedTopics;
         try {
             ConsumerConfiguration trackingConfiguration = configuration;
@@ -632,7 +611,7 @@ public class DefaultTracking implements Tracking {
             retainedTopics = retainTrackingTopics(trackingConfiguration, activeHandlers, addedHandlers, fluxzero);
         } catch (RuntimeException | Error failure) {
             try {
-                unregisterConsumerHandlers(configuration, addedHandlers, List.of());
+                unregisterConsumerHandlers(configuration, group, List.of());
             } catch (RuntimeException | Error cleanup) {
                 if (cleanup != failure) { failure.addSuppressed(cleanup); }
             }
@@ -641,14 +620,14 @@ public class DefaultTracking implements Tracking {
         AtomicBoolean cancelled = new AtomicBoolean();
         return () -> {
             if (cancelled.compareAndSet(false, true)) {
-                unregisterConsumerHandlers(configuration, addedHandlers, retainedTopics);
+                unregisterConsumerHandlers(configuration, group, retainedTopics);
             }
         };
     }
 
     @Synchronized
     private void unregisterConsumerHandlers(ConsumerConfiguration configuration,
-                                            List<Handler<DeserializingMessage>> handlers,
+                                            HandlerGroup group,
                                             List<String> topics) {
         if (closing.get()) {
             // Stop every topic even if one callback fails, then release ownership and handler/filter state.
@@ -656,35 +635,55 @@ public class DefaultTracking implements Tracking {
                             .ifPresent(trackers -> cancelRegistrations(trackers.values().stream()
                                     .<Registration>map(tracker -> tracker::stop).toList())),
                     () -> releaseTrackingTopics(configuration, topics),
-                    () -> removeConsumerHandlers(configuration, handlers)));
+                    () -> removeConsumerHandlers(configuration, group)));
         } else {
             cancelRegistrations(List.of(() -> releaseTrackingTopics(configuration, topics),
-                    () -> removeConsumerHandlers(configuration, handlers)));
+                    () -> removeConsumerHandlers(configuration, group)));
         }
     }
 
-    private void removeConsumerHandlers(ConsumerConfiguration configuration,
-                                        List<Handler<DeserializingMessage>> handlers) {
-        Optional.ofNullable(startedHandlers.get(configuration)).ifPresent(activeHandlers -> {
-            boolean detached = closing.get()
-                    || (!startedTopics.containsKey(configuration) && ownsAllHandlers(handlers, activeHandlers));
-            // Stopped callbacks may still be using this list. Drop ownership without removing their handlers.
-            if (!detached) {
-                removeHandlersByIdentity(activeHandlers, handlers);
-            }
-            if (detached || activeHandlers.isEmpty()) {
-                startedHandlers.remove(configuration);
-                var blueprint = consumerBlueprints.remove(configuration);
-                if (blueprint != null) {
-                    blueprint.close();
+    private void removeConsumerHandlers(ConsumerConfiguration configuration, HandlerGroup removed) {
+        List<HandlerGroup> groups = startedHandlerGroups.get(configuration);
+        if (groups == null) {
+            return;
+        }
+        int offset = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            HandlerGroup group = groups.get(i);
+            if (group == removed) {
+                List<Handler<DeserializingMessage>> activeHandlers = startedHandlers.get(configuration);
+                boolean detached = closing.get() || (!startedTopics.containsKey(configuration) && groups.size() == 1);
+                // Stopped callbacks may still be using this list. Drop ownership without removing their handlers.
+                if (!detached) {
+                    activeHandlers.subList(offset, offset + group.handlers.size()).clear();
                 }
-            } else {
-                var blueprint = consumerBlueprints.get(configuration);
-                if (blueprint != null) {
-                    blueprint.refresh();
+                groups.remove(i);
+                if (detached || activeHandlers.isEmpty()) {
+                    startedHandlerGroups.remove(configuration);
+                    startedHandlers.remove(configuration);
+                    var blueprint = consumerBlueprints.remove(configuration);
+                    if (blueprint != null) {
+                        blueprint.close();
+                    }
+                } else {
+                    var blueprint = consumerBlueprints.get(configuration);
+                    if (blueprint != null) {
+                        blueprint.refresh();
+                    }
                 }
+                return;
             }
-        });
+            offset += group.handlers.size();
+        }
+    }
+
+    /** Identity-owned registration slice; handler objects stay unchanged in the dispatch list. */
+    private static final class HandlerGroup {
+        private final List<Handler<DeserializingMessage>> handlers;
+
+        private HandlerGroup(List<Handler<DeserializingMessage>> handlers) {
+            this.handlers = handlers;
+        }
     }
 
     /**
