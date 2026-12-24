@@ -50,6 +50,10 @@ Some refusals still come only from the commit: a Model that an apply returns in 
 without reading it is not looked up, so an existing one gives a conflict later. A check inside a rule or interceptor
 also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it unchecked.
 
+Do not call it inside a Model `@Apply`; use an `@AssertLegal` rule. In an `@Apply` it checks only the live update: while
+a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` commits nothing.
+Catching the refusal there to choose the new state gives a different state after a rebuild.
+
 ## A separately addressed Model invariant
 
 An independent Product must remain active when a Reservation is committed. Bind its ID explicitly in the command;
