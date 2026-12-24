@@ -584,7 +584,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                         modelNamePrefix,
                         () -> modelRepositorySupplier.get()
                                 .forNamespace(namespace),
-                        modelTypesSupplier).withCollectionValues(collectionValues);
+                        () -> modelTypesSupplier.get()).withCollectionValues(collectionValues);
     }
 
     protected class DefaultSearch<R> implements Search<R> {

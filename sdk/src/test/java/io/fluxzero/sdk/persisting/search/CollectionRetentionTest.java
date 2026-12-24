@@ -304,6 +304,18 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void namespacedStoreKnowsModelsThatAreConfiguredLater() {
+        Client namespaced = mock(Client.class);
+        when(namespaced.getSearchClient()).thenReturn(searchClient);
+        when(client.forNamespace("other")).thenReturn(namespaced);
+        DocumentStore other = subject.forNamespace("other");
+        ((DefaultDocumentStore) subject).configureModelGraphSupport(
+                mock(ModelRepository.class), () -> List.of(Task.class));
+        other.setRetentionTime(subject.determineCollection(Task.class), Duration.ofDays(7)).join();
+        assertEquals(List.of("Task"), sentRequests().getFirst().getModelTypes());
+    }
+
+    @Test
     void annotationDoesNotApplyToStatefulHandlers() {
         subject.index(new SearchableFirst("a"), "a", SearchableFirst.class).join();
         subject.index(new StatefulFirst("a"), "a", StatefulFirst.class).join();

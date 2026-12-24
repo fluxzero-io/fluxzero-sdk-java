@@ -2204,6 +2204,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (source.getModelHead() != null
                 && source.getModelHead().getStateIndex() > expected.getStateIndex()) { continue; }
             // Bypass both historical handler boundaries and uncommitted batch overlays.
+            // This fails if the document is missing and the stored history is incomplete.
             Entity<?> current = loadDurable(modelId, modelType, ModelReadBoundary.at(expected.getStateIndex()), null);
             if (current.isEmpty() || !expected.equals(
                     replayCursor.loadHeads(List.of(modelId), ModelReadBoundary.current()).heads().get(modelId))) { continue; }
