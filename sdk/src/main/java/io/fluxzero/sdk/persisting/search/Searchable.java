@@ -111,7 +111,8 @@ public @interface Searchable {
      * value does <em>not</em> disable retention. Use {@code "-"} to disable it.
      * <p>
      * This value is ignored for a {@link io.fluxzero.sdk.tracking.handling.Stateful} handler, as removing its document
-     * removes the handler instance.
+     * removes the handler instance. For a {@link io.fluxzero.sdk.modeling.Model}, use
+     * {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} instead.
      */
     String retention() default "";
 }

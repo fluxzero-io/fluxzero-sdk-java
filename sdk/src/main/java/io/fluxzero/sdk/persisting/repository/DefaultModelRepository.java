@@ -2187,7 +2187,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         for (int attempt = 0; attempt < 8; attempt++) {
             // A removed document can only be restored if the events are authoritative.
             var source = searchClient.fetchModelDocument(
-                    new GetDocument(modelId, collection, true, true, false, settings.eventSourced()));
+                    new GetDocument(modelId, collection, true, true).withAllowMissingDocument(settings.eventSourced()));
             if (!source.isModelStateVerified()) {
                 throw new UnsupportedOperationException("Reindex requires verified Model source support");
             }

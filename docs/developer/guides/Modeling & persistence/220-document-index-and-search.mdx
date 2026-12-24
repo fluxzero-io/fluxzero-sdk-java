@@ -920,9 +920,9 @@ For a searchable, event-sourced model, use the search settings of the model:
   </TabItem>
 </Tabs>
 
-This only removes the model from search. You can still load it, and it becomes searchable again when it changes or when
-you call `graph.reindex()`. Read the Javadoc of `SearchSettings.retention` before you combine this with graph handlers,
-or change the persistence of such a model.
+This only removes the model from search. You can still load it from its events, and it becomes searchable again when it
+changes or when you call `graph.reindex()`. Read the Javadoc of `SearchSettings.retention` before you combine this with
+graph handlers, or change the persistence of such a model.
 
 The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
 to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not

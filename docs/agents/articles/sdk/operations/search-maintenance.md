@@ -61,6 +61,9 @@ any dependent public query or socket snapshot.
 history is pruned according to its retention. A null retention delegates retention choice to the runtime. Treat audit
 retention as a data-governance decision and do not copy a platform default into application assumptions.
 
+Deleting a search collection is not complete domain-data deletion. To remove a persisted Model including its
+events, snapshot, relationships, and searchable representation, use Model deletion instead.
+
 ## Collection retention
 
 An ordinary, mutable collection keeps its documents until they are deleted. Set a retention time to let the Runtime
@@ -116,6 +119,8 @@ document is removed, not the Model:
 
 - `loadModel` and `loadGraph` still return the Model. Searches do not, and it is also missing as a child from Graphs
   that `searchGraph` composes. `loadCurrentModelState` reads the document, so it fails.
+- Do not use retention for Models from before the Runtime stored events per Model if event log retention may remove
+  their events. The Runtime does not detect this, and such a Model can then no longer be loaded.
 - The document returns when the Model changes or after `graph.reindex()`. Restored documents that have already expired
   are removed again, so first disable or extend retention with an awaited `setRetentionTime`.
 - A stored Graph projection never becomes outdated: if the document of its root is missing when something in the Graph
@@ -142,9 +147,6 @@ The document of any other Model holds its state, so it must not be removed:
   instances have stopped, call `setRetentionTime(Task.class, null).join()` and then reindex the Models without a
   document. Change the persistence in the next deployment. Otherwise the Runtime can remove documents that have become
   the state. Such a Model cannot be loaded until it is event-sourced and reindexed again; its events are kept.
-
-Deleting a search collection is not complete domain-data deletion. To remove a persisted Model including its
-events, snapshot, relationships, and searchable representation, use Model deletion instead.
 
 ## Activate collection-value semantics
 

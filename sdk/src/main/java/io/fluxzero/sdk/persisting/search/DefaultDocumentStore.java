@@ -246,13 +246,6 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> bulkUpdate(Collection<? extends BulkUpdate> updates, Guarantee guarantee) {
         try {
-            updates.forEach(update -> {
-                if (update instanceof IndexDocument u) {
-                    applyAnnotatedRetention(u.getObject(), u.getCollection());
-                } else if (update instanceof IndexDocumentIfNotExists u) {
-                    applyAnnotatedRetention(u.getObject(), u.getCollection());
-                }
-            });
             return updates.isEmpty() ? CompletableFuture.completedFuture(null) : AsyncCompletionScope.register(getSearchClient()
                     .bulkUpdate(updates.stream().map(this::serializeAction)
                                         .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()),
@@ -272,11 +265,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         var builder = DocumentUpdate.builder().collection(collection)
                 .id(update.getId().toString()).type(update.getType());
         if (update instanceof IndexDocument u) {
+            applyAnnotatedRetention(u.getObject(), collection);
             var document = u.getObject() instanceof SerializedDocument s
                     ? s : serializer.toDocument(u.getObject(), u.getId().toString(), collection, u.getTimestamp(),
                                                 u.getEnd());
             return builder.object(document).build();
         } else if (update instanceof IndexDocumentIfNotExists u) {
+            applyAnnotatedRetention(u.getObject(), collection);
             var document = u.getObject() instanceof SerializedDocument s
                     ? s : serializer.toDocument(u.getObject(), u.getId().toString(), collection, u.getTimestamp(),
                                                 u.getEnd());

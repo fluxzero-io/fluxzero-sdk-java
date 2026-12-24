@@ -116,7 +116,7 @@ public final class GraphSourceDocumentMigration {
         // that a retry upcasts the latest business state, never values copied from the handled projection.
         for (int attempt = 0; attempt <= 3; attempt++) {
             var inspected = client.fetchModelDocument(
-                    new GetDocument(node.id(), collection, true, true, false, eventSourced));
+                    new GetDocument(node.id(), collection, true, true).withAllowMissingDocument(eventSourced));
             var current = inspected.getDocument();
             var head = inspected.getModelHead();
             if (head != null && head.isDeleted()) { return; }

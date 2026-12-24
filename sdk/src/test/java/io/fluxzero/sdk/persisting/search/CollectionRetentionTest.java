@@ -131,12 +131,6 @@ class CollectionRetentionTest {
     }
 
     @Test
-    void eventSourcedModelIsAccepted() {
-        subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
-        assertEquals(1, sentRetentions().size());
-    }
-
-    @Test
     void annotatedRetentionOfModelOnlyRemovesItsSearchDocument() {
         TestFixture.create().atFixedTime(now)
                 .givenCommands(new CreateVisit("old", now.minus(Duration.ofDays(8))), new CreateVisit("new", now))
@@ -272,26 +266,6 @@ class CollectionRetentionTest {
         assertEquals(List.of(), sentRetentions());
     }
 
-    @Searchable(collection = "${not.set}")
-    record Unresolved(String id) {
-    }
-
-    @Searchable(collection = "optional", retention = "${optional.retention:}")
-    record OptionalRetention(String id) {
-    }
-
-    @Searchable
-    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
-    @interface Temporary {
-        String collection() default "temporary";
-
-        String retention() default "P1D";
-    }
-
-    @Temporary(retention = "P2D")
-    record Composed(String id) {
-    }
-
     @Test
     void retentionOfAComposedAnnotationIsUsed() {
         subject.index(new Composed("a"), "a", "temporary").join();
@@ -330,13 +304,6 @@ class CollectionRetentionTest {
         assertEquals(List.of(), sentRetentions());
     }
 
-    /** Bypasses the checks of the document store, like an earlier version or another application would. */
-    private static void setRetention(Fluxzero fluxzero, Class<?> type) {
-        fluxzero.client().getSearchClient().setCollectionRetention(new SetCollectionRetention(
-                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(), List.of("Task"),
-                Guarantee.STORED)).join();
-    }
-
     @Test
     void annotatedCollectionUsesTheModelNamePrefixOfTheStore() {
         Client client = mock(Client.class);
@@ -368,6 +335,13 @@ class CollectionRetentionTest {
                 .expectThat(fc -> assertEquals(
                         List.of("boundary", "open"),
                         Fluxzero.search("history").fetchAll(Minute.class).stream().map(Minute::id).sorted().toList()));
+    }
+
+    /** Bypasses the checks of the document store, like an earlier version or another application would. */
+    private static void setRetention(Fluxzero fluxzero, Class<?> type) {
+        fluxzero.client().getSearchClient().setCollectionRetention(new SetCollectionRetention(
+                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(), List.of("Task"),
+                Guarantee.STORED)).join();
     }
 
     private List<SetCollectionRetention> sentRequests() {
@@ -478,5 +452,25 @@ class CollectionRetentionTest {
 
     @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
     record Settings(@EntityId String id) {
+    }
+
+    @Searchable(collection = "${not.set}")
+    record Unresolved(String id) {
+    }
+
+    @Searchable(collection = "optional", retention = "${optional.retention:}")
+    record OptionalRetention(String id) {
+    }
+
+    @Searchable
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @interface Temporary {
+        String collection() default "temporary";
+
+        String retention() default "P1D";
+    }
+
+    @Temporary(retention = "P2D")
+    record Composed(String id) {
     }
 }

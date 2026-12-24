@@ -19,6 +19,7 @@ import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 
@@ -59,6 +60,7 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
      * Report a live Model whose document has been removed as a Model without a document, instead of failing. Only
      * suitable if the events of the Model are authoritative: otherwise the removed document held its state.
      */
+    @With
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     boolean allowMissingDocument;
 

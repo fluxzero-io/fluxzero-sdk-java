@@ -56,8 +56,8 @@ public final class ModelSourceDocumentMigration {
         Object handledState = serializer.modelStateSnapshot(message.getPayload());
         validateIdentity(metadata, message.getMessageId(), message.getPayload());
         var inspected = client.fetchModelDocument(
-                new GetDocument(message.getMessageId(), collection, true, true, false,
-                                metadata.rootConfiguration().orElseThrow().eventSourced()));
+                new GetDocument(message.getMessageId(), collection, true, true)
+                        .withAllowMissingDocument(metadata.rootConfiguration().orElseThrow().eventSourced()));
         SerializedDocument current = inspected.getDocument();
         ModelHeadState head = inspected.getModelHead();
         if (current == null || head == null || head.isDeleted()) {
