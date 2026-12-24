@@ -499,14 +499,15 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the
      * application is offline. The last value set wins, so applications sharing a collection should configure the same
      * value. Deleting the collection also removes the setting. For an audit trail, this replaces the retention time
-     * passed to {@link #createAuditTrail}.
+     * passed to {@link #createAuditTrail}: its partitions are removed by start timestamp, including documents without
+     * an end timestamp.
      * <p>
-     * Documents are removed some time after their end timestamp is older than the retention time. Documents without an
-     * end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it later does
-     * not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes documents used
-     * for search: the Model itself can still be loaded from its events, and its document returns when the Model changes
-     * or is reindexed. See {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} for the conditions. Until then,
-     * the Model is missing from search results, including composed Graphs returned by a search.
+     * Other documents are removed some time after their end timestamp is older than the retention time. Documents
+     * without an end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it
+     * later does not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes
+     * documents used for search: the Model itself can still be loaded from its events, and its document returns when
+     * the Model changes or is reindexed. See {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} for the
+     * conditions. Until then, the Model is missing from search results, including composed Graphs returned by a search.
      * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} reads the document itself, so it fails too.
      * <p>
      * Documents of other Models hold their state. A retention time is rejected for the collection of such a Model if

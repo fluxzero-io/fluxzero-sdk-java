@@ -480,9 +480,11 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         String name = determineCollection(collection);
         SetCollectionRetention request = createRetentionRequest(
                 name, retentionTime, ReflectionUtils.ifClass(collection));
-        configuredRetentions.put(name, RetentionSource.EXPLICIT);
         try {
-            return AsyncCompletionScope.register(getSearchClient().setCollectionRetention(request));
+            synchronized (configuredRetentions) {
+                configuredRetentions.put(name, RetentionSource.EXPLICIT);
+                return AsyncCompletionScope.register(getSearchClient().setCollectionRetention(request));
+            }
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not set retention time of collection %s", collection), e);
         }
@@ -504,14 +506,17 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         AnnotatedRetention retention =
                 annotatedRetentions.computeIfAbsent(type, this::getAnnotatedRetention).orElse(null);
         if (retention == null || configuredRetentions.containsKey(retention.collection())
-            || !retention.collection().equals(determineCollection(collection))
-            || configuredRetentions.putIfAbsent(retention.collection(), RetentionSource.ANNOTATION) != null) {
+            || !retention.collection().equals(determineCollection(collection))) {
             return;
         }
         AsyncCompletionScope.takeOwnership(() -> {
             try {
-                return getSearchClient().setCollectionRetention(createRetentionRequest(
-                        retention.collection(), retention.time(), type));
+                synchronized (configuredRetentions) { // never sent after an explicit value
+                    return configuredRetentions.putIfAbsent(retention.collection(), RetentionSource.ANNOTATION) != null
+                            ? CompletableFuture.completedFuture(null)
+                            : getSearchClient().setCollectionRetention(createRetentionRequest(
+                                    retention.collection(), retention.time(), type));
+                }
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);
             }
@@ -536,7 +541,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         for (Class<?> candidate : Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream()).toList()) {
             EntityMetadata metadata = EntityMetadata.of(candidate);
             var configuration = metadata.rootConfiguration().orElse(null);
-            if (configuration == null || !collection.equals(determineCollection(candidate))) {
+            if (configuration == null || !isStoredIn(collection, candidate)) {
                 continue;
             }
             if (!configuration.eventSourced()) {
@@ -550,6 +555,16 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         }
         return new SetCollectionRetention(collection, retentionTime.getSeconds(), List.copyOf(modelTypes),
                                           Guarantee.STORED);
+    }
+
+    private boolean isStoredIn(String collection, Class<?> modelType) {
+        try {
+            return collection.equals(determineCollection(modelType));
+        } catch (Exception e) {
+            // This application cannot store the Model, for example because a property is missing. If its documents are
+            // in this collection nevertheless, the Runtime keeps them.
+            return false;
+        }
     }
 
     private enum RetentionSource { ANNOTATION, EXPLICIT }

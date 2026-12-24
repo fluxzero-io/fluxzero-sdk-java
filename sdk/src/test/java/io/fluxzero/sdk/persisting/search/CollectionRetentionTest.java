@@ -304,6 +304,14 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void unusableModelDoesNotPreventRetentionOfOtherCollections() {
+        ((DefaultDocumentStore) subject).configureModelGraphSupport(
+                mock(ModelRepository.class), () -> List.of(UnresolvedModel.class, Task.class));
+        subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
+        assertEquals(List.of("Task"), sentRequests().getFirst().getModelTypes());
+    }
+
+    @Test
     void namespacedStoreKnowsModelsThatAreConfiguredLater() {
         Client namespaced = mock(Client.class);
         when(namespaced.getSearchClient()).thenReturn(searchClient);
@@ -478,6 +486,10 @@ class CollectionRetentionTest {
 
     @Searchable(collection = "${not.set}")
     record Unresolved(String id) {
+    }
+
+    @Model(searchable = true, searchSettings = @SearchSettings(collection = "${not.set}"))
+    record UnresolvedModel(@EntityId String id) {
     }
 
     @Searchable(collection = "optional", retention = "${optional.retention:}")

@@ -84,10 +84,11 @@ Rules for every collection:
 - The Runtime stores one value per namespace and collection. The last value set wins, so applications and types that
   share a collection must configure the same value. If they store different Models in it, only documents of the Models
   that the last sender knew when it sent the value are removed.
-- On an audit trail, this value replaces the retention passed to `createAuditTrail`.
-- Documents are removed periodically once their end timestamp is older than the retention time. Without an `endPath` the
-  end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or `endPath`, or
-  pass timestamps when indexing.
+- On an audit trail, this value replaces the retention passed to `createAuditTrail`. Its partitions are removed by start
+  timestamp, including documents without an end timestamp.
+- Other documents are removed periodically once their end timestamp is older than the retention time. Without an
+  `endPath` the end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or
+  `endPath`, or pass timestamps when indexing.
 - Reducing retention permanently deletes older documents. Increasing it later does not restore them; rebuild the
   collection from its source if that still exists.
 - During a rolling deployment, an old instance may still send its old annotated value, which then stays in place. To

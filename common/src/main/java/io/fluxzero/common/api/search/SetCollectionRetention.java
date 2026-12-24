@@ -27,7 +27,8 @@ import java.util.List;
  * Command to set how long documents are retained in a search collection. The last value set for a collection wins.
  * <p>
  * Documents become eligible for removal once their end timestamp is older than the retention time. Documents without an
- * end timestamp are never removed.
+ * end timestamp are never removed. For an audit trail, this sets the retention time of its partitions instead: these are
+ * removed by start timestamp, including documents without an end timestamp.
  */
 @EqualsAndHashCode(callSuper = true)
 @Value
