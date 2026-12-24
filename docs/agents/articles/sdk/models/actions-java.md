@@ -446,11 +446,29 @@ Model parameter in an assertion or interceptor. That read retains its absence or
 checking; a concurrent creation cannot be blindly overwritten. Reading an existing Model in an assertion or
 interceptor alone does not make it writable. Existing results still need a resolved write target or a tracked Graph read.
 
-Use `@InterceptApply List<Graph<Child>>` when you want explicit `graph.update(...)` or `graph.delete()` operations.
-Return those changed Graphs so their identity and read boundary travel with the mutation. To run an update’s own handlers,
-return the payload from the interceptor. Returning the result of `graph.apply(payload)` is unsupported. Use an ordered collection
-of ordinary command payloads when each child operation deserves its own domain command; later parts see earlier staged
-changes and all parts commit atomically. The commit shares a commit ID, not one Model revision or state index.
+Return the deleted Graphs to delete a variable set of Models:
+
+```java
+record DeleteChildren(RootId rootId) {
+    @Apply List<Graph<Child>> apply(Graph<Root> root) {
+        return root.children(Child.class).stream().map(Graph::delete).toList();
+    }
+}
+```
+
+All returned changes commit atomically under one event, the update itself, and an empty result publishes nothing.
+Return a Graph changed with `graph.update(...)` to store a new value. A Graph that was not changed contributes nothing.
+Declare `List<Graph<?>>` to change several Model types, or `List<Object>` to mix Models and Graphs.
+
+Rebuilding one of these Models runs the apply again, which reads the other Models too. For hundreds of Models at once,
+return the changed Graphs from an `@InterceptApply` method instead: the new values are then stored directly, so that
+rebuilding does not run the update again. Every application that rebuilds the Models needs an SDK version that supports
+Graph results from `@Apply`.
+
+To run an update’s own handlers, return the payload from an `@InterceptApply` method. Returning the result of
+`graph.apply(payload)` is unsupported. Use an ordered collection of ordinary command payloads when each child operation
+deserves its own domain command; later parts see earlier staged changes and all parts commit atomically.
+The commit shares a commit ID, not one Model revision or state index.
 Each stored event retains its exact commit substep during replay, including when a later part updates the same Model
 again. A cold reader reconstructs the same state as the writer after the commit.
 This also applies to ancestors created by earlier parts of the same commit, even when no Model history existed before it.

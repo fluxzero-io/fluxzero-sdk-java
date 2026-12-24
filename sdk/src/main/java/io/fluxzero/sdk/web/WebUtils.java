@@ -22,6 +22,7 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import jakarta.annotation.Nullable;
 import lombok.NonNull;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
@@ -261,8 +262,8 @@ public class WebUtils {
      * Converts a web payload to the requested target type.
      * <p>
      * This method preserves already-compatible payload instances, supports explicit low-level conversion to
-     * {@code String} and {@code byte[]}, and only parses raw JSON when the payload is represented as text or bytes and
-     * the content type indicates JSON.
+     * {@code String}, {@code byte[]} and {@code InputStream}, and only parses raw JSON when the payload is represented
+     * as text or bytes and the content type indicates JSON.
      * <p>
      * When the payload is an {@link InputStream}, the stream is fully consumed before conversion.
      *
@@ -290,6 +291,9 @@ public class WebUtils {
         if (type == byte[].class) {
             return (R) (payload instanceof byte[] bytes ? bytes
                     : payload instanceof String s ? s.getBytes(StandardCharsets.UTF_8) : JsonUtils.asBytes(payload));
+        }
+        if (type == InputStream.class) {
+            return (R) new ByteArrayInputStream(convertPayload(payload, byte[].class, contentType));
         }
         return isJsonContentType(contentType) && (payload instanceof byte[] || payload instanceof String)
                 ? payload instanceof byte[] bytes ? JsonUtils.fromJson(bytes, type) : JsonUtils.fromJson((String) payload, type)

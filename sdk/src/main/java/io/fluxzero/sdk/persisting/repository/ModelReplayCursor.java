@@ -26,6 +26,7 @@ import io.fluxzero.common.api.modeling.GetModelEventsResult;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.GetModelGraphResult;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelEventPayload;
 import io.fluxzero.common.api.modeling.ModelEventStream;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
@@ -4585,7 +4586,8 @@ final class ModelReplayCursor {
                 context.withReplayReads(repository, membership.getSubstep() == 0
                         ? ModelReadBoundary.at(membership.getReadStateIndex())
                         : ModelReadBoundary.commit(membership.getCommitId(), membership.getSubstep() - 1),
-                        membership, replayStorageFence);
+                        membership, replayStorageFence)
+                        .withAliasSelections(event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS));
                 DeserializingMessage replayEvent = definition.direct()
                         ? event : new DeserializingMessage(
                                 event.toMessage(), EVENT, null, serializer);
@@ -4625,7 +4627,8 @@ final class ModelReplayCursor {
                         membership.getSubstep(), membership.getStateIndex()));
             }
             return CommitAttempt.create(context.readStateIndex(), resolution, loaded)
-                    .withReplayReads(repository, context.graphReadBoundary(), membership, replayStorageFence);
+                    .withReplayReads(repository, context.graphReadBoundary(), membership, replayStorageFence)
+                    .withAliasSelections(context);
         }
 
         private List<DeserializingMessage> deserialize(

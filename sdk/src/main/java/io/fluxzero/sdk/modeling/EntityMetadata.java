@@ -1170,6 +1170,9 @@ public final class EntityMetadata {
                 return new ApplyResult(
                         List.of(elementType), true, false);
             }
+            if (Graph.class.isAssignableFrom(elementType)) {
+                return graphApplyResult(arguments.getFirst());
+            }
             return Object.class.equals(elementType)
                     ? new ApplyResult(List.of(), true, true)
                     : ApplyResult.NONE;
@@ -1178,9 +1181,50 @@ public final class EntityMetadata {
             return new ApplyResult(
                     List.of(resultType), false, false);
         }
+        if (Graph.class.isAssignableFrom(resultType)) {
+            return graphApplyResult(result);
+        }
         return Object.class.equals(resultType)
                 ? new ApplyResult(List.of(), false, true)
                 : ApplyResult.NONE;
+    }
+
+    /**
+     * A Graph names the Models it changes itself, exactly like the elements of a collection. One returned Graph
+     * therefore follows the collection path.
+     */
+    private static ApplyResult graphApplyResult(Type graphType) {
+        Type graph = graphType instanceof WildcardType wildcard ? wildcard.getUpperBounds()[0] : graphType;
+        List<Type> arguments = ReflectionUtils.getTypeArguments(graph);
+        Class<?> modelType = arguments.isEmpty() ? Object.class : concreteType(arguments.getFirst());
+        if (isModelType(modelType)) {
+            return new ApplyResult(List.of(modelType), true, false);
+        }
+        return Object.class.equals(modelType) ? new ApplyResult(List.of(), true, true) : ApplyResult.NONE;
+    }
+
+    /** Whether the type can only wrap or enumerate entities. Other types may be entities of a legacy aggregate. */
+    private static boolean isResultContainer(Class<?> type) {
+        return type.isArray() || type.isPrimitive() && !void.class.equals(type)
+               || Entity.class.isAssignableFrom(type) || Graph.class.isAssignableFrom(type)
+               || Collection.class.isAssignableFrom(type)
+               || !Object.class.equals(type) && type.getName().startsWith("java.");
+    }
+
+    private static boolean namesModel(Type type, int depth) {
+        if (depth > 8) {
+            return false;
+        }
+        Class<?> raw = ReflectionUtils.rawClass(type);
+        if (raw.isArray()) {
+            return namesModel(type instanceof java.lang.reflect.GenericArrayType array
+                                      ? array.getGenericComponentType() : raw.getComponentType(), depth + 1);
+        }
+        return isModelType(raw) || Graph.class.isAssignableFrom(raw)
+               || type instanceof WildcardType wildcard && Arrays.stream(wildcard.getLowerBounds())
+                       .anyMatch(bound -> namesModel(bound, depth + 1))
+               || ReflectionUtils.getTypeArguments(type).stream()
+                       .anyMatch(argument -> namesModel(argument, depth + 1));
     }
 
     private static List<Class<?>> inspectInterceptOutputs(
@@ -1645,7 +1689,8 @@ public final class EntityMetadata {
      * @param modelHandler      whether the handler is declared by a {@link Model}
      * @param receiverModelType model type of a non-static handler receiver, or {@code null}
      * @param targetModelTypes  model types targeted by an apply return value
-     * @param collectionApplyResult whether the apply returns an ordered collection of models
+     * @param collectionApplyResult whether the result names its own targets: an ordered collection of models or
+     *                              Graphs, or one Graph
      * @param dynamicApplyResult whether returned model types require runtime validation
      * @param modelParameters   injected model value or {@link Entity} dependencies
      * @param emittedPayloadTypes statically known payload types emitted by an interceptor
@@ -1670,6 +1715,28 @@ public final class EntityMetadata {
         public boolean hasApplyResult() {
             return !targetModelTypes.isEmpty()
                    || dynamicApplyResult;
+        }
+
+        /**
+         * Whether this apply declares one Graph or a collection of Graphs as its result. Such an apply reads
+         * relationships, also when it loads its Graph itself instead of receiving it as a parameter.
+         */
+        boolean returnsGraphs() {
+            return kind == HandlerKind.APPLY && collectionApplyResult && executable instanceof Method method
+                   && (Graph.class.isAssignableFrom(method.getReturnType())
+                       || ReflectionUtils.getTypeArguments(method.getGenericReturnType()).stream()
+                               .anyMatch(type -> Graph.class.isAssignableFrom(concreteType(type))));
+        }
+
+        /**
+         * Whether this apply clearly concerns independent models but returns them in a shape that cannot be applied,
+         * such as a {@code Stream} or {@code Optional}. A new update is refused if it has no other apply. Stored
+         * history is not: the method never took part in it.
+         */
+        public boolean unsupportedApplyResult() {
+            return kind == HandlerKind.APPLY && !hasApplyResult() && executable instanceof Method method
+                   && (namesModel(method.getGenericReturnType(), 0)
+                       || (modelHandler || !modelParameters.isEmpty()) && isResultContainer(method.getReturnType()));
         }
     }
 

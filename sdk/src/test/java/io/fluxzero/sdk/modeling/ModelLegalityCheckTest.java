@@ -82,6 +82,10 @@ class ModelLegalityCheckTest {
 
     TestFixture fixture(boolean async, FluxzeroBuilder builder, Object... handlers) {
         fixture = async ? TestFixture.createAsync(builder, handlers) : TestFixture.create(builder, handlers);
+        return givenBook(fixture);
+    }
+
+    TestFixture givenBook(TestFixture fixture) {
         fixture.givenCommands(new AddShelf("open", false), new AddBook("book", "open", 10));
         fixture.getFluxzero().execute(fc -> validations.set(0));
         return fixture;
@@ -245,7 +249,9 @@ class ModelLegalityCheckTest {
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void aNestedCheckAcceptsAModelThatTheCachedBoundaryPrecedes(boolean async) throws Exception {
-        fixture = fixture(async).spy();
+        // Stub before the first command: that starts the cache tracker, which polls the same spy on its own thread.
+        FluxzeroBuilder builder = countingValidator(DefaultFluxzero.builder());
+        fixture = (async ? TestFixture.createAsync(builder) : TestFixture.create(builder)).spy();
         CountDownLatch polling = new CountDownLatch(1);
         doAnswer(invocation -> {
             TrackModelUpdates request = invocation.getArgument(0);
@@ -254,7 +260,7 @@ class ModelLegalityCheckTest {
             // Holds the cache at its boundary; the repository cancels this poll when the fixture closes.
             return new CompletableFuture<TrackModelUpdatesResult>();
         }).when(fixture.getFluxzero().client().getEventStoreClient()).trackModelUpdates(any());
-        fixture.givenCommands(new AddCard("first"));
+        givenBook(fixture).givenCommands(new AddCard("first"));
         assertTrue(polling.await(5, TimeUnit.SECONDS));
         fixture.givenCommands(new AddCard("second"));
         fixture.whenCommand(new StampAfterCheck("first", "missing")).<Throwable>expectExceptionalResult(

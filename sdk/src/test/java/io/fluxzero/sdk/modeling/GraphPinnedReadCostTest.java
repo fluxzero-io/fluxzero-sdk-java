@@ -226,6 +226,96 @@ class GraphPinnedReadCostTest {
         assertEquals(List.of(List.of("child"), List.of("child")), ancestryReads);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void completeChangeUsesTheHeadsAlreadyReadForRootOnlyChanges(boolean update) {
+        var client = new ObservedClient();
+        List<String> observedRoots = new CopyOnWriteArrayList<>();
+        List<Boolean> previous = new CopyOnWriteArrayList<>();
+        @Consumer(name = "root-only-discovery")
+        class Observer {
+            @HandleNotification(allowedClasses = PutFolder.class)
+            void on(Graph<Folder> graph) {
+                previous.add(graph.previous() != null);
+                observedRoots.add(graph.id().toString());
+            }
+        }
+        var fixture = TestFixture.createAsync(DefaultFluxzero.builder(), client).registerHandlers(new Observer());
+        if (update) {
+            fixture.whenCommand(new PutFolder("root", null, 0)).expectSuccessfulResult().expectNoErrors();
+        }
+        observedRoots.clear();
+        previous.clear();
+        client.reads.clear();
+        client.graphReads.clear();
+        client.changeReads.clear();
+        fixture.whenCommand(new PutFolder("root", null, 1)).expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of("root"), observedRoots);
+        assertEquals(List.of(update), previous);
+        assertEquals(1, client.changeReads.size());
+        assertEquals(update ? 2 : 1, client.graphReads.size());
+        assertEquals(0, client.reads.stream().filter(read -> "root-only-discovery".equals(read.consumer())).count());
+    }
+
+    @Test
+    void changeOfAModelWithoutParentsNeverLooksForAncestors() {
+        var client = new ObservedClient();
+        List<Integer> observed = new CopyOnWriteArrayList<>();
+        class Observer {
+            @HandleNotification(allowedClasses = PutValue.class)
+            void on(Graph<Value> graph) { observed.add(graph.get().revision()); }
+        }
+        TestFixture.createAsync(DefaultFluxzero.builder(), client).registerHandlers(new Observer())
+                .givenCommands(new PutValue(ROOT, 1)).whenCommand(new PutValue(ROOT, 2))
+                .expectSuccessfulResult().expectNoErrors();
+        assertEquals(List.of(1, 2), observed);
+        assertEquals(List.of(), List.copyOf(client.graphReads));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sameTypeMoveNotifiesTheChangedNodeAndBothAncestors(boolean sharedAncestor) {
+        var client = new ObservedClient();
+        record Membership(String root, List<String> before, List<String> after) {}
+        List<Membership> notifications = new CopyOnWriteArrayList<>();
+        @Consumer(name = "same-type-graph-changes")
+        class Observer {
+            @HandleNotification(allowedClasses = MoveRelated.class)
+            void on(Graph<Related> graph) {
+                notifications.add(new Membership(graph.id().toString(),
+                        graph.previous().children().stream().map(child -> child.id().toString()).sorted().toList(),
+                        graph.children().stream().map(child -> child.id().toString()).sorted().toList()));
+            }
+        }
+        TestFixture.createAsync(DefaultFluxzero.builder(), client)
+                .registerHandlers(new Observer())
+                .givenCommands(new PutRelated("top", null),
+                               new PutRelated("old", sharedAncestor ? "top" : null),
+                               new PutRelated("new", sharedAncestor ? "top" : null),
+                               new PutRelated("child", "old"))
+                .whenCommand(new MoveRelated("child", "new"))
+                .expectSuccessfulResult().expectNoErrors();
+        var expected = new ArrayList<>(List.of(new Membership("child", List.of(), List.of()),
+                new Membership("new", List.of(), List.of("child")),
+                new Membership("old", List.of("child"), List.of())));
+        if (sharedAncestor) {
+            expected.add(new Membership("top", List.of("new", "old"), List.of("new", "old")));
+        }
+        assertEquals(expected, notifications.stream().sorted(java.util.Comparator.comparing(Membership::root)).toList());
+    }
+
+    @Model(searchable = false, cached = false)
+    record Folder(@EntityId String folderId, @Parent(value = Folder.class, pathInParent = "folders") String parentId,
+                  int revision) {}
+
+    record PutFolder(String folderId, String parentId, int revision) {
+        @Apply Folder apply(@jakarta.annotation.Nullable Folder previous) { return new Folder(folderId, parentId, revision); }
+    }
+
+    record MoveRelated(String id, String parentId) {
+        @Apply Related apply(Related previous) { return new Related(id, parentId); }
+    }
+
     @Test
     void pinnedValuesShareRetainedRevisionsAcrossGraphReadPaths() throws Exception {
         var client = new ObservedClient();
@@ -578,7 +668,7 @@ class GraphPinnedReadCostTest {
         @Apply Child apply(@jakarta.annotation.Nullable Child previous) { return new Child(id, parent); }
     }
 
-    record Read(GetModelEvents request, GetModelEventsResult.Metric result) {}
+    record Read(GetModelEvents request, GetModelEventsResult.Metric result, String consumer) {}
 
     /** Observes real in-memory storage; model responses are never synthesized. */
     private static final class ObservedClient extends LocalClient {
@@ -599,7 +689,7 @@ class GraphPinnedReadCostTest {
             doAnswer(invocation -> {
                 GetModelEvents request = invocation.getArgument(0);
                 GetModelEventsResult result = storage.getModelEvents(request);
-                reads.add(new Read(request, result.toMetric()));
+                reads.add(new Read(request, result.toMetric(), Tracker.current().map(Tracker::getName).orElse(null)));
                 return result;
             }).when(observed).getModelEvents(any());
             doAnswer(invocation -> {

@@ -35,6 +35,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -83,6 +84,7 @@ public final class ModelReducer {
     private final Map<Class<?>, List<MutationPlan.CompiledHandler>> memberInterceptors;
     private final boolean elementResults;
     private final List<Class<?>> boundReceiverTypes;
+    private final EntityMetadata.HandlerMethod unsupportedApply;
 
     ModelReducer(
             MutationPlan.HandlerPlan handlers,
@@ -120,6 +122,8 @@ public final class ModelReducer {
         this.boundReceiverTypes = handlers.all().stream()
                 .<Class<?>>map(handler -> handler.method().receiverModelType())
                 .filter(Objects::nonNull).distinct().toList();
+        this.unsupportedApply = embedded.stream().anyMatch(EmbeddedModelPlan::writes)
+                ? null : MutationPlan.unsupportedApply(handlers.methods());
         this.directApply = directApply;
         this.directHandler = directApply == null ? null : handlers.singleApply();
         this.compiler = compiler;
@@ -144,6 +148,7 @@ public final class ModelReducer {
         this.requiresStorageBoundary = embedded.stream().anyMatch(EmbeddedModelPlan::requiresStorageBoundary)
                 || recursiveAssertions || handlers.all().stream().anyMatch(handler ->
                 handler.method().kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
+                || handler.method().returnsGraphs()
                 || handler.method().modelParameters().stream().anyMatch(EntityMetadata.ModelParameter::graphWrapped));
         this.permitsDeferredBoundary = embedded.isEmpty() && !requiresStorageBoundary
                 && handlers.all().stream().allMatch(handler -> {
@@ -440,6 +445,13 @@ public final class ModelReducer {
         if (!applyHandlers) {
             return List.of();
         }
+        // Without assertions this evaluates an update that was accepted before, which is never refused afterwards.
+        if (assertions && unsupportedApply != null) {
+            throw new IllegalStateException(
+                    ("Invalid @Apply method %s: this return type is not supported for @Model targets. Return a "
+                     + "model, a Graph changed with update() or delete(), or a Collection of these.")
+                            .formatted(unsupportedApply.executable().toGenericString()));
+        }
 
         List<IncompatibleApply> mismatches = new ArrayList<>();
         Map<String, AppliedValue> payloadValues = applyPhase(
@@ -508,12 +520,13 @@ public final class ModelReducer {
         Map<String, MutationPlan.ElementPlan> result = null;
         Class<?> explicit = null;
         for (AppliedValue applied : values.values()) {
-            if (applied.value() == null || applied.handler() == null
+            if (applied.handler() == null
                 || !applied.handler().method().collectionApplyResult()
                    && !applied.handler().method().dynamicApplyResult()) {
                 continue;
             }
-            Class<?> type = applied.value().getClass();
+            // A Model deleted through its Graph keeps the rules it declares for this update.
+            Class<?> type = applied.value() == null ? applied.modelType() : applied.value().getClass();
             if (boundReceiverTypes.stream().anyMatch(bound -> EntityMetadata.compatibleTypes(bound, type))) {
                 continue;
             }
@@ -685,7 +698,8 @@ public final class ModelReducer {
             if (loader == null) {
                 throw new IllegalStateException("No dependency loader for embedded handler " + method.executable());
             }
-            result = loader.load(message, scope, EntityMetadata.modelParameters(method.executable()), result);
+            result = loader.load(message, scope, EntityMetadata.modelParameters(method.executable()), result)
+                    .withAliasSelections(context);
         }
         return result;
     }
@@ -744,10 +758,22 @@ public final class ModelReducer {
                 continue;
             }
             List<?> values = MutationPlan.applyResults(handler, result);
+            Set<GraphMutation> graphChanges = null;
             for (int resultIndex = 0; resultIndex < values.size(); resultIndex++) {
+                if (values.get(resultIndex) instanceof Graph<?> graph) {
+                    // Graphs derived from the same changed Graph share its earlier changes, which apply once.
+                    if (graphChanges == null) {
+                        graphChanges = Collections.newSetFromMap(new IdentityHashMap<>());
+                    }
+                    for (GraphMutation change : MutationPlan.applyResults(handler, graph, resultIndex)) {
+                        if (graphChanges.add(change)) {
+                            results = addApplyResult(results, graphResult(compiledHandler, change, context));
+                        }
+                    }
+                    continue;
+                }
                 results = addApplyResult(
-                        results, compiledHandler,
-                        values.get(resultIndex), resultIndex, context);
+                        results, applyResult(compiledHandler, values.get(resultIndex), resultIndex, context));
             }
         }
         return results;
@@ -1209,12 +1235,7 @@ public final class ModelReducer {
 
     private static LinkedHashMap<String, AppliedValue> addApplyResult(
             LinkedHashMap<String, AppliedValue> results,
-            MutationPlan.CompiledHandler compiledHandler,
-            Object value,
-            int resultIndex,
-            CommitAttempt beginState) {
-        AppliedValue applied = applyResult(
-                compiledHandler, value, resultIndex, beginState);
+            AppliedValue applied) {
         if (results == null) {
             results = new LinkedHashMap<>();
         }
@@ -1226,9 +1247,36 @@ public final class ModelReducer {
                             .formatted(
                                     applied.modelId(),
                                     previous.handler().method().executable().toGenericString(),
-                                    compiledHandler.method().executable().toGenericString()));
+                                    applied.handler().method().executable().toGenericString()));
         }
         return results;
+    }
+
+    /** Resolves one change of a returned Graph to the state it produces, against the revision that was read. */
+    private static AppliedValue graphResult(
+            MutationPlan.CompiledHandler compiledHandler, GraphMutation change, CommitAttempt beginState) {
+        EntityMetadata.HandlerMethod handler = compiledHandler.method();
+        String modelId = change.modelId();
+        Entity<?> target = resultTarget(handler, beginState, modelId);
+        // Reconstruction accepts what was committed: it replays one Model, while the apply returns all of them.
+        if (!Entity.isLoading()) {
+            boolean read = target != null && (target == beginState.graphReadEntity(modelId)
+                                              || beginState.mayWrite(modelId, change.modelType(), handler));
+            if (!read || change.expectedStateIndex() != null && change.expectedStateIndex()
+                                                               != targetStateIndex(target, beginState.readStateIndex())) {
+                throw new IllegalStateException(
+                        "Apply %s returned a changed Graph of model '%s' that it did not read through an injected Graph"
+                                .formatted(handler.executable().toGenericString(), modelId));
+            }
+            if (change.preview() != null
+                && !modelId.equals(resultModelId(handler, change.modelType(), change.preview()))) {
+                throw new IllegalStateException(
+                        "Apply %s returned a Graph that changes the ID of model '%s'"
+                                .formatted(handler.executable().toGenericString(), modelId));
+            }
+        }
+        return new AppliedValue(modelId, target == null ? change.modelType() : target.type(), change.preview(),
+                                compiledHandler, compiledHandler.effect());
     }
 
     private static AppliedValue applyResult(
@@ -1561,7 +1609,8 @@ public final class ModelReducer {
                                     List.of(target.modelId()),
                                     Map.of(target.modelId(), target.modelType()),
                                     List.of(new CommitAttempt.Step(
-                                            applied == null ? current.message() : applied, transitions)));
+                                            applied == null ? current.message() : applied, transitions, -1,
+                                            prepared.context().aliasReplayBindings())));
                             return attempt;
                         }
                     }
@@ -2071,9 +2120,10 @@ public final class ModelReducer {
         DeserializingMessage message = check.message();
         CommitAttempt previous = message.getContext(CommitAttempt.class).orElse(null);
         try {
-            CommitAttempt context = resolver.resolve(message, attempt.readStateIndex(), finalValues).context()
-                    .withValues(finalValues);
-            attempt.bindCascadeReads(context);
+            CommitAttempt resolved = resolver.resolve(message, attempt.readStateIndex(), finalValues).context();
+            // Bind first: a deleted Model that the message does not identify is only known from its Graph read.
+            attempt.bindCascadeReads(resolved);
+            CommitAttempt context = resolved.withValues(finalValues);
             context.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
             DependencyLoader loader = (source, scope, parameters, current) -> {
                 CommitAttempt loaded = resolver.resolveAssertion(source, scope, parameters, current, finalValues);
