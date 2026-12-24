@@ -56,8 +56,8 @@ public @interface SearchSettings {
      * extend retention, as it is otherwise removed again. Until the document returns,
      * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document.
      * Retention requires event-sourced persistence, as the documents of other Models hold their state. Models that ever
-     * changed without storing the event are kept. Do not use retention for Models from before Fluxzero Runtime stored
-     * events per Model if event log retention may remove their events: such a Model can then no longer be loaded.
+     * changed without storing the event are kept. If the namespace had Models before Fluxzero Runtime 2.16, they are
+     * all kept until the Runtime has completed its backfill of Model events.
      * <p>
      * Before switching a Model to {@link ModelPersistence#DOCUMENT} only, use {@code "-"} in a separate deployment.
      * Once all old instances have stopped, disable retention using

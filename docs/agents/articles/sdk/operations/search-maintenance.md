@@ -122,8 +122,9 @@ document is removed, not the Model:
 
 - `loadModel` and `loadGraph` still return the Model. Searches do not, and it is also missing as a child from Graphs
   that `searchGraph` composes. `loadCurrentModelState` reads the document, so it fails.
-- Do not use retention for Models from before the Runtime stored events per Model if event log retention may remove
-  their events. The Runtime does not detect this, and such a Model can then no longer be loaded.
+- The Runtime keeps a document if it may no longer have all events of the Model. If the namespace had Models before
+  Fluxzero Runtime 2.16, that applies to all of them until the Runtime has completed its backfill, which it only starts
+  with `fluxzero.modelEventBackfill=true`.
 - The document returns when the Model changes or after `graph.reindex()`. Restored documents that have already expired
   are removed again, so first disable or extend retention with an awaited `setRetentionTime`.
 - A stored Graph projection never becomes outdated: if the document of its root is missing when something in the Graph
