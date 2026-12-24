@@ -76,49 +76,63 @@ documents.setRetentionTime("hours", Duration.ofDays(90)).join();
 documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)).join();
 ```
 
-- The Runtime stores one value per namespace and collection. The last value set wins, so applications that share a
-  collection must configure the same value.
-- Deleting the collection also removes the value. The instance that deleted it sends an annotated value again on its next
-  write. After an explicit `setRetentionTime`, call it again once the deletion has completed. Other running instances do
-  not send their value again until they restart.
-- The annotated value is sent once per application instance, on the first write of that type to its annotated
-  collection, unless that instance already called `setRetentionTime` for it. It does not apply when the type is written
-  to another collection.
-- Removing `retention` from the annotation leaves the stored value in place. Use `"-"`, or
-  `setRetentionTime(collection, null)`, to disable retention.
+Rules for every collection:
+
+- The Runtime stores one value per namespace and collection. The last value set wins, so applications and types that
+  share a collection must configure the same value.
 - Documents are removed periodically once their end timestamp is older than the retention time. Without an `endPath`
   the end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or
   `endPath`, or pass timestamps when indexing.
 - Reducing retention permanently deletes older documents. Increasing it later does not restore them; rebuild the
   collection from its source if that still exists.
-- For an event-sourced Model, only its search document is removed. `loadModel` and `loadGraph` still return the
-  Model, but searches do not: it is also missing as a child from Graphs that `searchGraph` composes.
-  `loadCurrentModelState` reads the document, so it fails as well. The document
-  returns when the Model changes or after `graph.reindex()`. Disable or extend retention before restoring documents that
-  have already expired, as they are removed again otherwise. Configure it with
-  `@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))` or with
-  `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change.
+- The annotated value is sent once per application instance and namespace, on the first write of that type to its
+  annotated collection, unless that instance already called `setRetentionTime` for it. It does not apply when the type is
+  written to another collection.
+- Removing `retention` from the annotation leaves the stored value in place. Use `"-"`, or
+  `setRetentionTime(collection, null)`, to disable retention.
+- Deleting the collection also removes the value. The instance that deleted it sends an annotated value again on its next
+  write. After an explicit `setRetentionTime`, call it again once the deletion has completed. Other running instances do
+  not send their value again until they restart.
+- `@Searchable(retention = ...)` is ignored for `@Stateful` types. `setRetentionTime` is not: it removes handler
+  instances, including active ones. Without timestamp paths, that happens if they were not updated for that long.
+- Do not set a retention time on the collection of a stored Graph projection. Its Graphs would be removed as well.
+- This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails; an annotated value is logged
+  as an error and does not affect writes. An annotated value that could not be sent is not sent again until a restart.
+
+### Retention of Models
+
+A searchable, event-sourced Model can have retention too. Configure it with
+`@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))` or
+`setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change. Only the search
+document is removed, not the Model:
+
+- `loadModel` and `loadGraph` still return the Model. Searches do not, and it is also missing as a child from Graphs that
+  `searchGraph` composes. `loadCurrentModelState` reads the document, so it fails.
+- The document returns when the Model changes or after `graph.reindex()`. Disable or extend retention before restoring
+  documents that have already expired, as they are removed again otherwise.
 - Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A child
   without a document is left out when a stored Graph is updated.
 - A `@HandleDocument` method for a Graph does not receive a Model while its document is missing, also not when a child
   changes. It receives the current Graph after `graph.reindex()` or the next change of the Model itself. The Model is not
-  reported as deleted, unless it really is.
-- Do not set a retention time on the collection of a stored Graph projection. Its Graphs would be removed as well.
-- The documents of a Model with only `DOCUMENT` persistence are its state. A retention time for its collection is
-  rejected if the application knows the Model. Otherwise the Runtime protects them: it only removes documents of Models
-  if the retention time was set for an event-sourced Model and their complete event history is stored. If not, it skips
-  the collection and logs a warning. Pass the type of an event-sourced Model instead of its collection name, so that it
-  is also recognized before its handlers are registered.
-- Do not share the collection of an event-sourced Model with retention with other Models that are not event-sourced.
-- An Aggregate that is not event-sourced is only rejected when its type is passed. Its documents are its state too, so
-  never set a retention time using the name of its collection.
-- Before switching an event-sourced Model to `DOCUMENT` only, disable retention with `"-"` or
-  `setRetentionTime(Task.class, null)`, and reindex Models whose document has been removed. Removing the annotation is
-  not enough. When switching the other way, migrate the existing Models before configuring retention.
-- `@Searchable(retention = ...)` is ignored for `@Stateful` types. `setRetentionTime` is not: it removes handler
-  instances, including active ones. Without timestamp paths, that happens if they were not updated for that long.
-- This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails; an annotated value is logged
-  as an error and does not affect writes. An annotated value that could not be sent is not sent again until a restart.
+  reported as deleted, unless it really is. SDK versions before collection retention do report it as deleted, so first
+  upgrade all applications with such handlers.
+
+The document of any other Model holds its state, so it must not be removed:
+
+- The Runtime only removes documents of event-sourced Models for which the retention time was set, and only if all events
+  of the Model are stored. It keeps the others and logs a warning. Models that ever changed without storing the event,
+  for example when they only had `DOCUMENT` persistence, are therefore kept.
+- Pass the type of the Model instead of its collection name, so that it is recognized before its handlers are registered.
+  A later call that uses the collection name in an application that does not know the Model stops the removal of its
+  documents.
+- `setRetentionTime` and the annotation reject a collection that is known to hold the state of a Model with only
+  `DOCUMENT` persistence.
+- An Aggregate that is not event-sourced is only recognized when its type is passed. Never set a retention time using the
+  name of its collection, and do not share that collection with a Model that has retention.
+- Switch an event-sourced Model with retention to `DOCUMENT` only in two deployments. First set retention to `"-"`, wait
+  until no instance with the old value is running, and reindex the Models without a document. Then change the
+  persistence. Otherwise the Runtime can remove documents that have become the state. Such a Model cannot be loaded until
+  it is event-sourced and reindexed again; its events are kept.
 
 Deleting a search collection is not complete domain-data deletion. To remove a persisted Model including its
 events, snapshot, relationships, and searchable representation, use Model deletion instead.

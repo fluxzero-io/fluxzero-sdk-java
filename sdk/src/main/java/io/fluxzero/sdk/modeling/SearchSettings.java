@@ -54,15 +54,16 @@ public @interface SearchSettings {
      * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
      * Model changes or is reindexed with {@link Graph#reindex()}. Until then,
      * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document.
-     * This requires event-sourced persistence, as the documents of other Models hold their state. When switching a Model
-     * to {@link ModelPersistence#DOCUMENT} only, disable retention with {@code "-"} and reindex first.
+     * This requires event-sourced persistence, as the documents of other Models hold their state. Models that ever
+     * changed without storing the event are kept. Before switching a Model to {@link ModelPersistence#DOCUMENT} only,
+     * disable retention with {@code "-"} in a separate deployment and reindex the Models without a document.
      * <p>
      * Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A
      * child without a document is left out when a stored Graph is updated.
      * <p>
-     * The value is sent once per application instance, when a Model of this type is first committed. It follows the same
-     * rules as {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: the last value set wins, an empty value
-     * leaves the current setting in place, and {@code "-"} disables retention.
+     * The value is sent once per application instance and namespace, when a Model of this type is first committed. It
+     * follows the same rules as {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: the last value set
+     * wins, an empty value leaves the current setting in place, and {@code "-"} disables retention.
      */
     String retention() default "";
 }

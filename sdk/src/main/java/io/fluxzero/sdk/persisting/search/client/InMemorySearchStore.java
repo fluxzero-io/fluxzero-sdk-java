@@ -1017,13 +1017,8 @@ public class InMemorySearchStore implements SearchClient {
         var expired = documents.entrySet().stream().filter(entry -> {
             SerializedDocument document = entry.getValue();
             return collection.equals(document.getCollection()) && document.getEnd() != null
-                   && document.getEnd() < threshold;
+                   && document.getEnd() < threshold && !holdsModelState(entry.getKey(), retention.getModelTypes());
         }).map(Map.Entry::copyOf).toList();
-        if (expired.stream().map(entry -> modelDocumentVersions.get(entry.getKey())).anyMatch(
-                version -> version != null && !version.projection()
-                           && !(retention.isIncludeModels() && version.head().isHistoryComplete()))) {
-            return; // These documents may hold the state of their Models.
-        }
         expired.forEach(entry -> {
             String key = entry.getKey();
             Long index = documentIndices.get(key);
@@ -1033,6 +1028,12 @@ public class InMemorySearchStore implements SearchClient {
                 modelStorageIndices.remove(key, storageIndex);
             }
         });
+    }
+
+    private boolean holdsModelState(String key, List<String> eventSourcedTypes) {
+        DirectDocumentVersion version = modelDocumentVersions.get(key);
+        return version != null && !version.projection()
+               && !(version.head().isHistoryComplete() && eventSourcedTypes.contains(version.head().getModelType()));
     }
 
     @Override

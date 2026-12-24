@@ -61,13 +61,12 @@ class CollectionRetentionTest {
     private static final Instant now = Instant.parse("2026-01-31T00:00:00Z");
 
     private final SearchClient searchClient = mock(SearchClient.class);
+    private final Client client = mock(Client.class);
     private DocumentStore subject;
 
     @BeforeEach
     void setUp() {
-        Client client = mock(Client.class);
         when(client.getSearchClient()).thenReturn(searchClient);
-        when(client.forNamespace(anyString())).thenReturn(client);
         when(searchClient.index(anyList(), any(), anyBoolean())).thenReturn(CompletableFuture.completedFuture(null));
         when(searchClient.bulkUpdate(any(), any())).thenReturn(CompletableFuture.completedFuture(null));
         when(searchClient.setCollectionRetention(any())).thenReturn(CompletableFuture.completedFuture(null));
@@ -229,10 +228,35 @@ class CollectionRetentionTest {
     void retentionNeverRemovesTheStateOfModels() {
         TestFixture.create().atFixedTime(now)
                 .givenCommands(new CreateDraft("old", now.minus(Duration.ofDays(8))))
+                .givenDocument(new Minute("expired", now), "expired", "drafts", now.minus(Duration.ofDays(8)))
                 .given(fc -> setRetention(fc, Draft.class))
-                .givenCommands(new CreateDraft("new", now))
-                .whenApplying(fc -> Fluxzero.loadModel("old", Draft.class).get().id())
-                .expectResult("old");
+                .whenApplying(fc -> Fluxzero.search("drafts").streamHits().map(SearchHit::getId).toList())
+                .expectResult(List.of("old"));
+    }
+
+    @Test
+    void retentionIsConfiguredPerNamespace() {
+        SearchClient otherClient = mock(SearchClient.class);
+        when(otherClient.index(anyList(), any(), anyBoolean())).thenReturn(CompletableFuture.completedFuture(null));
+        when(otherClient.setCollectionRetention(any())).thenReturn(CompletableFuture.completedFuture(null));
+        Client namespaced = mock(Client.class);
+        when(namespaced.getSearchClient()).thenReturn(otherClient);
+        when(client.forNamespace("other")).thenReturn(namespaced);
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        subject.forNamespace("other").index(new Minute("a", now), "a", "minutes").join();
+        verify(otherClient).setCollectionRetention(any());
+        assertEquals(1, sentRetentions().size());
+    }
+
+    @Test
+    void annotatedRetentionMayUseAProperty() {
+        assertDoesNotThrow(() -> EntityMetadata.validate(Configurable.class));
+        TestFixture.create().withProperty("task.retention", "P7D").atFixedTime(now)
+                .givenCommands(new CreateConfigurable("old", now.minus(Duration.ofDays(8))))
+                .givenCommands(new CreateConfigurable("new", now))
+                .whenApplying(fc -> Fluxzero.search(Configurable.class).<Configurable>fetchAll().stream()
+                        .map(Configurable::id).toList())
+                .expectResult(List.of("new"));
     }
 
     @Test
@@ -242,8 +266,8 @@ class CollectionRetentionTest {
         subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
         subject.setRetentionTime(subject.determineCollection(Task.class), Duration.ofDays(7)).join();
         subject.setRetentionTime("minutes", Duration.ofDays(7)).join();
-        assertEquals(List.of(true, true, false), sentRequests().stream()
-                .map(SetCollectionRetention::isIncludeModels).toList());
+        assertEquals(List.of(List.of("Task"), List.of("Task"), List.of()), sentRequests().stream()
+                .map(SetCollectionRetention::getModelTypes).toList());
     }
 
     @Test
@@ -256,7 +280,7 @@ class CollectionRetentionTest {
     /** Bypasses the checks of the document store, like an earlier version or another application would. */
     private static void setRetention(Fluxzero fluxzero, Class<?> type) {
         fluxzero.client().getSearchClient().setCollectionRetention(new SetCollectionRetention(
-                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(), false,
+                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(), List.of("Task"),
                 Guarantee.STORED)).join();
     }
 
@@ -355,7 +379,7 @@ class CollectionRetentionTest {
     }
 
     @Model(searchable = true, persistence = ModelPersistence.DOCUMENT,
-            searchSettings = @SearchSettings(timestampPath = "end"))
+            searchSettings = @SearchSettings(collection = "drafts", timestampPath = "end"))
     record Draft(@EntityId String id, Instant end) {
     }
 
@@ -363,6 +387,17 @@ class CollectionRetentionTest {
         @Apply
         Draft apply() {
             return new Draft(id, end);
+        }
+    }
+
+    @Model(searchable = true, searchSettings = @SearchSettings(timestampPath = "end", retention = "${task.retention}"))
+    record Configurable(@EntityId String id, Instant end) {
+    }
+
+    record CreateConfigurable(String id, Instant end) {
+        @Apply
+        Configurable apply() {
+            return new Configurable(id, end);
         }
     }
 

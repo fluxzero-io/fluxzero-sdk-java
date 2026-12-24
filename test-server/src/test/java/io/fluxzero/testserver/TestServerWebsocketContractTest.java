@@ -1044,7 +1044,7 @@ class TestServerWebsocketContractTest {
             assertTrue(search.documentExists(new HasDocument("doc-1", collection)));
             assertEquals("doc-1", search.fetch(new GetDocument("doc-1", collection)).orElseThrow().getId());
 
-            await(search.setCollectionRetention(new SetCollectionRetention(retained, 60L, false, STORED)));
+            await(search.setCollectionRetention(new SetCollectionRetention(retained, 60L, List.of(), STORED)));
             await(search.index(List.of(
                     document("expired", retained, "alpha", Set.of()).toBuilder().timestamp(1L).end(1L).build(),
                     document("open", retained, "alpha", Set.of()).toBuilder().end(null).build()), STORED, false));

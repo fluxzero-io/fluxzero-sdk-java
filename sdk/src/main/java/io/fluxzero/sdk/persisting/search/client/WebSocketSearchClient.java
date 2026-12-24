@@ -341,6 +341,6 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
     public CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
         return sendCommand(request.getGuarantee() == Guarantee.DEFAULT
                 ? new SetCollectionRetention(request.getCollection(), request.getRetentionTimeInSeconds(),
-                                             request.isIncludeModels(), resolveGuarantee(Guarantee.DEFAULT)) : request);
+                                             request.getModelTypes(), resolveGuarantee(Guarantee.DEFAULT)) : request);
     }
 }

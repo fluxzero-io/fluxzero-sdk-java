@@ -99,9 +99,9 @@ public @interface Searchable {
      * indexing.
      * <p>
      * This is shorthand for {@link DocumentStore#setRetentionTime(Object, java.time.Duration)}. The value is sent once
-     * per application instance, when the first document of this type is written to the annotated collection, unless that
-     * instance already set a retention time for the collection explicitly. It is sent again after that instance deleted
-     * the collection. The last value set by any instance wins.
+     * per application instance and namespace, when the first document of this type is written to the annotated
+     * collection, unless that instance already set a retention time for the collection explicitly. It is sent again
+     * after that instance deleted the collection. The last value set by any instance wins.
      * Writing this type to another collection does not affect that collection. An invalid value makes writing the type
      * fail. If the value cannot be sent, an error is logged and it is not sent again until the application restarts.
      * <p>

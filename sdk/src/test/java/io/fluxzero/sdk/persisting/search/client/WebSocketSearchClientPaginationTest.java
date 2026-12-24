@@ -94,7 +94,7 @@ class WebSocketSearchClientPaginationTest {
     void retentionIsNeverCombinedWithRequestsThatAnOlderRuntimeWouldThenReject() {
         try (StubClient client = new StubClient()) {
             var write = new IndexDocuments(List.of(), false, Guarantee.STORED);
-            var retention = new SetCollectionRetention("minutes", 60L, false, Guarantee.STORED);
+            var retention = new SetCollectionRetention("minutes", 60L, List.of("Task"), Guarantee.STORED);
             assertEquals(1, client.maxRequestBatchSize(List.of(write, retention, write)));
             assertTrue(client.maxRequestBatchSize(List.of(write, write)) > 1);
         }

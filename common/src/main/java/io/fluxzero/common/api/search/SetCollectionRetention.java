@@ -21,6 +21,8 @@ import lombok.EqualsAndHashCode;
 import lombok.NonNull;
 import lombok.Value;
 
+import java.util.List;
+
 /**
  * Command to set how long documents are retained in a search collection. The last value set for a collection wins.
  * <p>
@@ -42,16 +44,20 @@ public class SetCollectionRetention extends Command {
     Long retentionTimeInSeconds;
 
     /**
-     * Whether documents of Models may be removed as well, because the Models in this collection are event-sourced. If
-     * {@code false}, a collection with an expired document of a Model is skipped, as the document may hold its state.
+     * The logical names of the event-sourced Models of which documents may be removed. Documents of other Models are
+     * kept, as they may hold the state of the Model.
      */
-    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    boolean includeModels;
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    List<String> modelTypes;
 
     /**
      * The guarantee to use when applying the retention time.
      */
     Guarantee guarantee;
+
+    public List<String> getModelTypes() {
+        return modelTypes == null ? List.of() : modelTypes;
+    }
 
     /**
      * Uses the collection name as routing key to ensure consistent configuration.

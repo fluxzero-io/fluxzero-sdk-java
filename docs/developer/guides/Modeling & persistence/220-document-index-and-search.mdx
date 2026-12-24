@@ -892,12 +892,12 @@ If you write the same type to several collections, set the retention time per co
 <Tabs>
   <TabItem label="Java">
     ```java
-    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90));
+    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90)).join();
     ```
   </TabItem>
   <TabItem label="Kotlin">
     ```kotlin
-    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90))
+    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90)).join()
     ```
   </TabItem>
 </Tabs>
@@ -923,9 +923,10 @@ For a searchable, event-sourced model, use the search settings of the model:
 This only removes the model from search: you can still load it, and it becomes searchable again when it changes or when
 you call `graph.reindex()`. Until then, `loadCurrentModelState` fails, as it reads the document itself, and
 `@HandleDocument` methods that take a `Graph` do not receive the model, also not when one of its children changes. They
-do not see it as deleted either. Extend or disable retention before restoring a document that has already expired, or it
-is removed again. Before you switch such a model to `DOCUMENT` persistence only, disable retention with `"-"` and reindex
-it.
+do not see it as deleted either, if their application uses an SDK version that supports retention. Extend or disable
+retention before restoring a document that has already expired, or it is removed again. Before you switch such a model
+to `DOCUMENT` persistence only, disable retention with `"-"` in a separate deployment and reindex the models without a
+document.
 
 The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
 to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not

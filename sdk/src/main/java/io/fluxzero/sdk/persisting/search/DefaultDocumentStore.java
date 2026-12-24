@@ -51,6 +51,7 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.ModelNames;
 import io.fluxzero.sdk.modeling.SearchParameters;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
@@ -75,6 +76,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -296,7 +299,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         Class<?> targetModelType = model == null ? null : collection;
         String queryCollection = model != null && !EntityMetadata.of(collection).isSearchable()
                 ? NON_SEARCHABLE_MODEL_QUERY_PREFIX
-                  + io.fluxzero.sdk.modeling.ModelNames.name(collection, modelNamePrefix)
+                  + ModelNames.name(collection, modelNamePrefix)
                 : determineCollection(collection);
         return new DefaultSearch<>(
                 SearchQuery.builder().collection(queryCollection),
@@ -527,9 +530,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     private SetCollectionRetention createRetentionRequest(
             String collection, Duration retentionTime, Class<?> type) {
         if (retentionTime == null) {
-            return new SetCollectionRetention(collection, null, false, Guarantee.STORED);
+            return new SetCollectionRetention(collection, null, List.of(), Guarantee.STORED);
         }
-        boolean includeModels = false;
+        Set<String> modelTypes = new TreeSet<>();
         for (Class<?> candidate : Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream()).toList()) {
             EntityMetadata metadata = EntityMetadata.of(candidate);
             var configuration = metadata.rootConfiguration().orElse(null);
@@ -541,9 +544,12 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                         "Cannot set a retention time for collection %s: its documents hold the state of %s"
                                 .formatted(collection, candidate.getName()));
             }
-            includeModels |= metadata.isModel();
+            if (metadata.isModel()) {
+                modelTypes.add(ModelNames.name(candidate, modelNamePrefix));
+            }
         }
-        return new SetCollectionRetention(collection, retentionTime.getSeconds(), includeModels, Guarantee.STORED);
+        return new SetCollectionRetention(collection, retentionTime.getSeconds(), List.copyOf(modelTypes),
+                                          Guarantee.STORED);
     }
 
     private enum RetentionSource { ANNOTATION, EXPLICIT }
