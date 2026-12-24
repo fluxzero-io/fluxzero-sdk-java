@@ -55,6 +55,13 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     boolean includeDocumentVersion;
 
+    /**
+     * Report a live Model whose document has been removed as a Model without a document, instead of failing. Only
+     * suitable if the events of the Model are authoritative: otherwise the removed document held its state.
+     */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    boolean allowMissingDocument;
+
     public GetDocument(String id, String collection) {
         this(id, collection, false);
     }
@@ -67,9 +74,16 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
         this(id, collection, includeModelHead, verifyModelState, false);
     }
 
-    @ConstructorProperties({"id", "collection", "includeModelHead", "verifyModelState", "includeDocumentVersion"})
     public GetDocument(String id, String collection, boolean includeModelHead, boolean verifyModelState,
                        boolean includeDocumentVersion) {
+        this(id, collection, includeModelHead, verifyModelState, includeDocumentVersion, false);
+    }
+
+    @ConstructorProperties({"id", "collection", "includeModelHead", "verifyModelState", "includeDocumentVersion",
+            "allowMissingDocument"})
+    public GetDocument(String id, String collection, boolean includeModelHead, boolean verifyModelState,
+                       boolean includeDocumentVersion, boolean allowMissingDocument) {
+        this.allowMissingDocument = allowMissingDocument;
         this.includeDocumentVersion = includeDocumentVersion;
         this.id = id;
         this.collection = collection;

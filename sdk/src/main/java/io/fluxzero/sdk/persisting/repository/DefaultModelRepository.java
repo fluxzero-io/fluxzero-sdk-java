@@ -2182,8 +2182,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         awaited.forEach(type -> registerGraphProjection(type, false).join());
         var searchClient = client.getSearchClient();
         DocumentSerializer documents = documentStore.getSerializer();
+        // A removed document can only be restored if the events are authoritative.
+        boolean eventSourced = metadata.rootConfiguration().orElseThrow().eventSourced();
         for (int attempt = 0; attempt < 8; attempt++) {
-            var source = searchClient.fetchModelDocument(new GetDocument(modelId, collection, true, true));
+            var source = searchClient.fetchModelDocument(
+                    new GetDocument(modelId, collection, true, true, false, eventSourced));
             if (!source.isModelStateVerified()) {
                 throw new UnsupportedOperationException("Reindex requires verified Model source support");
             }

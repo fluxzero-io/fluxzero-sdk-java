@@ -24,6 +24,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.Tracker;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -171,6 +172,70 @@ public abstract class GraphReindexContract {
         }
     }
 
+    @ParameterizedTest @EnumSource(GraphProjectionMode.class)
+    void restoresARemovedSourceFromHistory(GraphProjectionMode mode) {
+        Class<?> type = type(mode);
+        try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .build(client("reindex-removed-" + UUID.randomUUID()))) {
+            app.apply(fc -> {
+                ((DefaultModelRepository) fc.modelRepository()).configureModelTypes(() -> List.of(type));
+                app.executeModelCommit(new Message(event(type, 1))).join();
+                app.executeModelCommit(new Message(event(type, 2))).join();
+                var removed = source(app, type);
+                var events = heads(app);
+                String collection = removed.getDocument().getCollection();
+                app.client().getSearchClient().delete("node", collection, Guarantee.STORED).join();
+                assertFalse(isAttested(app, type), "A removed document may not be attested without an explicit request");
+                var stale = new ReindexModel(removed.getDocument(), removed.getModelHead(),
+                        ModelDocumentProof.of(removed.getDocument(), removed.getModelHead()), null);
+                assertFalse(fc.client().getEventStoreClient().reindexModel(stale).join());
+
+                // The removed source was stored after this cutoff, which may not be mistaken for a completed reindex.
+                Tracker previous = Tracker.current.get();
+                Tracker.current.set(new Tracker("restore", MessageType.EVENT, null,
+                        ConsumerConfiguration.builder().name("restore").maxIndexExclusive(1L).build(), null));
+                try { Fluxzero.loadGraph("node", type).reindex(); }
+                finally { Tracker.current.set(previous); }
+                assertSource(app, type, source(app, type), events, 2);
+                assertEquals(removed.getDocument().getTimestamp(), source(app, type).getDocument().getTimestamp());
+                assertEquals(1, Fluxzero.search(type).match(2, "version").fetchAll().size());
+                if (mode == GraphProjectionMode.AWAIT) {
+                    assertEquals(1, Fluxzero.searchGraph(type).match(2, "version").fetchAll().size());
+                }
+                assertEquals(events.getStreams(), heads(app).getStreams());
+
+                app.executeModelCommit(new Message(event(type, 3))).join();
+                assertSource(app, type, source(app, type), heads(app), 3);
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void cannotRestoreARemovedDocumentThatHeldTheState() {
+        try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .build(client("reindex-document-" + UUID.randomUUID()))) {
+            app.apply(fc -> {
+                app.executeModelCommit(new Message(new PutDocument("node", 1))).join();
+                var graph = Fluxzero.loadGraph("node", ReindexDocument.class);
+                graph.reindex();
+                String collection = source(app, ReindexDocument.class).getDocument().getCollection();
+                app.client().getSearchClient().delete("node", collection, Guarantee.STORED).join();
+                assertThrows(Exception.class, graph::reindex);
+                assertTrue(app.client().getSearchClient().fetch(new GetDocument("node", collection)).isEmpty());
+                return null;
+            });
+        }
+    }
+
+    private static boolean isAttested(Fluxzero app, Class<?> type) {
+        try {
+            return source(app, type).isModelStateVerified();
+        } catch (Exception refused) {
+            return false;
+        }
+    }
+
     private static void assertSource(Fluxzero app, Class<?> type, GetDocumentResult source,
                                      GetModelEventsResult events, int version) {
         assertTrue(source.isModelStateVerified());
@@ -245,6 +310,11 @@ public abstract class GraphReindexContract {
     public record ReindexAsync(@EntityId String id, int version) { public java.time.Instant getTimestamp() { return java.time.Instant.ofEpochMilli(version); } }
     @Model(searchable = true, searchSettings = @SearchSettings(timestampPath = "timestamp"), graphProjection = @GraphProjection(mode = GraphProjectionMode.AWAIT))
     public record ReindexAwait(@EntityId String id, int version) { public java.time.Instant getTimestamp() { return java.time.Instant.ofEpochMilli(version); } }
+    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
+    public record ReindexDocument(@EntityId String id, int version) {}
+    public record PutDocument(String id, int version) {
+        @Apply ReindexDocument apply() { return new ReindexDocument(id, version); }
+    }
     public record PutLive(String id, int version) {
         @Apply ReindexLive apply(@jakarta.annotation.Nullable ReindexLive previous) { return new ReindexLive(id, version); }
     }

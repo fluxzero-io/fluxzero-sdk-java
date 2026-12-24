@@ -839,7 +839,8 @@ public interface Graph<T> {
     /**
      * Refreshes this Model node's canonical search source from current committed state, even on a historical view.
      * Descendants are selected separately by the caller. No business event, history, relationship or Model head changes.
-     * Staged changes in this Graph or handler are ignored. Missing/deleted Models are a no-op.
+     * Staged changes in this Graph or handler are ignored. Missing/deleted Models are a no-op. If the search document of
+     * an event-sourced Model has been removed, for example by retention, it is restored from complete event history.
      * <p>
      * A bounded consumer's fixed {@code maxIndexExclusive} is used to skip sources stored on/after its time cutoff,
      * before reconstructing the Model. Stop and drain old writers/materializations before choosing that cutoff;

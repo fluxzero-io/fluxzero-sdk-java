@@ -489,6 +489,9 @@ public class InMemorySearchStore implements SearchClient {
                 ? version.head() : null;
         SerializedDocument document = head == null ? null
                 : documents.get(asIdentifier(request.getCollection(), request.getId()));
+        if (request.isAllowMissingDocument() && document == null && head != null && !head.isDeleted()) {
+            return new GetDocumentResult(request.getRequestId(), null, null, request.isVerifyModelState());
+        }
         if (request.isVerifyModelState() && version != null && !Objects.equals(version.proof(), of(document, head))) {
             throw new IllegalStateException("Model document body no longer matches its durable version: " + request.getId()
                                             + "; use a Model commit to update state, not an ordinary document write");
@@ -584,16 +587,16 @@ public class InMemorySearchStore implements SearchClient {
         if (isErasedModel(document.getId())) { return null; }
         DirectDocumentVersion version = modelDocumentVersions.get(key);
         SerializedDocument current = documents.get(key);
-        if (version == null) {
-            if (current != null || request.getExpectedProof() != null || !request.getExpectedHead().isHistoryComplete()) {
-                return null;
-            }
+        if (version != null && (version.projection()
+                || version.head().getStateIndex() > request.getExpectedHead().getStateIndex() || version.head().isDeleted()
+                || !Objects.equals(version.head().getModelType(), request.getExpectedHead().getModelType()))) { return null; }
+        if (current == null) {
+            // The source was never written or has been removed. It can be created from complete history.
+            if (request.getExpectedProof() != null || !request.getExpectedHead().isHistoryComplete()) { return null; }
         } else {
-            if (version.projection() || version.head().getStateIndex() > request.getExpectedHead().getStateIndex()
-                || version.head().isDeleted() || !Objects.equals(version.head().getModelType(), request.getExpectedHead().getModelType())
-                || !Objects.equals(version.proof(), of(current, version.head()))) { return null; }
+            if (version == null || !Objects.equals(version.proof(), of(current, version.head()))) { return null; }
             Long stored = modelStorageIndices.get(key);
-            if (current != null && version.head().equals(request.getExpectedHead()) && request.getCutoff() != null && stored != null && stored >= request.getCutoff()) {
+            if (version.head().equals(request.getExpectedHead()) && request.getCutoff() != null && stored != null && stored >= request.getCutoff()) {
                 return () -> { };
             }
             if (!Objects.equals(request.getExpectedProof(), version.proof())) { return null; }

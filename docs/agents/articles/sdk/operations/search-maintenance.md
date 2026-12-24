@@ -92,7 +92,8 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
   collection from its source if that still exists.
 - For an event-sourced Model, only its search document is removed. `loadModel` and `loadGraph` still return the
   Model, but searches do not: it is also missing as a child from Graphs that `searchGraph` composes. Its document
-  returns when the Model changes; until then `graph.reindex()` fails for that Model. Configure it with
+  returns when the Model changes or after `graph.reindex()`. Disable or extend retention before restoring documents that
+  have already expired, as they are removed again otherwise. Configure it with
   `@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))` or with
   `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change. Stored Graph
   projections are not affected. A Model with only `DOCUMENT` persistence is rejected: its documents are its state.
