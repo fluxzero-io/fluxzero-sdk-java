@@ -54,6 +54,7 @@ import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchModelDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.common.api.search.constraints.AllConstraint;
 import io.fluxzero.common.api.search.constraints.AnyConstraint;
 import io.fluxzero.common.api.search.constraints.ContainsConstraint;
@@ -144,6 +145,7 @@ public class InMemorySearchStore implements SearchClient {
     private final List<BiConsumer<String, List<SerializedMessage>>> monitors = new CopyOnWriteArrayList<>();
     private final Set<String> collections = ConcurrentHashMap.newKeySet();
     private final Set<String> auditTrails = ConcurrentHashMap.newKeySet();
+    private final Map<String, Duration> collectionRetentions = new ConcurrentHashMap<>();
 
     @Getter
     @Setter
@@ -208,6 +210,10 @@ public class InMemorySearchStore implements SearchClient {
                         key, nextDocumentIndex.incrementAndGet()));
         updates.values().stream().map(SerializedDocument::getCollection).forEach(collections::add);
         storeMessages(updates);
+        if (!collectionRetentions.isEmpty()) {
+            updates.values().stream().map(SerializedDocument::getCollection).distinct()
+                    .forEach(this::removeExpiredDocuments);
+        }
         return CompletableFuture.completedFuture(null);
     }
 
@@ -977,6 +983,40 @@ public class InMemorySearchStore implements SearchClient {
             auditTrails.add(request.getCollection());
         }
         return CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Sets the retention time of a collection. Expired documents are removed immediately and on every later write to
+     * the collection.
+     */
+    @Override
+    public CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
+        if (request.getRetentionTimeInSeconds() == null) {
+            collectionRetentions.remove(request.getCollection());
+        } else {
+            collectionRetentions.put(request.getCollection(),
+                                     Duration.ofSeconds(request.getRetentionTimeInSeconds()));
+            removeExpiredDocuments(request.getCollection());
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
+    private void removeExpiredDocuments(String collection) {
+        Duration retention = collectionRetentions.get(collection);
+        if (retention == null) {
+            return;
+        }
+        long threshold = Fluxzero.currentTime().minus(retention).toEpochMilli();
+        documents.entrySet().removeIf(entry -> {
+            SerializedDocument document = entry.getValue();
+            if (!collection.equals(document.getCollection()) || document.getEnd() == null
+                || document.getEnd() >= threshold) {
+                return false;
+            }
+            documentIndices.remove(entry.getKey());
+            modelStorageIndices.remove(entry.getKey());
+            return true;
+        });
     }
 
     @Override

@@ -493,6 +493,30 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
     CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime);
 
     /**
+     * Sets how long documents are retained in the given collection, using {@link Guarantee#DEFAULT}. Pass {@code null}
+     * to retain documents indefinitely, which is the default.
+     * <p>
+     * Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the
+     * application is offline. The last value set wins, so applications sharing a collection should configure the same
+     * value. The setting remains when the collection is deleted.
+     * <p>
+     * Documents are removed some time after their end timestamp is older than the retention time. Documents without an
+     * end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it later does
+     * not restore them. The current documents of a {@link io.fluxzero.sdk.modeling.Model} are state rather than
+     * history, so Model types are rejected.
+     * <p>
+     * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
+     * if the connected Runtime does not support collection retention.
+     *
+     * @param collection    the collection name, or a type whose collection should be configured
+     * @param retentionTime the time to retain documents (at least one second), or {@code null} to disable retention
+     */
+    default CompletableFuture<Void> setRetentionTime(Object collection, Duration retentionTime) {
+        throw new UnsupportedOperationException(
+                getClass().getSimpleName() + " does not support collection retention");
+    }
+
+    /**
      * Resolves a given collection specifier to a collection name, using {@link ClientUtils#determineSearchCollection}.
      */
     default String determineCollection(@NonNull Object c) {

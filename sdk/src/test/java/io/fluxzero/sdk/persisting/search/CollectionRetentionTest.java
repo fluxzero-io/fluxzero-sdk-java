@@ -1,0 +1,190 @@
+/*
+ * Copyright (c) Fluxzero IP B.V. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
+package io.fluxzero.sdk.persisting.search;
+
+import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.api.search.SetCollectionRetention;
+import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.AsyncCompletionScope;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Model;
+import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
+import io.fluxzero.sdk.persisting.search.client.SearchClient;
+import io.fluxzero.sdk.test.TestFixture;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class CollectionRetentionTest {
+    private static final Instant now = Instant.parse("2026-01-31T00:00:00Z");
+
+    private final SearchClient searchClient = mock(SearchClient.class);
+    private DocumentStore subject;
+
+    @BeforeEach
+    void setUp() {
+        Client client = mock(Client.class);
+        when(client.getSearchClient()).thenReturn(searchClient);
+        when(client.forNamespace(anyString())).thenReturn(client);
+        when(searchClient.index(anyList(), any(), anyBoolean())).thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.bulkUpdate(any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.setCollectionRetention(any())).thenReturn(CompletableFuture.completedFuture(null));
+        subject = new DefaultDocumentStore(client, new JacksonSerializer(), mock(LocalDocumentHandlerRegistry.class));
+    }
+
+    @Test
+    void annotatedRetentionIsSentOnceOnFirstWrite() {
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        subject.index(new Minute("b", now), "b", Minute.class).join();
+        assertEquals(List.of(retention("minutes", Duration.ofDays(7), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void annotatedRetentionIsSentForCollectionsAndBulkUpdates() {
+        subject.index(List.of(new Minute("a", now)), "minutes", "id", "end", "end").join();
+        subject.bulkUpdate(List.of(new IndexDocument(new Disabled("a"), "a", "disabled", null, null)),
+                           Guarantee.STORED).join();
+        assertEquals(List.of(retention("minutes", Duration.ofDays(7), Guarantee.STORED),
+                             retention("disabled", null, Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void annotationDoesNotApplyToOtherCollections() {
+        subject.index(new Minute("a", now), "a", "hours").join();
+        assertEquals(List.of(), sentRetentions());
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        assertEquals(1, sentRetentions().size());
+    }
+
+    @Test
+    void typeWithoutRetentionLeavesTheCurrentSetting() {
+        subject.index(new Unspecified("a"), "a", "unspecified").join();
+        subject.index("text", "a", "minutes").join();
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void explicitRetentionTakesPrecedenceOverAnnotation() {
+        subject.setRetentionTime("minutes", Duration.ofDays(90)).join();
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        assertEquals(List.of(retention("minutes", Duration.ofDays(90), Guarantee.STORED)), sentRetentions());
+        subject.setRetentionTime(Minute.class, null).join();
+        assertEquals(retention("minutes", null, Guarantee.STORED), sentRetentions().getLast());
+    }
+
+    @Test
+    void failedAnnotatedRetentionDoesNotFailTheWrite() {
+        when(searchClient.setCollectionRetention(any())).thenReturn(
+                CompletableFuture.failedFuture(new UnsupportedOperationException("old runtime")));
+        assertDoesNotThrow(() -> AsyncCompletionScope.runAndAwaitBeforeCommit(
+                () -> subject.index(new Minute("a", now), "a", "minutes")));
+        verify(searchClient).index(anyList(), any(), anyBoolean());
+    }
+
+    @Test
+    void failedExplicitRetentionIsReported() {
+        when(searchClient.setCollectionRetention(any())).thenReturn(
+                CompletableFuture.failedFuture(new UnsupportedOperationException("old runtime")));
+        assertTrue(subject.setRetentionTime("minutes", Duration.ofDays(7)).isCompletedExceptionally());
+    }
+
+    @Test
+    void invalidRetentionIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime("minutes", Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(Task.class, Duration.ofDays(7)));
+        var failure = assertThrows(DocumentStoreException.class,
+                                   () -> subject.index(new Invalid("a"), "a", Invalid.class));
+        assertTrue(failure.getCause().getMessage().contains("7 days"));
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void localStoreRemovesExpiredDocuments() {
+        assertExpiredDocumentsAreRemoved(TestFixture.create());
+    }
+
+    @Test
+    void asyncFixtureRemovesExpiredDocuments() {
+        assertExpiredDocumentsAreRemoved(TestFixture.createAsync());
+    }
+
+    private static void assertExpiredDocumentsAreRemoved(TestFixture fixture) {
+        Instant expired = now.minus(Duration.ofDays(8)), boundary = now.minus(Duration.ofDays(7));
+        fixture.atFixedTime(now)
+                .givenDocument(new Minute("expired", expired), "expired", "history", expired)
+                .givenDocument(new Minute("boundary", boundary), "boundary", "history", boundary)
+                .givenDocument(new Minute("open", null), "open", "history", null)
+                .whenExecuting(fc -> fc.documentStore().setRetentionTime("history", Duration.ofDays(7)).join())
+                .expectThat(fc -> assertEquals(
+                        List.of("boundary", "open"),
+                        Fluxzero.search("history").fetchAll(Minute.class).stream().map(Minute::id).sorted().toList()));
+    }
+
+    private List<Retention> sentRetentions() {
+        var captor = ArgumentCaptor.forClass(SetCollectionRetention.class);
+        verify(searchClient, atLeast(0)).setCollectionRetention(captor.capture());
+        return captor.getAllValues().stream().map(r -> new Retention(
+                r.getCollection(), r.getRetentionTimeInSeconds(), r.getGuarantee())).toList();
+    }
+
+    private static Retention retention(String collection, Duration time, Guarantee guarantee) {
+        return new Retention(collection, time == null ? null : time.getSeconds(), guarantee);
+    }
+
+    private record Retention(String collection, Long seconds, Guarantee guarantee) {
+    }
+
+    @Searchable(collection = "minutes", timestampPath = "end", retention = "P7D")
+    record Minute(@EntityId String id, Instant end) {
+    }
+
+    @Searchable(collection = "disabled", retention = "-")
+    record Disabled(@EntityId String id) {
+    }
+
+    @Searchable(collection = "unspecified")
+    record Unspecified(@EntityId String id) {
+    }
+
+    @Searchable(collection = "invalid", retention = "7 days")
+    record Invalid(@EntityId String id) {
+    }
+
+    @Model
+    record Task(@EntityId String id) {
+    }
+}

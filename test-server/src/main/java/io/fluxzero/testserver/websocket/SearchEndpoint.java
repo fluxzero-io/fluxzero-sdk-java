@@ -286,6 +286,11 @@ public class SearchEndpoint extends WebsocketEndpoint {
     }
 
     @Handle
+    CompletableFuture<Void> handle(SetCollectionRetention request) {
+        return store.setCollectionRetention(request);
+    }
+
+    @Handle
     GetFacetStatsResult handle(GetFacetStats request) {
         try {
             return new GetFacetStatsResult(request.getRequestId(), store.fetchFacetStats(request.getQuery()));

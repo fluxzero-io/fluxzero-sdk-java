@@ -37,6 +37,7 @@ import io.fluxzero.common.api.search.SearchModelDocuments;
 import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.persisting.search.SearchHit;
 
@@ -287,6 +288,17 @@ public interface SearchClient extends AutoCloseable {
      * @return a future that completes according to the selected delivery guarantee
      */
     CompletableFuture<Void> createAuditTrail(CreateAuditTrail request);
+
+    /**
+     * Sets how long documents are retained in a search collection.
+     *
+     * @param request a request object specifying the collection and its retention time
+     * @return a future that completes according to the selected delivery guarantee
+     */
+    default CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                getClass().getSimpleName() + " does not support collection retention"));
+    }
 
     /**
      * Deletes an entire document collection and all its contents.

@@ -61,6 +61,36 @@ any dependent public query or socket snapshot.
 history is pruned according to its retention. A null retention delegates retention choice to the runtime. Treat audit
 retention as a data-governance decision and do not copy a platform default into application assumptions.
 
+## Collection retention
+
+An ordinary, mutable collection keeps its documents until they are deleted. Set a retention time to let the Runtime
+remove old documents, also while the application is offline:
+
+```java
+@Searchable(collection = "minutes", timestampPath = "start", endPath = "end", retention = "P7D")
+record MinuteWindow(@EntityId String id, Instant start, Instant end) {
+}
+
+// In code, for example when the same type is written to several collections. Call this at startup.
+documents.setRetentionTime("hours", Duration.ofDays(90)).join();
+documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)).join();
+```
+
+- The Runtime stores one value per namespace and collection. The last value set wins, so applications that share a
+  collection must configure the same value. The value survives deletion of the collection.
+- The annotated value is sent once per application instance, on the first write of that type to its annotated
+  collection, unless that instance already called `setRetentionTime` for it. It does not apply when the type is written
+  to another collection.
+- Removing `retention` from the annotation leaves the stored value in place. Use `"-"`, or
+  `setRetentionTime(collection, null)`, to disable retention.
+- Documents are removed periodically once their end timestamp is older than the retention time. Without an `endPath`
+  the end equals the start timestamp. Documents without an end timestamp are kept.
+- Reducing retention permanently deletes older documents. Increasing it later does not restore them; rebuild the
+  collection from its source if that still exists.
+- Model types are rejected: their current documents are state, not history.
+- This requires a Runtime that supports collection retention. On an older one `setRetentionTime` fails; an annotated
+  value is logged as an error and does not affect writes.
+
 Deleting a search collection is not complete domain-data deletion. To remove a persisted Model including its
 events, snapshot, relationships, and searchable representation, use Model deletion instead.
 

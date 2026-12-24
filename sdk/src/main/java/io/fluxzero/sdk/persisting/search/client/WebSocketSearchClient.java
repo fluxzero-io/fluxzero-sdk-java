@@ -328,4 +328,11 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
                 ? new CreateAuditTrail(request.getCollection(), request.getRetentionTimeInSeconds(),
                                        resolveGuarantee(Guarantee.DEFAULT)) : request);
     }
+
+    @Override
+    public CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
+        return sendCommand(request.getGuarantee() == Guarantee.DEFAULT
+                ? new SetCollectionRetention(request.getCollection(), request.getRetentionTimeInSeconds(),
+                                             resolveGuarantee(Guarantee.DEFAULT)) : request);
+    }
 }

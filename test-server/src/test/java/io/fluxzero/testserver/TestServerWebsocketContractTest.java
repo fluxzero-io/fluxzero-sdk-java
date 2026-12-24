@@ -53,6 +53,7 @@ import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.api.search.SearchDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.common.api.tracking.ClaimSegmentResult;
 import io.fluxzero.common.api.tracking.MessageBatch;
 import io.fluxzero.common.api.tracking.Position;
@@ -1031,6 +1032,7 @@ class TestServerWebsocketContractTest {
             String collection = "collection-" + UUID.randomUUID();
             String movedCollection = collection + "-moved";
             String auditTrail = collection + "-audit";
+            String retained = collection + "-retained";
             SearchQuery query = SearchQuery.builder().collection(collection).build();
             SerializedDocument doc1 = document("doc-1", collection, "alpha", Set.of(new FacetEntry("kind", "primary")));
             SerializedDocument doc2 = document("doc-2", collection, "beta", Set.of(new FacetEntry("kind", "primary")));
@@ -1041,6 +1043,15 @@ class TestServerWebsocketContractTest {
 
             assertTrue(search.documentExists(new HasDocument("doc-1", collection)));
             assertEquals("doc-1", search.fetch(new GetDocument("doc-1", collection)).orElseThrow().getId());
+
+            await(search.setCollectionRetention(new SetCollectionRetention(retained, 60L, STORED)));
+            await(search.index(List.of(
+                    document("expired", retained, "alpha", Set.of()).toBuilder().timestamp(1L).end(1L).build(),
+                    document("open", retained, "alpha", Set.of()).toBuilder().end(null).build()), STORED, false));
+            assertFalse(search.documentExists(new HasDocument("expired", retained)));
+            assertTrue(search.documentExists(new HasDocument("open", retained)));
+            await(search.deleteCollection(retained, STORED));
+
             assertEquals(2, search.fetch(new GetDocuments(List.of("doc-1", "doc-2", "missing"), collection)).size());
             assertEquals(List.of("doc-1", "doc-2"), search.search(SearchDocuments.builder().query(query).build(), 100)
                     .map(SearchHit::getValue).map(SerializedDocument::getId).sorted().toList());

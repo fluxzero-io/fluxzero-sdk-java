@@ -3461,13 +3461,15 @@
     {
       "path": "/docs/sdk/operations/search-maintenance",
       "title": "Search Document And Collection Maintenance",
-      "summary": "Delete or move targeted documents, apply bulk updates, delete a collection, and configure searchable audit retention through DocumentStore and Search.",
+      "summary": "Delete or move targeted documents, apply bulk updates, delete a collection, and configure collection and audit retention through DocumentStore and Search.",
       "source": "articles/sdk/operations/search-maintenance.md",
       "symbols": [
         "DocumentStore.deleteDocument",
         "DocumentStore.moveDocument",
         "DocumentStore.deleteCollection",
         "DocumentStore.createAuditTrail",
+        "DocumentStore.setRetentionTime",
+        "Searchable.retention",
         "Search.delete()",
         "Search.move(Object)",
         "BulkUpdateBuilder",

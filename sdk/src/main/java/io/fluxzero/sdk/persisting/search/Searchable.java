@@ -91,4 +91,19 @@ public @interface Searchable {
      * to model data that is valid between two moments in time. If left empty, the start timestamp is also used as the end.
      */
     String endPath() default "";
+
+    /**
+     * How long documents in this type's {@link #collection()} are retained, as an ISO-8601 duration such as
+     * {@code "P7D"}. Documents are removed some time after their end timestamp is older than this duration. Documents
+     * without an end timestamp are kept.
+     * <p>
+     * This is shorthand for {@link DocumentStore#setRetentionTime(Object, java.time.Duration)}. The value is sent once
+     * per application instance, when the first document of this type is written to the annotated collection, unless that
+     * instance already set a retention time for the collection explicitly. The last value set by any instance wins.
+     * Writing this type to another collection does not affect that collection.
+     * <p>
+     * If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured
+     * value does <em>not</em> disable retention. Use {@code "-"} to disable it.
+     */
+    String retention() default "";
 }

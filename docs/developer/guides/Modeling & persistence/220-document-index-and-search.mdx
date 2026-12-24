@@ -866,6 +866,46 @@ To remove documents from the index:
   </TabItem>
 </Tabs>
 
+### Removing old documents automatically
+
+Set a retention time to let Fluxzero remove documents some time after their end timestamp has passed, even while your
+application is offline:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    @Searchable(collection = "minutes", timestampPath = "start", endPath = "end", retention = "P7D")
+    public record MinuteWindow(@EntityId String id, Instant start, Instant end) {
+    }
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    @Searchable(collection = "minutes", timestampPath = "start", endPath = "end", retention = "P7D")
+    data class MinuteWindow(@EntityId val id: String, val start: Instant, val end: Instant)
+    ```
+  </TabItem>
+</Tabs>
+
+If you write the same type to several collections, set the retention time per collection when your application starts:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90));
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90))
+    ```
+  </TabItem>
+</Tabs>
+
+The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
+to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not
+bring them back.
+
 ---
 
 ## Summary

@@ -38,16 +38,20 @@ import io.fluxzero.common.api.search.SearchModelDocuments;
 import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocumentIfNotExists;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.search.ModelGraphDocumentManifest;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
+import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.SearchParameters;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
@@ -62,6 +66,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -70,7 +75,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -99,6 +106,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     private final String modelNamePrefix;
     private volatile Supplier<ModelRepository> modelRepositorySupplier = () -> null;
     private volatile Supplier<List<Class<?>>> modelTypesSupplier = List::of;
+    private final Map<Class<?>, Optional<AnnotatedRetention>> annotatedRetentions = new ConcurrentHashMap<>();
+    private final Set<String> configuredRetentions = ConcurrentHashMap.newKeySet();
 
     public DefaultDocumentStore(
             Client client,
@@ -183,6 +192,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                                          boolean ifNotExists) {
         try {
             object = object instanceof Entity<?> e ? e.get() : object;
+            applyAnnotatedRetention(object, collection);
             return AsyncCompletionScope.register(getSearchClient().index(List.of(serializer.toDocument(object, id.toString(),
                                                                          determineCollection(collection), begin, end,
                                                                          metadata)),
@@ -201,6 +211,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                         this, v, collection, idPath, beginPath, endPath)
                 .ifNotExists(ifNotExists).toDocument()).toList();
         try {
+            objects.forEach(object -> applyAnnotatedRetention(object, collection));
             return documents.isEmpty() ? CompletableFuture.completedFuture(null)
                     : AsyncCompletionScope.register(getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists));
         } catch (Exception e) {
@@ -221,6 +232,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                         (Function) idFunction, (Function) beginFunction, (Function) endFunction)
                 .ifNotExists(ifNotExists).toDocument()).toList();
         try {
+            objects.forEach(object -> applyAnnotatedRetention(object, collection));
             return documents.isEmpty() ? CompletableFuture.completedFuture(null)
                     : AsyncCompletionScope.register(getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists));
         } catch (Exception e) {
@@ -232,6 +244,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> bulkUpdate(Collection<? extends BulkUpdate> updates, Guarantee guarantee) {
         try {
+            updates.forEach(update -> {
+                if (update instanceof IndexDocument u) {
+                    applyAnnotatedRetention(u.getObject(), u.getCollection());
+                } else if (update instanceof IndexDocumentIfNotExists u) {
+                    applyAnnotatedRetention(u.getObject(), u.getCollection());
+                }
+            });
             return updates.isEmpty() ? CompletableFuture.completedFuture(null) : AsyncCompletionScope.register(getSearchClient()
                     .bulkUpdate(updates.stream().map(this::serializeAction)
                                         .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()),
@@ -446,6 +465,77 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                             retentionTime).map(Duration::getSeconds).orElse(null), defaultGuarantee)));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not create audit trail %s", collection), e);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> setRetentionTime(@NonNull Object collection, Duration retentionTime) {
+        if (retentionTime != null && retentionTime.getSeconds() < 1) {
+            throw new IllegalArgumentException("Retention time should be at least one second: " + retentionTime);
+        }
+        if (ReflectionUtils.ifClass(collection) instanceof Class<?> type && EntityMetadata.of(type).isModel()) {
+            throw new IllegalArgumentException(
+                    "Cannot set a retention time for the current documents of Model " + type.getName());
+        }
+        String name = determineCollection(collection);
+        configuredRetentions.add(name);
+        try {
+            return AsyncCompletionScope.register(sendRetention(name, retentionTime, defaultGuarantee));
+        } catch (Exception e) {
+            throw new DocumentStoreException(format("Could not set retention time of collection %s", collection), e);
+        }
+    }
+
+    /**
+     * Sends the retention declared by the object's type once, when it is written to the annotated collection. A failure
+     * to do so is logged and never fails the write itself.
+     */
+    private void applyAnnotatedRetention(Object object, Object collection) {
+        AnnotatedRetention retention = object == null ? null : annotatedRetentions.computeIfAbsent(
+                object instanceof Entity<?> e ? e.type() : object.getClass(), AnnotatedRetention::forType).orElse(null);
+        if (retention == null || !retention.collection().equals(determineCollection(collection))
+            || !configuredRetentions.add(retention.collection())) {
+            return;
+        }
+        AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> {
+            try {
+                return sendRetention(retention.collection(), retention.time(), Guarantee.STORED);
+            } catch (Exception e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        }).exceptionally(e -> {
+            log.error("Could not set the annotated retention time of collection {}. Its current retention remains.",
+                      retention.collection(), e);
+            return null;
+        }));
+    }
+
+    private CompletableFuture<Void> sendRetention(String collection, Duration retentionTime, Guarantee guarantee) {
+        return getSearchClient().setCollectionRetention(new SetCollectionRetention(
+                collection, retentionTime == null ? null : retentionTime.getSeconds(), guarantee));
+    }
+
+    private record AnnotatedRetention(String collection, Duration time) {
+        static Optional<AnnotatedRetention> forType(Class<?> type) {
+            SearchParameters parameters = ClientUtils.getSearchParameters(type);
+            String value = parameters.getRetention();
+            if (value == null || value.isBlank()) {
+                return Optional.empty();
+            }
+            if (value.equals("-")) {
+                return Optional.of(new AnnotatedRetention(parameters.getCollection(), null));
+            }
+            try {
+                Duration time = Duration.parse(value);
+                if (time.getSeconds() >= 1) {
+                    return Optional.of(new AnnotatedRetention(parameters.getCollection(), time));
+                }
+            } catch (DateTimeParseException ignored) {
+                // reported below
+            }
+            throw new IllegalArgumentException(
+                    "@Searchable retention of %s should be an ISO-8601 duration of at least one second, or \"-\": %s"
+                            .formatted(type.getName(), value));
         }
     }
 
