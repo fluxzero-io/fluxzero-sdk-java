@@ -57,10 +57,21 @@ import java.lang.annotation.Target;
  * Collection elements must be non-null and each persisted model identity may occur only once. Use
  * values read through an injected Graph to retain their expected revisions when promoting dynamic reads to writes;
  * previously unseen returned identities remain create-if-absent, not blind upserts. Later substeps see earlier
- * dynamic writes in the same atomic commit. Use
- * {@link io.fluxzero.sdk.modeling.Graph#delete()} for deletion instead of a null collection element. A {@code void}
- * apply is invalid for a model. Legacy mutable entities inside aggregates may continue to use {@code void}, although
- * immutable return values are strongly preferred.
+ * dynamic writes in the same atomic commit. A {@code void} apply is invalid for a model, as are other wrappers of
+ * models such as {@code Stream}, {@code Optional} and arrays: an update with only such an apply is refused. Legacy
+ * mutable entities inside aggregates may continue to use {@code void}, although immutable return values are strongly
+ * preferred.
+ * <p>
+ * An apply may also return a changed {@link io.fluxzero.sdk.modeling.Graph}, or a collection of them. A Graph returned
+ * by {@link io.fluxzero.sdk.modeling.Graph#delete()} deletes its model, which is how one apply deletes several models;
+ * one returned by {@link io.fluxzero.sdk.modeling.Graph#update(java.util.function.UnaryOperator)} stores the new value.
+ * A Graph that was not changed contributes nothing. The changes join the same commit, under the one applied event, and
+ * use the revision that was read. The Graph must come from this evaluation, normally through an injected Graph, and
+ * cannot be the result of {@code Graph.apply}. Declare {@code Collection<Graph<?>>} to change several model types and
+ * {@code Collection<Object>} to mix models and Graphs. Inject the Graph if the declared result does not name
+ * {@code Graph}, because a Graph that such an apply loads itself may start from a cached model and miss recent
+ * relationship changes. To change another model than its own, declare such an apply on the update rather than on a
+ * model. Every application that rebuilds these models needs an SDK version that supports Graph results.
  * <p>
  * When an update has applicable applies on both its payload type and an independently stored model, payload applies
  * run first. Model applies then receive the complete intermediate state produced by all payload applies, including a
@@ -147,7 +158,15 @@ import java.lang.annotation.Target;
  * }
  * }</pre>
  *
- * <h3>4. Defining apply methods inside the entity class</h3>
+ * <h3>4. Deleting several models</h3>
+ * <pre>{@code
+ * @Apply
+ * List<Graph<Shipment>> apply(Graph<Order> order) {
+ *     return order.children(Shipment.class).stream().map(Graph::delete).toList();
+ * }
+ * }</pre>
+ *
+ * <h3>5. Defining apply methods inside the entity class</h3>
  * <pre>{@code
  * @Apply
  * static Product create(CreateProduct update) {

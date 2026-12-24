@@ -626,13 +626,31 @@ public final class MutationPlan {
         }
     }
 
+    /**
+     * Returns an apply that makes the update unusable for Models because it can only return an unsupported result, or
+     * {@code null} if there is none or if another apply handles the update.
+     */
+    static EntityMetadata.HandlerMethod unsupportedApply(Collection<EntityMetadata.HandlerMethod> handlers) {
+        EntityMetadata.HandlerMethod result = null;
+        for (EntityMetadata.HandlerMethod handler : handlers) {
+            if (handler.kind() != EntityMetadata.HandlerKind.APPLY) {
+                continue;
+            }
+            if (!handler.unsupportedApplyResult()) {
+                return null;
+            }
+            result = result == null ? handler : result;
+        }
+        return result;
+    }
+
     static List<?> applyResults(EntityMetadata.HandlerMethod handler, Object result) {
-        if (!handler.collectionApplyResult()) {
+        if (!handler.collectionApplyResult() || result instanceof Graph<?>) {
             return Collections.singletonList(result);
         }
         if (result == null) {
             throw new IllegalStateException(
-                    "Apply %s returned null instead of a model collection"
+                    "Apply %s returned null instead of a model collection or Graph; use Graph.delete() for deletion"
                             .formatted(handler.executable().toGenericString()));
         }
         if (!(result instanceof Collection<?> values)) {
@@ -645,13 +663,51 @@ public final class MutationPlan {
         for (Object value : values) {
             if (value == null) {
                 throw new IllegalStateException(
-                        "Apply %s returned a null model at collection index %d; use Graph.delete() for deletion"
+                        "Apply %s returned a null model at collection index %d; return Graphs and use Graph.delete() for deletion"
                                 .formatted(handler.executable().toGenericString(), index));
             }
             snapshot.add(value);
             index++;
         }
         return snapshot;
+    }
+
+    /** Returns the changes staged on a returned Graph. A Graph without any contributes nothing. */
+    static List<GraphMutation> applyResults(EntityMetadata.HandlerMethod handler, Graph<?> result, int resultIndex) {
+        String position = handler.collectionApplyResult() ? " at index " + resultIndex : "";
+        if (!(result instanceof GraphView<?>)) {
+            throw new IllegalStateException("Apply %s returned %s%s, which is not a Graph loaded by Fluxzero".formatted(
+                    handler.executable().toGenericString(), result.getClass().getName(), position));
+        }
+        if (Graphs.isApplyResult(result)) {
+            throw new IllegalStateException(
+                    "Apply %s returned the result of Graph.apply%s; use Graph.update() or Graph.delete()"
+                            .formatted(handler.executable().toGenericString(), position));
+        }
+        List<GraphMutation> changes = Graphs.stagedChanges(result);
+        for (GraphMutation change : changes) {
+            if (!EntityMetadata.of(change.modelType()).isModel()) {
+                throw new IllegalStateException(
+                        "Apply %s returned a Graph%s that changes %s, which is not annotated with @Model".formatted(
+                                handler.executable().toGenericString(), position, change.modelType().getName()));
+            }
+            Class<?> changedType = change.preview() == null ? change.modelType() : change.preview().getClass();
+            // Reconstruction finds an apply on the update or on the changed Model, and through its declared types.
+            // A change outside these could not be replayed.
+            if (handler.modelHandler() && !handler.executable().getDeclaringClass().isAssignableFrom(changedType)) {
+                throw new IllegalStateException(
+                        "Apply %s of a Model returned a Graph%s that changes %s; declare the @Apply on the update instead"
+                                .formatted(handler.executable().toGenericString(), position, changedType.getName()));
+            }
+            if (!handler.dynamicApplyResult() && !handler.targetModelTypes().getFirst().isAssignableFrom(changedType)) {
+                throw new IllegalStateException(
+                        "Apply %s returned a Graph%s that changes %s instead of %s; declare Graph<?> to change several types"
+                                .formatted(handler.executable().toGenericString(), position,
+                                           change.modelType().getName(),
+                                           handler.targetModelTypes().getFirst().getName()));
+            }
+        }
+        return changes;
     }
 
     static Class<?> applyTargetType(
@@ -1014,7 +1070,11 @@ public final class MutationPlan {
                 boolean commit = false;
                 boolean automatic = true;
                 LinkedHashSet<ModelCommitPolicy> policies = new LinkedHashSet<>();
-                for (EntityMetadata.HandlerMethod handler : inspectHandlers(payloadType, explicitType)) {
+                List<EntityMetadata.HandlerMethod> handlers = inspectHandlers(payloadType, explicitType);
+                // An unsupported result still claims the update, so that handling it reports the mistake.
+                EntityMetadata.HandlerMethod unsupported = unsupportedApply(handlers);
+                commit |= unsupported != null && automaticHandlingEnabled(unsupported);
+                for (EntityMetadata.HandlerMethod handler : handlers) {
                     if (handler.kind() == EntityMetadata.HandlerKind.APPLY) {
                         commit |= handler.hasApplyResult();
                         if (handler.hasApplyResult()) {
