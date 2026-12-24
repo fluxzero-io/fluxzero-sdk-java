@@ -66,9 +66,10 @@ public @interface SearchSettings {
      * while its document is missing. SDK versions without this setting report the Model as deleted to such methods, so
      * upgrade those applications first.
      * <p>
-     * The value is sent once per application instance and namespace, when a Model of this type is first committed or
-     * reindexed. It follows the same rules as {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: the
-     * last value set wins, an empty value leaves the current setting in place, and {@code "-"} disables retention.
+     * The value is sent when a Model of this type is first committed or reindexed. It follows the same rules as
+     * {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: every application instance sends one value per
+     * collection and namespace, the last value set wins, an empty value leaves the current setting in place, and
+     * {@code "-"} disables retention.
      */
     String retention() default "";
 }

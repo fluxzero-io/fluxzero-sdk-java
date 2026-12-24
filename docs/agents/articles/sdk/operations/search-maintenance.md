@@ -89,9 +89,9 @@ Rules for every collection:
   collection from its source if that still exists.
 - During a rolling deployment, an old instance may still send its old annotated value, which then stays in place. To
   extend or disable retention, change the annotation, and call `setRetentionTime` once all old instances have stopped.
-- The annotated value is sent once per application instance and namespace, on the first write of that type (or the first
-  commit or reindex of a Model) to its annotated collection, unless that instance already called `setRetentionTime` for
-  it. It does not apply when the type is written to another collection.
+- Each application instance sends one annotated value per collection and namespace: that of the first type written to
+  its annotated collection (for a Model, the first commit or reindex), unless the instance already called
+  `setRetentionTime` for it. It does not apply when the type is written to another collection.
 - Removing `retention` from the annotation leaves the stored value in place. Use `"-"`, or
   `setRetentionTime(collection, null)`, to disable retention.
 - Deleting the collection also removes the value. The instance that deleted it sends an annotated value again on its

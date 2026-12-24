@@ -101,10 +101,10 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
      */
     @Override
     public Object withoutModelIdentifiers() {
-        return new Metric(collection, includeModelHead, verifyModelState, includeDocumentVersion);
+        return new Metric(collection, includeModelHead, verifyModelState, includeDocumentVersion, allowMissingDocument);
     }
 
     /** One document read, without the document it reads. */
     public record Metric(String collection, boolean includeModelHead, boolean verifyModelState,
-                         boolean includeDocumentVersion) {}
+                         boolean includeDocumentVersion, boolean allowMissingDocument) {}
 }

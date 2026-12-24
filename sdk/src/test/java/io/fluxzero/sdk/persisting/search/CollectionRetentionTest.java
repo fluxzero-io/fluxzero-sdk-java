@@ -261,6 +261,35 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void typesWithoutRetentionDoNotRequireTheirCollection() {
+        subject.index(new Unresolved("a"), "a", "elsewhere", now).join();
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Searchable(collection = "${not.set}")
+    record Unresolved(String id) {
+    }
+
+    @Searchable
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @interface Temporary {
+        String collection() default "temporary";
+
+        String retention() default "P1D";
+    }
+
+    @Temporary(retention = "P2D")
+    record Composed(String id) {
+    }
+
+    @Test
+    void retentionOfAComposedAnnotationIsUsed() {
+        subject.index(new Composed("a"), "a", "temporary").join();
+        assertEquals(List.of(Duration.ofDays(2).getSeconds()), sentRequests().stream()
+                .map(SetCollectionRetention::getRetentionTimeInSeconds).toList());
+    }
+
+    @Test
     void reindexSendsAnnotatedRetentionToo() {
         TestFixture.create().withProperty("task.retention", "P7D").atFixedTime(now)
                 .givenCommands(new CreateConfigurable("a", now))

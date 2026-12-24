@@ -26,6 +26,7 @@ import lombok.With;
 
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.Map;
 
 /**
  * Represents configuration options extracted from the
@@ -45,7 +46,6 @@ import java.time.format.DateTimeParseException;
  *       ordinary documents use the simple class name and Models use their resolved logical name.</li>
  *   <li>{@code timestampPath} – expression to extract the primary timestamp (start time) from the object.</li>
  *   <li>{@code endPath} – expression to extract the end timestamp (for ranged entities) from the object.</li>
- *   <li>{@code retention} – how long documents are retained in the collection.</li>
  * </ul>
  *
  * @see io.fluxzero.sdk.persisting.search.Searchable
@@ -88,13 +88,6 @@ public class SearchParameters implements Substitutable<SearchParameters> {
     String endPath;
 
     /**
-     * Optional time to retain documents in the collection, as an ISO-8601 duration. A value of {@code "-"} disables
-     * retention. If unspecified, the collection keeps its current setting. Property placeholders are only resolved when
-     * the value is sent, so that reading documents does not require them.
-     */
-    String retention;
-
-    /**
      * Resolves the effective search configuration for a model or searchable document type.
      *
      * <p>Models own their direct-document projection through {@link Model#searchSettings()}; other document types continue
@@ -115,18 +108,31 @@ public class SearchParameters implements Substitutable<SearchParameters> {
                             ? io.fluxzero.common.api.modeling.ModelDocumentMutation.privateModelDocumentCollection(
                                     ModelNames.name(type, prefix))
                             : model.resolvedCollection(type, prefix),
-                    model.timestampPath(), model.endPath(), model.retention());
+                    model.timestampPath(), model.endPath());
         }
         return io.fluxzero.common.reflection.ReflectionUtils
                 .getAnnotationAs(type, Searchable.class, SearchParameters.class)
                 .map(SearchParameters::substituteProperties)
                 .map(parameters -> parameters.getCollection() == null
                         ? parameters.withCollection(type.getSimpleName()) : parameters)
-                .orElseGet(() -> new SearchParameters(true, type.getSimpleName(), null, null, null));
+                .orElseGet(() -> new SearchParameters(true, type.getSimpleName(), null, null));
     }
 
     /**
-     * Parses a {@link #retention} value, returning {@code null} if it disables retention.
+     * Returns the retention time declared by a type without resolving its properties, or an empty string if there is
+     * none.
+     */
+    public static String declaredRetention(Class<?> type) {
+        return EntityMetadata.rootConfiguration(type)
+                .filter(configuration -> configuration.kind() == EntityMetadata.RootKind.MODEL)
+                .map(EntityMetadata.RootConfiguration::retention)
+                .or(() -> io.fluxzero.common.reflection.ReflectionUtils
+                        .getAnnotationAs(type, Searchable.class, Map.class)
+                        .map(attributes -> (String) attributes.get("retention"))).orElse("");
+    }
+
+    /**
+     * Parses a declared retention time, returning {@code null} if it disables retention.
      */
     public static Duration parseRetention(@NonNull String value) {
         if (value.equals("-")) {
