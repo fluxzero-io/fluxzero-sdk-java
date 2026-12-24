@@ -120,7 +120,7 @@ public class SearchParameters implements Substitutable<SearchParameters> {
 
     /**
      * Returns the retention time declared by a type without resolving its properties, or an empty string if there is
-     * none.
+     * none. For internal use.
      */
     public static String declaredRetention(Class<?> type) {
         return EntityMetadata.rootConfiguration(type)
@@ -132,7 +132,7 @@ public class SearchParameters implements Substitutable<SearchParameters> {
     }
 
     /**
-     * Parses a declared retention time, returning {@code null} if it disables retention.
+     * Parses a declared retention time, returning {@code null} if it disables retention. For internal use.
      */
     public static Duration parseRetention(@NonNull String value) {
         if (value.equals("-")) {

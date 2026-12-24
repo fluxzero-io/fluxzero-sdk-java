@@ -1033,7 +1033,7 @@ public class InMemorySearchStore implements SearchClient {
 
     private boolean holdsModelState(String key, List<String> eventSourcedTypes) {
         DirectDocumentVersion version = modelDocumentVersions.get(key);
-        return version != null && !version.projection()
+        return version != null && !version.projection() && !version.head().isDeleted()
                && !(version.head().isHistoryComplete() && eventSourcedTypes.contains(version.head().getModelType()));
     }
 
@@ -1397,22 +1397,18 @@ public class InMemorySearchStore implements SearchClient {
             if (root != null) {
                 root = effectiveModelSource(root);
             }
-            DirectDocumentVersion source = modelDocumentVersions.get(
-                    asIdentifier(configuration.getRootCollection(), rootId));
-            if (root == null && source != null && !source.projection() && !source.head().isDeleted()) {
-                // Only the document of the Model has been removed, for example by retention. Its Graph cannot be
-                // updated and may hold data that has been erased since. It returns with the document.
-                documents.remove(projectionKey);
-                modelGraphProjectionStateIndices.put(projectionKey, stateIndex);
-                continue;
-            }
             if (root == null) {
                 SerializedDocument previous = documents.remove(projectionKey);
                 modelGraphProjectionStateIndices.put(
                         projectionKey,
                         stateIndex);
-                if (previous != null
-                    || !hasGraphTombstone(configuration.getCollection(), rootId)) {
+                // If only the document of the Model has been removed, for example by retention, its Graph cannot be
+                // updated and may hold data that has been erased since. It returns with the document.
+                DirectDocumentVersion source = modelDocumentVersions.get(
+                        asIdentifier(configuration.getRootCollection(), rootId));
+                boolean modelRemains = source != null && !source.projection() && !source.head().isDeleted();
+                if (!modelRemains && (previous != null
+                    || !hasGraphTombstone(configuration.getCollection(), rootId))) {
                     tombstones.add(asGraphTombstone(
                             rootId, configuration.getRootModelType(), stateIndex,
                             previous == null ? null
