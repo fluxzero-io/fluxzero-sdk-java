@@ -172,6 +172,7 @@ final class ModelPipeline {
     }
 
     public CompletableFuture<Void> assertAndApply(Message update) {
+        if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         requireNoAtomicCallback();
         requireReplayableGraph(update);
         // The mutation may read a newer state than a current Graph that was shared earlier in this message.
@@ -260,6 +261,7 @@ final class ModelPipeline {
     /** Executes an update against one explicitly selected persisted model. */
     public CompletableFuture<Void> assertAndApply(
             Message update, String modelId, Class<?> modelType) {
+        if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         requireNoAtomicCallback();
         requireReplayableGraph(update);
         Objects.requireNonNull(modelId, "modelId");
@@ -281,6 +283,7 @@ final class ModelPipeline {
      * Each update keeps its own commit, conflict handling, and durability completion.
      */
     public CompletableFuture<Void> assertAndApplyAll(List<Message> updates) {
+        if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         requireNoAtomicCallback();
         Objects.requireNonNull(updates, "updates");
         List<Message> messages = updates.stream()
@@ -388,11 +391,16 @@ final class ModelPipeline {
      * immediate model assertions, the state its applies require and the constraints on parents. Applies only compute
      * their result in memory. Assertions that run after the handler are excluded.
      * Regular command handlers and command handler decorators are deliberately bypassed.
+     * <p>
+     * While a Model is rebuilt this checks nothing, and an explicit update commits nothing. Its stored event was
+     * accepted before, and what its apply updated then is stored already. Checking again would read later state, or
+     * rebuild the same Model without end; committing again would let a read change stored state.
      *
      * @param update model assertion message
      * @return completion of the validation-only evaluation
      */
     public CompletableFuture<Void> assertLegal(Message update) {
+        if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         try {
             assertValid(Objects.requireNonNull(update, "update"));
             DeserializingMessage message =
@@ -413,6 +421,7 @@ final class ModelPipeline {
      * Applies an already accepted event without re-running command assertions or apply interceptors.
      */
     public CompletableFuture<Void> applyStoredEvent(Message event) {
+        if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         try {
             requireNoAtomicCallback();
             Objects.requireNonNull(event, "event");
