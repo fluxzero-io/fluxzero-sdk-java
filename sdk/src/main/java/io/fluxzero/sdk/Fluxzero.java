@@ -608,6 +608,11 @@ public interface Fluxzero extends AutoCloseable {
      * Matching cascading rules on initially resolved targets establish a storage-current read boundary before loading
      * the initial state. Nested checks retain the active operation's boundary and staged changes. A successful
      * standalone check does not reserve that state against later changes.
+     * <p>
+     * A check inside an {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method of a model can refuse the
+     * update that is being applied. When that model is rebuilt from its events, the update was accepted before, so the
+     * check returns without checking anything. Do not catch its error to choose the new state: the rebuilt state would
+     * differ. Prefer an {@link io.fluxzero.sdk.modeling.AssertLegal} rule, which is not invoked during a rebuild.
      *
      * @param update the update payload or message to validate
      * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
@@ -642,6 +647,11 @@ public interface Fluxzero extends AutoCloseable {
      * handled: that one was validated before its handler was invoked. The other {@code assertAndApply} variants do the
      * same. Payload validation can be turned off for the application with
      * {@link io.fluxzero.sdk.configuration.FluxzeroBuilder#disablePayloadValidation()}.
+     * <p>
+     * Do not call this or another {@code assertAndApply} variant from an
+     * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method: it is a separate commit, which stays when the
+     * update that is being applied fails and is repeated when that update is retried. The method runs again when its
+     * model is rebuilt from its events; these calls then commit nothing.
      *
      * @param update the update payload or message to assert and apply
      * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
