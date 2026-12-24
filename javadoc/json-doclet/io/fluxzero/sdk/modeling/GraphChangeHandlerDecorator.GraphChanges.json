@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "absentSources",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges.absentSources",
+    "type" : "java.util.Set<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "ancestors",
     "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges.ancestors",
     "type" : "io.fluxzero.sdk.persisting.repository.ModelAncestorResolver",
@@ -37,6 +45,14 @@
     "name" : "change",
     "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges.change",
     "type" : "io.fluxzero.common.api.modeling.GetModelChangeResult",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "knownNodes",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges.knownNodes",
+    "type" : "java.util.Map<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey,io.fluxzero.sdk.persisting.repository.ModelGraphResolver.ModelNode>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -94,12 +110,33 @@
       "type" : "java.util.Map<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey,java.util.List<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.GraphRoot>>",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "knownNodes",
+      "type" : "java.util.Map<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey,io.fluxzero.sdk.persisting.repository.ModelGraphResolver.ModelNode>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "absentSources",
+      "type" : "java.util.Set<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey>",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "absentSources",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges#absentSources",
+    "returnType" : "java.util.Set<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "addMetadataAncestors",
     "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges#addMetadataAncestors",
     "returnType" : "void",
@@ -123,6 +160,42 @@
       "annotations" : [ ]
     }, {
       "name" : "stateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "addMetadataAncestors",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges#addMetadataAncestors",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "roots",
+      "type" : "java.util.Map<java.lang.String,java.lang.Class<? extends T>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "targetId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "rootType",
+      "type" : "java.lang.Class<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "currentState",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "previousState",
       "type" : "long",
       "varArgs" : false,
       "annotations" : [ ]
@@ -218,6 +291,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "knownNodes",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges#knownNodes",
+    "returnType" : "java.util.Map<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey,io.fluxzero.sdk.persisting.repository.ModelGraphResolver.ModelNode>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "payloadTypes",
     "qualifiedName" : "io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator$GraphChanges#payloadTypes",
     "returnType" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
@@ -253,6 +337,11 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
+    "name" : "absentSources",
+    "type" : "java.util.Set<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey>",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
     "name" : "ancestors",
     "type" : "io.fluxzero.sdk.persisting.repository.ModelAncestorResolver",
     "annotations" : [ ],
@@ -270,6 +359,11 @@
   }, {
     "name" : "change",
     "type" : "io.fluxzero.common.api.modeling.GetModelChangeResult",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "knownNodes",
+    "type" : "java.util.Map<io.fluxzero.sdk.modeling.GraphChangeHandlerDecorator.AncestryKey,io.fluxzero.sdk.persisting.repository.ModelGraphResolver.ModelNode>",
     "annotations" : [ ],
     "documentation" : null
   }, {

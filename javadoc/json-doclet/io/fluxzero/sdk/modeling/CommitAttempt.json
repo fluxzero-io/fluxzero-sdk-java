@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "ALIAS_LOOKUP",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.ALIAS_LOOKUP",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : "Starts the replay bindings of alias lookups. Other bindings start with a class name followed by a colon. ",
+    "constantValue" : "$alias:"
+  }, {
     "name" : "EMPTY_RESOLUTION",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.EMPTY_RESOLUTION",
     "type" : "io.fluxzero.sdk.modeling.MutationPlan.Resolution",
@@ -330,6 +338,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "lookupSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.lookupSelections",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : "Selected Model id by {@link #aliasLookupKey lookup key}; null if replay resolves the lookup as usual. ",
+    "constantValue" : null
+  }, {
     "name" : "nestedCheck",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.nestedCheck",
     "type" : "io.fluxzero.sdk.modeling.CommitAttempt.NestedCheck",
@@ -434,12 +450,28 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "replayedSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.replayedSelections",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "resolution",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.resolution",
     "type" : "io.fluxzero.sdk.modeling.MutationPlan.Resolution",
     "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "selectionOwner",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.selectionOwner",
+    "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : "The context that retains the alias selections of the update being applied; derived contexts share it. ",
     "constantValue" : null
   }, {
     "name" : "steps",
@@ -506,6 +538,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "aliasLookupKey",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#aliasLookupKey",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "requested",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "primary",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Identifies a lookup among the few of one update. The looked-up value may be protected, so an event only gets this\n 16-bit hash, which many values share. Lookups with the same key but different results are not retained.\n"
   }, {
     "name" : "aliasReadProof",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#aliasReadProof",
@@ -1930,6 +1988,27 @@
     "varArgs" : false,
     "documentation" : "Whether this independent operation excludes uncommitted message-batch overlays. "
   }, {
+    "name" : "recordAliasSelection",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#recordAliasSelection",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "owner",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "recordAncestorReads",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#recordAncestorReads",
     "returnType" : "void",
@@ -2120,6 +2199,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Lazily supplies the durable erasure fence of the reconstruction that is applying this event. "
+  }, {
+    "name" : "replayedSelection",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#replayedSelection",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "requested",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "primary",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " The id of the Model that a lookup selected when the replayed update was applied, or null to resolve it as usual.\n It equals {@code primary} if the lookup did not select a Model through an alias.\n"
   }, {
     "name" : "requireNoAtomicCallback",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#requireNoAtomicCallback",
@@ -2542,6 +2647,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Retains the lookup names that resolved injected read-only targets, including unresolved aliases. "
+  }, {
+    "name" : "withAliasSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#withAliasSelections",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Shares the alias selections with a context that was loaded while an apply ran. "
+  }, {
+    "name" : "withAliasSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#withAliasSelections",
+    "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "aliasBindings",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Binds the alias selections retained with a stored event to the context that rebuilds a Model from it. "
   }, {
     "name" : "withAncestorReads",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#withAncestorReads",

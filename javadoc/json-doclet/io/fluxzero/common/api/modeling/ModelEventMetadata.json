@@ -15,7 +15,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
-    "documentation" : "Canonical property-qualified Model references observed by this substep, encoded as a JSON string map. ",
+    "documentation" : " Canonical Model references observed by this substep, encoded as a JSON string map. Property-qualified entries hold\n the Model that an alias property selected. Entries that start with {@code $alias:} hold the Model that a lookup in\n an {@code @Apply} method selected through an alias, or an empty id if it found nothing. They end with a 16-bit\n hash of the lookup, never with the looked-up value. Readers ignore entries they do not know.\n",
     "constantValue" : "$modelAliasBindings"
   }, {
     "name" : "CASCADE_SUBSTEPS",

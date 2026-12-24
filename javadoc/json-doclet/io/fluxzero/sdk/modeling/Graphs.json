@@ -225,6 +225,73 @@
     "varArgs" : false,
     "documentation" : "Keeps complete-change views lazy at their exact boundary, including unknown descendants. "
   }, {
+    "name" : "changedGraph",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#changedGraph",
+    "returnType" : "io.fluxzero.sdk.modeling.Graph<T>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "id",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "repository",
+      "type" : "io.fluxzero.sdk.persisting.repository.ModelRepository",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "node",
+      "type" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver.ModelNode",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "changedGraphHead",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#changedGraphHead",
+    "returnType" : "io.fluxzero.common.api.modeling.ModelHeadState",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "id",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stateIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "node",
+      "type" : "io.fluxzero.sdk.persisting.repository.ModelGraphResolver.ModelNode",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "compose",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#compose",
     "returnType" : "io.fluxzero.sdk.modeling.Graph<T>",

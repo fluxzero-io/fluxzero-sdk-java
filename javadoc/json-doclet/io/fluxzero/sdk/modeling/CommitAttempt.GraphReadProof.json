@@ -42,6 +42,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "selections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$GraphReadProof.selections",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "values",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$GraphReadProof.values",
     "type" : "java.util.Map<java.lang.String,java.lang.Class<?>>",
