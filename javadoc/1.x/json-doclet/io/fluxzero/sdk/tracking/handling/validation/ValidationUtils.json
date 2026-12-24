@@ -657,6 +657,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "userRequirement",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.validation.ValidationUtils#userRequirement",
+    "returnType" : "java.util.Optional<io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.RequiredRole>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "annotation",
+      "type" : "java.lang.annotation.Annotation",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns what {@link RequiresAnyRole}, or an annotation that carries it, demands without naming a role: any\n user, as with {@link RequiresUser}.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
