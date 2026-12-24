@@ -216,7 +216,7 @@ public abstract class GraphReindexContract {
     }
 
     @Test
-    void removedRootDocumentKeepsItsStoredGraphWithoutBlockingOthers() {
+    void outdatedGraphOfARemovedRootDocumentIsRemovedWithoutBlockingOthers() {
         try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
                 .configureGraphProjectionCompletion(GraphProjectionCompletion.AWAIT)
                 .build(client("reindex-root-" + UUID.randomUUID()))) {
@@ -233,11 +233,10 @@ public abstract class GraphReindexContract {
                         .orTimeout(20, TimeUnit.SECONDS).join();
                 app.executeModelCommit(new Message(new PutChild("another", "other", "unrelated")))
                         .orTimeout(20, TimeUnit.SECONDS).join();
-                assertEquals(1, graphsWithChild("before"), "The stored Graph is kept while its root has no document");
+                assertEquals(0, graphsWithChild("before"), "The stored Graph may not become outdated");
                 assertEquals(1, graphsWithChild("unrelated"));
 
                 Fluxzero.loadGraph("node", ReindexAwait.class).reindex();
-                assertEquals(0, graphsWithChild("before"));
                 assertEquals(1, graphsWithChild("after"));
                 return null;
             });

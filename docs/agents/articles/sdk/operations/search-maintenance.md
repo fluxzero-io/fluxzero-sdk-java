@@ -101,8 +101,8 @@ Rules for every collection:
   instances, including active ones. Without timestamp paths, that happens if they were not updated for that long.
 - Do not set a retention time on the collection of a stored Graph projection. Its Graphs would be removed as well.
 - The in-memory client and the test server remove expired documents when the retention time is set and on every write to
-  the collection, so a document with an old timestamp disappears when it is written. Advancing the time alone does not
-  remove anything.
+  the collection, so a document with an old timestamp disappears when it is written, before a stored Graph is made of
+  it. Advancing the time alone does not remove anything.
 - This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails. An older test server does
   not answer it at all, so upgrade that together with the SDK. An annotated value then has no effect, but writes
   succeed. If the annotated value could not be sent, an error is logged and it is not sent again until a restart.
@@ -118,9 +118,9 @@ document is removed, not the Model:
   that `searchGraph` composes. `loadCurrentModelState` reads the document, so it fails.
 - The document returns when the Model changes or after `graph.reindex()`. Restored documents that have already expired
   are removed again, so first disable or extend retention with an awaited `setRetentionTime`.
-- Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A child
-  without a document is left out when a stored Graph is updated. A rebuild skips roots without a document, so reindex
-  them if the projection has moved to a new collection.
+- A stored Graph projection never becomes outdated: if the document of its root is missing when something in the Graph
+  changes, or when the projection is rebuilt, that Graph is removed as well. It returns together with the document. A
+  child without a document is left out when a stored Graph is updated.
 - A `@HandleDocument` method for a Graph does not receive a Model while its document is missing, also not when a child
   changes. It receives the current Graph after `graph.reindex()` or the next change of the Model itself. The Model is
   not reported as deleted, unless it really is. SDK versions before collection retention do report it as deleted, so

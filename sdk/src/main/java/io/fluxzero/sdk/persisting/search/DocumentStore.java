@@ -522,8 +522,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * @param retentionTime the time to retain documents (at least one second), or {@code null} to disable retention
      */
     default CompletableFuture<Void> setRetentionTime(Object collection, Duration retentionTime) {
-        throw new UnsupportedOperationException(
-                getClass().getSimpleName() + " does not support collection retention");
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                getClass().getSimpleName() + " does not support collection retention"));
     }
 
     /**

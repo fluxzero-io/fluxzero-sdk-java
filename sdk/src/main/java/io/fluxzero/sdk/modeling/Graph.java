@@ -843,6 +843,7 @@ public interface Graph<T> {
      * Descendants are selected separately by the caller. No business event, history, relationship or Model head changes.
      * Staged changes in this Graph or handler are ignored. Missing/deleted Models are a no-op. If the search document of
      * an event-sourced Model has been removed, for example by retention, it is restored from complete event history.
+     * This requires Fluxzero Runtime 2.21.0 or later.
      * <p>
      * A bounded consumer's fixed {@code maxIndexExclusive} is used to skip sources stored on/after its time cutoff,
      * before reconstructing the Model. Stop and drain old writers/materializations before choosing that cutoff;

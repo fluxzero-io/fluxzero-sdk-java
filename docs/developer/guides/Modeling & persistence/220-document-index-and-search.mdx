@@ -44,7 +44,7 @@ val articles = Fluxzero.search(Article::class.java).match("Getting started", "ti
 The ID lets later indexing replace the same document. `join()` waits for this indexing operation before the query.
 For ordinary domain changes, use Model commands; direct indexing is useful for an independent read model.
 
-- If the object is annotated with `@Searchable`, any declared `collection`, `timestampPath`, `endPath`, or `retention` will be used.
+- If the object is annotated with `@Searchable`, any declared `collection`, `timestampPath`, or `endPath` will be used.
 - If a field is annotated with `@EntityId`, it becomes the document ID. Otherwise, a random ID is generated.
 - Timestamps can be inferred from annotated paths or passed explicitly.
 

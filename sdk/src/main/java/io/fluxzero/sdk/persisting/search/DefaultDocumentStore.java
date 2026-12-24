@@ -559,12 +559,12 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     }
 
     private Optional<AnnotatedRetention> getAnnotatedRetention(Class<?> type) {
-        String value = SearchParameters.declaredRetention(type);
+        String value = ApplicationProperties.substituteProperties(SearchParameters.declaredRetention(type));
         // Removing the document of a stateful handler removes the handler, so that is never implied by an annotation.
         return value.isBlank() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null
                 ? Optional.empty()
-                : Optional.of(new AnnotatedRetention(determineCollection(type), SearchParameters.parseRetention(
-                        ApplicationProperties.substituteProperties(value))));
+                : Optional.of(new AnnotatedRetention(
+                        determineCollection(type), SearchParameters.parseRetention(value)));
     }
 
     @Override

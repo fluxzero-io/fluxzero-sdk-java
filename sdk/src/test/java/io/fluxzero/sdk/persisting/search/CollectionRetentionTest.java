@@ -266,8 +266,18 @@ class CollectionRetentionTest {
         assertEquals(List.of(), sentRetentions());
     }
 
+    @Test
+    void emptyPropertyDefaultMeansNoRetention() {
+        subject.index(new OptionalRetention("a"), "a", "optional").join();
+        assertEquals(List.of(), sentRetentions());
+    }
+
     @Searchable(collection = "${not.set}")
     record Unresolved(String id) {
+    }
+
+    @Searchable(collection = "optional", retention = "${optional.retention:}")
+    record OptionalRetention(String id) {
     }
 
     @Searchable

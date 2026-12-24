@@ -60,8 +60,8 @@ public @interface SearchSettings {
      * {@link io.fluxzero.sdk.persisting.search.DocumentStore#setRetentionTime} as well, and then reindex the Models
      * without a document.
      * <p>
-     * Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A
-     * child without a document is left out when a stored Graph is updated. A
+     * If the document of a root is missing when something in its stored Graph projection changes, that Graph is removed
+     * as well, until the document returns. A child without a document is left out when a stored Graph is updated. A
      * {@link io.fluxzero.sdk.tracking.handling.HandleDocument} method for a {@link Graph} does not receive a Model
      * while its document is missing. SDK versions without this setting report the Model as deleted to such methods, so
      * upgrade those applications first.
