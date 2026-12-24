@@ -87,7 +87,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 @Value
 @EqualsAndHashCode(callSuper = true)
-@ToString(exclude = {"headers", "cookies"})
+@ToString(exclude = {"headers", "cookies", "receivedBody"})
 public class WebRequest extends Message {
 
     public static final String urlKey = "url", methodKey = "method", headersKey = "headers", sessionIdKey = "sessionId";
@@ -166,6 +166,10 @@ public class WebRequest extends Message {
     @JsonIgnore
     boolean rawJson;
 
+    @Getter(AccessLevel.NONE)
+    @JsonIgnore
+    transient ReceivedJsonBody receivedBody;
+
     private WebRequest(Builder builder) {
         super(builder.payload(), builder.metadata.with(urlKey, builder.url(), methodKey, builder.method(),
                                                        headersKey, builder.headers()));
@@ -173,16 +177,19 @@ public class WebRequest extends Message {
         this.method = builder.method();
         this.headers = builder.headers();
         this.rawJson = builder.rawJson;
+        this.receivedBody = builder.receivedBody;
     }
 
     @ConstructorProperties({"payload", "metadata", "messageId", "timestamp"})
     WebRequest(Object payload, Metadata metadata, String messageId, Instant timestamp) {
-        this(payload, metadata, messageId, timestamp, false);
+        this(payload, metadata, messageId, timestamp, false, null);
     }
 
-    private WebRequest(Object payload, Metadata metadata, String messageId, Instant timestamp, boolean rawJson) {
+    private WebRequest(Object payload, Metadata metadata, String messageId, Instant timestamp, boolean rawJson,
+                       ReceivedJsonBody receivedBody) {
         super(payload, metadata, messageId, timestamp);
         this.rawJson = rawJson;
+        this.receivedBody = receivedBody;
         this.path = getUrl(metadata);
         this.method = getMethod(metadata);
         this.headers = getHeaders(metadata);
@@ -194,7 +201,17 @@ public class WebRequest extends Message {
      * @param m the Message instance containing the payload, metadata, message ID, and timestamp
      */
     public WebRequest(Message m) {
-        this(m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(), m instanceof WebRequest w && w.rawJson);
+        this(m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(), m instanceof WebRequest w && w.rawJson,
+             m instanceof WebRequest w ? w.receivedBody : null);
+    }
+
+    /**
+     * Constructs a request from a received message, retaining its original JSON body for {@link #getPayloadAs(Type)}.
+     *
+     * @hidden
+     */
+    public WebRequest(Message m, ReceivedJsonBody receivedBody) {
+        this(m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(), false, receivedBody);
     }
 
     /**
@@ -205,8 +222,10 @@ public class WebRequest extends Message {
     @Override
     public SerializedMessage serialize(Serializer serializer) {
         if (rawJson) {
-            var data = new io.fluxzero.common.api.Data<>((byte[]) getPayload(), JsonNode.class.getName(), 0,
-                                                        getContentType());
+            byte[] json = (byte[]) getPayload();
+            // HTTP clients send a body without a type as no body, so only an empty body goes without.
+            var data = new io.fluxzero.common.api.Data<>(
+                    json, json.length == 0 ? null : JsonNode.class.getName(), 0, getContentType());
             return WebRequestRoute.update(new SerializedMessage(data, getMetadata(), getMessageId(),
                                                                  getTimestamp().toEpochMilli()));
         }
@@ -219,7 +238,7 @@ public class WebRequest extends Message {
 
     @Override
     public WebRequest withMetadata(Metadata metadata) {
-        return new WebRequest(getPayload(), metadata, getMessageId(), getTimestamp(), rawJson);
+        return new WebRequest(getPayload(), metadata, getMessageId(), getTimestamp(), rawJson, receivedBody);
     }
 
     @Override
@@ -250,19 +269,21 @@ public class WebRequest extends Message {
     @Override
     public WebRequest withPayload(Object payload) {
         if (payload == getPayload()) {
-            return this;
+            // An interceptor can edit a decoded payload in place, after which the received body is out of date.
+            return receivedBody == null ? this : new WebRequest(
+                    payload, getMetadata(), getMessageId(), getTimestamp(), rawJson, null);
         }
         return toBuilder().payload(payload).build();
     }
 
     @Override
     public WebRequest withMessageId(String messageId) {
-        return new WebRequest(getPayload(), getMetadata(), messageId, getTimestamp(), rawJson);
+        return new WebRequest(getPayload(), getMetadata(), messageId, getTimestamp(), rawJson, receivedBody);
     }
 
     @Override
     public WebRequest withTimestamp(Instant timestamp) {
-        return new WebRequest(getPayload(), getMetadata(), getMessageId(), timestamp, rawJson);
+        return new WebRequest(getPayload(), getMetadata(), getMessageId(), timestamp, rawJson, receivedBody);
     }
 
     /**
@@ -294,12 +315,24 @@ public class WebRequest extends Message {
 
     /**
      * Deserializes the payload into a given type, using JSON if content type is {@code application/json}.
+     * <p>
+     * For {@code String} and {@code byte[]} this returns the body of a received request exactly as the caller sent it,
+     * whatever its content type. A JSON body that is itself a string therefore keeps its quotes. An empty
+     * {@code application/json} body gives {@code null}. A large body can arrive as a stream, which can be read once.
      *
      * @param type the target type
      * @return deserialized payload
      */
     @Override
+    @SuppressWarnings("unchecked")
     public <R> R getPayloadAs(Type type) {
+        if (receivedBody != null && WebPayloadParameterResolver.isRaw(type)) {
+            return (R) receivedBody.as(type);
+        }
+        if (rawJson && WebPayloadParameterResolver.isRaw(type) && JSON_FORMAT.equals(getContentType())
+            && ((byte[]) getPayload()).length == 0) {
+            return null; // the same as for a received request
+        }
         return WebUtils.convertPayload(getPayload(), type, getContentType());
     }
 
@@ -495,7 +528,7 @@ public class WebRequest extends Message {
      * Fluent builder for {@link WebRequest}. Use {@link #builder()} to start building.
      */
     @Data
-    @ToString(exclude = {"headers", "cookies", "metadata"})
+    @ToString(exclude = {"headers", "cookies", "metadata", "receivedBody"})
     @NoArgsConstructor
     @Accessors(fluent = true, chain = true)
     @FieldDefaults(level = AccessLevel.PRIVATE)
@@ -514,6 +547,10 @@ public class WebRequest extends Message {
         @Setter(AccessLevel.NONE)
         boolean rawJson;
 
+        @Getter(AccessLevel.NONE)
+        @Setter(AccessLevel.NONE)
+        transient ReceivedJsonBody receivedBody;
+
         Metadata metadata = Metadata.empty();
 
         protected Builder(Metadata metadata) {
@@ -527,6 +564,7 @@ public class WebRequest extends Message {
             url(request.getPath());
             payload(request.getPayload());
             rawJson = request.rawJson;
+            receivedBody = request.receivedBody;
             headers(request.getHeaders());
             metadata = request.getMetadata();
         }
@@ -609,6 +647,7 @@ public class WebRequest extends Message {
         public Builder payload(Object payload) {
             this.payload = payload;
             rawJson = false;
+            receivedBody = null;
             return this;
         }
 
@@ -628,6 +667,7 @@ public class WebRequest extends Message {
         public Builder rawJson(@NonNull byte[] bytes) {
             payload = bytes;
             rawJson = true;
+            receivedBody = null;
             return this;
         }
 

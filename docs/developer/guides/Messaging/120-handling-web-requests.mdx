@@ -204,6 +204,52 @@ cannot be converted to the declared type, is answered with `400 Bad Request` and
 Named body parameters that are missing or JSON `null` may fall back to another configured parameter source.
 See <Jdoclink className="WebRequestContext" /> for source precedence and conversion.
 
+### Original request body
+
+Use a `String`, `byte[]` (`ByteArray` in Kotlin) or `InputStream` parameter to receive the body exactly as the caller
+sent it, for example to check a signature before reading the content:
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+@HandlePost("/payments/callback")
+WebResponse handle(String body, @HeaderParam("X-Signature") String signature) {
+    if (body == null || !signatures.matches(body, signature)) {
+        return WebResponse.builder().status(401).build();
+    }
+    PaymentStatus status = JsonUtils.fromJson(body, PaymentStatus.class);
+    Fluxzero.publishEvent(new PaymentUpdated(status.paymentId()));
+    return WebResponse.builder().status(204).build();
+}
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+@HandlePost("/payments/callback")
+fun handle(body: String?, @HeaderParam("X-Signature") signature: String?): WebResponse {
+    if (body == null || !signatures.matches(body, signature)) {
+        return WebResponse.builder().status(401).build()
+    }
+    val status = JsonUtils.fromJson(body, PaymentStatus::class.java)
+    Fluxzero.publishEvent(PaymentUpdated(status.paymentId))
+    return WebResponse.builder().status(204).build()
+}
+```
+
+  </TabItem>
+</Tabs>
+
+`signatures` stands for your implementation of the provider's signature protocol. The content type does not matter: a
+JSON body keeps its whitespace, and the JSON string `"hello"` arrives with its quotes. Use a `JsonNode` parameter to
+read a decoded JSON value. An empty `application/json` body gives `null`.
+
+`WebRequest.getPayloadAs(String.class)` and `getPayloadAs(byte[].class)` also give the original body. Read it once and
+parse that text: a large body can arrive as a stream. Malformed `application/json` is refused with HTTP 400 when the
+handler takes a `WebRequest`.
+
 ### URI prefixing and composition with @Path
 
 Use `@Path` on packages, classes, methods, and properties to construct URI paths. Paths are composed from outermost to innermost.
