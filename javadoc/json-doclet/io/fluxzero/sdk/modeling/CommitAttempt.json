@@ -1314,6 +1314,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "graphChangeRead",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#graphChangeRead",
+    "returnType" : "void",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "graph",
+      "type" : "io.fluxzero.sdk.modeling.GraphView<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Retains the revision that an {@code @Apply} changes through a Graph, as reading its value would. Elsewhere the\n staged change itself carries that revision, and an extra read could reject a conflict that may be accepted.\n"
+  }, {
     "name" : "graphEntities",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#graphEntities",
     "returnType" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.Entity<?>>",

@@ -209,6 +209,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "unsupportedApply",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer.unsupportedApply",
+    "type" : "io.fluxzero.sdk.modeling.EntityMetadata.HandlerMethod",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "ModelReducer",
@@ -309,23 +317,8 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
-      "name" : "compiledHandler",
-      "type" : "io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "value",
-      "type" : "java.lang.Object",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "resultIndex",
-      "type" : "int",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "beginState",
-      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "name" : "applied",
+      "type" : "io.fluxzero.sdk.modeling.ModelReducer.AppliedValue",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1890,6 +1883,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "The priority of the first ordinary immediate rule; every cascading rule precedes an update without one. "
+  }, {
+    "name" : "graphResult",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#graphResult",
+    "returnType" : "io.fluxzero.sdk.modeling.ModelReducer.AppliedValue",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "compiledHandler",
+      "type" : "io.fluxzero.sdk.modeling.MutationPlan.CompiledHandler",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "change",
+      "type" : "io.fluxzero.sdk.modeling.GraphMutation",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "beginState",
+      "type" : "io.fluxzero.sdk.modeling.CommitAttempt",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Resolves one change of a returned Graph to the state it produces, against the revision that was read. "
   }, {
     "name" : "incompatibleState",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelReducer#incompatibleState",

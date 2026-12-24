@@ -406,6 +406,22 @@
     "varArgs" : false,
     "documentation" : "Returns the functional value held by this type's {@link EntityId} property. "
   }, {
+    "name" : "graphApplyResult",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#graphApplyResult",
+    "returnType" : "io.fluxzero.sdk.modeling.EntityMetadata.ApplyResult",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "graphType",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " A Graph names the Models it changes itself, exactly like the elements of a collection. One returned Graph\n therefore follows the collection path.\n"
+  }, {
     "name" : "graphComposition",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#graphComposition",
     "returnType" : "io.fluxzero.common.api.search.ModelGraphComposition",
@@ -789,6 +805,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isResultContainer",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#isResultContainer",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the type can only wrap or enumerate entities. Other types may be entities of a legacy aggregate. "
+  }, {
     "name" : "isSearchable",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#isSearchable",
     "returnType" : "boolean",
@@ -939,6 +971,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Internal state and indexed node search share one canonical document; search never changes load authority. "
+  }, {
+    "name" : "namesModel",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#namesModel",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "depth",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "nestedRepositoryId",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#nestedRepositoryId",

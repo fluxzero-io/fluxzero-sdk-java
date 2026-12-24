@@ -141,6 +141,32 @@
   }, {
     "name" : "applyResults",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan#applyResults",
+    "returnType" : "java.util.List<io.fluxzero.sdk.modeling.GraphMutation>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handler",
+      "type" : "io.fluxzero.sdk.modeling.EntityMetadata.HandlerMethod",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "result",
+      "type" : "io.fluxzero.sdk.modeling.Graph<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "resultIndex",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the changes staged on a returned Graph. A Graph without any contributes nothing. "
+  }, {
+    "name" : "applyResults",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan#applyResults",
     "returnType" : "java.util.List<?>",
     "modifiers" : [ "static" ],
     "annotations" : [ ],
@@ -988,6 +1014,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns the compiled target-resolution plan for this mutation.\n"
+  }, {
+    "name" : "unsupportedApply",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan#unsupportedApply",
+    "returnType" : "io.fluxzero.sdk.modeling.EntityMetadata.HandlerMethod",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handlers",
+      "type" : "java.util.Collection<io.fluxzero.sdk.modeling.EntityMetadata.HandlerMethod>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns an apply that makes the update unusable for Models because it can only return an unsupported result, or\n {@code null} if there is none or if another apply handles the update.\n"
   }, {
     "name" : "validateApplyResult",
     "qualifiedName" : "io.fluxzero.sdk.modeling.MutationPlan#validateApplyResult",

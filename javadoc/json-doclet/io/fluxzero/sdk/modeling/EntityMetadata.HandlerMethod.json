@@ -5,7 +5,7 @@
   "kind" : "record",
   "modifiers" : [ "final", "public", "static" ],
   "annotations" : [ ],
-  "documentation" : " Model-aware handler descriptor.\n\n @param executable        annotated handler method or constructor\n @param kind              model-aware handler annotation kind\n @param modelHandler      whether the handler is declared by a {@link Model}\n @param receiverModelType model type of a non-static handler receiver, or {@code null}\n @param targetModelTypes  model types targeted by an apply return value\n @param collectionApplyResult whether the apply returns an ordered collection of models\n @param dynamicApplyResult whether returned model types require runtime validation\n @param modelParameters   injected model value or {@link Entity} dependencies\n @param emittedPayloadTypes statically known payload types emitted by an interceptor\n",
+  "documentation" : " Model-aware handler descriptor.\n\n @param executable        annotated handler method or constructor\n @param kind              model-aware handler annotation kind\n @param modelHandler      whether the handler is declared by a {@link Model}\n @param receiverModelType model type of a non-static handler receiver, or {@code null}\n @param targetModelTypes  model types targeted by an apply return value\n @param collectionApplyResult whether the result names its own targets: an ordered collection of models or\n                              Graphs, or one Graph\n @param dynamicApplyResult whether returned model types require runtime validation\n @param modelParameters   injected model value or {@link Entity} dependencies\n @param emittedPayloadTypes statically known payload types emitted by an interceptor\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
@@ -265,6 +265,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "returnsGraphs",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$HandlerMethod#returnsGraphs",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether this apply declares one Graph or a collection of Graphs as its result. Such an apply reads\n relationships, also when it loads its Graph itself instead of receiving it as a parameter.\n"
+  }, {
     "name" : "targetModelTypes",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$HandlerMethod#targetModelTypes",
     "returnType" : "java.util.List<java.lang.Class<?>>",
@@ -286,6 +297,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "unsupportedApplyResult",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$HandlerMethod#unsupportedApplyResult",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Whether this apply clearly concerns independent models but returns them in a shape that cannot be applied,\n such as a {@code Stream} or {@code Optional}. A new update is refused if it has no other apply. Stored\n history is not: the method never took part in it.\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
