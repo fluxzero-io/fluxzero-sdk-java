@@ -27,6 +27,7 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.BatchInterceptor;
+import io.fluxzero.sdk.tracking.BatchProcessingException;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.Tracker;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
 import static io.fluxzero.common.MessageType.SCHEDULE;
@@ -56,6 +58,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -303,6 +306,67 @@ class TestFixtureScheduleBatchTest {
         retry.accept(batch);
         assertTrue(fixture.checkConsumers());
         interceptor.shutdown(second);
+    }
+
+    @Test
+    void partialBatchFailureKeepsTheFailedSchedulePendingUntilRetry() throws Exception {
+        var fixture = new TestFixture(DefaultFluxzero.builder(), fc -> List.of(), LocalClient.newInstance(), false) {
+            @Override
+            protected SerializedSchedule getSchedule(String scheduleId) {
+                return new SerializedSchedule(scheduleId, 0L, message(2), false);
+            }
+        };
+        var interceptor = new TestFixture.GivenWhenThenInterceptor(fixture);
+        var stopped = new CountDownLatch(1);
+        var retried = new CountDownLatch(1);
+        var lifecycle = new BatchInterceptor() {
+            @Override
+            public Consumer<MessageBatch> intercept(Consumer<MessageBatch> consumer, Tracker tracker) {
+                var process = interceptor.intercept(consumer, tracker);
+                return batch -> {
+                    process.accept(batch);
+                    if (batch.getMessages().size() == 1) {
+                        retried.countDown();
+                    }
+                };
+            }
+
+            @Override
+            public void shutdown(Tracker tracker) {
+                interceptor.shutdown(tracker);
+                stopped.countDown();
+            }
+        };
+        var config = ConsumerConfiguration.builder().name(CONSUMER).namespace("other").threads(2)
+                .batchInterceptor(lifecycle).build();
+        var client = trackingClient();
+        var batches = new LinkedBlockingQueue<MessageBatch>();
+        when(client.readAndWait(anyString(), any(), same(config))).thenAnswer(invocation -> batches.take());
+
+        var registration = DefaultTracker.start(messages -> {
+            if (messages.size() == 2) {
+                throw new BatchProcessingException(2L);
+            }
+        }, config, client);
+        try {
+            var attempt = new Schedule("value", Metadata.empty(), "attempt-2", Instant.EPOCH, "retry", Instant.EPOCH);
+            interceptor.monitorDispatch(attempt, SCHEDULE, null, "other", false);
+            assertFalse(fixture.checkConsumers());
+
+            batches.add(batch(List.of(message(1), message(2)), 2L));
+            assertTrue(stopped.await(TIMEOUT.toSeconds(), SECONDS), "The failed worker did not stop");
+            verify(client).storePosition(eq(CONSUMER), any(), eq(1L));
+            verify(client, never()).storePosition(eq(CONSUMER), any(), eq(2L));
+            boolean readyBeforeRetry = fixture.checkConsumers();
+
+            batches.add(batch(List.of(message(2)), 2L));
+            assertTrue(retried.await(TIMEOUT.toSeconds(), SECONDS), "The surviving worker did not retry");
+            verify(client).storePosition(eq(CONSUMER), any(), eq(2L));
+            assertTrue(fixture.checkConsumers());
+            assertFalse(readyBeforeRetry, "The failed schedule was still pending before the retry");
+        } finally {
+            registration.cancel();
+        }
     }
 
     private static Tracker scheduleTracker() {
