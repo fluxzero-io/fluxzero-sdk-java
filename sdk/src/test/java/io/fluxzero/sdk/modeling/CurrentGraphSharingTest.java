@@ -246,11 +246,10 @@ class CurrentGraphSharingTest {
                 client.commits.set(0);
                 try {
                     if (!graph && initial == 0) {
-                        assertInstanceOf(IllegalCommandException.class,
-                                         rootCause(assertThrows(RuntimeException.class,
-                                                 () -> Fluxzero.assertAndApply(resume(retry, false)))));
-                        assertEquals(List.of(0), probe.observed);
-                        assertEquals(0, client.commits.get(), "An assertion rejection does not reach conflict handling");
+                        Fluxzero.assertAndApply(resume(retry, false));
+                        assertEquals(List.of(0, 1), probe.observed, "The missed commit is seen before the update is refused");
+                        assertEquals(1, client.commits.get());
+                        assertTrue(Fluxzero.loadModel("reservation", Reservation.class).get().resumed());
                     } else if (!graph && !retry) {
                         assertInstanceOf(ModelCommitConflictException.class,
                                          rootCause(assertThrows(RuntimeException.class,
@@ -442,7 +441,7 @@ class CurrentGraphSharingTest {
             return new CountingClient(this);
         }
 
-        /** Withholds the Model updates of the counted instance, including a request that is already waiting. */
+        /** Withholds the polls of the counted instance's cache tracker, including one that is already waiting. */
         void holdTracking() {
             trackingGate.set(new CompletableFuture<>());
         }
@@ -488,7 +487,8 @@ class CurrentGraphSharingTest {
                         }
                         try {
                             Object result = method.invoke(storage, arguments);
-                            if (counted == null && method.getName().equals("trackModelUpdates")) {
+                            if (counted == null && method.getName().equals("trackModelUpdates")
+                                && ((TrackModelUpdates) arguments[0]).getMaxWaitMillis() > 0) {
                                 return ((CompletableFuture<?>) result).thenCompose(
                                         updates -> trackingGate.get().thenApply(released -> updates));
                             }

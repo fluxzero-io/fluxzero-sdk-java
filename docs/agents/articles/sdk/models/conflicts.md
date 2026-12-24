@@ -96,7 +96,8 @@ AddTask B payloads. Each AddTask checks the five-Task limit before returning its
 
 Starting with four Tasks instead, A stages successfully but B sees five and rejects. Neither addition is stored.
 A storage conflict under RETRY reruns the entire operation against a fresh attempt boundary; it does not retry only
-B against leftover staged A. The ordinary business rejection itself is not retried hoping the rule becomes valid.
+B against leftover staged A. The ordinary business rejection itself is not retried hoping the rule becomes valid. It is
+only evaluated once more if a cached snapshot missed an earlier commit of a Model that the evaluation read.
 Put the capacity assertion on AddTask: an assertion matching only the intercepted wrapper does not protect its
 replacement payloads. Separately dispatched commands remain separate operations, even inside one handler.
 Keep outgoing HTTP, scheduling and other external effects outside retryable assertions, interceptors and applies.

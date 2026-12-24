@@ -1419,17 +1419,17 @@ public final class ModelReducer {
         return execute(attempt, messages, resolver, Mode.APPLY);
     }
 
-    static CommitAttempt retry(DeserializingMessage message, SubstepResolver resolver,
+    static CommitAttempt retry(CommitAttempt attempt, DeserializingMessage message, SubstepResolver resolver,
                                CommitModelsResult conflict) {
         if (!(message.getPayload() instanceof Graph<?> graph)) {
-            return apply(new CommitAttempt(), List.of(message), resolver);
+            return apply(attempt, List.of(message), resolver);
         }
         // Only original staged payloads predate the retry. Interceptor-produced Graphs are
         // recreated by normal evaluation and must retain their newly evaluated boundary.
         Deque<PendingSubstep> pending = new ArrayDeque<>();
         stagedChanges(graph).forEach(change -> pending.addLast(new PendingSubstep(
                 message, change.forRetry(conflict), InterceptionPhase.NONE)));
-        return evaluate(new CommitAttempt(), pending, resolver, message, Mode.APPLY, null);
+        return evaluate(attempt, pending, resolver, message, Mode.APPLY, null);
     }
 
     static CommitAttempt assertLegal(
@@ -1471,7 +1471,6 @@ public final class ModelReducer {
             @Override public DeserializingMessage interceptEvent(DeserializingMessage update) {
                 return resolver.interceptEvent(update);
             }
-            @Override public boolean readsCachedBoundary() { return resolver.readsCachedBoundary(); }
             @Override public CommitAttempt resolveValidation(String id, Class<?> type, long boundary,
                                                              Map<String, Object> values) {
                 return resolver.resolveValidation(id, type, boundary, values);
@@ -1490,11 +1489,9 @@ public final class ModelReducer {
         CommitAttempt.NestedCheck check = attempt.nestedCheck(parent);
         try {
             finishAssertions(execute(attempt, List.of(message), assertions, Mode.ASSERT, parent), assertions);
-        } catch (Throwable refusal) {
-            // The check reads at the boundary of the mutation. When that came from the cache, a Model that was just
-            // committed can still be missing there, and a refusal never reaches the conflict check that repairs it.
-            if (assertions.readsCachedBoundary()) { parent.refuseCachedCheck(); }
-            throw refusal;
+        } catch (Throwable failure) {
+            parent.failNestedCheck();
+            throw failure;
         } finally {
             check.restore();
         }
@@ -2386,9 +2383,6 @@ public final class ModelReducer {
 
         default ModelRepository repository() { return null; }
         default MutationPlan.Compiler compiler() { return null; }
-
-        /** Whether the evaluation reads at a boundary that a cached Model supplied instead of storage. */
-        default boolean readsCachedBoundary() { return false; }
 
         default CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Object> values) {
             throw new UnsupportedOperationException("Cascading validation requires Model reads");

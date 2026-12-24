@@ -82,7 +82,9 @@ import java.lang.annotation.Target;
  * <p>Once an attempt has a boundary, Graph injection and current-read shortcuts retain it and its staged state;
  * they do not refresh midway through evaluation. Historical reads and event-sourced replay keep their own
  * boundaries. A plain Model value parameter may use a coherent cached starting snapshot. An assertion rejection
- * is not a commit conflict and is not retried just because fresher state could have allowed the update.
+ * is not a commit conflict: a rejection on such parameters alone is not retried just because fresher state could have
+ * allowed the update. When the evaluation also read other Models, and one of those was committed after the cached
+ * snapshot, the complete attempt is evaluated once more at the current state before it is rejected.
  * Changes to relevant dependencies after a successful assertion remain subject to the commit conflict policy: FAIL rejects,
  * and RETRY reevaluates the complete attempt at a fresh boundary.</p>
  *

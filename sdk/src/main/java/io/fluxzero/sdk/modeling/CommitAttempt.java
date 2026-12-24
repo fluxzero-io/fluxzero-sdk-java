@@ -188,8 +188,11 @@ public final class CommitAttempt {
         deadlineOrigins = null;
         identityReads = null;
         deferredBoundary = null;
-        cachedCheckRefused = false;
+        nestedCheckFailed = false;
         failedPreparationReads = null;
+        cascadeRootIds = Set.of();
+        deadlineUpdates = List.of();
+        deadlineReevaluation = null;
         protectedAssertions = false;
         cascadeInvocations = null;
         currentAssertions = null;
@@ -1289,6 +1292,7 @@ public final class CommitAttempt {
         result.resolution = resolution;
         result.entities = immutable(updated);
         result.deferredBoundary = deferredBoundary;
+        result.cachedBoundary = cachedBoundary;
         result.replayRepository = replayRepository;
         result.replayBoundary = replayBoundary;
         result.replayMembership = replayMembership;
@@ -1519,13 +1523,56 @@ public final class CommitAttempt {
         return cascadeParent == null ? Map.of() : cascadeParent.graphEntities();
     }
 
-    private boolean cachedCheckRefused;
+    private boolean cachedBoundary;
 
-    /** Notes on the active mutation that a nested check refused on state whose boundary came from the cache. */
-    void refuseCachedCheck() { (graphReadOwner == null ? this : graphReadOwner).cachedCheckRefused = true; }
+    /** Internal loading provenance: the read boundary was proven by the cache, not observed at the storage. */
+    public CommitAttempt atCachedBoundary() {
+        cachedBoundary = true;
+        return this;
+    }
 
-    /** Whether a nested check may have refused only because it could not see a commit that already completed. */
-    boolean cachedCheckRefused() { return cachedCheckRefused; }
+    /** Whether commits that completed before this context was loaded can be missing at its read boundary. */
+    public boolean cachedBoundary() { return cachedBoundary; }
+
+    /** Whether this evaluation establishes its boundary at the storage before it reads a further Model. */
+    boolean defersBoundary() { return deferredBoundary != null; }
+
+    /** Whether nothing required the deferred boundary yet, so that the initial state is all that was read. */
+    boolean unverifiedBoundary() {
+        return deferredBoundary != null && deferredBoundary.verification != null && deferredBoundary.failure == null;
+    }
+
+    private boolean nestedCheckFailed;
+
+    /** Notes on the active mutation that a nested check failed, also if the application handles that failure. */
+    void failNestedCheck() { (graphReadOwner == null ? this : graphReadOwner).nestedCheckFailed = true; }
+
+    boolean nestedCheckFailed() { return nestedCheckFailed; }
+
+    /** The Models read through a Graph or the repository, besides those that the loader resolved. */
+    synchronized Set<String> graphReadIds() {
+        return graphReadTypes == null ? Set.of() : Set.copyOf(graphReadTypes.keySet());
+    }
+
+    /** An absent Model is recorded as an alias read too, although nothing else can own the ID of a type without them. */
+    private boolean identifiesOnlyItself(String alias) {
+        Class<?> type = graphReadTypes == null ? null : graphReadTypes.get(alias);
+        return type != null && java.lang.reflect.Modifier.isFinal(type.getModifiers())
+               && !EntityMetadata.of(type).hasAliases();
+    }
+
+    /**
+     * Whether this evaluation selected Models by alias or relationship, other than by the ancestry of its initial
+     * context. A commit can change such a selection without changing a Model that was read.
+     */
+    synchronized boolean selectedModelsBeyond(CommitAttempt initial) {
+        if (graphAliases != null && !graphAliases.stream().allMatch(this::identifiesOnlyItself)) { return true; }
+        if (graphRelationships == null || graphRelationships.isEmpty()) { return false; }
+        Set<String> ancestry = initial == null || initial.ancestorReads == null ? Set.of()
+                : initial.ancestorReads.parentCollections();
+        return graphRelationships.stream().anyMatch(read -> read.path() != null
+                || read.direction() != ModelRelationshipRead.Direction.PARENTS || !ancestry.contains(read.modelId()));
+    }
 
     void protectAssertionReads() {
         protectedAssertions = true;

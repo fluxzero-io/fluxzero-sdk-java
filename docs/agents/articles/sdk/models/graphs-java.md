@@ -213,8 +213,14 @@ is not required: the new mutation establishes its own starting snapshot. Merely 
 Graph injection cannot advance an already pinned attempt or an earlier substep's boundary. Current shortcuts share
 that boundary and staged values; explicit historical reads and replay retain their existing context. Successful
 decisions validate their relevant read dependencies at commit: RETRY reevaluates after a conflict; FAIL rejects.
-An assertion that already rejects is not refreshed or retried merely because newer state might allow it. Thus Graph
-injection can avoid rejecting on stale cached input, but it does not prevent conflicts from later concurrent writes.
+An assertion that rejects on its plain Model parameters alone is not retried merely because newer state might allow it.
+Thus Graph injection can avoid rejecting on stale cached input, but it does not prevent conflicts from later concurrent
+writes. A cached snapshot can also precede the commit of another Model that a rule or `@Apply` reads, for example with
+`loadGraph`. If the evaluation then fails, the SDK asks storage once what was committed since that snapshot and evaluates
+the complete attempt once more if that can concern a Model it read. Otherwise the failure stands. This also applies to
+nested `assertLegal` checks, whatever they read, and regardless of the conflict policy. It does not apply to an attempt
+that starts from a Graph's own snapshot, such as `graph.update(...).commit()`. An evaluation that succeeds on a cached
+snapshot is only checked at commit, so a standalone `assertLegal` can still accept on it.
 The ordinary plain-value cache path remains unchanged and relationships stay lazy. Pending state belongs to the
 owning repository family and namespace, never another application's cache or batch.
 See the invariant example at `/docs/sdk/entities/assert-legal`.

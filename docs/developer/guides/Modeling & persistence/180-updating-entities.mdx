@@ -449,8 +449,13 @@ reads use the same snapshot in the same repository and namespace.
 
 This also applies after an explicit current read earlier in the handler: the new mutation selects its own starting
 snapshot. Calling `loadCurrentGraph(...).assertAndApply(...)` with only plain assertion parameters does not by itself
-provide that guarantee. An assertion that rejects on cached input never reaches commit-time conflict handling, so
-`RETRY` does not automatically retry that rejection.
+provide that guarantee. An assertion that rejects on its plain parameters alone never reaches commit-time conflict
+handling, so `RETRY` does not automatically retry that rejection.
+
+A rule or `@Apply` can also load another Model, for example with `Fluxzero.loadGraph`. That Model may have been
+committed after the cached snapshot. If the evaluation fails in that case, Fluxzero evaluates the command once more on
+the current state before it refuses. A successful evaluation relies on commit-time conflict handling instead, so
+`Fluxzero.assertLegal(...)`, which commits nothing, can still accept an update on the cached snapshot.
 
 Once an attempt has selected its snapshot, Graph injection and current reads keep it. A later conflicting write still
 causes `FAIL` to reject or `RETRY` to reevaluate the whole attempt. Historical reads and replay retain their own

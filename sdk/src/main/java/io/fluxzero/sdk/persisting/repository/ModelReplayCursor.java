@@ -1176,6 +1176,7 @@ final class ModelReplayCursor {
         Map<String, Entity<?>> loaded = new LinkedHashMap<>();
         long stateIndex;
         Map<String, ModelCache.Stamp> cachePublications = new LinkedHashMap<>();
+        boolean cachedBoundary = false;
         if (replayTargets.isEmpty()) {
             CurrentProjection current = !forceStorageBoundary && !historicalBoundary && ancestorStateIndex == null
                     ? currentProjection(documentTargets, cacheTracker)
@@ -1183,7 +1184,7 @@ final class ModelReplayCursor {
             if (current != null) {
                 return CommitAttempt.create(
                         current.stateIndex(), resolution,
-                        current.entities());
+                        current.entities()).atCachedBoundary();
             }
             stateIndex = currentDocumentHeads != null ? currentDocumentHeads.stateIndex() : ancestorStateIndex == null
                     ? historicalDocumentStateIndex >= 0L
@@ -1233,6 +1234,7 @@ final class ModelReplayCursor {
             } else {
                 stateIndex = current.stateIndex();
                 loaded.putAll(current.entities());
+                cachedBoundary = true;
             }
         }
 
@@ -1421,8 +1423,9 @@ final class ModelReplayCursor {
         if (ancestryOwner != null && observedAncestry != null) {
             cacheTracker.rememberAncestry(ancestryOwner, observedAncestry);
         }
-        return CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
+        CommitAttempt context = CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
                 .withAliasResolutions(aliasReads == null ? Map.of() : aliasReads);
+        return cachedBoundary ? context.atCachedBoundary() : context;
         } finally {
             if (resolvedTypeReads != null) {
                 resolvedTypeReads.values().forEach(ModelCache.ReadToken::close);
@@ -1595,7 +1598,7 @@ final class ModelReplayCursor {
         }
     }
 
-    private static final class IncompleteDocumentBoundaryException
+    static final class IncompleteDocumentBoundaryException
             extends EventSourcingException {
         private final long stateIndex;
 
@@ -3252,7 +3255,7 @@ final class ModelReplayCursor {
             }
             loaded.put(target.modelId(), entity);
         }
-        return CommitAttempt.create(validThrough, selection.resolution(), loaded).withAncestorReads(
+        return CommitAttempt.create(validThrough, selection.resolution(), loaded).atCachedBoundary().withAncestorReads(
                 new ModelAncestorResolver.AncestorReads(
                         validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
     }

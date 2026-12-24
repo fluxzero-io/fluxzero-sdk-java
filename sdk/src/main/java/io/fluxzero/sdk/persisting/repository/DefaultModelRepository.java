@@ -1548,6 +1548,16 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 ModelReadBoundary.state(stateIndex, true), options);
     }
 
+    /** Whether a read failed because its Model can no longer be read at the requested boundary. */
+    public boolean readMoved(Throwable failure) {
+        // The application can have wrapped the failure. The limit guards against a circular chain of causes.
+        return java.util.stream.Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(100)
+                .anyMatch(cause -> cause instanceof ModelReplayCursor.GraphBoundaryMovedException
+                        || cause instanceof ModelReplayCursor.IncompleteDocumentBoundaryException
+                        || cause instanceof io.fluxzero.sdk.common.exception.ServiceException service
+                           && service.getModelHistoryUnavailable() != null);
+    }
+
     /**
      * Translates loss of a pinned document during mutation preparation. Unrelated application, replay and
      * serialization failures retain their original contract; fresh current reads use their own bounded retry path.
