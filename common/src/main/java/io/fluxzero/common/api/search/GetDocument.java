@@ -57,8 +57,9 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
     boolean includeDocumentVersion;
 
     /**
-     * Report a live Model whose document has been removed as a Model without a document, instead of failing. Only
-     * suitable if the events of the Model are authoritative: otherwise the removed document held its state.
+     * Report a live Model whose document has been removed like a Model that has never existed, without a document and
+     * head, instead of failing. Only suitable if the events of the Model are authoritative: otherwise the removed
+     * document held its state.
      */
     @With
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)

@@ -46,7 +46,9 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -1041,7 +1043,7 @@ public final class EntityMetadata {
         String retention = annotation.searchSettings().retention();
         if (!retention.isEmpty() && !retention.contains("$")) {
             try {
-                SearchParameters.parseRetention(retention);
+                parseRetention(retention);
             } catch (IllegalArgumentException e) {
                 throw invalid("Invalid @SearchSettings.retention on %s. %s".formatted(type.getName(), e.getMessage()));
             }
@@ -1828,6 +1830,25 @@ public final class EntityMetadata {
         APPLY,
         ASSERT_LEGAL,
         INTERCEPT_APPLY
+    }
+
+    /**
+     * Parses a declared retention time, returning {@code null} if it disables retention.
+     */
+    public static Duration parseRetention(String value) {
+        if (value.equals("-")) {
+            return null;
+        }
+        try {
+            Duration result = Duration.parse(value);
+            if (result.getSeconds() >= 1) {
+                return result;
+            }
+        } catch (DateTimeParseException ignored) {
+            // reported below
+        }
+        throw new IllegalArgumentException(
+                "Search retention should be an ISO-8601 duration of at least one second, or \"-\": " + value);
     }
 
     /**

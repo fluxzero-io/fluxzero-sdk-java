@@ -52,7 +52,8 @@ public @interface SearchSettings {
      * {@code "P90D"}. Without timestamp paths, that is the time since the Model last changed.
      * <p>
      * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
-     * Model changes or is reindexed with {@link Graph#reindex()}. Until then,
+     * Model changes or is reindexed with {@link Graph#reindex()}. If the document has already expired, first disable or
+     * extend retention, as it is otherwise removed again. Until the document returns,
      * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document.
      * Retention requires event-sourced persistence, as the documents of other Models hold their state. Models that ever
      * changed without storing the event are kept. Do not use retention for Models from before Fluxzero Runtime stored

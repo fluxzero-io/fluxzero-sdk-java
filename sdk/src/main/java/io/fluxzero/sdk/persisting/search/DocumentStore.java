@@ -506,8 +506,9 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * without an end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it
      * later does not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes
      * documents used for search: the Model itself can still be loaded from its events, and its document returns when
-     * the Model changes or is reindexed. See {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} for the
-     * conditions. Until then, the Model is missing from search results, including composed Graphs returned by a search.
+     * the Model changes or is reindexed. A document that has already expired is then removed again, unless retention is
+     * disabled or extended first. See {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} for the conditions.
+     * Without its document, the Model is missing from search results, including composed Graphs returned by a search.
      * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} reads the document itself, so it fails too.
      * <p>
      * Documents of other Models hold their state. A retention time is rejected for the collection of such a Model if

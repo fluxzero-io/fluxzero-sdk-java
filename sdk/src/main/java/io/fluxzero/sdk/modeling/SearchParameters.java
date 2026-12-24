@@ -20,13 +20,8 @@ import io.fluxzero.sdk.configuration.Substitutable;
 import io.fluxzero.sdk.persisting.search.Searchable;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.NonNull;
 import lombok.Value;
 import lombok.With;
-
-import java.time.Duration;
-import java.time.format.DateTimeParseException;
-import java.util.Map;
 
 /**
  * Represents configuration options extracted from the
@@ -116,38 +111,6 @@ public class SearchParameters implements Substitutable<SearchParameters> {
                 .map(parameters -> parameters.getCollection() == null
                         ? parameters.withCollection(type.getSimpleName()) : parameters)
                 .orElseGet(() -> new SearchParameters(true, type.getSimpleName(), null, null));
-    }
-
-    /**
-     * Returns the retention time declared by a type without resolving its properties, or an empty string if there is
-     * none. For internal use.
-     */
-    public static String declaredRetention(Class<?> type) {
-        return EntityMetadata.rootConfiguration(type)
-                .filter(configuration -> configuration.kind() == EntityMetadata.RootKind.MODEL)
-                .map(EntityMetadata.RootConfiguration::retention)
-                .or(() -> io.fluxzero.common.reflection.ReflectionUtils
-                        .getAnnotationAs(type, Searchable.class, Map.class)
-                        .map(attributes -> (String) attributes.get("retention"))).orElse("");
-    }
-
-    /**
-     * Parses a declared retention time, returning {@code null} if it disables retention. For internal use.
-     */
-    public static Duration parseRetention(@NonNull String value) {
-        if (value.equals("-")) {
-            return null;
-        }
-        try {
-            Duration result = Duration.parse(value);
-            if (result.getSeconds() >= 1) {
-                return result;
-            }
-        } catch (DateTimeParseException ignored) {
-            // reported below
-        }
-        throw new IllegalArgumentException(
-                "Search retention should be an ISO-8601 duration of at least one second, or \"-\": " + value);
     }
 
     @Override

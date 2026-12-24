@@ -51,7 +51,6 @@ import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.modeling.ModelNames;
-import io.fluxzero.sdk.modeling.SearchParameters;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
@@ -574,17 +573,25 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     private Optional<AnnotatedRetention> getAnnotatedRetention(Class<?> type) {
         try {
-            String value = ApplicationProperties.substituteProperties(SearchParameters.declaredRetention(type));
+            String value = ApplicationProperties.substituteProperties(getDeclaredRetention(type));
             // Removing the document of a stateful handler removes the handler, so an annotation never implies that.
             return value.isBlank() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null
                     ? Optional.empty()
                     : Optional.of(new AnnotatedRetention(
-                            determineCollection(type), SearchParameters.parseRetention(value)));
+                            determineCollection(type), EntityMetadata.parseRetention(value)));
         } catch (Exception e) {
             log.error("Ignored the invalid retention time of {}. The current retention of its collection remains.",
                       type, e);
             return Optional.empty();
         }
+    }
+
+    private static String getDeclaredRetention(Class<?> type) {
+        return EntityMetadata.of(type).rootConfiguration()
+                .filter(configuration -> configuration.kind() == EntityMetadata.RootKind.MODEL)
+                .map(EntityMetadata.RootConfiguration::retention)
+                .or(() -> ReflectionUtils.getAnnotationAs(type, Searchable.class, Map.class)
+                        .map(attributes -> (String) attributes.get("retention"))).orElse("");
     }
 
     @Override
