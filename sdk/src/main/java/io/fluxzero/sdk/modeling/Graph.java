@@ -68,8 +68,9 @@ import static io.fluxzero.common.api.search.ModelGraphComposition.UNBOUNDED;
  * <p>
  * As the single unqualified Graph parameter of an event or notification handler, optionally accompanied by
  * {@link io.fluxzero.sdk.common.Message} and {@link io.fluxzero.common.api.Metadata} in any order, a graph subscribes to
- * durable changes of that root and any descendant. The handler runs once per affected root and change boundary, including every matching ancestor
- * when the changed Model and its ancestors share the same type. {@link #previous()} returns the graph directly
+ * durable changes of that root and any descendant. The handler runs once per affected root and change boundary,
+ * including every matching ancestor when the changed Model and its ancestors share the same type.
+ * {@link #previous()} returns the graph directly
  * before the change; a child move therefore invokes the handler once for the old root and once for the new root. One
  * handler object may declare separate complete-change methods for different {@code Graph<T>} root types; each changed
  * root is routed to its matching typed method. Cascaded deletions also reach a complete-change child-Graph handler,

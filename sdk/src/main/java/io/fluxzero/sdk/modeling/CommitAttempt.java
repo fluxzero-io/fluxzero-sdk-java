@@ -21,6 +21,8 @@ import io.fluxzero.common.api.modeling.ModelEventMembership;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelRelationshipRead;
+import io.fluxzero.common.ConsistentHashing;
+import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
@@ -29,6 +31,7 @@ import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -272,6 +275,7 @@ public final class CommitAttempt {
     }
 
     void joinReads(CommitAttempt parent) {
+        selectionOwner = parent.selectionOwner;
         readCollector = parent.readCollector;
         // Applies that a nested check runs only inform that check. They are apply reads of the active mutation only
         // when the check itself was started by one of its applies.
@@ -312,13 +316,75 @@ public final class CommitAttempt {
         return identityReads == null ? List.of() : List.copyOf(identityReads.values());
     }
 
+    /** Starts the replay bindings of alias lookups. Other bindings start with a class name followed by a colon. */
+    private static final String ALIAS_LOOKUP = "$alias:";
+    /** The context that retains the alias selections of the update being applied; derived contexts share it. */
+    private CommitAttempt selectionOwner = this;
+    /** Selected Model id by {@link #aliasLookupKey lookup key}; null if replay resolves the lookup as usual. */
+    private Map<String, String> lookupSelections;
+    private Map<String, String> replayedSelections;
+
+    /** Binds the alias selections retained with a stored event to the context that rebuilds a Model from it. */
+    public CommitAttempt withAliasSelections(String aliasBindings) {
+        if (aliasBindings != null && aliasBindings.contains("\"" + ALIAS_LOOKUP)) {
+            replayedSelections = JsonUtils.fromJson(aliasBindings, factory ->
+                    factory.constructMapType(LinkedHashMap.class, String.class, String.class));
+        }
+        return this;
+    }
+
+    /** Shares the alias selections with a context that was loaded while an apply ran. */
+    public CommitAttempt withAliasSelections(CommitAttempt source) {
+        selectionOwner = source.selectionOwner;
+        return this;
+    }
+
+    /**
+     * The id of the Model that a lookup selected when the replayed update was applied, or null to resolve it as usual.
+     * It equals {@code primary} if the lookup did not select a Model through an alias.
+     */
+    String replayedSelection(Object requested, String primary, Class<?> type) {
+        Map<String, String> selections = selectionOwner.replayedSelections;
+        if (selections == null || !Entity.isLoading()) { return null; }
+        String key = aliasLookupKey(requested.toString(), primary, type);
+        if (!selections.containsKey(key)) { return null; }
+        String selected = selections.get(key);
+        return selected == null || selected.isEmpty() ? primary : selected;
+    }
+
+    /**
+     * Identifies a lookup among the few of one update. The looked-up value may be protected, so an event only gets this
+     * 16-bit hash, which many values share. Lookups with the same key but different results are not retained.
+     */
+    static String aliasLookupKey(String requested, String primary, Class<?> type) {
+        return ALIAS_LOOKUP + ConsistentHashing.computeSegment(
+                type.getSimpleName() + ":" + primary + ":" + requested, 1 << 16);
+    }
+
+    private void recordAliasSelection(String key, String owner) {
+        if (!collectsApplyReads()) { return; }
+        synchronized (selectionOwner) {
+            if (selectionOwner.lookupSelections == null) { selectionOwner.lookupSelections = new HashMap<>(); }
+            Map<String, String> selections = selectionOwner.lookupSelections;
+            if (selections.containsKey(key) && !Objects.equals(owner, selections.get(key))) { owner = null; }
+            selections.put(key, owner);
+        }
+    }
+
     Map<String, String> aliasReplayBindings() {
-        if (identitySelections.isEmpty()) { return Map.of(); }
+        if (identitySelections.isEmpty() && selectionOwner.lookupSelections == null) { return Map.of(); }
         Map<String, String> result = new LinkedHashMap<>();
         for (var selection : identitySelections) {
             for (var selector : selection.target().values()) {
                 result.put(selection.target().modelType().getName() + ":" + selector.property().property().name(),
                            selection.owner() == null ? "" : selection.owner());
+            }
+        }
+        synchronized (selectionOwner) {
+            if (selectionOwner.lookupSelections != null) {
+                selectionOwner.lookupSelections.forEach((key, owner) -> {
+                    if (owner != null) { result.put(key, owner); }
+                });
             }
         }
         return Map.copyOf(result);
@@ -641,6 +707,7 @@ public final class CommitAttempt {
         if (!graph.state().hasAliasReads()) { return; }
         CommitAttempt context = graphReadContext(graph);
         if (context != null) {
+            graph.state().readSelection(context::recordAliasSelection);
             graph.state().readAliases((alias, owner) -> recordGraphAlias(context, alias, owner));
         }
     }
@@ -652,6 +719,10 @@ public final class CommitAttempt {
         if (context == null) { return null; }
         if (!graph.state().hasAliasReads()) { return retained; }
         GraphReadProof proof = new GraphReadProof(context.graphReadOwner);
+        graph.state().readSelection((key, owner) -> {
+            proof.selections.put(key, owner);
+            context.recordAliasSelection(key, owner);
+        });
         graph.state().readAliases((alias, owner) -> {
             proof.aliases.add(new AliasRead(alias, owner));
             recordGraphAlias(context, alias, owner);
@@ -672,6 +743,8 @@ public final class CommitAttempt {
         result.relationships.addAll(second.relationships);
         result.aliases.addAll(first.aliases);
         result.aliases.addAll(second.aliases);
+        result.selections.putAll(first.selections);
+        result.selections.putAll(second.selections);
         return result;
     }
 
@@ -742,6 +815,7 @@ public final class CommitAttempt {
         private final Map<String, Class<?>> values = new LinkedHashMap<>();
         private final Set<ModelRelationshipRead> relationships = new LinkedHashSet<>();
         private final Set<AliasRead> aliases = new LinkedHashSet<>();
+        private final Map<String, String> selections = new LinkedHashMap<>();
 
         private GraphReadProof(CommitAttempt owner) {
             this.owner = owner;
@@ -784,6 +858,7 @@ public final class CommitAttempt {
             synchronized (proof.owner) {
                 proof.values.forEach((id, type) -> recordGraphValue(context, id, type));
                 proof.relationships.forEach(read -> recordGraphRelationship(context, read));
+                proof.selections.forEach(context::recordAliasSelection);
                 proof.aliases.forEach(read -> recordGraphAlias(context, read.alias(), read.owner()));
             }
         }
@@ -1221,6 +1296,7 @@ public final class CommitAttempt {
         result.graphReadOwner = graphReadOwner;
         result.readCollector = readCollector;
         result.checkReadsOnly = checkReadsOnly;
+        result.selectionOwner = selectionOwner;
         if (graphUpdated != null) {
             graphUpdated.putAll(updated);
             result.graphOverlayEntities = immutable(graphUpdated);
