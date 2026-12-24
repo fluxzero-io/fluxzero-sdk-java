@@ -1339,6 +1339,12 @@
     "modifiers" : [ "protected", "static" ],
     "annotations" : [ ]
   }, {
+    "name" : "RestoredPayload",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$RestoredPayload",
+    "kind" : "class",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ]
+  }, {
     "name" : "RestoredPayloadMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$RestoredPayloadMessage",
     "kind" : "class",

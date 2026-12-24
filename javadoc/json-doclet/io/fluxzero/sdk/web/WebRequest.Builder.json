@@ -10,7 +10,7 @@
   }, {
     "annotationType" : "lombok.ToString",
     "values" : {
-      "exclude" : "\"headers\",\"cookies\",\"metadata\""
+      "exclude" : "\"headers\",\"cookies\",\"metadata\",\"receivedBody\""
     }
   }, {
     "annotationType" : "lombok.NoArgsConstructor",
@@ -89,6 +89,24 @@
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder.rawJson",
     "type" : "boolean",
     "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    }, {
+      "annotationType" : "lombok.Setter",
+      "values" : {
+        "value" : "NONE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "receivedBody",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest$Builder.receivedBody",
+    "type" : "io.fluxzero.sdk.web.ReceivedJsonBody",
+    "modifiers" : [ "transient" ],
     "annotations" : [ {
       "annotationType" : "lombok.Getter",
       "values" : {

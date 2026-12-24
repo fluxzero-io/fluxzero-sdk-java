@@ -1,0 +1,142 @@
+{
+  "name" : "ReceivedJsonBody",
+  "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody",
+  "packageName" : "io.fluxzero.sdk.web",
+  "kind" : "class",
+  "modifiers" : [ "final", "public" ],
+  "annotations" : [ ],
+  "documentation" : " The JSON body of a received HTTP request as the caller sent it. The message serializer reads\n {@code application/json} as a tree first, which loses whitespace, number notation and duplicate keys.\n\n @hidden\n",
+  "typeParameters" : [ ],
+  "superClass" : "java.lang.Object",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "data",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody.data",
+    "type" : "io.fluxzero.common.api.Data<byte[]>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "ReceivedJsonBody",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#ReceivedJsonBody",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "data",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "as",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#as",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the body, or {@code null} if the request has an empty body. "
+  }, {
+    "name" : "getPayloadAs",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#getPayloadAs",
+    "returnType" : "R",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\""
+      }
+    } ],
+    "typeParameters" : [ "R" ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingObject<byte[],io.fluxzero.common.api.SerializedMessage>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "type",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the body as text, bytes or a stream, or uses the regular payload conversion for any other type.\n"
+  }, {
+    "name" : "isEmpty",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#isEmpty",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isHttpJson",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#isHttpJson",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isTextOrBinary",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#isTextOrBinary",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "data",
+      "type" : "io.fluxzero.common.api.Data<byte[]>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "of",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody#of",
+    "returnType" : "io.fluxzero.sdk.web.ReceivedJsonBody",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.SerializedMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the received JSON, or {@code null} if there is none or if the decoded payload itself is the body.\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

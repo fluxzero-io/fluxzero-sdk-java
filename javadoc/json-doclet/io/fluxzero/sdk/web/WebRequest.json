@@ -15,7 +15,7 @@
   }, {
     "annotationType" : "lombok.ToString",
     "values" : {
-      "exclude" : "\"headers\",\"cookies\""
+      "exclude" : "\"headers\",\"cookies\",\"receivedBody\""
     }
   } ],
   "documentation" : " Represents a web request message within the Fluxzero Runtime.\n <p>\n This message is routed to handlers using annotations like {@link HandleWeb}, {@link HandleGet}, or\n {@link HandleSocketOpen}.\n </p>\n\n <p>\n {@code WebRequest} extends {@link Message} and includes additional metadata such as:\n </p>\n <ul>\n   <li>{@code path} – the requested URI path including query parameters</li>\n   <li>{@code method} – HTTP or WebSocket method (e.g. GET, WS_OPEN)</li>\n   <li>{@code headers} – structured request headers</li>\n   <li>{@code cookies} – parsed from the Cookie header</li>\n </ul>\n\n <p>\n It also provides a fluent {@link Builder} API to construct requests programmatically.\n </p>\n\n <h2>Example Usage</h2>\n <pre>{@code\n WebRequest request = WebRequest.post(\"https://api.example.com/projects\")\n     .body(new ProjectDetails(\"My Project\", \"My Description\"))\n     .build();\n }</pre>\n\n <p>Outbound requests with an absolute URL that are dispatched using the {@link WebRequestGateway} are forwarded by\n the proxy in Fluxzero Runtime by default, or can be executed by the SDK's native HTTP client through\n {@link WebRequestSettings}.\n\n @see WebResponse\n @see HandleWeb\n",
@@ -120,6 +120,22 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "receivedBody",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest.receivedBody",
+    "type" : "io.fluxzero.sdk.web.ReceivedJsonBody",
+    "modifiers" : [ "transient" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "value" : "NONE"
+      }
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonIgnore",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "sessionIdKey",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequest.sessionIdKey",
     "type" : "java.lang.String",
@@ -151,6 +167,26 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Constructs a new WebRequest instance using the provided Message.\n\n @param m the Message instance containing the payload, metadata, message ID, and timestamp\n"
+  }, {
+    "name" : "WebRequest",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebRequest#WebRequest",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "m",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "receivedBody",
+      "type" : "io.fluxzero.sdk.web.ReceivedJsonBody",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Constructs a request from a received message, retaining its original JSON body for {@link #getPayloadAs(Type)}.\n\n @hidden\n"
   }, {
     "name" : "WebRequest",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequest#WebRequest",
@@ -230,6 +266,11 @@
     }, {
       "name" : "rawJson",
       "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "receivedBody",
+      "type" : "io.fluxzero.sdk.web.ReceivedJsonBody",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -616,6 +657,11 @@
     "annotations" : [ {
       "annotationType" : "java.lang.Override",
       "values" : {}
+    }, {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\""
+      }
     } ],
     "typeParameters" : [ "R" ],
     "parameters" : [ {
@@ -626,7 +672,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Deserializes the payload into a given type, using JSON if content type is {@code application/json}.\n\n @param type the target type\n @return deserialized payload\n"
+    "documentation" : " Deserializes the payload into a given type, using JSON if content type is {@code application/json}.\n <p>\n For {@code String} and {@code byte[]} this returns the body of a received request exactly as the caller sent it,\n whatever its content type. A JSON body that is itself a string therefore keeps its quotes. An empty\n {@code application/json} body gives {@code null}. A large body can arrive as a stream, which can be read once.\n\n @param type the target type\n @return deserialized payload\n"
   }, {
     "name" : "getSocketSessionId",
     "qualifiedName" : "io.fluxzero.sdk.web.WebRequest#getSocketSessionId",
@@ -859,7 +905,7 @@
     }, {
       "annotationType" : "lombok.ToString",
       "values" : {
-        "exclude" : "\"headers\",\"cookies\",\"metadata\""
+        "exclude" : "\"headers\",\"cookies\",\"metadata\",\"receivedBody\""
       }
     }, {
       "annotationType" : "lombok.NoArgsConstructor",

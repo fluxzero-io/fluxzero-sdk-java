@@ -85,6 +85,11 @@
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$MessageSpliterator",
     "kind" : "class"
   }, {
+    "file" : "DeserializingMessage.RestoredPayload.json",
+    "name" : "DeserializingMessage.RestoredPayload",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$RestoredPayload",
+    "kind" : "class"
+  }, {
     "file" : "DeserializingMessage.RestoredPayloadMessage.json",
     "name" : "DeserializingMessage.RestoredPayloadMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$RestoredPayloadMessage",

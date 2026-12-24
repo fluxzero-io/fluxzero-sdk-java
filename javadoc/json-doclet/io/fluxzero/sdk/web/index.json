@@ -465,6 +465,11 @@
     "qualifiedName" : "io.fluxzero.sdk.web.QueryParam",
     "kind" : "annotation_type"
   }, {
+    "file" : "ReceivedJsonBody.json",
+    "name" : "ReceivedJsonBody",
+    "qualifiedName" : "io.fluxzero.sdk.web.ReceivedJsonBody",
+    "kind" : "class"
+  }, {
     "file" : "RedirectPolicy.json",
     "name" : "RedirectPolicy",
     "qualifiedName" : "io.fluxzero.sdk.web.RedirectPolicy",
