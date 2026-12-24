@@ -45,6 +45,7 @@ import io.fluxzero.sdk.web.BodyParam;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.HandleOptions;
 import io.fluxzero.sdk.web.HandlePost;
+import io.fluxzero.sdk.web.HeaderParam;
 import io.fluxzero.sdk.web.HandleSocketClose;
 import io.fluxzero.sdk.web.HandleSocketHandshake;
 import io.fluxzero.sdk.web.HandleSocketMessage;
@@ -299,8 +300,8 @@ class ProxyServerTest {
                 checkJsonBody(type, "/ordinary", " \t\r\n", 400, formatError);
                 checkJsonBody(type, "/ordinary", " \t{}\r\n", 200, "value");
                 checkJsonBody(type, "/ordinary", " \tnull\r\n", 200, "absent");
-                checkJsonBody(type, "/bytes", " \t\r\n", 200, type.equals("application/json") ? "absent" : "length=4");
-                checkJsonBody(type, "/bytes", "\"AQI=\"", 200, type.equals("application/json") ? "length=2" : "length=6");
+                checkJsonBody(type, "/bytes", " \t\r\n", 200, "length=4");
+                checkJsonBody(type, "/bytes", "\"AQI=\"", 200, "length=6");
                 checkJsonBody(type, "/strict-empty", "", 400, formatError);
                 checkJsonBody(type, "/strict-empty", " ", 400, formatError);
                 checkJsonBody(type, "/strict-empty", "null", 200, "absent");
@@ -317,6 +318,67 @@ class ProxyServerTest {
                         assertEquals(status, response.statusCode(), type + path + " [" + body + "]");
                         assertEquals(expected, response.body());
                     });
+        }
+
+        @Test
+        void rawParametersReceiveTheBodyAsSent() {
+            testFixture.registerHandlers(new Object() {
+                @HandlePost("/raw/string")
+                WebResponse string(String body, @HeaderParam("X-Signature") String signature) throws Exception {
+                    return WebResponse.builder().status(signature.equals(sign(body.getBytes(StandardCharsets.UTF_8)))
+                                                                ? 200 : 401).payload(body).build();
+                }
+
+                @HandlePost("/raw/bytes")
+                String bytes(byte[] body) {
+                    return new String(body, StandardCharsets.UTF_8);
+                }
+
+                @HandlePost("/raw/stream")
+                String stream(InputStream body) throws Exception {
+                    return bytes(body.readAllBytes());
+                }
+
+                @HandlePost("/raw/request-string")
+                String requestString(WebRequest request) {
+                    return request.getPayloadAs(String.class);
+                }
+
+                @HandlePost("/raw/request-bytes")
+                String requestBytes(WebRequest request) {
+                    return bytes(request.getPayloadAs(byte[].class));
+                }
+
+                @HandlePost(value = "/raw/limited", maxBodyBytes = 1000)
+                String limited(String body) {
+                    return body;
+                }
+            });
+            testFixture.whenApplying(fc -> {
+                for (String type : Arrays.asList("application/json", "application/json; charset=utf-8", "text/plain",
+                                                 "application/x-www-form-urlencoded", null)) {
+                    for (String path : List.of("string", "bytes", "stream", "request-string", "request-bytes", "limited")) {
+                        for (String body : List.of("{ \"a\" : 1.0, \"b\":\"caf\\u00e9 é\" }\n", "\"hello\"")) {
+                            var request = newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/raw/" + path))
+                                    .header("X-Signature", sign(body.getBytes(StandardCharsets.UTF_8)))
+                                    .timeout(Duration.ofSeconds(5)).POST(BodyPublishers.ofString(body));
+                            if (type != null) {
+                                request.header("Content-Type", type);
+                            }
+                            var response = httpClient.send(request.build(), BodyHandlers.ofString());
+                            assertEquals(200, response.statusCode(), path + " " + type + " " + body);
+                            assertEquals(body, response.body(), path + " " + type);
+                        }
+                    }
+                }
+                return null;
+            }).expectNoErrors();
+        }
+
+        private static String sign(byte[] body) throws Exception {
+            var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec("test".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return java.util.HexFormat.of().formatHex(mac.doFinal(body));
         }
 
         @Test

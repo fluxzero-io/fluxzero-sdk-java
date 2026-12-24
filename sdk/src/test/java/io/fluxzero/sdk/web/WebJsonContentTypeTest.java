@@ -110,6 +110,22 @@ class WebJsonContentTypeTest {
 
     @Test
     void nativeClientSendsJsonBodyWithGivenContentType() {
+        HttpRequest sent = sendWithNativeClient(request("application/json; charset=utf-8", new Body("n")));
+        assertEquals(List.of("application/json; charset=utf-8"), sent.headers().allValues("Content-Type"));
+        assertArrayEquals("{\"name\":\"n\"}".getBytes(UTF_8), body(sent));
+    }
+
+    @Test
+    void nativeClientSendsRawJsonUnchanged() {
+        String json = "{ \"a\" : 1.0 }";
+        HttpRequest sent = sendWithNativeClient(WebRequest.post(URL).rawJson(json).build());
+        assertEquals(List.of("application/json"), sent.headers().allValues("Content-Type"));
+        assertArrayEquals(json.getBytes(UTF_8), body(sent));
+        assertEquals(0L, sendWithNativeClient(WebRequest.post(URL).rawJson("").build())
+                .bodyPublisher().orElseThrow().contentLength());
+    }
+
+    private static HttpRequest sendWithNativeClient(WebRequest request) {
         HttpClient httpClient = mock(HttpClient.class);
         @SuppressWarnings("unchecked")
         HttpResponse<byte[]> nativeResponse = mock(HttpResponse.class);
@@ -121,16 +137,14 @@ class WebJsonContentTypeTest {
         var gateway = new DefaultWebRequestGateway(mock(GenericGateway.class),
                                                    new NativeWebRequestClient(httpClient, serializer));
 
-        gateway.sendAndWait(request("application/json; charset=utf-8", new Body("n")),
+        gateway.sendAndWait(request,
                             WebRequestSettings.builder().useNativeHttpClient(true).timeout(Duration.ofSeconds(5))
                                     .build());
         gateway.close();
 
         ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
         verify(httpClient).sendAsync(captor.capture(), anyByteArrayBodyHandler());
-        assertEquals(List.of("application/json; charset=utf-8"),
-                     captor.getValue().headers().allValues("Content-Type"));
-        assertArrayEquals("{\"name\":\"n\"}".getBytes(UTF_8), body(captor.getValue()));
+        return captor.getValue();
     }
 
     @Test

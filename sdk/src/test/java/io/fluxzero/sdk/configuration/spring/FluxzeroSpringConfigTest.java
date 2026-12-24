@@ -26,7 +26,9 @@ import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.persisting.caching.DefaultCache;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
@@ -68,11 +70,13 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -257,6 +261,28 @@ public class FluxzeroSpringConfigTest {
                 fluxzero.modelRepository()
                         .load("dynamic-scanned", ScannedModel.class)
                         .get());
+    }
+
+    @Test
+    void commandsReturningSeveralModelsOrGraphsAreDiscovered() {
+        assertRegisteredAsPrototype(ScannedModelsCommand.class);
+        assertRegisteredAsPrototype(ScannedGraphsCommand.class);
+        assertRegisteredAsPrototype(ScannedGraphCommand.class);
+        assertRegisteredAsPrototype(ScannedUnsupportedCommand.class);
+        assertNotRegisteredAsPrototype(ScannedLegacyListCommand.class);
+
+        fluxzero.commandGateway().sendAndWait(new ScannedModelsCommand("graph-one", "graph-two"));
+        fluxzero.commandGateway().sendAndWait(new ScannedGraphsCommand("graph-one"));
+        fluxzero.commandGateway().sendAndWait(new ScannedGraphCommand("graph-two"));
+        assertTrue(fluxzero.modelRepository().load("graph-one", ScannedModel.class).isEmpty());
+        assertTrue(fluxzero.modelRepository().load("graph-two", ScannedModel.class).isEmpty());
+        for (Object command : List.of(new ScannedUnsupportedCommand("graph-one"),
+                                      new ScannedIterableCommand("graph-one"), new ScannedEntityCommand("graph-one"),
+                                      new ScannedTextCommand("graph-one"), new ScannedPrimitiveCommand("graph-one"))) {
+            Exception failure = assertThrows(Exception.class, () -> fluxzero.commandGateway().sendAndWait(command));
+            assertFalse(failure instanceof io.fluxzero.sdk.publishing.TimeoutException,
+                        () -> command + ": " + failure);
+        }
     }
 
     @Test
@@ -578,6 +604,69 @@ public class FluxzeroSpringConfigTest {
         @Apply
         ScannedModel apply() {
             return new ScannedModel(id, "created");
+        }
+    }
+
+    record ScannedModelsCommand(String first, String second) {
+        @Apply
+        List<ScannedModel> apply() {
+            return List.of(new ScannedModel(first, "created"), new ScannedModel(second, "created"));
+        }
+    }
+
+    record ScannedGraphsCommand(String id) {
+        @Apply
+        List<Graph<ScannedModel>> apply(Graph<ScannedModel> model) {
+            return List.of(model.delete());
+        }
+    }
+
+    record ScannedGraphCommand(String id) {
+        @Apply
+        Graph<ScannedModel> apply(Graph<ScannedModel> model) {
+            return model.delete();
+        }
+    }
+
+    record ScannedUnsupportedCommand(String id) {
+        @Apply
+        Optional<ScannedModel> apply(ScannedModel model) {
+            return Optional.empty();
+        }
+    }
+
+    record ScannedIterableCommand(String id) {
+        @Apply
+        Iterable<Graph<ScannedModel>> apply(Graph<ScannedModel> model) {
+            return List.of(model.delete());
+        }
+    }
+
+    record ScannedEntityCommand(String id) {
+        @Apply
+        Entity<ScannedModel> apply(Entity<ScannedModel> model) {
+            return model;
+        }
+    }
+
+    record ScannedTextCommand(String id) {
+        @Apply
+        String apply(Graph<ScannedModel> model) {
+            return "text";
+        }
+    }
+
+    record ScannedPrimitiveCommand(String id) {
+        @Apply
+        boolean apply(Graph<ScannedModel> model) {
+            return true;
+        }
+    }
+
+    record ScannedLegacyListCommand(String id) {
+        @Apply
+        List<String> apply(List<String> current) {
+            return current;
         }
     }
 

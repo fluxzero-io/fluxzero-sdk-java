@@ -153,6 +153,21 @@ class ForwardProxyConsumerTest {
     }
 
     @Test
+    void rawJsonRequestKeepsItsBody() {
+        serverContext.setHandler(exchange -> {
+            byte[] received = exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, received.length);
+            try (OutputStream outputStream = exchange.getResponseBody()) {
+                outputStream.write(received);
+            }
+        });
+        String json = "{ \"a\" : 1.0 }";
+        testFixture.whenWebRequest(WebRequest.builder().url("http://127.0.0.1:" + port)
+                        .metadata(requestSettingsMetadata).method(POST).rawJson(json).build())
+                .<WebResponse>expectResult(r -> json.equals(new String(r.<byte[]>getPayload(), UTF_8)));
+    }
+
+    @Test
     void handlerMetricsPublished() {
         serverContext.setHandler(exchange -> {
             try (OutputStream outputStream = exchange.getResponseBody()) {
