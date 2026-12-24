@@ -28,6 +28,7 @@ import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
+import io.fluxzero.sdk.web.ReceivedJsonBody;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
 import lombok.AccessLevel;
@@ -337,7 +338,8 @@ public class DeserializingMessage implements HasMessage {
                     m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(),
                     m.getMetadata().get(Schedule.scheduleIdMetadataKey),
                     index == null ? Fluxzero.currentTime() : IndexUtils.timestampFromIndex(index));
-            case WEBREQUEST -> new WebRequest(m);
+            case WEBREQUEST -> new WebRequest(
+                    m, delegate instanceof RestoredPayload ? null : ReceivedJsonBody.of(delegate.getSerializedObject()));
             case WEBRESPONSE -> new WebResponse(m);
             default -> m;
         };
@@ -383,7 +385,9 @@ public class DeserializingMessage implements HasMessage {
     public DeserializingMessage withMetadata(Metadata metadata) {
         if (delegate != null) {
             var updated = delegate.getSerializedObject().withMetadata(metadata);
-            var view = delegate instanceof AbstractSerializer.UntypedPayload<?> payload
+            var view = delegate instanceof RestoredPayload restored
+                    ? new RestoredPayload(updated, restored.message)
+                    : delegate instanceof AbstractSerializer.UntypedPayload<?> payload
                     ? new AbstractSerializer.UntypedPayload<>(updated, delegate.getObjectFunction(), payload.format)
                     : new DeserializingObject<>(updated, delegate.getObjectFunction());
             return withSameContext(new DeserializingMessage(view, messageType, topic, serializer));
@@ -423,15 +427,24 @@ public class DeserializingMessage implements HasMessage {
         return new RestoredPayloadMessage(this, getSerializedObject(), toMessage().withPayload(payload));
     }
 
+    /** The serialized source can differ from this payload, so a request body must never be read from that source. */
+    private static final class RestoredPayload extends DeserializingObject<byte[], SerializedMessage> {
+        private final Message message;
+
+        private RestoredPayload(SerializedMessage serialized, Message message) {
+            super(serialized, type -> type == Object.class ? message.getPayload() : message.getPayloadAs(type));
+            this.message = message;
+        }
+
+        @Override
+        public Class<?> getPayloadClass() {
+            return message.getPayloadClass();
+        }
+    }
+
     private static final class RestoredPayloadMessage extends DeserializingMessage {
         private RestoredPayloadMessage(DeserializingMessage source, SerializedMessage serialized, Message message) {
-            super(new DeserializingObject<>(serialized,
-                    type -> type == Object.class ? message.getPayload() : message.getPayloadAs(type)) {
-                @Override
-                public Class<?> getPayloadClass() {
-                    return message.getPayloadClass();
-                }
-            }, source.messageType, source.topic, source.serializer);
+            super(new RestoredPayload(serialized, message), source.messageType, source.topic, source.serializer);
             DeserializingMessage view = this;
             view.message = message;
             view.context = source.context;
@@ -511,7 +524,8 @@ public class DeserializingMessage implements HasMessage {
     @Override
     public <R> R getPayloadAs(Type type) {
         if (delegate != null) {
-            return delegate.getPayloadAs(type);
+            return messageType == MessageType.WEBREQUEST && !(delegate instanceof RestoredPayload)
+                    ? ReceivedJsonBody.getPayloadAs(delegate, type) : delegate.getPayloadAs(type);
         }
         return message == null ? null : message.getPayloadAs(type);
     }

@@ -14,14 +14,21 @@
 
 package io.fluxzero.sdk.configuration.spring;
 
+import io.fluxzero.sdk.modeling.Entity;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.core.type.filter.TypeFilter;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Discovers independent models and self-applying model command types within Spring component-scan boundaries.
@@ -52,6 +59,9 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
                    || metadata.hasMetaAnnotation(Model.class.getName())
                    || metadata.getAnnotatedMethods(Apply.class.getName()).stream()
                            .anyMatch(method -> {
+                               if (mayContainModels(method.getReturnTypeName())) {
+                                   return true;
+                               }
                                try {
                                    AnnotationMetadata resultMetadata =
                                            metadataReaderFactory.getMetadataReader(method.getReturnTypeName())
@@ -66,13 +76,34 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
         };
     }
 
+    /**
+     * Whether an apply with this result may concern models without naming one as its return type. This is only known
+     * once the class is loaded, see {@link #isTargetType}.
+     */
+    private static boolean mayContainModels(String returnType) {
+        return returnType.startsWith("java.") && !returnType.equals(Object.class.getName())
+               || returnType.startsWith("kotlin.") || returnType.endsWith("[]")
+               || returnType.indexOf('.') < 0 && !returnType.equals(void.class.getName())
+               || returnType.equals(Graph.class.getName()) || returnType.equals(Entity.class.getName());
+    }
+
+    @Override
+    protected Stream<Class<?>> expandCandidateTypes(List<Class<?>> candidates, List<String> basePackages,
+                                                     ComponentScan componentScan, BeanDefinitionRegistry registry,
+                                                     ResourceLoader resourceLoader) {
+        // Only the filter above is imprecise about applies. Other candidates were selected by the application.
+        return candidates.stream().filter(type -> isTargetType(type) || EntityMetadata.of(type).handlerMethods()
+                .stream().noneMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY));
+    }
+
     @Override
     protected boolean isTargetType(Class<?> type) {
         EntityMetadata metadata = EntityMetadata.of(type);
         return metadata.isModel() || metadata.handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
-                                        && !handler.targetModelTypes().isEmpty());
+                                        && (!handler.targetModelTypes().isEmpty() || handler.collectionApplyResult()
+                                            || handler.unsupportedApplyResult()));
     }
 
 }

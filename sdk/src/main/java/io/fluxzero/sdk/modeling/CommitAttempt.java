@@ -489,6 +489,17 @@ public final class CommitAttempt {
         }
     }
 
+    /**
+     * Retains the revision that an {@code @Apply} changes through a Graph, as reading its value would. Elsewhere the
+     * staged change itself carries that revision, and an extra read could reject a conflict that may be accepted.
+     */
+    static void graphChangeRead(GraphView<?> graph) {
+        CommitAttempt context = graphReadContext(graph);
+        if (context != null && context.readCollector != null) {
+            graphValueRead(graph);
+        }
+    }
+
     Entity<?> graphReadEntity(String modelId) {
         CommitAttempt owner = graphReadOwner == null ? this : graphReadOwner;
         synchronized (owner) {
