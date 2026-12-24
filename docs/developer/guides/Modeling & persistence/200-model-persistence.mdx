@@ -188,8 +188,14 @@ current alias table, also when reading historical Model state. The selected cano
 fixed together with the value/relationship boundary: reassigning the alias cannot redirect an existing Graph.
 Inside a Model mutation, consuming an alias lookup also records a commit dependency, including a missing alias
 or an identity-/relationship-only read. Alias assignment, removal, reassignment and canonical-ID shadowing are
-validated atomically; exact-ID reads do not depend on aliases. No historical alias table is implied: the initial
-lookup still uses the current mapping. `RETRY` reevaluates a successful stale decision; `FAIL` rejects its commit.
+validated atomically; exact-ID reads do not depend on aliases. `RETRY` reevaluates a successful stale decision;
+`FAIL` rejects its commit.
+
+When an `@Apply` method finds a Model through an alias, the event keeps the ID of that Model. Replay selects the same
+Model, also after the alias has moved to another one. If the selected Model has been erased, replay treats it as absent
+and does not use the new owner of the alias. Events stored by an SDK without this support, explicit historical Graph
+lookups, and a Graph of which only `previous()` is read, resolve the alias as it is now.
+
 Remote alias navigation requires the accompanying Runtime update: alias heads use the existing general
 transport to preserve both requested and canonical IDs; non-alias compact replies remain unchanged.
 

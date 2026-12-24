@@ -31,6 +31,7 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.HashSet;
 import java.util.List;
@@ -218,8 +219,151 @@ class ManualGraphReplayTest {
         }
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "model,moved", "graph,moved", "untyped,moved",
+            "model,removed", "graph,assigned", "model,staged",
+            "literal,moved", "untyped-graph,moved", "identity,moved", "present,removed", "unused,moved", "repeat,moved", "children,moved"
+    })
+    void replayResolvesAliasAtApplyInput(String route, String change) {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", change.equals("assigned") ? null : "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            if (route.equals("children")) { run(app, new PutAliasChild("child", "a")); }
+            var observe = new ObserveAliasValue("receipt", route);
+            run(app, change.equals("staged") ? new SetAndObserveAlias(observe) : observe);
+            int expected = switch (change) {
+                case "assigned" -> -1;
+                case "staged" -> 3;
+                default -> 1;
+            };
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().observed()).intValue());
+
+            var stored = app.client().getEventStoreClient().getModelEvents(new io.fluxzero.common.api.modeling.GetModelEvents(
+                    List.of(new io.fluxzero.common.api.modeling.ModelEventStreamRequest("receipt", -1, 10)),
+                    io.fluxzero.common.api.modeling.ModelReadBoundary.current(), 0));
+            String bindings = stored.getPayloads().getFirst().getEvent().getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS);
+            if (route.equals("unused")) { assertNull(bindings); } else { assertTrue(bindings.contains("$alias")); }
+            run(app, new SetAlias("a", null, 1));
+            if (!change.equals("removed")) {
+                run(app, new SetAlias("b", "selected", 2));
+            }
+            app.cache().clear();
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get().observed()).intValue());
+        }
+    }
+
+    private static void run(Fluxzero app, Object command) {
+        app.apply(fc -> fc.executeModelCommit(Message.asMessage(command)).join());
+    }
+
+    @Test
+    void firstAliasReadInModelPhaseRetainsItsBinding() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            run(app, new ObserveInModelPhase("receipt"));
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+            run(app, new SetAlias("a", null, 1));
+            run(app, new SetAlias("b", "selected", 2));
+            app.cache().clear();
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("receipt", ModelPhaseReceipt.class).get().observed()).intValue());
+        }
+    }
+
     @Model(searchable = false)
-    record AliasedCounter(@EntityId(prefix = "counter-") String id, @Alias String alias, int value) {}
+    record ModelPhaseReceipt(@EntityId String receiptId, int observed) {
+        @Apply ModelPhaseReceipt after(ObserveInModelPhase event) {
+            return new ModelPhaseReceipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).get().value());
+        }
+    }
+
+    record ObserveInModelPhase(String receiptId) {
+        @Apply ModelPhaseReceipt apply() { return new ModelPhaseReceipt(receiptId, 0); }
+    }
+
+    @Test
+    void eachSubstepRetainsItsOwnAliasSelection() {
+        try (Fluxzero app = appBuilder().build(LocalClient.newInstance())) {
+            run(app, new SetAlias("a", "selected", 1));
+            run(app, new SetAlias("b", null, 2));
+            run(app, new ObserveAcrossAliasMove());
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("first", Receipt.class).get().observed()).intValue());
+            assertEquals(2, app.apply(fc -> Fluxzero.loadModel("second", Receipt.class).get().observed()).intValue());
+            run(app, new SetAlias("b", null, 2));
+            run(app, new SetAlias("a", "selected", 3));
+            app.cache().clear();
+            assertEquals(1, app.apply(fc -> Fluxzero.loadModel("first", Receipt.class).get().observed()).intValue());
+            assertEquals(2, app.apply(fc -> Fluxzero.loadModel("second", Receipt.class).get().observed()).intValue());
+        }
+    }
+
+    record ObserveAcrossAliasMove() {
+        @InterceptApply List<Object> split() {
+            return List.of(new ObserveAliasValue("first", "graph"), new SetAlias("a", null, 1),
+                    new SetAlias("b", "selected", 2), new ObserveAliasValue("second", "graph"));
+        }
+    }
+
+    record SeedLookupDependency(String receiptId) {
+        @Apply Receipt apply() { return new Receipt(receiptId, 7); }
+    }
+
+    @Model(searchable = false)
+    record AliasChild(@EntityId String childId,
+                      @Parent(value = AliasedCounter.class, pathInParent = "children") String parent) {}
+
+    record PutAliasChild(String childId, String parent) {
+        @Apply AliasChild apply() { return new AliasChild(childId, parent); }
+    }
+
+    record SetAlias(String id, String alias, int value) {
+        @Apply AliasedCounter apply(@jakarta.annotation.Nullable AliasedCounter before) {
+            return new AliasedCounter(id, alias, value);
+        }
+    }
+
+    record ObserveAliasValue(String receiptId, String route) {
+        @Apply Receipt apply() {
+            if (route.equals("unused")) {
+                Fluxzero.loadGraph("selected", AliasedCounter.class);
+                return new Receipt(receiptId, 1);
+            }
+            if (route.equals("children")) {
+                return new Receipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).children().size());
+            }
+            if (route.equals("present")) {
+                return new Receipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).isPresent() ? 1 : -1);
+            }
+            if (route.equals("identity")) {
+                return new Receipt(receiptId, Fluxzero.loadGraph("selected", AliasedCounter.class).id().equals("counter-a") ? 1 : 2);
+            }
+            AliasedCounter selected = switch (route) {
+                case "graph" -> Fluxzero.loadGraph("selected", AliasedCounter.class).get();
+                case "literal" -> Fluxzero.loadGraph("selected", AliasedCounter.class, false).get();
+                case "untyped" -> (AliasedCounter) Fluxzero.loadModel("selected").get();
+                case "untyped-graph" -> (AliasedCounter) Fluxzero.loadGraph((Object) "selected").get();
+                case "repeat" -> {
+                    var first = Fluxzero.loadGraph("selected", AliasedCounter.class).get();
+                    var second = Fluxzero.loadModel("selected", AliasedCounter.class).get();
+                    assertEquals(first, second);
+                    yield second;
+                }
+                default -> Fluxzero.loadModel("selected", AliasedCounter.class).get();
+            };
+            return new Receipt(receiptId, selected == null ? -1 : selected.value());
+        }
+    }
+
+    record SetAndObserveAlias(ObserveAliasValue observe) {
+        @InterceptApply List<Object> split() {
+            return List.of(new SetAlias("a", "selected", 3), observe);
+        }
+    }
+
+    @Model(searchable = false)
+    record AliasedCounter(@EntityId(prefix = "counter-") String id, @Alias String alias, int value) {
+    }
     record CreateAliased(String id) {
         @Apply AliasedCounter apply() { return new AliasedCounter(id, "selected", 1); }
     }

@@ -172,6 +172,12 @@ public final class Graphs {
                 throw new UnsupportedOperationException("Transactional Graph reads require a ModelGraphResolver");
             }
             ModelReadBoundary boundary = context.graphReadBoundary();
+            String original = context.replayedSelection(
+                    modelId, resolution.primaryId(modelId, requestedType), requestedType);
+            if (original != null) {
+                modelId = original;
+                resolution = ModelIdResolution.EXACT;
+            }
             ModelGraphResolver.Identity identity = resolution.resolveIdentity(resolver, modelId, requestedType, boundary, false);
             if (identity == null) {
                 throw new UnsupportedOperationException("Transactional untyped Graph reads require identity metadata");
@@ -179,7 +185,8 @@ public final class Graphs {
             Map<String, Entity<?>> models = context.graphEntities();
             ModelBatchScope.Snapshot snapshot = resolver.graphStagedValues(boundary).withValues(models);
             String primary = resolution.primaryId(modelId, requestedType);
-            Entity<?> overlay = snapshot.overlayIdentity(primary, requestedType, identity.modelId(), identity.hasIdentity());
+            Entity<?> overlay = original != null ? snapshot.overlayExactIdentity(primary, requestedType)
+                    : snapshot.overlayIdentity(primary, requestedType, identity.modelId(), identity.hasIdentity());
             if ((overlay == null ? !identity.present() : overlay.isEmpty()) && !primary.equals(modelId.toString())) {
                 Entity<?> alias = snapshot.overlayIdentity(modelId.toString(), requestedType,
                                                            identity.modelId(), identity.hasIdentity());
@@ -359,7 +366,6 @@ public final class Graphs {
 
     private static <T> Graph<T> inMutation(Object requestedId, String repositoryId, ModelIdResolution resolution,
                                           Class<T> type, ModelRepository repository) {
-        boolean exact = resolution.exact();
         CommitAttempt context = readContext(repository);
         if (context == null) { return null; }
         context.ensureReadBoundary();
@@ -367,12 +373,20 @@ public final class Graphs {
             throw new UnsupportedOperationException("Transactional Graph reads require a ModelGraphResolver");
         }
         Map<String, Entity<?>> models = context.graphEntities();
+        String original = resolution.exact() ? null : context.replayedSelection(requestedId, repositoryId, type);
+        if (original != null) {
+            requestedId = repositoryId = original;
+            resolution = ModelIdResolution.EXACT;
+        }
+        boolean exact = resolution.exact();
         Entity<?> loaded = models.get(repositoryId);
         ModelReadBoundary boundary = context.graphReadBoundary();
         GraphState state = loaded != null && type.isAssignableFrom(loaded.type())
                 ? GraphState.entity(loaded, context.readStateIndex(), repository, models, false, true, boundary, Map.of())
                 : GraphState.identity(requestedId, repositoryId, resolution, type, repository, boundary, models);
-        if (!exact && (loaded == null || loaded.isEmpty())) { state.trackLookup(requestedId, repositoryId, type); }
+        if (!exact && (loaded == null || loaded.isEmpty() || EntityMetadata.of(type).hasAliases())) {
+            state.trackLookup(requestedId, repositoryId, type);
+        }
         return context.trackGraph(state.valueHistory(false).batchSnapshot(
                 ((ModelGraphResolver) repository).graphStagedValues(boundary).withValues(models)).root(), repository);
     }
@@ -391,11 +405,33 @@ public final class Graphs {
 
     /** Keeps complete-change views lazy at their exact boundary, including unknown descendants. */
     static <T> Graph<T> changedGraph(String id, Class<T> type, long stateIndex, ModelRepository repository) {
+        return changedGraph(id, type, stateIndex, repository, null);
+    }
+
+    static <T> Graph<T> changedGraph(String id, Class<T> type, long stateIndex, ModelRepository repository,
+                                     ModelGraphResolver.ModelNode node) {
         if (!(repository instanceof ModelGraphResolver resolver)) {
             return repository.loadGraphAt(id, type, stateIndex, Graph.Options.DEFAULT);
         }
         ModelReadBoundary boundary = ModelReadBoundary.state(stateIndex, false);
-        ModelGraphResolver.Identity identity = resolver.resolveGraphIdentity(id, true, type, boundary);
+        var head = changedGraphHead(id, type, stateIndex, node);
+        ModelGraphResolver.Identity identity = head == null ? resolver.resolveGraphIdentity(id, true, type, boundary)
+                : new ModelGraphResolver.Identity(id, !head.isDeleted(), boundary, true,
+                        new ModelGraphResolver.HeadValue() {
+                            @Override public Class<?> type() { return type; }
+                            @Override public ModelHeadState head() { return head; }
+                            @Override public Entity<?> get() {
+                                Entity<?> entity = node.entity().get();
+                                if (!(entity instanceof ModelRoot<?> root) || !id.equals(root.id().toString())
+                                    || root.sequenceNumber() != head.getSequenceNumber()
+                                    || root.stateIndex() != head.getStateIndex()) {
+                                    throw new EventSourcingException(
+                                            "Resolved Graph revision is no longer available for '%s' at state %d"
+                                                    .formatted(id, head.getStateIndex()));
+                                }
+                                return entity;
+                            }
+                        });
         if (identity != null) {
             return GraphState.identity(id, id, true, type, repository).retainIdentity(identity)
                     .valueHistory(identity.historical()).root();
@@ -404,6 +440,16 @@ public final class Graphs {
         return GraphState.entity(value.entity(), value.boundary().stateIndex(), repository,
                 Map.of(id, value.entity()), true, true, value.boundary(), Map.of())
                 .valueHistory(value.historical()).root();
+    }
+
+    static ModelHeadState changedGraphHead(String id, Class<?> type, long stateIndex,
+                                           ModelGraphResolver.ModelNode node) {
+        if (node == null || !type.equals(node.knownType())
+            || !(node.entity() instanceof ModelGraphResolver.HeadValue value) || !type.equals(value.type())) {
+            return null;
+        }
+        ModelHeadState head = value.head();
+        return head != null && id.equals(head.getModelId()) && head.getStateIndex() <= stateIndex ? head : null;
     }
 
     private static ModelReadBoundary handlerBoundary(long stateIndex) {
@@ -939,6 +985,25 @@ final class GraphState {
     GraphState trackLookup(Object requested, String primary, Class<?> type) {
         aliasLookup = new AliasLookup(this, requested.toString(), primary, type);
         return this;
+    }
+
+    /**
+     * Reports the key of a consumed lookup that considered aliases, with the Model that an alias selected or empty if
+     * nothing was found. The owner is null if the primary id was present, because that id always wins over an alias.
+     */
+    void readSelection(BiConsumer<String, String> consumer) {
+        if (aliasLookup == null) { return; }
+        GraphState source = aliasLookup.source();
+        NodeData data = source.root.data();
+        if (source.identityRead == null && source.sourceRead == null && !data.entityResolved) { return; }
+        boolean aliased = !data.id().equals(aliasLookup.primary());
+        if (aliased || data.type() == null || data.type() == Object.class
+            || EntityMetadata.of(data.type()).hasAliases()) {
+            boolean present = source.identityRead != null ? source.identityRead.present()
+                    : source.sourceRead != null ? source.sourceRead.entity().isPresent() : data.entity().isPresent();
+            consumer.accept(CommitAttempt.aliasLookupKey(aliasLookup.requested(), aliasLookup.primary(), aliasLookup.type()),
+                            aliased ? data.id() : present ? null : "");
+        }
     }
 
     void readAliases(BiConsumer<String, String> consumer) {

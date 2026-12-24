@@ -460,7 +460,8 @@ depth when its inspected nodes have event-sourced history.
   segmentation.
 
 One handler object may contain multiple such methods for distinct root types. Fluxzero routes each affected root to
-the matching typed `Graph<T>` method, so no per-type adapter objects are needed.
+the matching typed `Graph<T>` method, so no per-type adapter objects are needed. This also reaches every matching
+ancestor in a recursive Graph: changing a folder notifies that folder and its ancestor folders, once each.
 
 Custom context resolvers can override `ParameterResolver.isContextParameter(parameter)` to return `true`.
 The flag describes the injected value; it is independent of handler specificity. Dynamic match and rejection rules

@@ -698,7 +698,8 @@ public final class ModelReducer {
             if (loader == null) {
                 throw new IllegalStateException("No dependency loader for embedded handler " + method.executable());
             }
-            result = loader.load(message, scope, EntityMetadata.modelParameters(method.executable()), result);
+            result = loader.load(message, scope, EntityMetadata.modelParameters(method.executable()), result)
+                    .withAliasSelections(context);
         }
         return result;
     }
@@ -1608,7 +1609,8 @@ public final class ModelReducer {
                                     List.of(target.modelId()),
                                     Map.of(target.modelId(), target.modelType()),
                                     List.of(new CommitAttempt.Step(
-                                            applied == null ? current.message() : applied, transitions)));
+                                            applied == null ? current.message() : applied, transitions, -1,
+                                            prepared.context().aliasReplayBindings())));
                             return attempt;
                         }
                     }

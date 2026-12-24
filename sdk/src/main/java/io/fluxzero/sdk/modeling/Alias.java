@@ -39,6 +39,10 @@ import java.lang.annotation.Target;
  * over an equal alias. Aliases which are intentionally local to one aggregate tree should not be exposed as independent-model
  * aliases.
  * <p>
+ * When an {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method selects a Model through an
+ * alias with one of the {@code Fluxzero} load methods, the event retains the selected Model ID. Replay therefore selects
+ * the same Model after the alias has moved. Events stored without that ID resolve the alias as it is at replay.
+ * <p>
  * With {@code fluxzero.model.aliasTargets=true}, a mutation property with the same name as an alias property selects
  * through that alias when no explicit Graph, association, primary-ID property or typed ID selects the Model.
  * Alias prefix/postfix settings apply to the selector. Several alias properties (or collection values) must select
