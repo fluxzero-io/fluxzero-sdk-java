@@ -22,7 +22,9 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.EventPublication;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.ModelPersistence;
@@ -190,8 +192,55 @@ class CollectionRetentionTest {
         ((DefaultDocumentStore) subject).configureModelGraphSupport(
                 mock(ModelRepository.class), () -> List.of(Task.class, Settings.class));
         assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(collection, Duration.ofDays(7)));
+        assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(Total.class, Duration.ofDays(7)));
         subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
         assertEquals(1, sentRetentions().size());
+    }
+
+    @Test
+    void retentionCanAlwaysBeDisabled() {
+        subject.setRetentionTime(Settings.class, null).join();
+        subject.setRetentionTime(Total.class, null).join();
+        assertEquals(2, sentRetentions().size());
+        assertDoesNotThrow(() -> EntityMetadata.validate(Former.class));
+    }
+
+    @Test
+    void annotationDisablesEarlierRetentionOfAModelThatIsNoLongerEventSourced() {
+        TestFixture.create().atFixedTime(now)
+                .given(fc -> setRetention(fc, Former.class))
+                .givenCommands(new CreateFormer("old", now.minus(Duration.ofDays(8))))
+                .givenCommands(new CreateFormer("new", now))
+                .whenApplying(fc -> Fluxzero.search(Former.class).count())
+                .expectResult(2L);
+    }
+
+    @Test
+    void retentionNeverRemovesModelsWithoutCompleteHistory() {
+        TestFixture.create().atFixedTime(now)
+                .givenCommands(new CreateDraft("old", now.minus(Duration.ofDays(8))))
+                .given(fc -> setRetention(fc, Draft.class))
+                .givenCommands(new CreateDraft("new", now))
+                .whenApplying(fc -> Fluxzero.loadModel("old", Draft.class).get().id())
+                .expectResult("old");
+    }
+
+    /** Bypasses the checks of the document store, like an earlier version or another application would. */
+    private static void setRetention(Fluxzero fluxzero, Class<?> type) {
+        fluxzero.client().getSearchClient().setCollectionRetention(new SetCollectionRetention(
+                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(),
+                Guarantee.STORED)).join();
+    }
+
+    @Test
+    void annotatedCollectionUsesTheModelNamePrefixOfTheStore() {
+        Client client = mock(Client.class);
+        when(client.getSearchClient()).thenReturn(searchClient);
+        var store = new DefaultDocumentStore(client, new JacksonSerializer(), mock(LocalDocumentHandlerRegistry.class),
+                                             "shop.");
+        store.registerAnnotatedRetention(Visit.class, Visit.class);
+        assertEquals(List.of(store.determineCollection(Visit.class)),
+                     sentRetentions().stream().map(Retention::collection).toList());
     }
 
     @Test
@@ -259,6 +308,34 @@ class CollectionRetentionTest {
 
     @Model(persistence = ModelPersistence.DOCUMENT, searchSettings = @SearchSettings(retention = "P7D"))
     record InvalidModel(@EntityId String id) {
+    }
+
+    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT,
+            searchSettings = @SearchSettings(timestampPath = "end", retention = "-"))
+    record Former(@EntityId String id, Instant end) {
+    }
+
+    record CreateFormer(String id, Instant end) {
+        @Apply
+        Former apply() {
+            return new Former(id, end);
+        }
+    }
+
+    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT, eventPublication = EventPublication.NEVER,
+            searchSettings = @SearchSettings(timestampPath = "end"))
+    record Draft(@EntityId String id, Instant end) {
+    }
+
+    record CreateDraft(String id, Instant end) {
+        @Apply
+        Draft apply() {
+            return new Draft(id, end);
+        }
+    }
+
+    @Aggregate(eventSourced = false, searchable = true)
+    record Total(@EntityId String id) {
     }
 
     @Model(searchable = true)

@@ -2258,7 +2258,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             } catch (RuntimeException failure) {
                 if (failure instanceof ModelReadException contextual) { throw contextual; }
                 throw new EventSourcingException(
-                        "Current-state read for Model '%s' (%s) failed document verification or decoding"
+                        ("Current-state read for Model '%s' (%s) failed: its document is missing, or could not be "
+                         + "verified or decoded. Graph.reindex() restores the document of an event-sourced Model")
                                 .formatted(modelId, modelType.getName()), failure);
             }
             if (Objects.equals(expected, document.head())) {

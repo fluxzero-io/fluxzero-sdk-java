@@ -1039,8 +1039,9 @@ public final class EntityMetadata {
         boolean eventSourced = persistence.contains(ModelPersistence.EVENT_SOURCED);
         boolean storesDocument = persistence.contains(ModelPersistence.DOCUMENT);
         if (!eventSourced) {
-            if (!annotation.searchSettings().retention().isEmpty()) {
-                throw invalid("@SearchSettings.retention on %s requires event-sourced persistence"
+            if (!List.of("", "-").contains(annotation.searchSettings().retention())) {
+                throw invalid(("@SearchSettings.retention on %s requires event-sourced persistence. "
+                               + "Use \"-\" to disable a retention time that was set before")
                                       .formatted(type.getName()));
             }
             if (annotation.ignoreUnknownEvents()) {

@@ -505,8 +505,10 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes documents used
      * for search: the Model itself can still be loaded, and its document returns when the Model changes or is
      * reindexed. Until then, the Model is missing from search results, including composed Graphs returned by a search.
-     * Collections of other Models in this application are rejected, because their documents are the only copy of their
-     * state.
+     * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} reads the document itself, so it fails too.
+     * <p>
+     * A retention time is rejected for collections that hold the state of other Models or Aggregates of this
+     * application. {@code null} is always accepted.
      * <p>
      * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
      * if the connected Runtime does not support collection retention.

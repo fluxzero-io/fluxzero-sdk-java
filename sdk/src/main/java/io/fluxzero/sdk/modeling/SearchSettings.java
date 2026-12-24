@@ -52,8 +52,10 @@ public @interface SearchSettings {
      * {@code "P90D"}. Without timestamp paths, that is the time since the Model last changed.
      * <p>
      * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
-     * Model changes or is reindexed with {@link Graph#reindex()}. This requires event-sourced persistence, as the
-     * documents of other Models are the only copy of their state.
+     * Model changes or is reindexed with {@link Graph#reindex()}. Until then,
+     * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document.
+     * This requires event-sourced persistence, as the documents of other Models hold their state. When switching a Model
+     * to {@link ModelPersistence#DOCUMENT} only, disable retention with {@code "-"} and reindex first.
      * <p>
      * Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A
      * child without a document is left out when a stored Graph is updated.

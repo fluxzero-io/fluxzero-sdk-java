@@ -102,10 +102,14 @@ public @interface Searchable {
      * per application instance, when the first document of this type is written to the annotated collection, unless that
      * instance already set a retention time for the collection explicitly. It is sent again after that instance deleted
      * the collection. The last value set by any instance wins.
-     * Writing this type to another collection does not affect that collection.
+     * Writing this type to another collection does not affect that collection. An invalid value makes writing the type
+     * fail. If the value cannot be sent, an error is logged and it is not sent again until the application restarts.
      * <p>
      * If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured
      * value does <em>not</em> disable retention. Use {@code "-"} to disable it.
+     * <p>
+     * A {@link io.fluxzero.sdk.tracking.handling.Stateful} type has its own search settings, so this value does not
+     * apply to it.
      */
     String retention() default "";
 }

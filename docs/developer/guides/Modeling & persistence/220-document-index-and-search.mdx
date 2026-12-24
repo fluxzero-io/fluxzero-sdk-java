@@ -869,7 +869,7 @@ To remove documents from the index:
 ### Removing old documents automatically
 
 Set a retention time to let Fluxzero remove documents some time after their end timestamp has passed, even while your
-application is offline. Documents without timestamps are kept:
+application is offline. Documents without timestamps are kept. This requires Fluxzero Runtime 2.21.0 or later:
 
 <Tabs>
   <TabItem label="Java">
@@ -905,7 +905,9 @@ If you write the same type to several collections, set the retention time per co
 For a searchable, event-sourced model, use
 `@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))`. This only removes the model from
 search: you can still load it, and it becomes searchable again when it changes or when you call `graph.reindex()`.
-Extend or disable retention before restoring a document that has already expired, or it is removed again.
+Until then, `loadCurrentModelState` fails, as it reads the document itself. Extend or disable retention before restoring
+a document that has already expired, or it is removed again. Before you switch such a model to `DOCUMENT` persistence
+only, disable retention with `"-"` and reindex it.
 
 The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
 to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not

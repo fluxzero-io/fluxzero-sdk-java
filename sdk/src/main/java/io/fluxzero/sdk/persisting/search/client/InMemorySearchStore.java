@@ -1013,15 +1013,19 @@ public class InMemorySearchStore implements SearchClient {
             return;
         }
         long threshold = Fluxzero.currentTime().minus(retention).toEpochMilli();
-        documents.entrySet().removeIf(entry -> {
+        List<String> expired = documents.entrySet().stream().filter(entry -> {
             SerializedDocument document = entry.getValue();
-            if (!collection.equals(document.getCollection()) || document.getEnd() == null
-                || document.getEnd() >= threshold) {
-                return false;
-            }
-            documentIndices.remove(entry.getKey());
-            modelStorageIndices.remove(entry.getKey());
-            return true;
+            return collection.equals(document.getCollection()) && document.getEnd() != null
+                   && document.getEnd() < threshold;
+        }).map(Map.Entry::getKey).toList();
+        if (expired.stream().map(modelDocumentVersions::get).anyMatch(
+                version -> version != null && !version.projection() && !version.head().isHistoryComplete())) {
+            return; // These documents may be the only copy of the state of their Models.
+        }
+        expired.forEach(key -> {
+            documents.remove(key);
+            documentIndices.remove(key);
+            modelStorageIndices.remove(key);
         });
     }
 
