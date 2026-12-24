@@ -64,11 +64,11 @@ public @interface SearchSettings {
      * {@link io.fluxzero.sdk.persisting.search.DocumentStore#setRetentionTime} as well, and then reindex the Models
      * without a document.
      * <p>
-     * If the document of a root is missing when something in its stored Graph projection changes, that Graph is removed
-     * as well, until the document returns. A child without a document is left out when a stored Graph is updated. A
-     * {@link io.fluxzero.sdk.tracking.handling.HandleDocument} method for a {@link Graph} does not receive a Model
-     * while its document is missing. SDK versions without this setting report the Model as deleted to such methods, so
-     * upgrade those applications first.
+     * A stored Graph projection remains searchable after the document of its root is removed, until something in it
+     * changes: that Graph is then removed as well, until the document returns. A child without a document is left out
+     * when a stored Graph is updated. A {@link io.fluxzero.sdk.tracking.handling.HandleDocument} method for a
+     * {@link Graph} does not receive a Model while its document is missing. SDK versions without this setting report
+     * the Model as deleted to such methods, so upgrade those applications first.
      * <p>
      * The value is sent when a Model of this type is first committed or reindexed. It follows the same rules as
      * {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: every application instance sends one value per
