@@ -48,8 +48,8 @@ public @interface SearchSettings {
     String endPath() default "";
 
     /**
-     * How long search documents of this Model are retained after their end timestamp, as an ISO-8601 duration such as
-     * {@code "P90D"}. Without timestamp paths, that is the time since the Model last changed.
+     * How long search documents of this Model are retained after their end timestamp, as an ISO-8601 duration in days
+     * or smaller units, such as {@code "P90D"}. Without timestamp paths, that is the time since the Model last changed.
      * <p>
      * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
      * Model changes or is reindexed with {@link Graph#reindex()}. If the document has already expired, first disable or

@@ -1848,7 +1848,8 @@ public final class EntityMetadata {
             // reported below
         }
         throw new IllegalArgumentException(
-                "Search retention should be an ISO-8601 duration of at least one second, or \"-\": " + value);
+                "Search retention should be an ISO-8601 duration of at least one second, in days or smaller units, "
+                + "or \"-\": " + value);
     }
 
     /**

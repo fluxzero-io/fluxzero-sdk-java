@@ -93,11 +93,11 @@ public @interface Searchable {
     String endPath() default "";
 
     /**
-     * How long documents in this type's {@link #collection()} are retained, as an ISO-8601 duration such as
-     * {@code "P7D"}. Documents are removed some time after their end timestamp is older than this duration. Documents
-     * without an end timestamp are kept, so set {@link #timestampPath()} or {@link #endPath()}, or pass timestamps when
-     * indexing. {@link DocumentStore} ignores these paths when it indexes a collection of objects, or with
-     * {@code indexIfNotExists}.
+     * How long documents in this type's {@link #collection()} are retained, as an ISO-8601 duration in days or smaller
+     * units, such as {@code "P7D"}. Documents are removed some time after their end timestamp is older than this
+     * duration. Documents without an end timestamp are kept, so set {@link #timestampPath()} or {@link #endPath()}, or
+     * pass timestamps when indexing. {@link DocumentStore} ignores these paths when it indexes a collection of objects,
+     * or with {@code indexIfNotExists}.
      * <p>
      * This is shorthand for {@link DocumentStore#setRetentionTime(Object, java.time.Duration)}. Each application
      * instance sends one value per collection and namespace: that of the first type written to its annotated
