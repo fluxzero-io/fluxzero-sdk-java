@@ -498,12 +498,14 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * <p>
      * Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the
      * application is offline. The last value set wins, so applications sharing a collection should configure the same
-     * value. The setting remains when the collection is deleted.
+     * value. Deleting the collection also removes the setting.
      * <p>
      * Documents are removed some time after their end timestamp is older than the retention time. Documents without an
      * end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it later does
-     * not restore them. The current documents of a {@link io.fluxzero.sdk.modeling.Model} are state rather than
-     * history, so Model types are rejected.
+     * not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes documents used
+     * for search: the Model itself can still be loaded, and its document returns when the Model changes. Until then,
+     * the Model is missing from search results, including composed Graphs returned by a search. Other Models
+     * are rejected, because their documents are the only copy of their state.
      * <p>
      * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
      * if the connected Runtime does not support collection retention.

@@ -3470,6 +3470,7 @@
         "DocumentStore.createAuditTrail",
         "DocumentStore.setRetentionTime",
         "Searchable.retention",
+        "SearchSettings.retention",
         "Search.delete()",
         "Search.move(Object)",
         "BulkUpdateBuilder",

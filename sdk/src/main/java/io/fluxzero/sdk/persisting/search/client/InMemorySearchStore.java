@@ -210,10 +210,7 @@ public class InMemorySearchStore implements SearchClient {
                         key, nextDocumentIndex.incrementAndGet()));
         updates.values().stream().map(SerializedDocument::getCollection).forEach(collections::add);
         storeMessages(updates);
-        if (!collectionRetentions.isEmpty()) {
-            updates.values().stream().map(SerializedDocument::getCollection).distinct()
-                    .forEach(this::removeExpiredDocuments);
-        }
+        removeExpiredDocuments(updates.values());
         return CompletableFuture.completedFuture(null);
     }
 
@@ -1001,6 +998,12 @@ public class InMemorySearchStore implements SearchClient {
         return CompletableFuture.completedFuture(null);
     }
 
+    private void removeExpiredDocuments(Collection<SerializedDocument> written) {
+        if (!collectionRetentions.isEmpty()) {
+            written.stream().map(SerializedDocument::getCollection).distinct().forEach(this::removeExpiredDocuments);
+        }
+    }
+
     private void removeExpiredDocuments(String collection) {
         Duration retention = collectionRetentions.get(collection);
         if (retention == null) {
@@ -1021,6 +1024,7 @@ public class InMemorySearchStore implements SearchClient {
 
     @Override
     public CompletableFuture<Void> deleteCollection(String collection, Guarantee guarantee) {
+        collectionRetentions.remove(collection);
         truncateCollection(collection);
         return CompletableFuture.completedFuture(null);
     }
@@ -1197,9 +1201,12 @@ public class InMemorySearchStore implements SearchClient {
                     }
                 }
             }
-            return commit.stagesMigrationDocuments()
-                    ? () -> { }
-                    : prepareMessages(indexed);
+            if (commit.stagesMigrationDocuments()) {
+                return () -> { };
+            }
+            Runnable publication = prepareMessages(indexed);
+            removeExpiredDocuments(indexed.values());
+            return publication;
         }
     }
 

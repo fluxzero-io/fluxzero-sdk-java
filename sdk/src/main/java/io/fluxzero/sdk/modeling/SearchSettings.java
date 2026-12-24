@@ -46,4 +46,18 @@ public @interface SearchSettings {
 
     /** Optional property path used as the document's end timestamp. */
     String endPath() default "";
+
+    /**
+     * How long search documents of this Model are retained after their end timestamp, as an ISO-8601 duration such as
+     * {@code "P90D"}. Without timestamp paths, that is the time since the Model last changed.
+     * <p>
+     * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
+     * Model changes. Until then it cannot be restored with {@link Graph#reindex()}. This requires event-sourced persistence, as the documents of other Models are the only copy of
+     * their state. It does not affect stored Graph projections.
+     * <p>
+     * The value is sent once per application instance, when a Model of this type is first committed. It follows the same
+     * rules as {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: the last value set wins, an empty value
+     * leaves the current setting in place, and {@code "-"} disables retention.
+     */
+    String retention() default "";
 }

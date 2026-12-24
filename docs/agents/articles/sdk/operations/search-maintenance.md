@@ -77,7 +77,10 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
 ```
 
 - The Runtime stores one value per namespace and collection. The last value set wins, so applications that share a
-  collection must configure the same value. The value survives deletion of the collection.
+  collection must configure the same value.
+- Deleting the collection also removes the value. The instance that deleted it sends an annotated value again on its next
+  write. After an explicit `setRetentionTime`, call it again once the deletion has completed. Other running instances do
+  not send their value again until they restart.
 - The annotated value is sent once per application instance, on the first write of that type to its annotated
   collection, unless that instance already called `setRetentionTime` for it. It does not apply when the type is written
   to another collection.
@@ -87,7 +90,12 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
   the end equals the start timestamp. Documents without an end timestamp are kept.
 - Reducing retention permanently deletes older documents. Increasing it later does not restore them; rebuild the
   collection from its source if that still exists.
-- Model types are rejected: their current documents are state, not history.
+- For an event-sourced Model, only its search document is removed. `loadModel` and `loadGraph` still return the
+  Model, but searches do not: it is also missing as a child from Graphs that `searchGraph` composes. Its document
+  returns when the Model changes; until then `graph.reindex()` fails for that Model. Configure it with
+  `@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))` or with
+  `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change. Stored Graph
+  projections are not affected. A Model with only `DOCUMENT` persistence is rejected: its documents are its state.
 - This requires a Runtime that supports collection retention. On an older one `setRetentionTime` fails; an annotated
   value is logged as an error and does not affect writes.
 

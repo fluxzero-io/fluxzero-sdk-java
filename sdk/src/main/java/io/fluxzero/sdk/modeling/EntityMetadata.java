@@ -1039,6 +1039,10 @@ public final class EntityMetadata {
         boolean eventSourced = persistence.contains(ModelPersistence.EVENT_SOURCED);
         boolean storesDocument = persistence.contains(ModelPersistence.DOCUMENT);
         if (!eventSourced) {
+            if (!annotation.searchSettings().retention().isEmpty()) {
+                throw invalid("@SearchSettings.retention on %s requires event-sourced persistence"
+                                      .formatted(type.getName()));
+            }
             if (annotation.ignoreUnknownEvents()) {
                 throw invalid("@Model.ignoreUnknownEvents on %s requires event-sourced persistence"
                                       .formatted(type.getName()));
@@ -1772,7 +1776,8 @@ public final class EntityMetadata {
             GraphProjection graphProjection,
             String collection,
             String timestampPath,
-            String endPath) {
+            String endPath,
+            String retention) {
 
         String resolvedCollection(Class<?> type) {
             return resolvedCollection(type, ApplicationProperties.getProperty(
@@ -1803,7 +1808,7 @@ public final class EntityMetadata {
                     storesDocument, annotation.searchable(),
                     annotation.graphProjection().mode() != GraphProjectionMode.NONE, annotation.graphProjection(),
                     annotation.searchSettings().collection(), annotation.searchSettings().timestampPath(),
-                    annotation.searchSettings().endPath());
+                    annotation.searchSettings().endPath(), annotation.searchSettings().retention());
         }
 
         static RootConfiguration aggregate(Aggregate annotation) {
@@ -1815,7 +1820,7 @@ public final class EntityMetadata {
                     annotation.eventPublication(), annotation.publicationStrategy(),
                     annotation.searchable(), annotation.searchable(), false, null,
                     annotation.collection(), annotation.timestampPath(),
-                    annotation.endPath());
+                    annotation.endPath(), "");
         }
 
         /** Resolves root and handler-level transition settings without retaining either annotation shape. */
@@ -1854,7 +1859,7 @@ public final class EntityMetadata {
                     kind, conflictPolicy, automaticHandling, eventSourced, ignoreUnknownEvents,
                     snapshotPeriod, maxSnapshotCount, cached, cachingDepth, checkpointPeriod, commitPolicy,
                     eventPublication, publicationStrategy, directDocument, publicDocument, materializeGraph,
-                    graphProjection, collection, timestampPath, endPath);
+                    graphProjection, collection, timestampPath, endPath, retention);
         }
 
         /** Resolves the shared periodic snapshot policy for this persisted root. */

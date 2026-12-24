@@ -75,7 +75,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -107,7 +106,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     private volatile Supplier<ModelRepository> modelRepositorySupplier = () -> null;
     private volatile Supplier<List<Class<?>>> modelTypesSupplier = List::of;
     private final Map<Class<?>, Optional<AnnotatedRetention>> annotatedRetentions = new ConcurrentHashMap<>();
-    private final Set<String> configuredRetentions = ConcurrentHashMap.newKeySet();
+    private final Map<String, RetentionSource> configuredRetentions = new ConcurrentHashMap<>();
 
     public DefaultDocumentStore(
             Client client,
@@ -451,7 +450,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> deleteCollection(Object collection) {
         try {
-            return AsyncCompletionScope.register(getSearchClient().deleteCollection(determineCollection(collection), defaultGuarantee));
+            String name = determineCollection(collection);
+            return AsyncCompletionScope.register(getSearchClient().deleteCollection(name, defaultGuarantee)
+                    // deletion also removes the retention time, so send an annotated one again on the next write
+                    .thenRun(() -> configuredRetentions.remove(name, RetentionSource.ANNOTATION)));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not delete collection %s", collection), e);
         }
@@ -473,12 +475,14 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         if (retentionTime != null && retentionTime.getSeconds() < 1) {
             throw new IllegalArgumentException("Retention time should be at least one second: " + retentionTime);
         }
-        if (ReflectionUtils.ifClass(collection) instanceof Class<?> type && EntityMetadata.of(type).isModel()) {
+        if (ReflectionUtils.ifClass(collection) instanceof Class<?> type && EntityMetadata.of(type).isModel()
+            && !EntityMetadata.of(type).rootConfiguration().orElseThrow().eventSourced()) {
             throw new IllegalArgumentException(
-                    "Cannot set a retention time for the current documents of Model " + type.getName());
+                    "Cannot set a retention time for Model %s: its documents are the only copy of its state"
+                            .formatted(type.getName()));
         }
         String name = determineCollection(collection);
-        configuredRetentions.add(name);
+        configuredRetentions.put(name, RetentionSource.EXPLICIT);
         try {
             return AsyncCompletionScope.register(sendRetention(name, retentionTime, defaultGuarantee));
         } catch (Exception e) {
@@ -486,15 +490,22 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         }
     }
 
-    /**
-     * Sends the retention declared by the object's type once, when it is written to the annotated collection. A failure
-     * to do so is logged and never fails the write itself.
-     */
     private void applyAnnotatedRetention(Object object, Object collection) {
-        AnnotatedRetention retention = object == null ? null : annotatedRetentions.computeIfAbsent(
-                object instanceof Entity<?> e ? e.type() : object.getClass(), AnnotatedRetention::forType).orElse(null);
+        if (object != null) {
+            registerAnnotatedRetention(object instanceof Entity<?> e ? e.type() : object.getClass(), collection);
+        }
+    }
+
+    /**
+     * Sends the retention time declared by a type once, when an object of that type is written to the annotated
+     * collection. A failure to do so is logged and never fails the write itself. Called separately for committed
+     * Models, because their documents are not written through this store.
+     */
+    public void registerAnnotatedRetention(Class<?> type, Object collection) {
+        AnnotatedRetention retention =
+                annotatedRetentions.computeIfAbsent(type, AnnotatedRetention::forType).orElse(null);
         if (retention == null || !retention.collection().equals(determineCollection(collection))
-            || !configuredRetentions.add(retention.collection())) {
+            || configuredRetentions.putIfAbsent(retention.collection(), RetentionSource.ANNOTATION) != null) {
             return;
         }
         AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> {
@@ -515,6 +526,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 collection, retentionTime == null ? null : retentionTime.getSeconds(), guarantee));
     }
 
+    private enum RetentionSource { ANNOTATION, EXPLICIT }
+
     private record AnnotatedRetention(String collection, Duration time) {
         static Optional<AnnotatedRetention> forType(Class<?> type) {
             SearchParameters parameters = ClientUtils.getSearchParameters(type);
@@ -534,7 +547,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 // reported below
             }
             throw new IllegalArgumentException(
-                    "@Searchable retention of %s should be an ISO-8601 duration of at least one second, or \"-\": %s"
+                    "Search retention of %s should be an ISO-8601 duration of at least one second, or \"-\": %s"
                             .formatted(type.getName(), value));
         }
     }

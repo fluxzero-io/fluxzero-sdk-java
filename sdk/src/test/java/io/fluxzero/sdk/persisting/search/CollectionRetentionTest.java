@@ -23,7 +23,11 @@ import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.modeling.Model;
+import io.fluxzero.sdk.modeling.ModelPersistence;
+import io.fluxzero.sdk.modeling.SearchSettings;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.test.TestFixture;
@@ -63,6 +67,7 @@ class CollectionRetentionTest {
         when(searchClient.index(anyList(), any(), anyBoolean())).thenReturn(CompletableFuture.completedFuture(null));
         when(searchClient.bulkUpdate(any(), any())).thenReturn(CompletableFuture.completedFuture(null));
         when(searchClient.setCollectionRetention(any())).thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.deleteCollection(anyString(), any())).thenReturn(CompletableFuture.completedFuture(null));
         subject = new DefaultDocumentStore(client, new JacksonSerializer(), mock(LocalDocumentHandlerRegistry.class));
     }
 
@@ -107,6 +112,52 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void annotatedRetentionIsSentAgainAfterDeletingTheCollection() {
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        subject.deleteCollection("minutes").join();
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        assertEquals(2, sentRetentions().size());
+    }
+
+    @Test
+    void annotationDoesNotReplaceExplicitRetentionAfterDeletingTheCollection() {
+        subject.setRetentionTime("minutes", Duration.ofDays(90)).join();
+        subject.deleteCollection("minutes").join();
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        assertEquals(List.of(retention("minutes", Duration.ofDays(90), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void eventSourcedModelIsAccepted() {
+        subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
+        assertEquals(1, sentRetentions().size());
+    }
+
+    @Test
+    void annotatedRetentionOfModelOnlyRemovesItsSearchDocument() {
+        TestFixture.create().atFixedTime(now)
+                .givenCommands(new CreateVisit("old", now.minus(Duration.ofDays(8))), new CreateVisit("new", now))
+                .whenApplying(fc -> Fluxzero.search(Visit.class).<Visit>fetchAll().stream().map(Visit::id).toList())
+                .expectResult(List.of("new"))
+                .expectThat(fc -> assertEquals("old", Fluxzero.loadModel("old", Visit.class).get().id()));
+    }
+
+    @Test
+    void explicitRetentionTakesPrecedenceOverAnnotatedModel() {
+        TestFixture.create().atFixedTime(now)
+                .given(fc -> fc.documentStore().setRetentionTime(Visit.class, Duration.ofDays(30)).join())
+                .givenCommands(new CreateVisit("old", now.minus(Duration.ofDays(8))))
+                .whenApplying(fc -> Fluxzero.search(Visit.class).count())
+                .expectResult(1L);
+    }
+
+    @Test
+    void annotatedRetentionRequiresEventSourcedModel() {
+        var failure = assertThrows(RuntimeException.class, () -> EntityMetadata.validate(InvalidModel.class));
+        assertTrue(failure.getMessage().contains("requires event-sourced persistence"), failure::getMessage);
+    }
+
+    @Test
     void failedAnnotatedRetentionDoesNotFailTheWrite() {
         when(searchClient.setCollectionRetention(any())).thenReturn(
                 CompletableFuture.failedFuture(new UnsupportedOperationException("old runtime")));
@@ -125,7 +176,7 @@ class CollectionRetentionTest {
     @Test
     void invalidRetentionIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime("minutes", Duration.ZERO));
-        assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(Task.class, Duration.ofDays(7)));
+        assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(Settings.class, Duration.ofDays(7)));
         var failure = assertThrows(DocumentStoreException.class,
                                    () -> subject.index(new Invalid("a"), "a", Invalid.class));
         assertTrue(failure.getCause().getMessage().contains("7 days"));
@@ -184,7 +235,26 @@ class CollectionRetentionTest {
     record Invalid(@EntityId String id) {
     }
 
-    @Model
+    @Model(searchable = true, searchSettings = @SearchSettings(timestampPath = "end", retention = "P7D"))
+    record Visit(@EntityId String id, Instant end) {
+    }
+
+    record CreateVisit(String id, Instant end) {
+        @Apply
+        Visit apply() {
+            return new Visit(id, end);
+        }
+    }
+
+    @Model(persistence = ModelPersistence.DOCUMENT, searchSettings = @SearchSettings(retention = "P7D"))
+    record InvalidModel(@EntityId String id) {
+    }
+
+    @Model(searchable = true)
     record Task(@EntityId String id) {
+    }
+
+    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
+    record Settings(@EntityId String id) {
     }
 }

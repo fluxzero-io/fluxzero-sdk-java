@@ -110,7 +110,8 @@ public class SearchParameters implements Substitutable<SearchParameters> {
                             ? io.fluxzero.common.api.modeling.ModelDocumentMutation.privateModelDocumentCollection(
                                     ModelNames.name(type, prefix))
                             : model.resolvedCollection(type, prefix),
-                    model.timestampPath(), model.endPath(), null);
+                    model.timestampPath(), model.endPath(),
+                    ApplicationProperties.substituteProperties(model.retention()));
         }
         return io.fluxzero.common.reflection.ReflectionUtils
                 .getAnnotationAs(type, Searchable.class, SearchParameters.class)
