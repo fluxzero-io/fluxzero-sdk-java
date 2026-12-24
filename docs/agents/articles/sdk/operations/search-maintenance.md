@@ -83,7 +83,7 @@ Rules for every collection:
 
 - The Runtime stores one value per namespace and collection. The last value set wins, so applications and types that
   share a collection must configure the same value. If they store different Models in it, only documents of the Models
-  that the last sender knows are removed.
+  that the last sender knew when it sent the value are removed.
 - On an audit trail, this value replaces the retention passed to `createAuditTrail`.
 - Documents are removed periodically once their end timestamp is older than the retention time. Without an `endPath` the
   end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or `endPath`, or
@@ -108,8 +108,9 @@ Rules for every collection:
   it. Advancing the time alone does not remove anything. They treat an audit trail like any other collection.
 - This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails. An older test server does
   not answer it at all, so upgrade that together with the SDK. An annotated value then has no effect, but writes
-  succeed. If the annotated value is invalid or could not be sent, an error is logged and it is not sent again until a
-  restart.
+  succeed.
+- If the annotated value is invalid or could not be sent, an error is logged and it is not sent again until a restart. A
+  Model with an invalid value is rejected instead, unless that value contains a property placeholder.
 
 ### Retention of Models
 
