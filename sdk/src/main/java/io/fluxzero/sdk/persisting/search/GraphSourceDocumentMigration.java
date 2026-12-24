@@ -111,10 +111,12 @@ public final class GraphSourceDocumentMigration {
     private static void migrate(Node node, String prefix, DocumentSerializer serializer, SearchClient client) {
         EntityMetadata metadata = EntityMetadata.validate(node.type());
         String collection = metadata.modelSourceDocumentCollection(prefix).orElseThrow();
+        boolean eventSourced = metadata.rootConfiguration().orElseThrow().eventSourced();
         // The wire operation deliberately returns no CAS outcome. Re-reading verifies completion and also ensures
         // that a retry upcasts the latest business state, never values copied from the handled projection.
         for (int attempt = 0; attempt <= 3; attempt++) {
-            var inspected = client.fetchModelDocument(new GetDocument(node.id(), collection, true, true));
+            var inspected = client.fetchModelDocument(
+                    new GetDocument(node.id(), collection, true, true, false, eventSourced));
             var current = inspected.getDocument();
             var head = inspected.getModelHead();
             if (head != null && head.isDeleted()) { return; }

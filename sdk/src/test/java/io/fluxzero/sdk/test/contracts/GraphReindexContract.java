@@ -212,6 +212,39 @@ public abstract class GraphReindexContract {
     }
 
     @Test
+    void removedRootDocumentKeepsItsStoredGraphWithoutBlockingOthers() {
+        try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .configureGraphProjectionCompletion(GraphProjectionCompletion.AWAIT)
+                .build(client("reindex-root-" + UUID.randomUUID()))) {
+            app.apply(fc -> {
+                ((DefaultModelRepository) fc.modelRepository()).configureModelTypes(
+                        () -> List.of(ReindexAwait.class, ReindexChild.class));
+                app.executeModelCommit(new Message(new PutAwait("node", 1))).join();
+                app.executeModelCommit(new Message(new PutAwait("other", 1))).join();
+                app.executeModelCommit(new Message(new PutChild("child", "node", "before"))).join();
+                String collection = source(app, ReindexAwait.class).getDocument().getCollection();
+                app.client().getSearchClient().delete("node", collection, Guarantee.STORED).join();
+
+                app.executeModelCommit(new Message(new PutChild("child", "node", "after")))
+                        .orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join();
+                app.executeModelCommit(new Message(new PutChild("another", "other", "unrelated")))
+                        .orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join();
+                assertEquals(1, graphsWithChild("before"), "The stored Graph is kept while its root has no document");
+                assertEquals(1, graphsWithChild("unrelated"));
+
+                Fluxzero.loadGraph("node", ReindexAwait.class).reindex();
+                assertEquals(0, graphsWithChild("before"));
+                assertEquals(1, graphsWithChild("after"));
+                return null;
+            });
+        }
+    }
+
+    private static int graphsWithChild(String value) {
+        return Fluxzero.searchGraph(ReindexAwait.class).match(value, "children/value").fetchAll().size();
+    }
+
+    @Test
     void cannotRestoreARemovedDocumentThatHeldTheState() {
         try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
                 .build(client("reindex-document-" + UUID.randomUUID()))) {
@@ -310,6 +343,15 @@ public abstract class GraphReindexContract {
     public record ReindexAsync(@EntityId String id, int version) { public java.time.Instant getTimestamp() { return java.time.Instant.ofEpochMilli(version); } }
     @Model(searchable = true, searchSettings = @SearchSettings(timestampPath = "timestamp"), graphProjection = @GraphProjection(mode = GraphProjectionMode.AWAIT))
     public record ReindexAwait(@EntityId String id, int version) { public java.time.Instant getTimestamp() { return java.time.Instant.ofEpochMilli(version); } }
+    @Model(searchable = true)
+    public record ReindexChild(@EntityId String id,
+                               @Parent(value = ReindexAwait.class, pathInParent = "children") String parentId,
+                               String value) {}
+    public record PutChild(String id, String parentId, String value) {
+        @Apply ReindexChild apply(@jakarta.annotation.Nullable ReindexChild previous) {
+            return new ReindexChild(id, parentId, value);
+        }
+    }
     @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
     public record ReindexDocument(@EntityId String id, int version) {}
     public record PutDocument(String id, int version) {

@@ -41,10 +41,11 @@ Important settings:
 - `ignoreUnknownEvents`: deliberately tolerates unhandled stored events during event-sourced reconstruction.
 - `searchable`: independent search activation, defaulting to `false`. False means no independent activation, while a
   searchable ancestor's composed scope can still include this type. This never changes Model load authority.
-- `searchSettings`: per-node collection, timestamp paths and `retention` plus `includeDescendants` (default true). `retention`
-  removes old search documents of event-sourced Models; see `/docs/sdk/operations/search-maintenance`. Settings alone
-  do not activate search. Parent paths describe composition only. The default canonical collection preserves the
-  existing internal source; do not migrate an old public DocumentProjection collection into this setting blindly.
+- `searchSettings`: per-node collection, timestamp paths and `retention` plus `includeDescendants` (default true).
+  `retention` removes old search documents of event-sourced Models; see `/docs/sdk/operations/search-maintenance`.
+  Settings alone do not activate search. Parent paths describe composition only. The default canonical collection
+  preserves the existing internal source; do not migrate an old public DocumentProjection collection into this setting
+  blindly.
 - Source schema rewrites must retain identity, business state and head proof. Ordinary typed Model document handlers
   observe the same canonical node and use the guarded schema rewrite route. Explicit `source = MODEL_STATE` handlers also permit
   internal state maintenance for a non-searchable DOCUMENT Model. Use normal Model commands for business changes.

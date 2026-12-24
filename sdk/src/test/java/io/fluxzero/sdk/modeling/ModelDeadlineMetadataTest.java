@@ -35,6 +35,7 @@ import io.fluxzero.sdk.scheduling.DeadlineInfo;
 import io.fluxzero.sdk.scheduling.DeadlineMetadata;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -126,6 +127,16 @@ class ModelDeadlineMetadataTest {
                     assertEquals(DUE, original.get().deadlines().get("default").deadline());
                     assertEquals(DUE.plusSeconds(600), graph(document).deadlines().get("default").deadline());
                 });
+    }
+
+    @Test
+    void reindexRestoresTheDeadlinesOfARemovedDocument() {
+        fixture(false, false).givenCommands(put(false, "first", 0)).whenExecuting(fc -> {
+            String collection = EntityMetadata.of(EventAlarm.class).modelSourceDocumentCollection("").orElseThrow();
+            fc.client().getSearchClient().delete("alarm", collection, io.fluxzero.common.Guarantee.STORED).join();
+            graph(false).reindex();
+        }).expectSuccessfulResult().expectThat(fc -> assertEquals(DUE, Fluxzero.searchGraph(EventAlarm.class)
+                .fetchFirst().orElseThrow().deadlines().get("default").deadline()));
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})

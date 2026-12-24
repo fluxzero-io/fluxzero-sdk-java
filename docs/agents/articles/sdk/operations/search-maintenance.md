@@ -87,7 +87,8 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
 - Removing `retention` from the annotation leaves the stored value in place. Use `"-"`, or
   `setRetentionTime(collection, null)`, to disable retention.
 - Documents are removed periodically once their end timestamp is older than the retention time. Without an `endPath`
-  the end equals the start timestamp. Documents without an end timestamp are kept.
+  the end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or
+  `endPath`, or pass timestamps when indexing.
 - Reducing retention permanently deletes older documents. Increasing it later does not restore them; rebuild the
   collection from its source if that still exists.
 - For an event-sourced Model, only its search document is removed. `loadModel` and `loadGraph` still return the
@@ -95,8 +96,12 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
   returns when the Model changes or after `graph.reindex()`. Disable or extend retention before restoring documents that
   have already expired, as they are removed again otherwise. Configure it with
   `@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))` or with
-  `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change. Stored Graph
-  projections are not affected. A Model with only `DOCUMENT` persistence is rejected: its documents are its state.
+  `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change.
+- Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A child
+  without a document is left out when a stored Graph is updated.
+- A Model with only `DOCUMENT` persistence is rejected, also by collection name: its documents are its state. The check
+  covers the Models known to the application, so do not set a retention time on a collection that another application
+  uses for such a Model.
 - This requires a Runtime that supports collection retention. On an older one `setRetentionTime` fails; an annotated
   value is logged as an error and does not affect writes.
 

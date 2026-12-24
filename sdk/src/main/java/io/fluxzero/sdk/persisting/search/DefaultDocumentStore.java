@@ -475,13 +475,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         if (retentionTime != null && retentionTime.getSeconds() < 1) {
             throw new IllegalArgumentException("Retention time should be at least one second: " + retentionTime);
         }
-        if (ReflectionUtils.ifClass(collection) instanceof Class<?> type && EntityMetadata.of(type).isModel()
-            && !EntityMetadata.of(type).rootConfiguration().orElseThrow().eventSourced()) {
-            throw new IllegalArgumentException(
-                    "Cannot set a retention time for Model %s: its documents are the only copy of its state"
-                            .formatted(type.getName()));
-        }
         String name = determineCollection(collection);
+        ensureNoModelState(name, ReflectionUtils.ifClass(collection));
         configuredRetentions.put(name, RetentionSource.EXPLICIT);
         try {
             return AsyncCompletionScope.register(sendRetention(name, retentionTime, defaultGuarantee));
@@ -504,12 +499,14 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public void registerAnnotatedRetention(Class<?> type, Object collection) {
         AnnotatedRetention retention =
                 annotatedRetentions.computeIfAbsent(type, AnnotatedRetention::forType).orElse(null);
-        if (retention == null || !retention.collection().equals(determineCollection(collection))
+        if (retention == null || configuredRetentions.containsKey(retention.collection())
+            || !retention.collection().equals(determineCollection(collection))
             || configuredRetentions.putIfAbsent(retention.collection(), RetentionSource.ANNOTATION) != null) {
             return;
         }
         AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> {
             try {
+                ensureNoModelState(retention.collection(), type);
                 return sendRetention(retention.collection(), retention.time(), Guarantee.STORED);
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);
@@ -519,6 +516,19 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                       retention.collection(), e);
             return null;
         }));
+    }
+
+    private void ensureNoModelState(String collection, Class<?> type) {
+        Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream())
+                .filter(candidate -> {
+                    EntityMetadata metadata = EntityMetadata.of(candidate);
+                    return metadata.isModel() && !metadata.rootConfiguration().orElseThrow().eventSourced()
+                           && collection.equals(determineCollection(candidate));
+                }).findFirst().ifPresent(model -> {
+                    throw new IllegalArgumentException(
+                            "Cannot set a retention time for collection %s: its documents are the only copy of Model %s"
+                                    .formatted(collection, model.getName()));
+                });
     }
 
     private CompletableFuture<Void> sendRetention(String collection, Duration retentionTime, Guarantee guarantee) {

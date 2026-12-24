@@ -1385,6 +1385,11 @@ public class InMemorySearchStore implements SearchClient {
             if (root != null) {
                 root = effectiveModelSource(root);
             }
+            DirectDocumentVersion source = modelDocumentVersions.get(
+                    asIdentifier(configuration.getRootCollection(), rootId));
+            if (root == null && source != null && !source.projection() && !source.head().isDeleted()) {
+                continue; // The Model still exists: only its document has been removed, for example by retention.
+            }
             if (root == null) {
                 SerializedDocument previous = documents.remove(projectionKey);
                 modelGraphProjectionStateIndices.put(

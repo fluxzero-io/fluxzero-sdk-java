@@ -95,7 +95,8 @@ public @interface Searchable {
     /**
      * How long documents in this type's {@link #collection()} are retained, as an ISO-8601 duration such as
      * {@code "P7D"}. Documents are removed some time after their end timestamp is older than this duration. Documents
-     * without an end timestamp are kept.
+     * without an end timestamp are kept, so set {@link #timestampPath()} or {@link #endPath()}, or pass timestamps when
+     * indexing.
      * <p>
      * This is shorthand for {@link DocumentStore#setRetentionTime(Object, java.time.Duration)}. The value is sent once
      * per application instance, when the first document of this type is written to the annotated collection, unless that

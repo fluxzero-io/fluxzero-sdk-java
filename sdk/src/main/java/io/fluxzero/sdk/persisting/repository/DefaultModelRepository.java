@@ -2182,11 +2182,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         awaited.forEach(type -> registerGraphProjection(type, false).join());
         var searchClient = client.getSearchClient();
         DocumentSerializer documents = documentStore.getSerializer();
-        // A removed document can only be restored if the events are authoritative.
-        boolean eventSourced = metadata.rootConfiguration().orElseThrow().eventSourced();
+        var settings = metadata.rootConfiguration().orElseThrow();
         for (int attempt = 0; attempt < 8; attempt++) {
+            // A removed document can only be restored if the events are authoritative.
             var source = searchClient.fetchModelDocument(
-                    new GetDocument(modelId, collection, true, true, false, eventSourced));
+                    new GetDocument(modelId, collection, true, true, false, settings.eventSourced()));
             if (!source.isModelStateVerified()) {
                 throw new UnsupportedOperationException("Reindex requires verified Model source support");
             }
@@ -2207,7 +2207,6 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (current.isEmpty() || !expected.equals(
                     replayCursor.loadHeads(List.of(modelId), ModelReadBoundary.current()).heads().get(modelId))) { continue; }
             var old = source.getDocument();
-            var settings = metadata.rootConfiguration().orElseThrow();
             boolean sameHead = old != null && expected.equals(source.getModelHead());
             Instant begin = parseTimeProperty(settings.timestampPath().isBlank() ? null : settings.timestampPath(),
                     current.get(), false, () -> sameHead
@@ -2215,8 +2214,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             Instant end = parseTimeProperty(settings.endPath().isBlank() ? null : settings.endPath(),
                     current.get(), true, () -> sameHead
                             ? old.getEnd() == null ? null : Instant.ofEpochMilli(old.getEnd()) : begin);
-            SerializedDocument document = documents.toDocument(current.get(), modelId, collection, begin, end,
-                    old == null ? Metadata.empty() : old.getMetadata().without(io.fluxzero.common.search.ModelSearchDocument.SUMMARY));
+            var deadlines = DeadlineMetadata.get(current);
+            Metadata documentMetadata = old != null
+                    ? old.getMetadata().without(io.fluxzero.common.search.ModelSearchDocument.SUMMARY)
+                    : deadlines.isEmpty() ? Metadata.empty()
+                    : DeadlineMetadata.with(Metadata.empty(), modelId, deadlines);
+            SerializedDocument document = documents.toDocument(
+                    current.get(), modelId, collection, begin, end, documentMetadata);
             document = metadata.isSearchable() ? io.fluxzero.common.search.ModelSearchDocument.preserveSummary(document)
                     : document.withoutSearchIndexes();
             var request = new io.fluxzero.common.api.modeling.ReindexModel(document, expected,

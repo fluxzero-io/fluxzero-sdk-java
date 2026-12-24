@@ -53,7 +53,10 @@ public @interface SearchSettings {
      * <p>
      * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
      * Model changes or is reindexed with {@link Graph#reindex()}. This requires event-sourced persistence, as the
-     * documents of other Models are the only copy of their state. It does not affect stored Graph projections.
+     * documents of other Models are the only copy of their state.
+     * <p>
+     * Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A
+     * child without a document is left out when a stored Graph is updated.
      * <p>
      * The value is sent once per application instance, when a Model of this type is first committed. It follows the same
      * rules as {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: the last value set wins, an empty value

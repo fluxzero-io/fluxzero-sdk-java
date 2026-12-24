@@ -29,6 +29,7 @@ import io.fluxzero.sdk.modeling.ModelPersistence;
 import io.fluxzero.sdk.modeling.SearchSettings;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
+import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.api.BeforeEach;
@@ -181,6 +182,16 @@ class CollectionRetentionTest {
                                    () -> subject.index(new Invalid("a"), "a", Invalid.class));
         assertTrue(failure.getCause().getMessage().contains("7 days"));
         assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void collectionThatHoldsModelStateIsRejectedByName() {
+        String collection = subject.determineCollection(Settings.class);
+        ((DefaultDocumentStore) subject).configureModelGraphSupport(
+                mock(ModelRepository.class), () -> List.of(Task.class, Settings.class));
+        assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(collection, Duration.ofDays(7)));
+        subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
+        assertEquals(1, sentRetentions().size());
     }
 
     @Test
