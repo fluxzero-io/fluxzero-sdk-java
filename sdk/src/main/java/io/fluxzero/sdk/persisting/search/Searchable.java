@@ -104,8 +104,8 @@ public @interface Searchable {
      * a collection should declare the same value. It is sent again after the instance deleted the collection. The last
      * value set by any instance wins, so after a rolling deployment the old value may still apply. Set a longer
      * retention time in code as well, once all old instances have stopped. Writing this type to another collection does
-     * not affect that collection. An invalid value makes writing the type fail. If the value cannot be sent, an error
-     * is logged and it is not sent again until the application restarts.
+     * not affect that collection. If the value is invalid or cannot be sent, an error is logged and it is not sent
+     * again until the application restarts.
      * <p>
      * If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured
      * value does <em>not</em> disable retention. Use {@code "-"} to disable it.

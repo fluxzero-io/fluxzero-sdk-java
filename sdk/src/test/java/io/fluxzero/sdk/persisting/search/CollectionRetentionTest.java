@@ -54,6 +54,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -183,9 +184,14 @@ class CollectionRetentionTest {
     void invalidRetentionIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime("minutes", Duration.ZERO));
         assertThrows(IllegalArgumentException.class, () -> subject.setRetentionTime(Settings.class, Duration.ofDays(7)));
-        var failure = assertThrows(DocumentStoreException.class,
-                                   () -> subject.index(new Invalid("a"), "a", Invalid.class));
-        assertTrue(failure.getCause().getMessage().contains("7 days"));
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void invalidAnnotatedRetentionDoesNotFailTheWrite() {
+        subject.index(new Invalid("a"), "a", Invalid.class).join();
+        subject.index(new Missing("a"), "a", Missing.class).join();
+        verify(searchClient, times(2)).index(anyList(), any(), anyBoolean());
         assertEquals(List.of(), sentRetentions());
     }
 
@@ -376,6 +382,10 @@ class CollectionRetentionTest {
 
     @Searchable(collection = "invalid", retention = "7 days")
     record Invalid(@EntityId String id) {
+    }
+
+    @Searchable(collection = "missing", retention = "${not.set}")
+    record Missing(@EntityId String id) {
     }
 
     @Model(searchable = true, searchSettings = @SearchSettings(timestampPath = "end", retention = "P7D"))

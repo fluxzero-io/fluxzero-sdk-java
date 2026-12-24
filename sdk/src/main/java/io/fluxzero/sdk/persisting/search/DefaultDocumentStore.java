@@ -45,7 +45,6 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.search.ModelGraphDocumentManifest;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
-import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.modeling.Entity;
@@ -246,6 +245,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> bulkUpdate(Collection<? extends BulkUpdate> updates, Guarantee guarantee) {
         try {
+            updates.forEach(update -> {
+                switch (update) {
+                    case IndexDocument u -> applyAnnotatedRetention(u.getObject(), u.getCollection());
+                    case IndexDocumentIfNotExists u -> applyAnnotatedRetention(u.getObject(), u.getCollection());
+                    default -> { }
+                }
+            });
             return updates.isEmpty() ? CompletableFuture.completedFuture(null) : AsyncCompletionScope.register(getSearchClient()
                     .bulkUpdate(updates.stream().map(this::serializeAction)
                                         .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()),
@@ -265,13 +271,11 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         var builder = DocumentUpdate.builder().collection(collection)
                 .id(update.getId().toString()).type(update.getType());
         if (update instanceof IndexDocument u) {
-            applyAnnotatedRetention(u.getObject(), collection);
             var document = u.getObject() instanceof SerializedDocument s
                     ? s : serializer.toDocument(u.getObject(), u.getId().toString(), collection, u.getTimestamp(),
                                                 u.getEnd());
             return builder.object(document).build();
         } else if (update instanceof IndexDocumentIfNotExists u) {
-            applyAnnotatedRetention(u.getObject(), collection);
             var document = u.getObject() instanceof SerializedDocument s
                     ? s : serializer.toDocument(u.getObject(), u.getId().toString(), collection, u.getTimestamp(),
                                                 u.getEnd());
@@ -492,9 +496,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     /**
      * Sends the retention time declared by a type once, when an object of that type is written to the annotated
-     * collection. An invalid annotation value is rejected. The write does not wait for the result; a failure is only
-     * logged. Called separately for Models that are committed or reindexed, because their documents are not written
-     * through this store.
+     * collection. The write does not wait for the result and never fails because of it: a failure is only logged.
+     * Called separately for Models that are committed or reindexed, because their documents are not written through
+     * this store.
      */
     public void sendAnnotatedRetention(Class<?> type, Object collection) {
         AnnotatedRetention retention =
@@ -554,12 +558,18 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     }
 
     private Optional<AnnotatedRetention> getAnnotatedRetention(Class<?> type) {
-        String value = ApplicationProperties.substituteProperties(SearchParameters.declaredRetention(type));
-        // Removing the document of a stateful handler removes the handler, so that is never implied by an annotation.
-        return value.isBlank() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null
-                ? Optional.empty()
-                : Optional.of(new AnnotatedRetention(
-                        determineCollection(type), SearchParameters.parseRetention(value)));
+        try {
+            String value = ApplicationProperties.substituteProperties(SearchParameters.declaredRetention(type));
+            // Removing the document of a stateful handler removes the handler, so an annotation never implies that.
+            return value.isBlank() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null
+                    ? Optional.empty()
+                    : Optional.of(new AnnotatedRetention(
+                            determineCollection(type), SearchParameters.parseRetention(value)));
+        } catch (Exception e) {
+            log.error("Ignored the invalid retention time of {}. The current retention of its collection remains.",
+                      type, e);
+            return Optional.empty();
+        }
     }
 
     @Override

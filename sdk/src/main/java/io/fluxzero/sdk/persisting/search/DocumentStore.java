@@ -513,7 +513,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * this application knows it. In any case, the Runtime only removes documents of event-sourced Models for which the
      * retention time was set. To be sure that these are recognized, pass their type instead of the collection name. An
      * {@link io.fluxzero.sdk.modeling.Aggregate} that is not event-sourced is only recognized, and rejected, if its
-     * type is passed. {@code null} is always accepted.
+     * type is passed. The documents of {@link io.fluxzero.sdk.tracking.handling.Stateful} handlers are removed like any
+     * other, including those of active handlers. {@code null} is always accepted.
      * <p>
      * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
      * if the connected Runtime does not support collection retention, which requires Fluxzero Runtime 2.21.0 or later. A

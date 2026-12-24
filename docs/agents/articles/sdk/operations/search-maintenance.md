@@ -105,10 +105,11 @@ Rules for every collection:
 - Do not set a retention time on the collection of a stored Graph projection. Its Graphs would be removed as well.
 - The in-memory client and the test server remove expired documents when the retention time is set and on every write to
   the collection, so a document with an old timestamp disappears when it is written, before a stored Graph is made of
-  it. Advancing the time alone does not remove anything.
+  it. Advancing the time alone does not remove anything. They treat an audit trail like any other collection.
 - This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails. An older test server does
   not answer it at all, so upgrade that together with the SDK. An annotated value then has no effect, but writes
-  succeed. If the annotated value could not be sent, an error is logged and it is not sent again until a restart.
+  succeed. If the annotated value is invalid or could not be sent, an error is logged and it is not sent again until a
+  restart.
 
 ### Retention of Models
 

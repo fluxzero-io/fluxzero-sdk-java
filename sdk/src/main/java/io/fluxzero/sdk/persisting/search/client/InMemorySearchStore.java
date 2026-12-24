@@ -608,6 +608,7 @@ public class InMemorySearchStore implements SearchClient {
         modelStorageIndices.put(key, System.currentTimeMillis() << 16);
         modelDocumentVersions.put(key, new DirectDocumentVersion(document.getCollection(), request.getExpectedHead(), document));
         Runnable publication = prepareMessages(Map.of(key, document));
+        removeExpiredDocuments(List.of(document));
         return () -> {
             modelSchemaInvalidation.accept(document.getId(), request.getExpectedHead().getModelType());
             publication.run();
@@ -1019,7 +1020,7 @@ public class InMemorySearchStore implements SearchClient {
             return collection.equals(document.getCollection()) && document.getEnd() != null
                    && document.getEnd() < threshold && !holdsModelState(entry.getKey(), retention.getModelTypes());
         }).map(Map.Entry::copyOf).toList();
-        expired.forEach(entry -> {
+        expired.forEach(entry -> { // documents that are written again meanwhile are kept
             String key = entry.getKey();
             Long index = documentIndices.get(key);
             Long storageIndex = modelStorageIndices.get(key);
