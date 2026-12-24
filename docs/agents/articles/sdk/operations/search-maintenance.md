@@ -88,8 +88,8 @@ Rules for every collection:
   timestamp, including documents without an end timestamp.
 - Other documents are removed periodically once their end timestamp is older than the retention time. Without an
   `endPath` the end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or
-  `endPath`, or pass timestamps when indexing. `DocumentStore` ignores these paths when it indexes a collection of
-  objects, or with `indexIfNotExists`.
+  `endPath`, or pass timestamps when indexing. `DocumentStore` ignores these paths when a list of objects is indexed
+  together with a collection name, or with `indexIfNotExists`.
 - Reducing retention permanently deletes older documents. Increasing it later does not restore them; rebuild the
   collection from its source if that still exists.
 - During a rolling deployment, an old instance may still send its old annotated value, which then stays in place. To
@@ -124,8 +124,8 @@ document is removed, not the Model:
 - `loadModel` and `loadGraph` still return the Model. Searches do not, and it is also missing as a child from Graphs
   that `searchGraph` composes. `loadCurrentModelState` reads the document, so it fails.
 - The Runtime keeps a document if it may no longer have all events of the Model. If the namespace had Models before
-  Fluxzero Runtime 2.16, that applies to all of them until the Runtime has completed its backfill, which it only starts
-  with `fluxzero.modelEventBackfill=true`.
+  Fluxzero Runtime 2.16, that applies to all documents in collections of Models until the Runtime has completed its
+  backfill, which it only starts with `fluxzero.modelEventBackfill=true`.
 - The document returns when the Model changes or after `graph.reindex()`. Restored documents that have already expired
   are removed again, so first disable or extend retention with an awaited `setRetentionTime`.
 - A stored Graph projection remains searchable as long as nothing in it changes, but never becomes outdated: if the
