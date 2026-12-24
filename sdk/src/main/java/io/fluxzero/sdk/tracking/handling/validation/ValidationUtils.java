@@ -614,7 +614,10 @@ public class ValidationUtils {
             }
             return new RequiredRole[0];
         }
-        return null;
+        // Roles that the annotation also names were handled above; they already require a user.
+        RequiresUser userRequirement = annotation.annotationType().getAnnotation(RequiresUser.class);
+        return userRequirement == null ? null : new RequiredRole[]{new RequiredRole(
+                null, throwIfUnauthorized(annotation).orElseGet(userRequirement::throwIfUnauthorized), true, false)};
     }
 
     static Optional<Boolean> throwIfUnauthorized(Annotation holder) {
