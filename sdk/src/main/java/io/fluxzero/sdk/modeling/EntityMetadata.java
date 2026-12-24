@@ -1049,8 +1049,8 @@ public final class EntityMetadata {
         if (!eventSourced) {
             if (!List.of("", "-").contains(retention)) {
                 throw invalid(("@SearchSettings.retention on %s requires event-sourced persistence. If it was set "
-                               + "before, first disable it with \"-\" in a separate deployment and reindex "
-                               + "the Models without a document")
+                               + "before, first disable it in a separate deployment and reindex the Models "
+                               + "without a document")
                                       .formatted(type.getName()));
             }
             if (annotation.ignoreUnknownEvents()) {

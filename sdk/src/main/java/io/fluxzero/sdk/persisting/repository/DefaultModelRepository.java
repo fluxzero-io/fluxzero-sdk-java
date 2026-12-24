@@ -2180,6 +2180,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         .orElse(reindexProjectionCompletion) == GraphProjectionCompletion.AWAIT)
                 .map(EntityMetadata.GraphProjectionRoot::modelType).distinct().toList();
         awaited.forEach(type -> registerGraphProjection(type, false).join());
+        registerAnnotatedRetention(modelType, collection);
         var searchClient = client.getSearchClient();
         DocumentSerializer documents = documentStore.getSerializer();
         var settings = metadata.rootConfiguration().orElseThrow();
@@ -2231,6 +2232,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
         }
         throw new EventSourcingException("Model changed repeatedly during reindex; retry: " + modelId);
+    }
+
+    private void registerAnnotatedRetention(Class<?> modelType, String collection) {
+        if (documentStore instanceof io.fluxzero.sdk.persisting.search.DefaultDocumentStore store) {
+            store.registerAnnotatedRetention(modelType, collection);
+        }
     }
 
     private void awaitReindexProjections(List<Class<?>> awaited, String modelId, long stateIndex) {
@@ -2527,14 +2534,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (prepared.commit() == null) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
-            if (documentStore instanceof io.fluxzero.sdk.persisting.search.DefaultDocumentStore store) {
-                prepared.changes.forEach((target, change) -> {
-                    if (target.getDocument() != null && target.getDocument().getDocument() != null) {
-                        store.registerAnnotatedRetention(
-                                change.metadata().type(), target.getDocument().getCollection());
-                    }
-                });
-            }
+            prepared.changes.forEach((target, change) -> {
+                if (target.getDocument() != null && target.getDocument().getDocument() != null) {
+                    registerAnnotatedRetention(change.metadata().type(), target.getDocument().getCollection());
+                }
+            });
             java.util.function.Consumer<CommitModelsResult> deadlineCompletion =
                     !prepared.commit().getDeadlineUpdates().isEmpty()
                     ? Fluxzero.get().messageScheduler().forNamespace(client.namespace())

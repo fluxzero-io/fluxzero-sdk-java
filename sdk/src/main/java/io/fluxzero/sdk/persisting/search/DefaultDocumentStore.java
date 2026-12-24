@@ -498,7 +498,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     /**
      * Sends the retention time declared by a type once, when an object of that type is written to the annotated
      * collection. An invalid annotation value is rejected. The write does not wait for the result; a failure is only
-     * logged. Called separately for committed Models, because their documents are not written through this store.
+     * logged. Called separately for Models that are committed or reindexed, because their documents are not written
+     * through this store.
      */
     public void registerAnnotatedRetention(Class<?> type, Object collection) {
         AnnotatedRetention retention =
@@ -558,7 +559,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     }
 
     private Optional<AnnotatedRetention> getAnnotatedRetention(Class<?> type) {
-        String value = ClientUtils.getSearchParameters(type).getRetention();
+        String value = ApplicationProperties.substituteProperties(ClientUtils.getSearchParameters(type).getRetention());
         // Removing the document of a stateful handler removes the handler, so that is never implied by an annotation.
         return value == null || value.isBlank() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null
                 ? Optional.empty()

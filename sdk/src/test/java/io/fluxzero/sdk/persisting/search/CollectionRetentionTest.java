@@ -251,12 +251,26 @@ class CollectionRetentionTest {
     @Test
     void annotatedRetentionMayUseAProperty() {
         assertDoesNotThrow(() -> EntityMetadata.validate(Configurable.class));
+        assertDoesNotThrow(() -> subject.determineCollection(Configurable.class), "Only required when it is sent");
         TestFixture.create().withProperty("task.retention", "P7D").atFixedTime(now)
                 .givenCommands(new CreateConfigurable("old", now.minus(Duration.ofDays(8))))
                 .givenCommands(new CreateConfigurable("new", now))
                 .whenApplying(fc -> Fluxzero.search(Configurable.class).<Configurable>fetchAll().stream()
                         .map(Configurable::id).toList())
                 .expectResult(List.of("new"));
+    }
+
+    @Test
+    void reindexSendsAnnotatedRetentionToo() {
+        TestFixture.create().withProperty("task.retention", "P7D").atFixedTime(now)
+                .givenCommands(new CreateConfigurable("a", now))
+                .given(fc -> fc.documentStore().deleteCollection(Configurable.class).join()) // removes the setting too
+                .given(fc -> Fluxzero.loadGraph("a", Configurable.class).reindex())
+                .given(fc -> Fluxzero.index(new Minute("expired", now), "expired",
+                                            fc.documentStore().determineCollection(Configurable.class),
+                                            now.minus(Duration.ofDays(8))).join())
+                .whenApplying(fc -> Fluxzero.search(Configurable.class).streamHits().map(SearchHit::getId).toList())
+                .expectResult(List.of("a"));
     }
 
     @Test

@@ -89,7 +89,8 @@ public class SearchParameters implements Substitutable<SearchParameters> {
 
     /**
      * Optional time to retain documents in the collection, as an ISO-8601 duration. A value of {@code "-"} disables
-     * retention. If unspecified, the collection keeps its current setting.
+     * retention. If unspecified, the collection keeps its current setting. Property placeholders are only resolved when
+     * the value is sent, so that reading documents does not require them.
      */
     String retention;
 
@@ -114,8 +115,7 @@ public class SearchParameters implements Substitutable<SearchParameters> {
                             ? io.fluxzero.common.api.modeling.ModelDocumentMutation.privateModelDocumentCollection(
                                     ModelNames.name(type, prefix))
                             : model.resolvedCollection(type, prefix),
-                    model.timestampPath(), model.endPath(),
-                    ApplicationProperties.substituteProperties(model.retention()));
+                    model.timestampPath(), model.endPath(), model.retention());
         }
         return io.fluxzero.common.reflection.ReflectionUtils
                 .getAnnotationAs(type, Searchable.class, SearchParameters.class)
@@ -148,7 +148,6 @@ public class SearchParameters implements Substitutable<SearchParameters> {
     public SearchParameters substituteProperties() {
         return toBuilder()
                 .collection(ApplicationProperties.substituteProperties(collection))
-                .retention(ApplicationProperties.substituteProperties(retention))
                 .build();
     }
 }

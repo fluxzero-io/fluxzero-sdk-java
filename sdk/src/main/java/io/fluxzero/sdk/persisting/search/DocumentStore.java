@@ -498,7 +498,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * <p>
      * Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the
      * application is offline. The last value set wins, so applications sharing a collection should configure the same
-     * value. Deleting the collection also removes the setting.
+     * value. Deleting the collection also removes the setting. For an audit trail, this replaces the retention time
+     * passed to {@link #createAuditTrail}.
      * <p>
      * Documents are removed some time after their end timestamp is older than the retention time. Documents without an
      * end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it later does
