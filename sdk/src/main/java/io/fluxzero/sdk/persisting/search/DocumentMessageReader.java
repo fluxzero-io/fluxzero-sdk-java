@@ -215,7 +215,12 @@ public final class DocumentMessageReader {
             hits.forEach(hit -> documents.put(hit.getId(), hit.getValue()));
         }
         Set<SerializedMessage> selected = Set.copyOf(live);
-        return messages.stream().map(message -> {
+        return messages.stream().filter(message -> {
+            // Without its document, a Model is only deleted if the message says so. Otherwise the document has been
+            // removed, for example by retention, or the message about the deletion follows.
+            return !selected.contains(message) || documents.containsKey(message.getMessageId())
+                   || message.metadataContainsKey(ModelGraphDocumentManifest.TOMBSTONE_METADATA_KEY);
+        }).map(message -> {
             if (!selected.contains(message)) { return message; }
             SerializedDocument document = documents.get(message.getMessageId());
             Metadata metadata = message.getMetadata().without(

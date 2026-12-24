@@ -493,7 +493,7 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
     CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime);
 
     /**
-     * Sets how long documents are retained in the given collection, using {@link Guarantee#DEFAULT}. Pass {@code null}
+     * Sets how long documents are retained in the given collection, using {@link Guarantee#STORED}. Pass {@code null}
      * to retain documents indefinitely, which is the default.
      * <p>
      * Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the

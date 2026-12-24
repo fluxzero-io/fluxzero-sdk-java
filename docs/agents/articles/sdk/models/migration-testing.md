@@ -172,8 +172,9 @@ changes still require a separate migration.
 
 Call `graph.reindex()` to rebuild the canonical search source of **that Model node** with the current document
 serializer, indexed fields, exclusions and summary. This can create a missing source from complete event-sourced
-history. It preserves the Model head, events, aliases, relationships and history. A historical or event-bound Graph
-selects the identity only: reconstruction uses the latest committed state, never that view's old values or staged
+history, including one that was removed by retention. The restored document does not contain the metadata of the
+original message. It preserves the Model head, events, aliases, relationships and history. A historical or event-bound
+Graph selects the identity only: reconstruction uses the latest committed state, never that view's old values or staged
 updates. Reindex each selected child separately; the call does not enumerate descendants or select Models for you.
 DOCUMENT-only state still requires its existing verified source. Missing/deleted Models are no-ops; erased Models
 cannot be resurrected. Untrusted source bytes and incomplete reconstruction fail instead of creating provenance.

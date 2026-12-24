@@ -44,7 +44,7 @@ val articles = Fluxzero.search(Article::class.java).match("Getting started", "ti
 The ID lets later indexing replace the same document. `join()` waits for this indexing operation before the query.
 For ordinary domain changes, use Model commands; direct indexing is useful for an independent read model.
 
-- If the object is annotated with `@Searchable`, any declared `collection`, `timestampPath`, or `endPath` will be used.
+- If the object is annotated with `@Searchable`, any declared `collection`, `timestampPath`, `endPath`, or `retention` will be used.
 - If a field is annotated with `@EntityId`, it becomes the document ID. Otherwise, a random ID is generated.
 - Timestamps can be inferred from annotated paths or passed explicitly.
 
@@ -902,12 +902,30 @@ If you write the same type to several collections, set the retention time per co
   </TabItem>
 </Tabs>
 
-For a searchable, event-sourced model, use
-`@Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))`. This only removes the model from
-search: you can still load it, and it becomes searchable again when it changes or when you call `graph.reindex()`.
-Until then, `loadCurrentModelState` fails, as it reads the document itself. Extend or disable retention before restoring
-a document that has already expired, or it is removed again. Before you switch such a model to `DOCUMENT` persistence
-only, disable retention with `"-"` and reindex it.
+For a searchable, event-sourced model, use the search settings of the model:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    @Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))
+    public record Task(@EntityId TaskId id, String title) {
+    }
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    @Model(searchable = true, searchSettings = SearchSettings(retention = "P90D"))
+    data class Task(@EntityId val id: TaskId, val title: String)
+    ```
+  </TabItem>
+</Tabs>
+
+This only removes the model from search: you can still load it, and it becomes searchable again when it changes or when
+you call `graph.reindex()`. Until then, `loadCurrentModelState` fails, as it reads the document itself, and
+`@HandleDocument` methods that take a `Graph` do not receive the model, also not when one of its children changes. They
+do not see it as deleted either. Extend or disable retention before restoring a document that has already expired, or it
+is removed again. Before you switch such a model to `DOCUMENT` persistence only, disable retention with `"-"` and reindex
+it.
 
 The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
 to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not

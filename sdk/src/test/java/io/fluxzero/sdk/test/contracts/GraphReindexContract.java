@@ -24,6 +24,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.Tracker;
+import io.fluxzero.sdk.tracking.handling.HandleDocument;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -31,7 +32,10 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -226,9 +230,9 @@ public abstract class GraphReindexContract {
                 app.client().getSearchClient().delete("node", collection, Guarantee.STORED).join();
 
                 app.executeModelCommit(new Message(new PutChild("child", "node", "after")))
-                        .orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join();
+                        .orTimeout(20, TimeUnit.SECONDS).join();
                 app.executeModelCommit(new Message(new PutChild("another", "other", "unrelated")))
-                        .orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join();
+                        .orTimeout(20, TimeUnit.SECONDS).join();
                 assertEquals(1, graphsWithChild("before"), "The stored Graph is kept while its root has no document");
                 assertEquals(1, graphsWithChild("unrelated"));
 
@@ -237,6 +241,59 @@ public abstract class GraphReindexContract {
                 assertEquals(1, graphsWithChild("after"));
                 return null;
             });
+        }
+    }
+
+    @Test
+    void removedRootDocumentIsNotReportedAsDeletionToGraphHandlers() throws Exception {
+        try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .build(client("reindex-handler-" + UUID.randomUUID()))) {
+            app.apply(fc -> {
+                ((DefaultModelRepository) fc.modelRepository()).configureModelTypes(() -> List.of(ReindexLive.class));
+                fc.modelRepository().registerGraphProjection(ReindexLive.class, true).join();
+                app.executeModelCommit(new Message(new PutLive("node", 1))).join();
+                app.executeModelCommit(new Message(new PutLive("other", 1))).join();
+                String graphs = ((DefaultModelRepository) fc.modelRepository())
+                        .graphSearchDefinition(ReindexLive.class).orElseThrow().getCollection();
+                app.client().getEventStoreClient().awaitModelGraphProjection(new AwaitModelGraphProjection(
+                        graphs, heads(app, "other").getStateIndex())).join();
+                String collection = source(app, ReindexLive.class).getDocument().getCollection();
+                app.client().getSearchClient().delete("node", collection, Guarantee.STORED).join();
+
+                // This handler starts late: the notification about the removed document is still waiting for it.
+                LiveGraphHandler handler = new LiveGraphHandler();
+                var registration = fc.registerHandlers(handler);
+                try {
+                    handler.await("other", false);
+                    Fluxzero.loadGraph("node", ReindexLive.class).reindex();
+                    handler.await("node", false);
+                    app.executeModelCommit(new Message(new DeleteLive("node"))).join();
+                    handler.await("node", true);
+                } finally {
+                    registration.cancel();
+                }
+                return null;
+            });
+        }
+    }
+
+    public static class LiveGraphHandler {
+        private final BlockingQueue<Graph<ReindexLive>> graphs = new LinkedBlockingQueue<>();
+
+        @HandleDocument
+        void handle(Graph<ReindexLive> graph) {
+            graphs.add(graph);
+        }
+
+        void await(String id, boolean deleted) throws InterruptedException {
+            while (true) {
+                Graph<ReindexLive> graph = graphs.poll(20, TimeUnit.SECONDS);
+                assertNotNull(graph, "No Graph received for " + id);
+                assertTrue(deleted || !graph.isEmpty(), () -> graph.id() + " has not been deleted");
+                if (graph.id().equals(id) && graph.isEmpty() == deleted) {
+                    return;
+                }
+            }
         }
     }
 
@@ -299,8 +356,12 @@ public abstract class GraphReindexContract {
     }
 
     private static GetModelEventsResult heads(Fluxzero app) {
+        return heads(app, "node");
+    }
+
+    private static GetModelEventsResult heads(Fluxzero app, String id) {
         return app.client().getEventStoreClient().getModelEvents(new GetModelEvents(
-                List.of(new ModelEventStreamRequest("node", -1L, 100)), ModelReadBoundary.current(), 0));
+                List.of(new ModelEventStreamRequest(id, -1L, 100)), ModelReadBoundary.current(), 0));
     }
 
     private static Object value(Class<?> type, int version) {
@@ -359,6 +420,9 @@ public abstract class GraphReindexContract {
     }
     public record PutLive(String id, int version) {
         @Apply ReindexLive apply(@jakarta.annotation.Nullable ReindexLive previous) { return new ReindexLive(id, version); }
+    }
+    public record DeleteLive(String id) {
+        @Apply ReindexLive apply(ReindexLive previous) { return null; }
     }
     public record PutAsync(String id, int version) {
         @Apply ReindexAsync apply(@jakarta.annotation.Nullable ReindexAsync previous) { return new ReindexAsync(id, version); }

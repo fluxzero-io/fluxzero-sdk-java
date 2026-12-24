@@ -85,9 +85,9 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -1025,9 +1025,12 @@ public class InMemorySearchStore implements SearchClient {
             return; // These documents may hold the state of their Models.
         }
         expired.forEach(entry -> {
-            if (documents.remove(entry.getKey(), entry.getValue())) {
-                documentIndices.remove(entry.getKey());
-                modelStorageIndices.remove(entry.getKey());
+            String key = entry.getKey();
+            Long index = documentIndices.get(key);
+            Long storageIndex = modelStorageIndices.get(key);
+            if (documents.remove(key, entry.getValue())) {
+                documentIndices.remove(key, index);
+                modelStorageIndices.remove(key, storageIndex);
             }
         });
     }

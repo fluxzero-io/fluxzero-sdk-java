@@ -100,6 +100,10 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
   `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change.
 - Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A child
   without a document is left out when a stored Graph is updated.
+- A `@HandleDocument` method for a Graph does not receive a Model while its document is missing, also not when a child
+  changes. It receives the current Graph after `graph.reindex()` or the next change of the Model itself. The Model is not
+  reported as deleted, unless it really is.
+- Do not set a retention time on the collection of a stored Graph projection. Its Graphs would be removed as well.
 - The documents of a Model with only `DOCUMENT` persistence are its state. A retention time for its collection is
   rejected if the application knows the Model. Otherwise the Runtime protects them: it only removes documents of Models
   if the retention time was set for an event-sourced Model and their complete event history is stored. If not, it skips

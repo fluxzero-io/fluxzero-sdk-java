@@ -477,7 +477,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         }
         String name = determineCollection(collection);
         SetCollectionRetention request = createRetentionRequest(
-                name, retentionTime, ReflectionUtils.ifClass(collection), defaultGuarantee);
+                name, retentionTime, ReflectionUtils.ifClass(collection));
         configuredRetentions.put(name, RetentionSource.EXPLICIT);
         try {
             return AsyncCompletionScope.register(getSearchClient().setCollectionRetention(request));
@@ -508,7 +508,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         AsyncCompletionScope.takeOwnership(() -> {
             try {
                 return getSearchClient().setCollectionRetention(createRetentionRequest(
-                        retention.collection(), retention.time(), type, Guarantee.STORED));
+                        retention.collection(), retention.time(), type));
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);
             }
@@ -521,12 +521,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     /**
      * Documents of event-sourced Models may be removed, since their events remain. A collection that is known to hold
-     * the state of other Models or Aggregates is rejected.
+     * the state of other Models or Aggregates is rejected. The Runtime always confirms the request, so that a failure is
+     * noticed.
      */
     private SetCollectionRetention createRetentionRequest(
-            String collection, Duration retentionTime, Class<?> type, Guarantee guarantee) {
+            String collection, Duration retentionTime, Class<?> type) {
         if (retentionTime == null) {
-            return new SetCollectionRetention(collection, null, false, guarantee);
+            return new SetCollectionRetention(collection, null, false, Guarantee.STORED);
         }
         boolean includeModels = false;
         for (Class<?> candidate : Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream()).toList()) {
@@ -542,7 +543,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             }
             includeModels |= metadata.isModel();
         }
-        return new SetCollectionRetention(collection, retentionTime.getSeconds(), includeModels, guarantee);
+        return new SetCollectionRetention(collection, retentionTime.getSeconds(), includeModels, Guarantee.STORED);
     }
 
     private enum RetentionSource { ANNOTATION, EXPLICIT }
