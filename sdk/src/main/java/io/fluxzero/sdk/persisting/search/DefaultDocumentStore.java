@@ -491,7 +491,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     private void applyAnnotatedRetention(Object object, Object collection) {
         if (object != null) {
-            registerAnnotatedRetention(object instanceof Entity<?> e ? e.type() : object.getClass(), collection);
+            sendAnnotatedRetention(object instanceof Entity<?> e ? e.type() : object.getClass(), collection);
         }
     }
 
@@ -501,7 +501,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
      * logged. Called separately for Models that are committed or reindexed, because their documents are not written
      * through this store.
      */
-    public void registerAnnotatedRetention(Class<?> type, Object collection) {
+    public void sendAnnotatedRetention(Class<?> type, Object collection) {
         AnnotatedRetention retention =
                 annotatedRetentions.computeIfAbsent(type, this::getAnnotatedRetention).orElse(null);
         if (retention == null || configuredRetentions.containsKey(retention.collection())

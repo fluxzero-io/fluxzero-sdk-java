@@ -304,7 +304,7 @@ class CollectionRetentionTest {
         when(client.getSearchClient()).thenReturn(searchClient);
         var store = new DefaultDocumentStore(client, new JacksonSerializer(), mock(LocalDocumentHandlerRegistry.class),
                                              "shop.");
-        store.registerAnnotatedRetention(Visit.class, Visit.class);
+        store.sendAnnotatedRetention(Visit.class, Visit.class);
         assertEquals(List.of(store.determineCollection(Visit.class)),
                      sentRetentions().stream().map(Retention::collection).toList());
     }

@@ -515,7 +515,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * type is passed. {@code null} is always accepted.
      * <p>
      * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
-     * if the connected Runtime does not support collection retention.
+     * if the connected Runtime does not support collection retention, which requires Fluxzero Runtime 2.21.0 or later. A
+     * value that could not be set is not replaced by the annotated one, so call this method again in that case.
      *
      * @param collection    the collection name, or a type whose collection should be configured
      * @param retentionTime the time to retain documents (at least one second), or {@code null} to disable retention

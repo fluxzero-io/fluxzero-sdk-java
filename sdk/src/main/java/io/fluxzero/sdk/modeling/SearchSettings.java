@@ -53,10 +53,10 @@ public @interface SearchSettings {
      * <p>
      * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
      * Model changes or is reindexed with {@link Graph#reindex()}. Until then,
-     * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document. This
-     * requires event-sourced persistence, as the documents of other Models hold their state. Models that ever changed
-     * without storing the event are kept. Before switching a Model to {@link ModelPersistence#DOCUMENT} only, use
-     * {@code "-"} in a separate deployment. Once all old instances have stopped, disable retention using
+     * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document.
+     * Retention requires event-sourced persistence, as the documents of other Models hold their state. Models that ever
+     * changed without storing the event are kept. Before switching a Model to {@link ModelPersistence#DOCUMENT} only,
+     * use {@code "-"} in a separate deployment. Once all old instances have stopped, disable retention using
      * {@link io.fluxzero.sdk.persisting.search.DocumentStore#setRetentionTime} as well, and then reindex the Models
      * without a document.
      * <p>

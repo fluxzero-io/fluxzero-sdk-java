@@ -100,10 +100,12 @@ Rules for every collection:
 - `@Searchable(retention = ...)` is ignored for `@Stateful` types. `setRetentionTime` is not: it removes handler
   instances, including active ones. Without timestamp paths, that happens if they were not updated for that long.
 - Do not set a retention time on the collection of a stored Graph projection. Its Graphs would be removed as well.
-- The in-memory client and the test server apply retention immediately: a document that has already expired disappears
-  when it is written. Use recent timestamps in tests.
-- This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails; an annotated value is logged
-  as an error and does not affect writes. An annotated value that could not be sent is not sent again until a restart.
+- The in-memory client and the test server remove expired documents when the retention time is set and on every write to
+  the collection, so a document with an old timestamp disappears when it is written. Advancing the time alone does not
+  remove anything.
+- This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails. An older test server does
+  not answer it at all, so upgrade that together with the SDK. An annotated value then has no effect, but writes
+  succeed. If the annotated value could not be sent, an error is logged and it is not sent again until a restart.
 
 ### Retention of Models
 
