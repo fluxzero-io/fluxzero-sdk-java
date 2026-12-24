@@ -1038,10 +1038,18 @@ public final class EntityMetadata {
         }
         boolean eventSourced = persistence.contains(ModelPersistence.EVENT_SOURCED);
         boolean storesDocument = persistence.contains(ModelPersistence.DOCUMENT);
+        String retention = annotation.searchSettings().retention();
+        if (!retention.isEmpty() && !retention.contains("$")) {
+            try {
+                SearchParameters.parseRetention(retention);
+            } catch (IllegalArgumentException e) {
+                throw invalid("Invalid @SearchSettings.retention on %s. %s".formatted(type.getName(), e.getMessage()));
+            }
+        }
         if (!eventSourced) {
-            if (!List.of("", "-").contains(annotation.searchSettings().retention())) {
-                throw invalid(("@SearchSettings.retention on %s requires event-sourced persistence. "
-                               + "Use \"-\" to disable a retention time that was set before")
+            if (!List.of("", "-").contains(retention)) {
+                throw invalid(("@SearchSettings.retention on %s requires event-sourced persistence. If it was set "
+                               + "before, first disable it with \"-\" and reindex the Models without a document")
                                       .formatted(type.getName()));
             }
             if (annotation.ignoreUnknownEvents()) {

@@ -507,8 +507,11 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * reindexed. Until then, the Model is missing from search results, including composed Graphs returned by a search.
      * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} reads the document itself, so it fails too.
      * <p>
-     * A retention time is rejected for collections that hold the state of other Models or Aggregates of this
-     * application. {@code null} is always accepted.
+     * Documents of other Models hold their state. A retention time is rejected for the collection of such a Model if this
+     * application knows it, and otherwise ignored by the Runtime: it only removes documents of Models if the retention
+     * time was set for an event-sourced Model. To be sure that this Model is recognized, pass its type instead of the
+     * collection name. An {@link io.fluxzero.sdk.modeling.Aggregate} that is not event-sourced is only recognized, and
+     * rejected, if its type is passed. {@code null} is always accepted.
      * <p>
      * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
      * if the connected Runtime does not support collection retention.

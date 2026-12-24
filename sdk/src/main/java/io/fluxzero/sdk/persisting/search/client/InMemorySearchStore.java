@@ -85,6 +85,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
@@ -145,7 +146,7 @@ public class InMemorySearchStore implements SearchClient {
     private final List<BiConsumer<String, List<SerializedMessage>>> monitors = new CopyOnWriteArrayList<>();
     private final Set<String> collections = ConcurrentHashMap.newKeySet();
     private final Set<String> auditTrails = ConcurrentHashMap.newKeySet();
-    private final Map<String, Duration> collectionRetentions = new ConcurrentHashMap<>();
+    private final Map<String, SetCollectionRetention> collectionRetentions = new ConcurrentHashMap<>();
 
     @Getter
     @Setter
@@ -994,8 +995,7 @@ public class InMemorySearchStore implements SearchClient {
         if (request.getRetentionTimeInSeconds() == null) {
             collectionRetentions.remove(request.getCollection());
         } else {
-            collectionRetentions.put(request.getCollection(),
-                                     Duration.ofSeconds(request.getRetentionTimeInSeconds()));
+            collectionRetentions.put(request.getCollection(), request);
             removeExpiredDocuments(request.getCollection());
         }
         return CompletableFuture.completedFuture(null);
@@ -1008,24 +1008,27 @@ public class InMemorySearchStore implements SearchClient {
     }
 
     private void removeExpiredDocuments(String collection) {
-        Duration retention = collectionRetentions.get(collection);
+        SetCollectionRetention retention = collectionRetentions.get(collection);
         if (retention == null) {
             return;
         }
-        long threshold = Fluxzero.currentTime().minus(retention).toEpochMilli();
-        List<String> expired = documents.entrySet().stream().filter(entry -> {
+        long threshold = Fluxzero.currentTime().toEpochMilli()
+                         - TimeUnit.SECONDS.toMillis(retention.getRetentionTimeInSeconds());
+        var expired = documents.entrySet().stream().filter(entry -> {
             SerializedDocument document = entry.getValue();
             return collection.equals(document.getCollection()) && document.getEnd() != null
                    && document.getEnd() < threshold;
-        }).map(Map.Entry::getKey).toList();
-        if (expired.stream().map(modelDocumentVersions::get).anyMatch(
-                version -> version != null && !version.projection() && !version.head().isHistoryComplete())) {
-            return; // These documents may be the only copy of the state of their Models.
+        }).map(Map.Entry::copyOf).toList();
+        if (expired.stream().map(entry -> modelDocumentVersions.get(entry.getKey())).anyMatch(
+                version -> version != null && !version.projection()
+                           && !(retention.isIncludeModels() && version.head().isHistoryComplete()))) {
+            return; // These documents may hold the state of their Models.
         }
-        expired.forEach(key -> {
-            documents.remove(key);
-            documentIndices.remove(key);
-            modelStorageIndices.remove(key);
+        expired.forEach(entry -> {
+            if (documents.remove(entry.getKey(), entry.getValue())) {
+                documentIndices.remove(entry.getKey());
+                modelStorageIndices.remove(entry.getKey());
+            }
         });
     }
 

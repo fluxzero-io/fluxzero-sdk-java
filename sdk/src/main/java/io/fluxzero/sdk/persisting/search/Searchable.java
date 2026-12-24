@@ -108,8 +108,8 @@ public @interface Searchable {
      * If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured
      * value does <em>not</em> disable retention. Use {@code "-"} to disable it.
      * <p>
-     * A {@link io.fluxzero.sdk.tracking.handling.Stateful} type has its own search settings, so this value does not
-     * apply to it.
+     * This value is ignored for a {@link io.fluxzero.sdk.tracking.handling.Stateful} handler, as removing its document
+     * removes the handler instance.
      */
     String retention() default "";
 }

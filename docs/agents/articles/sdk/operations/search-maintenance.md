@@ -100,16 +100,19 @@ documents.forNamespace("archive").setRetentionTime("hours", Duration.ofDays(400)
   `setRetentionTime(Task.class, duration)`. Without timestamp paths, the period starts at the last change.
 - Stored Graph projections are kept. While the document of a root is missing, its stored Graph is not updated. A child
   without a document is left out when a stored Graph is updated.
-- A Model with only `DOCUMENT` persistence is rejected, also by collection name: its documents are its state. The same
-  applies to an Aggregate that is not event-sourced. The check covers the Models known to the application, so do not set
-  a retention time on a collection that another application uses for such a Model.
+- The documents of a Model with only `DOCUMENT` persistence are its state. A retention time for its collection is
+  rejected if the application knows the Model. Otherwise the Runtime protects them: it only removes documents of Models
+  if the retention time was set for an event-sourced Model and their complete event history is stored. If not, it skips
+  the collection and logs a warning. Pass the type of an event-sourced Model instead of its collection name, so that it
+  is also recognized before its handlers are registered.
+- Do not share the collection of an event-sourced Model with retention with other Models that are not event-sourced.
+- An Aggregate that is not event-sourced is only rejected when its type is passed. Its documents are its state too, so
+  never set a retention time using the name of its collection.
 - Before switching an event-sourced Model to `DOCUMENT` only, disable retention with `"-"` or
   `setRetentionTime(Task.class, null)`, and reindex Models whose document has been removed. Removing the annotation is
   not enough. When switching the other way, migrate the existing Models before configuring retention.
-- As a last resort, the Runtime skips a collection if it finds an expired document of a Model whose complete event
-  history is not stored, and logs a warning. This prevents the loss of the only copy; it does not replace the steps above.
-- `@Searchable(retention = ...)` does not apply to `@Stateful` types. `setRetentionTime` does, and removes the instances
-  of the handler that have ended before the retention time.
+- `@Searchable(retention = ...)` is ignored for `@Stateful` types. `setRetentionTime` is not: it removes handler
+  instances, including active ones. Without timestamp paths, that happens if they were not updated for that long.
 - This requires Fluxzero Runtime 2.21.0 or later. On an older one `setRetentionTime` fails; an annotated value is logged
   as an error and does not affect writes. An annotated value that could not be sent is not sent again until a restart.
 

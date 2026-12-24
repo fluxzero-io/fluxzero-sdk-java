@@ -51,11 +51,13 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.SearchParameters;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
+import io.fluxzero.sdk.tracking.handling.Stateful;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
@@ -65,7 +67,6 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -475,12 +476,11 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             throw new IllegalArgumentException("Retention time should be at least one second: " + retentionTime);
         }
         String name = determineCollection(collection);
-        if (retentionTime != null) {
-            ensureNoState(name, ReflectionUtils.ifClass(collection));
-        }
+        SetCollectionRetention request = createRetentionRequest(
+                name, retentionTime, ReflectionUtils.ifClass(collection), defaultGuarantee);
         configuredRetentions.put(name, RetentionSource.EXPLICIT);
         try {
-            return AsyncCompletionScope.register(sendRetention(name, retentionTime, defaultGuarantee));
+            return AsyncCompletionScope.register(getSearchClient().setCollectionRetention(request));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not set retention time of collection %s", collection), e);
         }
@@ -494,8 +494,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     /**
      * Sends the retention time declared by a type once, when an object of that type is written to the annotated
-     * collection. An invalid annotation value is rejected. A failure to send the value is logged and never fails the
-     * write itself. Called separately for committed Models, because their documents are not written through this store.
+     * collection. An invalid annotation value is rejected. The write does not wait for the result; a failure is only
+     * logged. Called separately for committed Models, because their documents are not written through this store.
      */
     public void registerAnnotatedRetention(Class<?> type, Object collection) {
         AnnotatedRetention retention =
@@ -505,12 +505,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             || configuredRetentions.putIfAbsent(retention.collection(), RetentionSource.ANNOTATION) != null) {
             return;
         }
-        AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> {
+        AsyncCompletionScope.takeOwnership(() -> {
             try {
-                if (retention.time() != null) {
-                    ensureNoState(retention.collection(), type);
-                }
-                return sendRetention(retention.collection(), retention.time(), Guarantee.STORED);
+                return getSearchClient().setCollectionRetention(createRetentionRequest(
+                        retention.collection(), retention.time(), type, Guarantee.STORED));
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);
             }
@@ -518,23 +516,33 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             log.error("Could not set the annotated retention time of collection {}. Its current retention remains.",
                       retention.collection(), e);
             return null;
-        }));
+        });
     }
 
-    private void ensureNoState(String collection, Class<?> type) {
-        Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream())
-                .filter(candidate -> EntityMetadata.of(candidate).rootConfiguration().filter(c -> !c.eventSourced())
-                        .isPresent() && collection.equals(determineCollection(candidate)))
-                .findFirst().ifPresent(owner -> {
-                    throw new IllegalArgumentException(
-                            "Cannot set a retention time for collection %s: its documents hold the state of %s"
-                                    .formatted(collection, owner.getName()));
-                });
-    }
-
-    private CompletableFuture<Void> sendRetention(String collection, Duration retentionTime, Guarantee guarantee) {
-        return getSearchClient().setCollectionRetention(new SetCollectionRetention(
-                collection, retentionTime == null ? null : retentionTime.getSeconds(), guarantee));
+    /**
+     * Documents of event-sourced Models may be removed, since their events remain. A collection that is known to hold
+     * the state of other Models or Aggregates is rejected.
+     */
+    private SetCollectionRetention createRetentionRequest(
+            String collection, Duration retentionTime, Class<?> type, Guarantee guarantee) {
+        if (retentionTime == null) {
+            return new SetCollectionRetention(collection, null, false, guarantee);
+        }
+        boolean includeModels = false;
+        for (Class<?> candidate : Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream()).toList()) {
+            EntityMetadata metadata = EntityMetadata.of(candidate);
+            var configuration = metadata.rootConfiguration().orElse(null);
+            if (configuration == null || !collection.equals(determineCollection(candidate))) {
+                continue;
+            }
+            if (!configuration.eventSourced()) {
+                throw new IllegalArgumentException(
+                        "Cannot set a retention time for collection %s: its documents hold the state of %s"
+                                .formatted(collection, candidate.getName()));
+            }
+            includeModels |= metadata.isModel();
+        }
+        return new SetCollectionRetention(collection, retentionTime.getSeconds(), includeModels, guarantee);
     }
 
     private enum RetentionSource { ANNOTATION, EXPLICIT }
@@ -544,24 +552,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     private Optional<AnnotatedRetention> getAnnotatedRetention(Class<?> type) {
         String value = ClientUtils.getSearchParameters(type).getRetention();
-        if (value == null || value.isBlank()) {
-            return Optional.empty();
-        }
-        String collection = determineCollection(type);
-        if (value.equals("-")) {
-            return Optional.of(new AnnotatedRetention(collection, null));
-        }
-        try {
-            Duration time = Duration.parse(value);
-            if (time.getSeconds() >= 1) {
-                return Optional.of(new AnnotatedRetention(collection, time));
-            }
-        } catch (DateTimeParseException ignored) {
-            // reported below
-        }
-        throw new IllegalArgumentException(
-                "Search retention of %s should be an ISO-8601 duration of at least one second, or \"-\": %s"
-                        .formatted(type.getName(), value));
+        // Removing the document of a stateful handler removes the handler, so that is never implied by an annotation.
+        return value == null || value.isBlank() || ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null
+                ? Optional.empty()
+                : Optional.of(new AnnotatedRetention(determineCollection(type), SearchParameters.parseRetention(value)));
     }
 
     @Override

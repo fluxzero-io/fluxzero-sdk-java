@@ -20,8 +20,12 @@ import io.fluxzero.sdk.configuration.Substitutable;
 import io.fluxzero.sdk.persisting.search.Searchable;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
+import lombok.NonNull;
 import lombok.Value;
 import lombok.With;
+
+import java.time.Duration;
+import java.time.format.DateTimeParseException;
 
 /**
  * Represents configuration options extracted from the
@@ -119,6 +123,25 @@ public class SearchParameters implements Substitutable<SearchParameters> {
                 .map(parameters -> parameters.getCollection() == null
                         ? parameters.withCollection(type.getSimpleName()) : parameters)
                 .orElseGet(() -> new SearchParameters(true, type.getSimpleName(), null, null, null));
+    }
+
+    /**
+     * Parses a {@link #retention} value, returning {@code null} if it disables retention.
+     */
+    public static Duration parseRetention(@NonNull String value) {
+        if (value.equals("-")) {
+            return null;
+        }
+        try {
+            Duration result = Duration.parse(value);
+            if (result.getSeconds() >= 1) {
+                return result;
+            }
+        } catch (DateTimeParseException ignored) {
+            // reported below
+        }
+        throw new IllegalArgumentException(
+                "Search retention should be an ISO-8601 duration of at least one second, or \"-\": " + value);
     }
 
     @Override

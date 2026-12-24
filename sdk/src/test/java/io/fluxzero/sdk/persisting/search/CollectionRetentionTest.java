@@ -24,7 +24,6 @@ import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.EntityId;
-import io.fluxzero.sdk.modeling.EventPublication;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.ModelPersistence;
@@ -34,6 +33,7 @@ import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Stateful;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -46,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -158,6 +159,8 @@ class CollectionRetentionTest {
     void annotatedRetentionRequiresEventSourcedModel() {
         var failure = assertThrows(RuntimeException.class, () -> EntityMetadata.validate(InvalidModel.class));
         assertTrue(failure.getMessage().contains("requires event-sourced persistence"), failure::getMessage);
+        failure = assertThrows(RuntimeException.class, () -> EntityMetadata.validate(InvalidValue.class));
+        assertTrue(failure.getMessage().contains("7 days"), failure::getMessage);
     }
 
     @Test
@@ -167,6 +170,13 @@ class CollectionRetentionTest {
         assertDoesNotThrow(() -> AsyncCompletionScope.runAndAwaitBeforeCommit(
                 () -> subject.index(new Minute("a", now), "a", "minutes")));
         verify(searchClient).index(anyList(), any(), anyBoolean());
+    }
+
+    @Test
+    void writeDoesNotWaitForAnnotatedRetention() {
+        when(searchClient.setCollectionRetention(any())).thenReturn(new CompletableFuture<>());
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> AsyncCompletionScope.runAndAwaitBeforeCommit(
+                () -> subject.index(new Minute("a", now), "a", "minutes")));
     }
 
     @Test
@@ -216,7 +226,7 @@ class CollectionRetentionTest {
     }
 
     @Test
-    void retentionNeverRemovesModelsWithoutCompleteHistory() {
+    void retentionNeverRemovesTheStateOfModels() {
         TestFixture.create().atFixedTime(now)
                 .givenCommands(new CreateDraft("old", now.minus(Duration.ofDays(8))))
                 .given(fc -> setRetention(fc, Draft.class))
@@ -225,10 +235,28 @@ class CollectionRetentionTest {
                 .expectResult("old");
     }
 
+    @Test
+    void onlyEventSourcedModelsAreIncluded() {
+        ((DefaultDocumentStore) subject).configureModelGraphSupport(
+                mock(ModelRepository.class), () -> List.of(Task.class));
+        subject.setRetentionTime(Task.class, Duration.ofDays(7)).join();
+        subject.setRetentionTime(subject.determineCollection(Task.class), Duration.ofDays(7)).join();
+        subject.setRetentionTime("minutes", Duration.ofDays(7)).join();
+        assertEquals(List.of(true, true, false), sentRequests().stream()
+                .map(SetCollectionRetention::isIncludeModels).toList());
+    }
+
+    @Test
+    void annotationDoesNotApplyToStatefulHandlers() {
+        subject.index(new SearchableFirst("a"), "a", SearchableFirst.class).join();
+        subject.index(new StatefulFirst("a"), "a", StatefulFirst.class).join();
+        assertEquals(List.of(), sentRetentions());
+    }
+
     /** Bypasses the checks of the document store, like an earlier version or another application would. */
     private static void setRetention(Fluxzero fluxzero, Class<?> type) {
         fluxzero.client().getSearchClient().setCollectionRetention(new SetCollectionRetention(
-                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(),
+                fluxzero.documentStore().determineCollection(type), Duration.ofDays(7).getSeconds(), false,
                 Guarantee.STORED)).join();
     }
 
@@ -265,10 +293,14 @@ class CollectionRetentionTest {
                         Fluxzero.search("history").fetchAll(Minute.class).stream().map(Minute::id).sorted().toList()));
     }
 
-    private List<Retention> sentRetentions() {
+    private List<SetCollectionRetention> sentRequests() {
         var captor = ArgumentCaptor.forClass(SetCollectionRetention.class);
         verify(searchClient, atLeast(0)).setCollectionRetention(captor.capture());
-        return captor.getAllValues().stream().map(r -> new Retention(
+        return captor.getAllValues();
+    }
+
+    private List<Retention> sentRetentions() {
+        return sentRequests().stream().map(r -> new Retention(
                 r.getCollection(), r.getRetentionTimeInSeconds(), r.getGuarantee())).toList();
     }
 
@@ -322,7 +354,7 @@ class CollectionRetentionTest {
         }
     }
 
-    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT, eventPublication = EventPublication.NEVER,
+    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT,
             searchSettings = @SearchSettings(timestampPath = "end"))
     record Draft(@EntityId String id, Instant end) {
     }
@@ -332,6 +364,20 @@ class CollectionRetentionTest {
         Draft apply() {
             return new Draft(id, end);
         }
+    }
+
+    @Model(searchable = true, searchSettings = @SearchSettings(retention = "7 days"))
+    record InvalidValue(@EntityId String id) {
+    }
+
+    @Searchable(collection = "handlers", retention = "P7D")
+    @Stateful
+    record SearchableFirst(@EntityId String id) {
+    }
+
+    @Stateful
+    @Searchable(collection = "handlers", retention = "P7D")
+    record StatefulFirst(@EntityId String id) {
     }
 
     @Aggregate(eventSourced = false, searchable = true)

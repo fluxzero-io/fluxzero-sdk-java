@@ -14,6 +14,7 @@
 
 package io.fluxzero.common.api.search;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Command;
 import lombok.EqualsAndHashCode;
@@ -39,6 +40,13 @@ public class SetCollectionRetention extends Command {
      * The retention time in seconds, or {@code null} to retain documents indefinitely.
      */
     Long retentionTimeInSeconds;
+
+    /**
+     * Whether documents of Models may be removed as well, because the Models in this collection are event-sourced. If
+     * {@code false}, a collection with an expired document of a Model is skipped, as the document may hold its state.
+     */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    boolean includeModels;
 
     /**
      * The guarantee to use when applying the retention time.
