@@ -138,8 +138,9 @@ fluxzero.search.retention.logins=P365D
   order once the audit trail has been created, so await them before closing the application. Writes fail if that fails,
   and as long as the value is invalid. This needs Fluxzero Runtime 1.60 or later.
 - Documents of Models, Aggregates and `@Stateful` handlers have to be updated, so they cannot be stored in an audit
-  trail. If they are in the first write to a collection, or if it stores Models, an error is logged and the collection
-  becomes a regular one. Do not write them to an audit trail later either.
+  trail. If they are in the first write to a collection, or if a registered Model is stored in it, an error is logged
+  and the collection becomes a regular one. Commits of Models ignore the storage property. Do not write them to an audit
+  trail later either.
 - Do not use `auditTrail` for a collection to which documents are moved: documents of a regular collection cannot be
   moved there. After deleting an audit trail, await the deletion and restart the other instances before writing to it
   again. That would otherwise create a regular collection. Awaiting is only sufficient with default guarantee `STORED`.

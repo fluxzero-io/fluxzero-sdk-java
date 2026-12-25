@@ -75,8 +75,9 @@ public @interface SearchSettings {
      * collection and namespace, the last value set wins, an empty value leaves the current setting in place, and
      * {@code "-"} disables retention. The property {@code fluxzero.search.retention.<collection>} replaces this value
      * too. It ends with the name that {@link io.fluxzero.sdk.persisting.search.DocumentStore#determineCollection}
-     * returns for the type: without a configured collection, that is not the name of the Model. An invalid value makes the Model itself invalid, unless it contains a property placeholder: then an error is
-     * logged and the current setting stays in place.
+     * returns for the type: without a configured collection, that is not the name of the Model. An invalid value makes
+     * the Model itself invalid, unless it contains a property placeholder: then an error is logged and the current
+     * setting stays in place.
      */
     String retention() default "";
 }

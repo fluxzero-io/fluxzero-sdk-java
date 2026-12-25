@@ -250,10 +250,11 @@ public class ApplicationProperties {
     /**
      * Prefix of the retention time of a single search collection, followed by the exact name of that collection. For
      * example {@code fluxzero.search.retention.minutes=P7D}, or {@code "-"} to disable retention. This replaces the
-     * retention time in annotations of types that are stored in the collection. A blank value counts as not configured,
-     * but also hides values from sources with a lower precedence. A retention time is
-     * rejected if the collection holds the state of Models that are not event-sourced, or if the first write contains
-     * such an Aggregate. Do not write those to it later.
+     * retention time in annotations of types that are stored in the collection. A blank value counts as not
+     * configured, but also hides values from sources with a lower precedence. A retention time is rejected if the
+     * collection holds the state of Models that are not event-sourced, or if the first write contains such an
+     * Aggregate. Do not write those to it later.
+     * <p>
      * Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}. Like any property in Spring Boot, it can also
      * apply to a collection whose name only differs in case or punctuation.
      */

@@ -126,7 +126,8 @@ final class CollectionSettings {
         CreateAuditTrail request = createAuditTrailRequest(target);
         synchronized (preparations) {
             CompletableFuture<Void> result = queues.getOrDefault(collection, CompletableFuture.completedFuture(null))
-                    .thenCompose(ignored -> store.getSearchClient().createAuditTrail(request));
+                    .thenCompose(ignored -> AsyncCompletionScope.takeOwnership(
+                            () -> store.getSearchClient().createAuditTrail(request)));
             preparations.put(collection, result);
             enqueue(Set.of(collection), result);
             return result.copy(); // later writes do not depend on what the application does with its future
@@ -136,7 +137,7 @@ final class CollectionSettings {
     /** Deletes a collection, after which the next write applies the declared settings again. */
     CompletableFuture<Void> deleteCollection(String collection, Supplier<CompletableFuture<Void>> deletion) {
         return follow(List.of(collection), () -> {
-            CompletableFuture<Void> result = deletion.get();
+            CompletableFuture<Void> result = AsyncCompletionScope.takeOwnership(deletion);
             sentRetentions.computeIfPresent(collection, (name, sent) -> sent.explicit() ? sent : null);
             return result;
         }).thenRun(() -> preparations.computeIfPresent(
@@ -260,10 +261,13 @@ final class CollectionSettings {
         AsyncCompletionScope.takeOwnership(() -> {
             try {
                 synchronized (sentRetentions) { // never sent after an explicit value
-                    return sentRetentions.putIfAbsent(collection, new SentRetention(retention.time(), false)) != null
-                            ? CompletableFuture.completedFuture(null)
-                            : store.getSearchClient().setCollectionRetention(
-                                    createRetentionRequest(target, retention.time()));
+                    if (sentRetentions.putIfAbsent(collection, new SentRetention(retention.time(), false)) != null) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    SetCollectionRetention request = createRetentionRequest(target, retention.time());
+                    log.info("Setting the declared retention time of collection {} to {}.", collection,
+                             retention.time() == null ? "unlimited" : retention.time());
+                    return store.getSearchClient().setCollectionRetention(request);
                 }
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);

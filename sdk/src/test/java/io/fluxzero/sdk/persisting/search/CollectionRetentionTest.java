@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -606,6 +607,21 @@ class CollectionRetentionTest {
         }));
         assertThrows(Exception.class, () -> AsyncCompletionScope.runAndAwait(
                 () -> subject.index("login", "a", "logins")));
+    }
+
+    @Test
+    void handledFailureOfACollectionOperationDoesNotFailTheBatch() {
+        var failure = new IllegalStateException("mock");
+        when(searchClient.createAuditTrail(any())).thenAnswer(
+                i -> AsyncCompletionScope.register(CompletableFuture.failedFuture(failure)));
+        when(searchClient.deleteCollection(anyString(), any())).thenAnswer(
+                i -> AsyncCompletionScope.register(CompletableFuture.failedFuture(failure)));
+        for (Supplier<CompletableFuture<Void>> operation : List.<Supplier<CompletableFuture<Void>>>of(
+                () -> subject.createAuditTrail("logins", null), () -> subject.deleteCollection("logins"))) {
+            assertDoesNotThrow(() -> AsyncCompletionScope.runAndAwait(
+                    () -> assertTrue(AsyncCompletionScope.takeOwnership(operation).isCompletedExceptionally())));
+            assertThrows(Exception.class, () -> AsyncCompletionScope.runAndAwait(operation::get));
+        }
     }
 
     @Test
