@@ -32,10 +32,10 @@ is not dispatched. Direct Javadoc dispatches from `1.x` must also explicitly sel
 ## Active-major and historical prerelease workflows
 
 Accepted changes on `main` use the active major's automatic version policy, package channel `latest`, the general
-Javadoc destination and public SDK website signal. Deliberately forward-port maintenance fixes where needed; do not
-merge the 1.x release-major declaration into `main`.
+Javadoc destination and public SDK website signal. A fix that applies to both lines is merged to
+`main` first; do not merge the 1.x release-major declaration into `main`.
 
-The historical `next/2.0` workflow accepts explicit `2.0.0-Mn` or `2.0.0-RCn` prereleases. It publishes immutable
+The historical `next/2.0` workflow accepts explicit `2.0.0-Mn`, `2.0.0-RCn` or `2.0.0-rc.n` prereleases. It publishes immutable
 artifacts, package channel `2.0-prerelease` and version-scoped Javadoc, without GitHub Latest or a website signal.
 Run an SDK release before a matching Runtime release so Runtime can pin the immutable SDK version.
 
