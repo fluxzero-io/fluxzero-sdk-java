@@ -59,32 +59,36 @@ final class CollectionSettings {
 
     private final Map<Class<?>, Optional<DeclaredRetention>> annotatedRetentions = new ConcurrentHashMap<>();
     private final Map<String, Optional<DeclaredRetention>> retentionProperties = new ConcurrentHashMap<>();
-    private final Map<String, RetentionSource> configuredRetentions = new ConcurrentHashMap<>();
+    private final Map<String, SentRetention> sentRetentions = new ConcurrentHashMap<>();
 
     /** Completes once a collection has its storage type and the writes that waited for that have been sent. */
     private final Map<String, CompletableFuture<Void>> preparations = new ConcurrentHashMap<>();
 
     /**
-     * A collection to which documents of the given type are written.
+     * A collection to which documents are written.
      *
-     * @param type the type of the documents, or {@code null} if it is not known
+     * @param types the types of the documents in order, as far as they are known
      */
-    record Target(String collection, Class<?> type) {
+    record Target(String collection, Collection<Class<?>> types) {
+        static Target of(Object collection, String name) {
+            return new Target(name, ReflectionUtils.ifClass(collection) instanceof Class<?> type
+                    ? List.of(type) : List.of());
+        }
     }
 
-    /** Performs a write after the declared settings of its collections have been applied. */
-    CompletableFuture<Void> write(Set<Target> targets, Supplier<CompletableFuture<Void>> write) {
-        return write(targets, Set.of(), write);
+    /** Performs a write after the declared settings of its collection have been applied. */
+    CompletableFuture<Void> write(Target target, Supplier<CompletableFuture<Void>> write) {
+        return write(List.of(target), Set.of(), write);
     }
 
     /**
-     * Performs a write that also removes documents.
+     * Performs a write that may also remove documents.
      *
      * @param sources the collections from which documents are removed, see {@link #follow}
      */
-    CompletableFuture<Void> write(Set<Target> targets, Collection<String> sources,
+    CompletableFuture<Void> write(Collection<Target> targets, Collection<String> sources,
                                   Supplier<CompletableFuture<Void>> write) {
-        return afterPreparing(targets, this::getUnsentRetentionTime, sources, () -> {
+        return afterPreparing(targets, sources, () -> {
             targets.forEach(this::sendDeclaredRetention);
             return write.get();
         });
@@ -92,30 +96,30 @@ final class CollectionSettings {
 
     /** Performs an operation that does not apply declared settings, after earlier writes to the same collections. */
     CompletableFuture<Void> follow(Collection<String> collections, Supplier<CompletableFuture<Void>> operation) {
-        return afterPreparing(Set.of(), this::getUnsentRetentionTime, collections, operation);
+        return afterPreparing(List.of(), collections, operation);
     }
 
     /** Sets a retention time that the declared one never replaces, also if this fails. */
-    CompletableFuture<Void> setRetentionTime(Target target, SetCollectionRetention request) {
-        markExplicit(target.collection());
-        Long retention = request.getRetentionTimeInSeconds();
+    CompletableFuture<Void> setRetentionTime(Target target, Duration retentionTime) {
+        SetCollectionRetention request = createRetentionRequest(target, retentionTime);
+        setExplicitRetention(target.collection(), retentionTime);
         Supplier<CompletableFuture<Void>> operation = () -> store.getSearchClient().setCollectionRetention(request);
-        return retention == null ? follow(Set.of(target.collection()), operation)
-                : afterPreparing(Set.of(target), ignored -> retention, Set.of(), operation);
+        return retentionTime == null ? follow(List.of(target.collection()), operation)
+                : afterPreparing(List.of(target), Set.of(), operation);
     }
 
     /**
      * Creates an audit trail for the application. Writes that follow are sent after it, like for a declared one.
      *
-     * @param retentionTime a retention time that the declared one never replaces, or {@code null} to use that one
+     * @param retentionTime a retention time that the declared one never replaces, or {@code null} to use the one that
+     *                      this instance has already set, or otherwise the declared one
      */
     CompletableFuture<Void> createAuditTrail(Target target, Duration retentionTime) {
         String collection = target.collection();
-        var request = new CreateAuditTrail(collection, retentionTime == null ? getUnsentRetentionTime(target)
-                : (Long) retentionTime.getSeconds(), Guarantee.STORED);
         if (retentionTime != null) {
-            markExplicit(collection);
+            setExplicitRetention(collection, retentionTime);
         }
+        CreateAuditTrail request = createAuditTrailRequest(target);
         synchronized (preparations) {
             CompletableFuture<Void> result = preparations
                     .getOrDefault(collection, CompletableFuture.completedFuture(null))
@@ -126,15 +130,19 @@ final class CollectionSettings {
         }
     }
 
-    /** Applies the declared settings again on the next write, since a deleted collection has lost its settings. */
-    void reset(String collection) {
-        preparations.computeIfPresent(collection, (name, preparation) -> preparation.isDone() ? null : preparation);
-        configuredRetentions.remove(collection, RetentionSource.DECLARED);
+    /** Deletes a collection, after which the next write applies the declared settings again. */
+    CompletableFuture<Void> deleteCollection(String collection, Supplier<CompletableFuture<Void>> deletion) {
+        return follow(List.of(collection), () -> {
+            CompletableFuture<Void> result = deletion.get();
+            sentRetentions.computeIfPresent(collection, (name, sent) -> sent.explicit() ? sent : null);
+            return result;
+        }).thenRun(() -> preparations.computeIfPresent(
+                collection, (name, preparation) -> preparation.isDone() ? null : preparation));
     }
 
-    private void markExplicit(String collection) {
-        synchronized (configuredRetentions) {
-            configuredRetentions.put(collection, RetentionSource.EXPLICIT);
+    private void setExplicitRetention(String collection, Duration retentionTime) {
+        synchronized (sentRetentions) {
+            sentRetentions.put(collection, new SentRetention(retentionTime, true));
         }
     }
 
@@ -148,8 +156,7 @@ final class CollectionSettings {
      *                declared audit trail again
      * @param others  other collections of which only earlier operations have to be sent first
      */
-    private CompletableFuture<Void> afterPreparing(Set<Target> targets, Function<Target, Long> retentionInSeconds,
-                                                   Collection<String> others,
+    private CompletableFuture<Void> afterPreparing(Collection<Target> targets, Collection<String> others,
                                                    Supplier<CompletableFuture<Void>> operation) {
         if (targets.stream().allMatch(target -> isReady(preparations.get(target.collection())))
             && others.stream().noneMatch(collection -> isPending(preparations.get(collection)))) {
@@ -166,7 +173,7 @@ final class CollectionSettings {
                 }
             });
             targets.forEach(target -> {
-                CompletableFuture<Void> preparation = prepare(target, retentionInSeconds);
+                CompletableFuture<Void> preparation = prepare(target);
                 current.put(target.collection(), preparation);
                 required.add(preparation);
             });
@@ -191,22 +198,22 @@ final class CollectionSettings {
         return preparation != null && preparation.state() == Future.State.SUCCESS;
     }
 
-    private CompletableFuture<Void> prepare(Target target, Function<Target, Long> retentionInSeconds) {
+    private CompletableFuture<Void> prepare(Target target) {
         String collection = target.collection();
         CompletableFuture<Void> result = preparations.get(collection);
         if (result == null || result.isCompletedExceptionally()) {
             result = isInternal(collection) || ApplicationProperties.collectionStorage(propertySource, collection)
                                                == SearchCollectionType.regular
                     ? CompletableFuture.completedFuture(null)
-                    : createAuditTrailIfAbsent(target, retentionInSeconds.apply(target));
+                    : createAuditTrailIfAbsent(target);
             preparations.put(collection, result);
         }
         return result;
     }
 
-    private CompletableFuture<Void> createAuditTrailIfAbsent(Target target, Long retentionInSeconds) {
+    private CompletableFuture<Void> createAuditTrailIfAbsent(Target target) {
         String collection = target.collection();
-        var mutableType = Stream.concat(Stream.ofNullable(target.type()), store.getModelTypes().stream())
+        var mutableType = Stream.concat(target.types().stream(), store.getModelTypes().stream())
                 .filter(type -> isStateful(type) || EntityMetadata.of(type).rootConfiguration().isPresent()
                                                     && isStoredIn(collection, type)).findFirst();
         if (mutableType.isPresent()) {
@@ -214,8 +221,7 @@ final class CollectionSettings {
                       + "documents of {} have to be updated.", collection, mutableType.get());
             return CompletableFuture.completedFuture(null);
         }
-        // The retention time also determines the size of the partitions, so it is not left to a later request.
-        var request = new CreateAuditTrail(collection, retentionInSeconds, Guarantee.STORED);
+        CreateAuditTrail request = createAuditTrailRequest(target);
         return store.getSearchClient().getSearchCollectionsAsync().thenCompose(collections -> {
             var existing = collections.stream().filter(c -> c.getName().equals(collection)).findFirst();
             if (existing.isEmpty()) {
@@ -230,12 +236,24 @@ final class CollectionSettings {
     }
 
     /**
+     * Contains the current retention time, because that also determines the size of the partitions. Without it, an
+     * existing audit trail would lose its retention.
+     */
+    private CreateAuditTrail createAuditTrailRequest(Target target) {
+        SentRetention sent = sentRetentions.get(target.collection());
+        Duration retentionTime = sent != null ? sent.time()
+                : getDeclaredRetention(target).map(DeclaredRetention::time).orElse(null);
+        return new CreateAuditTrail(target.collection(), retentionTime == null ? null : retentionTime.getSeconds(),
+                                    Guarantee.STORED);
+    }
+
+    /**
      * Sends the retention time that is declared for a collection once, when a document is written to it. The write does
      * not wait for the result and never fails because of it: a failure is only logged.
      */
     void sendDeclaredRetention(Target target) {
         String collection = target.collection();
-        if (configuredRetentions.containsKey(collection)) {
+        if (sentRetentions.containsKey(collection)) {
             return;
         }
         DeclaredRetention retention = getDeclaredRetention(target).orElse(null);
@@ -244,8 +262,8 @@ final class CollectionSettings {
         }
         AsyncCompletionScope.takeOwnership(() -> {
             try {
-                synchronized (configuredRetentions) { // never sent after an explicit value
-                    return configuredRetentions.putIfAbsent(collection, RetentionSource.DECLARED) != null
+                synchronized (sentRetentions) { // never sent after an explicit value
+                    return sentRetentions.putIfAbsent(collection, new SentRetention(retention.time(), false)) != null
                             ? CompletableFuture.completedFuture(null)
                             : store.getSearchClient().setCollectionRetention(
                                     createRetentionRequest(target, retention.time()));
@@ -260,21 +278,16 @@ final class CollectionSettings {
         });
     }
 
-    private Long getUnsentRetentionTime(Target target) {
-        return configuredRetentions.containsKey(target.collection()) ? null
-                : getDeclaredRetention(target).map(DeclaredRetention::time).map(Duration::getSeconds).orElse(null);
-    }
-
     /**
-     * Returns the property for the collection, or otherwise the annotation on the type if this is its annotated
-     * collection. An invalid property is not replaced by the annotation.
+     * Returns the property for the collection, or otherwise the annotation of the first type for which this is the
+     * annotated collection. An invalid property is not replaced by an annotation.
      */
     private Optional<DeclaredRetention> getDeclaredRetention(Target target) {
-        Optional<DeclaredRetention> property =
-                retentionProperties.computeIfAbsent(target.collection(), this::getRetentionProperty);
-        return (property.isPresent() || target.type() == null ? property
-                : annotatedRetentions.computeIfAbsent(target.type(), this::getAnnotatedRetention)
-                        .filter(retention -> retention.collection().equals(target.collection())))
+        String collection = target.collection();
+        return retentionProperties.computeIfAbsent(collection, this::getRetentionProperty)
+                .or(() -> target.types().stream()
+                        .flatMap(type -> annotatedRetentions.computeIfAbsent(type, this::getAnnotatedRetention).stream())
+                        .filter(retention -> retention.collection().equals(collection)).findFirst())
                 .filter(DeclaredRetention::valid);
     }
 
@@ -319,13 +332,13 @@ final class CollectionSettings {
      * the state of other Models or Aggregates is rejected. The Runtime always confirms the request, so that a failure
      * is noticed.
      */
-    SetCollectionRetention createRetentionRequest(Target target, Duration retentionTime) {
+    private SetCollectionRetention createRetentionRequest(Target target, Duration retentionTime) {
         String collection = target.collection();
         if (retentionTime == null) {
             return new SetCollectionRetention(collection, null, List.of(), Guarantee.STORED);
         }
         Set<String> modelTypes = new TreeSet<>();
-        Stream.concat(Stream.ofNullable(target.type()), store.getModelTypes().stream()).forEach(candidate -> {
+        Stream.concat(target.types().stream(), store.getModelTypes().stream()).forEach(candidate -> {
             EntityMetadata metadata = EntityMetadata.of(candidate);
             var configuration = metadata.rootConfiguration().orElse(null);
             if (configuration == null || !isStoredIn(collection, candidate)) {
@@ -363,7 +376,8 @@ final class CollectionSettings {
         return DefaultSnapshotStore.SNAPSHOT_COLLECTION.equals(collection);
     }
 
-    private enum RetentionSource { DECLARED, EXPLICIT }
+    private record SentRetention(Duration time, boolean explicit) {
+    }
 
     private record DeclaredRetention(String collection, Duration time, boolean valid) {
     }

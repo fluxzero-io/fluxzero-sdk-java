@@ -697,7 +697,7 @@ class CollectionRetentionTest {
     }
 
     @Test
-    void explicitRetentionIsNotReplacedIfTheAuditTrailCouldNotBeCreated() {
+    void explicitRetentionIsKeptIfTheAuditTrailCouldNotBeCreated() {
         when(searchClient.createAuditTrail(any()))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("mock")))
                 .thenReturn(CompletableFuture.completedFuture(null));
@@ -708,8 +708,7 @@ class CollectionRetentionTest {
             assertTrue(subject.setRetentionTime("logins", Duration.ofDays(365)).isCompletedExceptionally());
             subject.index("login", "a", "logins").join();
         });
-        verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(365).getSeconds()));
-        verify(searchClient).createAuditTrail(auditTrail("logins", null));
+        verify(searchClient, times(2)).createAuditTrail(auditTrail("logins", Duration.ofDays(365).getSeconds()));
         assertEquals(List.of(), sentRetentions());
     }
 
@@ -776,6 +775,53 @@ class CollectionRetentionTest {
         when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
         withProperties("fluxzero.search.retention.logins=P7D", () -> subject.createAuditTrail("logins", null).join());
         verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(7).getSeconds()));
+    }
+
+    @Test
+    void auditTrailCreatedAgainKeepsItsRetention() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.retention.logins=P7D", () -> {
+            subject.index("login", "a", "logins").join();
+            subject.createAuditTrail("logins", null).join();
+            subject.setRetentionTime("logins", Duration.ofDays(90)).join();
+            subject.createAuditTrail("logins", null).join();
+            subject.setRetentionTime("logins", null).join();
+            subject.createAuditTrail("logins", null).join();
+        });
+        InOrder order = inOrder(searchClient);
+        order.verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(7).getSeconds()));
+        order.verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(90).getSeconds()));
+        order.verify(searchClient).createAuditTrail(auditTrail("logins", null));
+    }
+
+    @Test
+    void allDocumentsOfAWriteAreChecked() {
+        withProperties("""
+                fluxzero.search.storage.Total=auditTrail
+                fluxzero.search.retention.Total=P7D
+                fluxzero.search.storage.handlers=auditTrail
+                """, () -> {
+            subject.bulkUpdate(List.of(new IndexDocument("text", "a", "Total", null, null),
+                                       new IndexDocument(new Total("b"), "b", "Total", null, null)),
+                               Guarantee.STORED).join();
+            subject.index(List.of("text", new SearchableFirst("b")), "handlers").join();
+        });
+        verify(searchClient, never()).createAuditTrail(any());
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void declaredRetentionIsSentAgainWithoutAwaitingTheDeletion() {
+        var deletion = new CompletableFuture<Void>();
+        when(searchClient.deleteCollection(anyString(), any())).thenReturn(deletion);
+        subject.index(new Minute("a", now), "a", "minutes").join();
+        var deleted = subject.deleteCollection("minutes");
+        subject.index(new Minute("b", now), "b", "minutes").join();
+        assertEquals(2, sentRetentions().size());
+        deletion.complete(null);
+        deleted.join();
+        subject.index(new Minute("c", now), "c", "minutes").join();
+        assertEquals(2, sentRetentions().size());
     }
 
     @Test
