@@ -21,7 +21,7 @@
     "annotationType" : "java.lang.annotation.Inherited",
     "values" : {}
   } ],
-  "documentation" : " Indicates that a handler method, class, package, or payload should not be invoked or processed if a user is\n currently authenticated.\n <p>\n This annotation acts as a negative filter for message handling based on user presence.\n <p>\n Useful for restricting certain behavior to unauthenticated flows only — such as registration, public APIs, or guest\n access paths.\n\n @see RequiresAnyRole\n @see User\n",
+  "documentation" : " Indicates that a handler method, class, package, or payload should not be invoked or processed if a user is\n currently authenticated.\n <p>\n This annotation acts as a negative filter for message handling based on user presence.\n <p>\n Useful for restricting certain behavior to unauthenticated flows only — such as registration, public APIs, or guest\n access paths.\n <p>\n An application's own annotation that directly carries {@code @ForbidsUser} works in the same way: it refuses\n authenticated users and lets anonymous users in, unless it also carries {@link RequiresUser} or a role annotation.\n If it has a {@code throwIfUnauthorized} attribute, that value applies. Add {@link Inherited} to it if subclasses of an\n annotated class must inherit it.\n\n @see RequiresAnyRole\n @see User\n",
   "typeParameters" : [ ],
   "superClass" : null,
   "interfaces" : [ "java.lang.annotation.Annotation" ],
