@@ -22,6 +22,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Properties;
 
 import static io.fluxzero.common.TestUtils.runWithSystemProperties;
@@ -57,6 +58,13 @@ class DefaultPropertySourceTest {
             assertEquals("${missing.literal.alias}", source.get("propertiesFile.unresolved"));
             assertEquals("default-value", source.get("propertiesFile.withDefault"));
         }, "external.system.alias", "fromSystem");
+    }
+
+    @Test
+    void substitutionKeepsPercentSigns() {
+        var source = new SimplePropertySource(Map.of("discount", "50%", "label", "a%nb ${discount}"));
+        assertEquals("100%", source.substituteProperties("100%"));
+        assertEquals("a%nb 50% of 100%%", source.substituteProperties("${label} of ${missing:100%%}"));
     }
 
     @Test
