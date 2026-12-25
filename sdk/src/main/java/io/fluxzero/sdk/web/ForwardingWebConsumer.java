@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -49,6 +50,7 @@ import java.util.stream.Stream;
 import static io.fluxzero.common.ObjectUtils.newWorkerExecutor;
 import static io.fluxzero.sdk.Fluxzero.currentCorrelationData;
 import static java.net.http.HttpRequest.BodyPublishers.ofByteArray;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 /**
  * A specialized, opt-in web request consumer that forwards incoming
@@ -85,6 +87,7 @@ import static java.net.http.HttpRequest.BodyPublishers.ofByteArray;
  *   <li>Support for request correlation and metadata propagation</li>
  *   <li>Graceful handling of 404s (configurable via {@code LocalServerConfig#isIgnore404()})</li>
  *   <li>Fallback error response creation if the target server fails</li>
+ *   <li>Cancellation of requests that take too long (configurable via {@code LocalServerConfig#getTimeout()})</li>
  * </ul>
  *
  * @see io.fluxzero.sdk.configuration.FluxzeroBuilder#forwardWebRequestsToLocalServer(int)
@@ -133,8 +136,13 @@ public class ForwardingWebConsumer implements AutoCloseable {
             try {
                 HttpRequest request = createRequest(m);
                 ThreadLocalContext.Snapshot context = ThreadLocalContext.capture();
-                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+                var exchange = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+                // Before JDK 26, HttpRequest#timeout does not cover the response body, so bound the exchange as a whole
+                exchange.copy().orTimeout(localServerConfig.getTimeout().toMillis(), MILLISECONDS)
                         .whenCompleteAsync(context.wrap((r, e) -> {
+                            if (e instanceof TimeoutException) {
+                                exchange.cancel(true); // releases the connection
+                            }
                             if (e == null && r.statusCode() == 404 && localServerConfig.isIgnore404()) {
                                 return;
                             }
@@ -208,10 +216,13 @@ public class ForwardingWebConsumer implements AutoCloseable {
 
     protected SerializedMessage toMessage(Throwable error,
                                           Map<String, String> correlationData) {
-        log.error("Failed to handle web request: {}. Continuing with next request.", error.getMessage(), error);
+        boolean timeout = error instanceof TimeoutException;
+        log.error("Failed to handle web request: {}. Continuing with next request.",
+                  timeout ? "no response within " + localServerConfig.getTimeout() : error.getMessage(), error);
         return new SerializedMessage(
-                new Data<>("The request failed due to a server error".getBytes(), null, 0, "text/plain"),
-                Metadata.of(correlationData).with(WebResponse.asMetadata(500, Collections.emptyMap())),
+                new Data<>((timeout ? "Did not receive a response in time" : "The request failed due to a server error")
+                                   .getBytes(), null, 0, "text/plain"),
+                Metadata.of(correlationData).with(WebResponse.asMetadata(timeout ? 504 : 500, Collections.emptyMap())),
                 Fluxzero.generateId(), System.currentTimeMillis());
     }
 
