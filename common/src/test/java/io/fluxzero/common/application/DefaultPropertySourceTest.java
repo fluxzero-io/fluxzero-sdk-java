@@ -171,6 +171,13 @@ class DefaultPropertySourceTest {
     }
 
     @Test
+    void substitutionKeepsPercentSigns() {
+        var source = new SimplePropertySource(Map.of("discount", "50%", "label", "a%nb ${discount}"));
+        assertEquals("100%", source.substituteProperties("100%"));
+        assertEquals("a%nb 50% of 100%%", source.substituteProperties("${label} of ${missing:100%%}"));
+    }
+
+    @Test
     void fromApplicationEnvironmentPropertiesFile() {
         withSource(source -> {
             assertEquals("envbar", source.get("propertiesFile.foo"));
