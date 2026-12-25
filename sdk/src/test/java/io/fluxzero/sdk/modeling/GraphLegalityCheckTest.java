@@ -30,9 +30,11 @@ import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Note;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.RemoveBook;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.RemoveShelf;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Rename;
+import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.SetClosed;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Shelf;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Tear;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
@@ -49,6 +51,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 /** {@link Graph#assertLegal(Object)} refuses what {@link Graph#assertAndApply(Object)} refuses. */
 class GraphLegalityCheckTest {
@@ -194,6 +200,85 @@ class GraphLegalityCheckTest {
                     .children(Book.class).getFirst();
             assertThrows(IllegalCommandException.class, () -> child.assertLegal(new OtherModelRule("book", "open")));
         }).expectSuccessfulResult().expectNoEvents();
+    }
+
+    /** Also in checks that need the result of the update: rules and constraints of the parents of a new Model. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void theChangesMadeInTheGraphCountAsStoredForEveryCheck(boolean async) {
+        fixture(async, Book.class);
+        fixture.givenCommands(new AddBook("noted", "open", 1), new AddNote("note", "noted"),
+                              new AddShelf("empty", false));
+        fixture.whenExecuting(fc -> {
+            Graph<Shelf> open = Fluxzero.loadGraph("open", Shelf.class);
+            Graph<Shelf> closed = Fluxzero.loadGraph("closed", Shelf.class);
+            for (Graph<Shelf> opened : List.of(closed.update(value -> new Shelf("closed", false)),
+                                               closed.apply(new SetClosed("closed", false)))) {
+                opened.assertLegal(new Restock("closed", "new"));
+            }
+            assertSame(ModelLegalityCheckTest.CLOSED, assertThrows(IllegalCommandException.class, () ->
+                    open.apply(new SetClosed("open", true)).assertLegal(new Restock("open", "new"))));
+
+            Graph<Book> added = Fluxzero.loadGraph("new", Book.class).apply(new AddBook("new", "open", 1));
+            added.assertLegal(new Annotate("new", "other"));
+            String notFound = ModelErrors.parentNotFound(Book.class).getMessage();
+            Graph<Book> book = Fluxzero.loadGraph("book", Book.class);
+            assertEquals(notFound, assertThrows(Exception.class, () -> book.delete().assertLegal(
+                    new Annotate("book", "other"))).getMessage());
+            // The Note is stored, but its Book is only deleted in the Graph: that itself is not checked again.
+            Fluxzero.loadGraph("noted", Book.class).delete().assertLegal(new LoadMissing("noted"));
+
+            // A child that was moved in the Graph no longer protects its former parent, but its new parent.
+            Graph<Book> moved = book.update(value -> new Book("book", "empty", 10, "untitled"));
+            String blocked = ModelErrors.parentDeletionBlocked(Shelf.class, Book.class).getMessage();
+            assertEquals(blocked, assertThrows(Exception.class, () -> moved.assertLegal(
+                    new RemoveShelfOf("book", "empty"))).getMessage());
+        }).expectSuccessfulResult().expectNoEvents();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleThatLoadsAModelDeletedInTheGraphDoesNotFindIt(boolean async) {
+        fixture(async);
+        fixture.whenExecuting(fc -> {
+            Graph<Book> book = Fluxzero.loadGraph("book", Book.class);
+            for (Graph<Book> deleted : List.of(book.delete(), book.update(value -> null), book.apply(new RemoveBook("book")))) {
+                deleted.assertLegal(new LoadMissing("book"));
+                deleted.assertLegal(new LoadMissingInCheck("book"));
+                deleted.assertLegal(new LoadMissingInResult("book"));
+            }
+            assertThrows(IllegalCommandException.class, () -> book.assertLegal(new LoadMissing("book")));
+        }).expectSuccessfulResult().expectNoEvents();
+    }
+
+    /** The checks that an operation makes on a changed Graph do not change what the operation itself reads. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleCanCheckAGraphWithChanges(boolean async) {
+        fixture(async);
+        fixture.whenCommand(new CheckingChanges("book", "open", "closed")).expectSuccessfulResult();
+        assertEquals(new Book("book", "open", 11, "untitled"), book("book"));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aSpyingFixtureChecksTheSame(boolean async) {
+        fixture(async);
+        fixture.spy().whenExecuting(fc -> {
+            Fluxzero.loadGraph("book", Book.class).assertLegal(new Rename("book", "title"));
+            assertThrows(IllegalCommandException.class, () -> Fluxzero.loadGraph("book", Book.class).assertLegal(
+                    new AddBook("book", "open", 1)));
+        }).expectSuccessfulResult();
+    }
+
+    /** An application can wrap Fluxzero in its own class, which does not know this check. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anImplementationWithoutThisCheckKeepsTheCheckOfTheValue(boolean async) {
+        fixture(async);
+        fixture.whenExecuting(fc -> {
+            Fluxzero wrapper = mock(Fluxzero.class, delegatesTo(fc));
+            doReturn(null).when(wrapper).executeModelAssertions(any(), any());
+            wrapper.execute(ignored -> {
+                Graph<Book> graph = Fluxzero.loadGraph("book", Book.class);
+                assertSame(graph, graph.assertLegal(new Rename("book", "title")));
+            });
+        }).expectSuccessfulResult();
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -346,6 +431,38 @@ class GraphLegalityCheckTest {
             book.assertLegal(new RequireTitle(bookId, "untitled"));
             return book.get().withPages(book.get().pages() + 1);
         }
+    }
+    record Restock(String shelfId, String bookId) {
+        @InterceptApply Object intercept() { return new Message(new AddBook(bookId, shelfId, 1)); }
+    }
+    record Annotate(String bookId, String noteId) {
+        @InterceptApply Object intercept() { return new Message(new AddNote(noteId, bookId)); }
+    }
+    record RemoveShelfOf(String bookId, String shelfId) {
+        @InterceptApply Object intercept() { return new Message(new RemoveShelf(shelfId)); }
+    }
+    record LoadMissing(String loaded) {
+        @AssertLegal void check() { if (Fluxzero.loadGraph(loaded, Book.class).get() != null) { throw REFUSED; } }
+    }
+    record LoadMissingInCheck(String loaded) {
+        @AssertLegal void check() { Fluxzero.assertLegal(new LoadMissing(loaded)); }
+    }
+    record LoadMissingInResult(String loaded) {
+        @AssertLegal Object check() { return new LoadMissing(loaded); }
+    }
+    record CheckingChanges(String bookId, String openId, String closedId) {
+        @AssertLegal void check() {
+            Graph<Shelf> open = Fluxzero.loadGraph(openId, Shelf.class);
+            Fluxzero.loadGraph(closedId, Shelf.class).update(value -> new Shelf(closedId, false))
+                    .assertLegal(new Restock(closedId, "new"));
+            assertThrows(IllegalCommandException.class, () -> open.update(value -> new Shelf(openId, true))
+                    .assertLegal(new Restock(openId, "new")));
+            Fluxzero.loadGraph(bookId, Book.class).delete().assertLegal(new LoadMissing(bookId))
+                    .assertLegal(new LoadMissingInCheck(bookId));
+            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertLegal(new LoadMissing(bookId)));
+            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertLegal(new Restock(closedId, "new")));
+        }
+        @Apply Book apply(Book book) { return book.withPages(book.pages() + 1); }
     }
     record CheckMetadata() {}
     record RequireMetadata(String bookId) {

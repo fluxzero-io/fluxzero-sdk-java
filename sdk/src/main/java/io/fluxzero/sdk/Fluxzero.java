@@ -2198,16 +2198,14 @@ public interface Fluxzero extends AutoCloseable {
     /**
      * Checks whether the update would be accepted for the Model of the given Graph, without storing or publishing
      * anything. This is the infrastructure extension used by {@link Graph#assertLegal(Object)}; custom implementations
-     * supporting independent models may override it alongside {@link #executeModelAssertions(Message)}.
+     * supporting independent models should override it alongside {@link #executeModelAssertions(Message)}.
      *
      * @param update message containing the model update to validate
      * @param target graph that selects the Model, including changes that were only made in that graph
-     * @return completion of the validation-only model evaluation
+     * @return completion of the validation-only model evaluation, or {@code null} if this implementation does not
+     * support it: the graph then checks the update against its own value only
      */
-    default CompletableFuture<Void> executeModelAssertions(Message update, Graph<?> target) {
-        return CompletableFuture.failedFuture(new UnsupportedOperationException(
-                "This Fluxzero implementation does not support targeted model assertions"));
-    }
+    default CompletableFuture<Void> executeModelAssertions(Message update, Graph<?> target) { return null; }
 
     /**
      * Returns the low level client used by this Fluxzero instance to interface with the Fluxzero Runtime. Of course the

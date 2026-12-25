@@ -966,6 +966,11 @@ public final class CommitAttempt {
         CommitAttempt result = new CommitAttempt();
         result.readStateIndex = readStateIndex();
         result.entities = values;
+        if (!localValues.isEmpty()) {
+            Map<String, Entity<?>> visible = new LinkedHashMap<>(localValues);
+            visible.putAll(values);
+            result.graphOverlayEntities = visible;
+        }
         result.graphReadOwner = this;
         result.readCollector = new LinkedHashSet<>();
         return result;
@@ -975,6 +980,10 @@ public final class CommitAttempt {
     CommitAttempt validationContext() {
         CommitAttempt result = new CommitAttempt();
         result.readStateIndex = readStateIndex();
+        if (!localValues.isEmpty()) {
+            result.localValues = localValues;
+            result.graphOverlayEntities = localValues;
+        }
         result.graphReadOwner = this;
         result.readCollector = new LinkedHashSet<>();
         return result;
@@ -1303,6 +1312,7 @@ public final class CommitAttempt {
         result.readStateIndex = readStateIndex;
         result.resolution = resolution;
         result.entities = immutable(updated);
+        result.localValues = localValues;
         result.deferredBoundary = deferredBoundary;
         result.cachedBoundary = cachedBoundary;
         result.replayRepository = replayRepository;
@@ -1324,6 +1334,37 @@ public final class CommitAttempt {
         result.identityObservations = identityObservations;
         result.overlayAliasSelections(values);
         return result;
+    }
+
+    private Map<String, Entity<?>> localValues = Map.of();
+
+    /**
+     * The Models whose value exists only in the Graph that is checked, or in a Graph whose check encloses this one.
+     * For this evaluation they are the stored state: they are not changes of the checked update.
+     */
+    Map<String, Entity<?>> localValues() { return localValues; }
+
+    void localValues(Map<String, Entity<?>> values, CommitAttempt parent) {
+        if (values.isEmpty() && (parent == null || parent.localValues.isEmpty())) { return; }
+        Map<String, Entity<?>> result = new LinkedHashMap<>();
+        if (parent != null) {
+            Map<String, Entity<?>> enclosing = parent.graphEntities();
+            parent.localValues.forEach((id, entity) -> result.put(id, enclosing.getOrDefault(id, entity)));
+        }
+        result.putAll(values);
+        localValues = Collections.unmodifiableMap(result);
+    }
+
+    /** Lets Graph reads in this context see the Models that are only locally deleted, which has no staged type. */
+    CommitAttempt withLocalValues(CommitAttempt attempt, Map<String, Object> values) {
+        if (attempt.localValues.isEmpty()) { return this; }
+        localValues = attempt.localValues;
+        LinkedHashMap<String, Entity<?>> visible = new LinkedHashMap<>(graphEntities());
+        localValues.forEach((id, entity) -> {
+            if (values.get(id) == null && entity.get() == null) { visible.putIfAbsent(id, entity); }
+        });
+        graphOverlayEntities = immutable(visible);
+        return this;
     }
 
     /** Keep durable lookup proof while rebinding reads to aliases changed by earlier local substeps. */

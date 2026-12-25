@@ -1617,10 +1617,11 @@ public final class ModelReducer {
             Map<String, Object> stagedValues = new LinkedHashMap<>();
             if (parent != null) { parent.graphEntities().forEach((id, entity) -> stagedValues.put(id, entity.get())); }
             if (mode == Mode.ASSERT) {
-                initialMessage.getContext(ModelPipeline.LocalValues.class).ifPresent(local -> {
-                    stagedValues.putAll(local.values());
-                    if (parent != null) { attempt.nestedCheck().overlay(local.values().keySet()); }
-                });
+                Map<String, Entity<?>> local = initialMessage.getContext(ModelPipeline.LocalValues.class)
+                        .map(ModelPipeline.LocalValues::values).orElse(Map.of());
+                local.forEach((id, entity) -> stagedValues.put(id, entity.get()));
+                if (parent != null && !local.isEmpty()) { attempt.nestedCheck().overlay(local.keySet()); }
+                attempt.localValues(local, parent);
             }
             LinkedHashSet<String> readModelIds = new LinkedHashSet<>();
             resolvedReadIds = readModelIds;
@@ -1679,7 +1680,8 @@ public final class ModelReducer {
                 }
                 if (parent == null) { resolved.context().bindGraphReads(attempt); }
                 else { resolved.context().joinReads(parent); }
-                CommitAttempt context = resolved.context().withValues(stagedValues);
+                CommitAttempt context = resolved.context().withValues(stagedValues)
+                        .withLocalValues(attempt, stagedValues);
                 resolved.context().targets().forEach(target -> {
                     readModelIds.add(target.modelId());
                     readModelTypes.putIfAbsent(
@@ -1720,6 +1722,7 @@ public final class ModelReducer {
                             if (loaded.readStateIndex() != assertionContext.readStateIndex()) {
                                 throw new IllegalStateException("Nested handler changed the pinned model read boundary");
                             }
+                            loaded.withLocalValues(attempt, stagedValues);
                             loaded.targets().forEach(target -> {
                                 readModelIds.add(target.modelId());
                                 readModelTypes.putIfAbsent(target.modelId(), target.modelType());
@@ -2203,6 +2206,9 @@ public final class ModelReducer {
                     finalValues.put(change.modelId(), change.after());
                 }
             }
+            attempt.localValues().forEach((id, entity) -> {
+                if (!values.containsKey(id)) { values.put(id, entity.get()); }
+            });
             // A nested check sees what the active mutation staged, also for parents that only the apply reveals.
             attempt.enclosingEntities().forEach((id, entity) -> {
                 if (!values.containsKey(id)) { values.put(id, entity.get()); }
@@ -2291,7 +2297,8 @@ public final class ModelReducer {
         }
 
         private CommitAttempt load(String id, Class<?> type, Map<String, Object> state) {
-            CommitAttempt context = resolver.resolveValidation(id, type, boundary, state);
+            CommitAttempt context = resolver.resolveValidation(id, type, boundary, state)
+                    .withLocalValues(attempt, state);
             attempt.protectAssertionReads();
             attempt.bindCascadeReads(context);
             context.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
@@ -2308,7 +2315,8 @@ public final class ModelReducer {
             var scope = new MutationPlan.AssertionScope(call.message().withPayload(owner.get()),
                     new MutationPlan.AssertionScope(call.message(), null));
             DependencyLoader loader = (message, nestedScope, parameters, current) -> {
-                CommitAttempt loaded = resolver.resolveAssertion(message, nestedScope, parameters, current, state);
+                CommitAttempt loaded = resolver.resolveAssertion(message, nestedScope, parameters, current, state)
+                        .withLocalValues(attempt, state);
                 attempt.bindCascadeReads(loaded);
                 loaded.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
                 return loaded;

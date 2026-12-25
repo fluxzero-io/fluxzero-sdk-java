@@ -56,6 +56,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
@@ -654,8 +655,8 @@ public final class Graphs {
         return graph instanceof GraphView<?> view && view.state().isApplyResult();
     }
 
-    /** The values by Model ID that operations on this Graph changed in memory, without storing them. */
-    static Map<String, Object> localValues(Graph<?> graph) {
+    /** The Models by ID that operations on this Graph changed in memory, without storing them. */
+    static Map<String, Entity<?>> localValues(Graph<?> graph) {
         return graph instanceof GraphView<?> view ? view.state().localValues() : Map.of();
     }
 
@@ -970,8 +971,8 @@ final class GraphState {
     private boolean historicalValues;
     // An eager apply has no replayable mutation, even when a later view or update derives from it.
     private boolean applyResult;
-    /** The values that update, delete and apply gave to Models in this view only; null for a deleted Model. */
-    private Map<String, Object> localValues = Map.of();
+    /** The Models that update, delete and apply changed in this view only; without a value for a deleted Model. */
+    private Map<String, Entity<?>> localValues = Map.of();
     private ModelBatchScope.Snapshot initialSnapshot;
     final Map<String, Entity<?>> knownModels;
     final List<ModelGraphEdge> edges;
@@ -1439,13 +1440,13 @@ final class GraphState {
     }
 
     private GraphState withLocalValue(Entity<?> entity) {
-        Map<String, Object> values = new LinkedHashMap<>(localValues);
-        values.put(entity.id().toString(), entity.get());
+        Map<String, Entity<?>> values = new LinkedHashMap<>(localValues);
+        values.put(entity.id().toString(), entity);
         localValues = Collections.unmodifiableMap(values);
         return this;
     }
 
-    Map<String, Object> localValues() { return localValues; }
+    Map<String, Entity<?>> localValues() { return localValues; }
 
     private GraphState inheritSnapshot(GraphState derived) {
         derived.applyResult = applyResult;
@@ -3073,9 +3074,11 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public <E extends Exception> Graph<T> assertLegal(Object update) throws E {
-        if (checkedAsCommit()) {
+        CompletableFuture<Void> check = checkedAsCommit()
+                ? Fluxzero.get().executeModelAssertions(ModelCommitHandlerRegistry.modelMessage(update), this) : null;
+        if (check != null) {
             try {
-                Fluxzero.get().executeModelAssertions(ModelCommitHandlerRegistry.modelMessage(update), this).join();
+                check.join();
             } catch (CompletionException e) {
                 ObjectUtils.forceThrow(ObjectUtils.unwrapException(e));
             }

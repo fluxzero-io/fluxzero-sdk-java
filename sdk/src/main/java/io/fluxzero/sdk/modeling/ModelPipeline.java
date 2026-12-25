@@ -416,7 +416,7 @@ final class ModelPipeline {
             if (target != null) {
                 message = message.putContext(ExplicitModelTarget.class, new ExplicitModelTarget(
                         target.id().toString(), target.knownType().orElseThrow()));
-                Map<String, Object> values = Graphs.localValues(target);
+                Map<String, Entity<?>> values = Graphs.localValues(target);
                 if (!values.isEmpty()) { message = message.putContext(LocalValues.class, new LocalValues(values)); }
             }
             CommitAttempt parent = CommitAttempt.currentReadContext(repository);
@@ -1282,7 +1282,7 @@ final class ModelPipeline {
         evaluation.ensureReadBoundary();
         ModelReadBoundary boundary = ModelReadBoundary.state(
                 evaluation.readStateIndex(), !evaluation.readsDurableStateOnly());
-        ModelBatchScope.Snapshot snapshot = repository.graphStagedValues(boundary);
+        ModelBatchScope.Snapshot snapshot = repository.graphStagedValues(boundary).withValues(evaluation.localValues());
         snapshot.readRelationships();
         Map<String, ModelGraphResolver.ModelNode> models = new LinkedHashMap<>();
         Map<String, Entity<?>> constrainedValues = new LinkedHashMap<>();
@@ -1430,8 +1430,8 @@ final class ModelPipeline {
     record ExplicitModelTarget(String modelId, Class<?> modelType) {
     }
 
-    /** The values by Model ID that a checked Graph changed in memory. */
-    record LocalValues(Map<String, Object> values) {
+    /** The Models by ID that a checked Graph changed in memory. */
+    record LocalValues(Map<String, Entity<?>> values) {
     }
 
     enum AutomaticExecution { INSTANCE }
