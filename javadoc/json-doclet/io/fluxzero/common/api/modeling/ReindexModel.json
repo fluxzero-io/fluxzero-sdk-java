@@ -48,7 +48,7 @@
     "type" : "java.lang.String",
     "modifiers" : [ ],
     "annotations" : [ ],
-    "documentation" : "Verified previous source proof, or null when creating a source from complete event history. ",
+    "documentation" : "Verified previous source proof, or null when creating an absent source from complete event history. ",
     "constantValue" : null
   } ],
   "constructors" : [ {

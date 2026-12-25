@@ -491,6 +491,20 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getSearchCollectionsAsync",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.WebSocketSearchClient#getSearchCollectionsAsync",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.util.List<io.fluxzero.common.api.search.SearchCollection>>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "graphRequest",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.WebSocketSearchClient#graphRequest",
     "returnType" : "io.fluxzero.common.api.search.SearchModelGraphDocuments",
@@ -556,6 +570,25 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Verifies the standard search binding before an event client may select snapshots on its behalf. "
+  }, {
+    "name" : "maxRequestBatchSize",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.WebSocketSearchClient#maxRequestBatchSize",
+    "returnType" : "int",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "requests",
+      "type" : "java.util.List<io.fluxzero.common.api.Request>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "An older Runtime rejects a batch as a whole if it contains an unknown request, so never combine it with others. "
   }, {
     "name" : "move",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.WebSocketSearchClient#move",
@@ -936,6 +969,25 @@
     "parameters" : [ {
       "name" : "command",
       "type" : "io.fluxzero.common.api.Command",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "setCollectionRetention",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.WebSocketSearchClient#setCollectionRetention",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.search.SetCollectionRetention",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

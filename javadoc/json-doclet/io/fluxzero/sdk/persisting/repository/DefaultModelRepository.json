@@ -4232,6 +4232,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "sendDeclaredRetention",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#sendDeclaredRetention",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "sharesReadContext",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#sharesReadContext",
     "returnType" : "boolean",

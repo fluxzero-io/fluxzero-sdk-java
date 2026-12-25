@@ -61,6 +61,22 @@
     "documentation" : " Optional unique client-instance ID, configured by {@code fluxzero.client.id}. The environment name is\n {@code FLUXZERO_CLIENT_ID}; {@code FLUX_CLIENT_ID} remains supported as a legacy alias.\n",
     "constantValue" : "FLUXZERO_CLIENT_ID"
   }, {
+    "name" : "COLLECTION_RETENTION_PROPERTY_PREFIX",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.COLLECTION_RETENTION_PROPERTY_PREFIX",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Prefix of the retention time of a single search collection, followed by the exact name of that collection. For\n example {@code fluxzero.search.retention.minutes=P7D}, or {@code \"-\"} to disable retention. This replaces the\n retention time in annotations of types that are stored in the collection. A blank value counts as not\n configured, but also hides values from sources with a lower precedence. A retention time is rejected if the\n collection holds the state of Models that are not event-sourced, or if the first write contains such an\n Aggregate. Do not write those to it later.\n <p>\n Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}. Like any property in Spring Boot, it can also\n apply to a collection whose name only differs in case or punctuation.\n",
+    "constantValue" : "fluxzero.search.retention."
+  }, {
+    "name" : "COLLECTION_STORAGE_PROPERTY_PREFIX",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.COLLECTION_STORAGE_PROPERTY_PREFIX",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Prefix of the storage type of a single search collection, followed by the exact name of that collection. For\n example {@code fluxzero.search.storage.logins=auditTrail}. The default is {@code regular}. This only has an effect\n on collections that do not exist yet. It is ignored if the collection stores Models, or if the first write\n contains an Aggregate or stateful handler, because those documents have to be updated. Writes fail as long as the\n value is invalid. A blank value counts as not configured.\n Environment variable: {@code FLUXZERO_SEARCH_STORAGE_LOGINS}.\n",
+    "constantValue" : "fluxzero.search.storage."
+  }, {
     "name" : "COLLECTION_VALUES_DEFAULTS_VERSION",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties.COLLECTION_VALUES_DEFAULTS_VERSION",
     "type" : "java.time.LocalDate",
@@ -323,6 +339,48 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Resolves {@code fluxzero.auth.broadMethodSelection} ({@code FLUXZERO_AUTH_BROAD_METHOD_SELECTION})\n against the application's own properties. An explicit setting takes precedence over versioned defaults.\n"
+  }, {
+    "name" : "collectionRetention",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#collectionRetention",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the configured retention time of the given search collection, or {@code null} if there is none. "
+  }, {
+    "name" : "collectionStorage",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#collectionStorage",
+    "returnType" : "io.fluxzero.common.api.search.SearchCollectionType",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the configured storage type of the given search collection, which is regular by default. "
   }, {
     "name" : "collectionValues",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#collectionValues",
@@ -710,6 +768,27 @@
     "thrownTypes" : [ ],
     "varArgs" : true,
     "documentation" : " Resolves the first configured name as a long, or the default if all names are absent.\n @throws NumberFormatException if the selected value is not a valid long\n"
+  }, {
+    "name" : "getNonBlankProperty",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#getNonBlankProperty",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "getProperty",
     "qualifiedName" : "io.fluxzero.sdk.configuration.ApplicationProperties#getProperty",

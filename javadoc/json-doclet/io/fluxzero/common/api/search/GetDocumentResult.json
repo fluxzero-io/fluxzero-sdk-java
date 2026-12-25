@@ -26,7 +26,7 @@
     "type" : "io.fluxzero.common.api.modeling.ModelHeadState",
     "modifiers" : [ ],
     "annotations" : [ ],
-    "documentation" : " Durable head written atomically with a direct Model document, or {@code null} for an\n ordinary document read or a Model that has never existed.\n",
+    "documentation" : " Durable head written atomically with a direct Model document, or {@code null} for an ordinary document read, a\n Model that has never existed, or a removed document that was allowed to be missing.\n",
     "constantValue" : null
   }, {
     "name" : "modelStateVerified",

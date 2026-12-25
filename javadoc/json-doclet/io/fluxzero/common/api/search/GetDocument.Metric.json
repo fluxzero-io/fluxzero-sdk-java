@@ -10,6 +10,14 @@
   "superClass" : "java.lang.Record",
   "interfaces" : [ ],
   "fields" : [ {
+    "name" : "allowMissingDocument",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument$Metric.allowMissingDocument",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "collection",
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocument$Metric.collection",
     "type" : "java.lang.String",
@@ -68,12 +76,28 @@
       "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
+    }, {
+      "name" : "allowMissingDocument",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "allowMissingDocument",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument$Metric#allowMissingDocument",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "collection",
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocument$Metric#collection",
     "returnType" : "java.lang.String",
@@ -158,6 +182,11 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ {
+    "name" : "allowMissingDocument",
+    "type" : "boolean",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
     "name" : "collection",
     "type" : "java.lang.String",
     "annotations" : [ ],

@@ -1148,6 +1148,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "parseRetention",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#parseRetention",
+    "returnType" : "java.time.Duration",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Parses a declared retention time, returning {@code null} if it disables retention.\n"
+  }, {
     "name" : "participatesInGraphComposition",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata#participatesInGraphComposition",
     "returnType" : "boolean",

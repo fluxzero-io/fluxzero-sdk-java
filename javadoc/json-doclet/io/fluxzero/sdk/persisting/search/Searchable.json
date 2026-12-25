@@ -47,6 +47,17 @@
     "varArgs" : false,
     "documentation" : " A path expression used to extract an optional end timestamp from the object.\n <p>\n If set, this value is stored alongside the main timestamp to define a time window. This can be useful\n to model data that is valid between two moments in time. If left empty, the start timestamp is also used as the end.\n"
   }, {
+    "name" : "retention",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.Searchable#retention",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "abstract", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " How long documents in this type's {@link #collection()} are retained, as an ISO-8601 duration in days or smaller\n units, such as {@code \"P7D\"}. Documents are removed some time after their end timestamp is older than this\n duration. Documents without an end timestamp are kept, so set {@link #timestampPath()} or {@link #endPath()}, or\n pass timestamps when indexing. {@link DocumentStore} ignores these paths when a list of objects is indexed\n together with a collection name, or with {@code indexIfNotExists}.\n <p>\n This is shorthand for {@link DocumentStore#setRetentionTime(Object, java.time.Duration)}. Each application\n instance sends one value per collection and namespace: that of the first type written to its annotated\n collection, unless the instance already set a retention time for that collection explicitly. So types that share\n a collection should declare the same value. It is sent again after the instance deleted the collection. The last\n value set by any instance wins, so after a rolling deployment the old value may still apply. Set a longer\n retention time in code as well, once all old instances have stopped. Writing this type to another collection does\n not affect that collection. If the value is invalid or cannot be sent, an error is logged and it is not sent\n again until the application restarts.\n <p>\n If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured\n value does <em>not</em> disable retention. Use {@code \"-\"} to disable it.\n <p>\n The property {@code fluxzero.search.retention.<collection>}, ending with the exact name of the collection,\n replaces this value. It is sent on the first write of any type to that collection.\n <p>\n This value is ignored for a {@link io.fluxzero.sdk.tracking.handling.Stateful} handler, as removing its document\n removes the handler instance. For a {@link io.fluxzero.sdk.modeling.Model}, use\n {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} instead.\n"
+  }, {
     "name" : "searchable",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.Searchable#searchable",
     "returnType" : "boolean",

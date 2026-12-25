@@ -18,6 +18,22 @@
   "superClass" : "io.fluxzero.common.api.Request",
   "interfaces" : [ "io.fluxzero.common.api.modeling.ModelIdentifierMetric" ],
   "fields" : [ {
+    "name" : "allowMissingDocument",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument.allowMissingDocument",
+    "type" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.With",
+      "values" : {}
+    }, {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_DEFAULT"
+      }
+    } ],
+    "documentation" : " Report a live Model whose document has been removed like a Model that has never existed, without a document and\n head, instead of failing. Only suitable if the events of the Model are authoritative: otherwise the removed\n document held its state.\n",
+    "constantValue" : null
+  }, {
     "name" : "collection",
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocument.collection",
     "type" : "java.lang.String",
@@ -147,10 +163,45 @@
     "name" : "GetDocument",
     "qualifiedName" : "io.fluxzero.common.api.search.GetDocument#GetDocument",
     "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "id",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "includeModelHead",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "verifyModelState",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "includeDocumentVersion",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "GetDocument",
+    "qualifiedName" : "io.fluxzero.common.api.search.GetDocument#GetDocument",
+    "modifiers" : [ "public" ],
     "annotations" : [ {
       "annotationType" : "java.beans.ConstructorProperties",
       "values" : {
-        "value" : "\"id\",\"collection\",\"includeModelHead\",\"verifyModelState\",\"includeDocumentVersion\""
+        "value" : "\"id\",\"collection\",\"includeModelHead\",\"verifyModelState\",\"includeDocumentVersion\",\"allowMissingDocument\""
       }
     } ],
     "typeParameters" : [ ],
@@ -176,6 +227,11 @@
       "annotations" : [ ]
     }, {
       "name" : "includeDocumentVersion",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "allowMissingDocument",
       "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]

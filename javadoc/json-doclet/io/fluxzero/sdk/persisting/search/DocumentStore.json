@@ -90,7 +90,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Configures Fluxzero to use a search collection as a searchable audit trail with the given retention time and {@link Guarantee#DEFAULT}.\n"
+    "documentation" : " Configures Fluxzero to use a search collection as a searchable audit trail with the given retention time and\n {@link Guarantee#STORED}. This has no effect on an existing regular collection. The property\n {@code fluxzero.search.storage.<collection>=auditTrail} does the same before the first document is written.\n A retention time that is passed here is not replaced by one in a property or annotation, also if the collection\n remains regular. With {@code null}, the retention time that this instance has already set in code applies, or\n otherwise the one in a property or annotation. Documents are retained indefinitely if there is none. Writes that\n follow immediately are sent after the audit trail has been created, and fail if that fails.\n"
   }, {
     "name" : "deleteCollection",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentStore#deleteCollection",
@@ -1367,6 +1367,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Searches complete graph views for an independent model root.\n\n @param rootModelType root model class\n @param forceAdHoc whether to bypass a configured materialized view and compose the current graph live\n"
+  }, {
+    "name" : "setRetentionTime",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DocumentStore#setRetentionTime",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "collection",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "retentionTime",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Sets how long documents are retained in the given collection, using {@link Guarantee#STORED}. Pass {@code null}\n to retain documents indefinitely, which is the default.\n <p>\n Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the\n application is offline. The last value set wins, so applications sharing a collection should configure the same\n value. Deleting the collection also removes the setting. For an audit trail, this replaces the retention time\n passed to {@link #createAuditTrail}: its partitions are removed by start timestamp, including documents without\n an end timestamp.\n <p>\n Other documents are removed some time after their end timestamp is older than the retention time. Documents\n without an end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it\n later does not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes\n documents used for search: the Model itself can still be loaded from its events, and its document returns when\n the Model changes or is reindexed. A document that has already expired is then removed again, unless retention is\n disabled or extended first. See {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} for the conditions.\n Without its document, the Model is missing from search results, including composed Graphs returned by a search.\n {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} reads the document itself, so it fails too.\n <p>\n Documents of other Models hold their state. A retention time is rejected for the collection of such a Model if\n this application knows it. In any case, the Runtime only removes documents of event-sourced Models for which the\n retention time was set. To be sure that these are recognized, pass their type instead of the collection name. An\n {@link io.fluxzero.sdk.modeling.Aggregate} that is not event-sourced is only recognized, and rejected, if its\n type is passed. The documents of {@link io.fluxzero.sdk.tracking.handling.Stateful} handlers are removed like any\n other, including those of active handlers. {@code null} is always accepted.\n <p>\n Call this method when the application starts to override {@link Searchable#retention()} and the property\n {@code fluxzero.search.retention.<collection>}. The returned future fails\n if the connected Runtime does not support collection retention, which requires Fluxzero Runtime 2.21.0 or later. A\n value that could not be set is not replaced by the annotated one, so call this method again in that case.\n\n @param collection    the collection name, or a type whose collection should be configured\n @param retentionTime the time to retain documents (at least one second), or {@code null} to disable retention\n @throws IllegalArgumentException if the retention time is too short or is rejected for this collection\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

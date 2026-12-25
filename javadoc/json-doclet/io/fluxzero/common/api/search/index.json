@@ -385,6 +385,11 @@
     "qualifiedName" : "io.fluxzero.common.api.search.SerializedDocument$SuppliedData",
     "kind" : "record"
   }, {
+    "file" : "SetCollectionRetention.json",
+    "name" : "SetCollectionRetention",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention",
+    "kind" : "class"
+  }, {
     "file" : "SortableEntry.json",
     "name" : "SortableEntry",
     "qualifiedName" : "io.fluxzero.common.api.search.SortableEntry",

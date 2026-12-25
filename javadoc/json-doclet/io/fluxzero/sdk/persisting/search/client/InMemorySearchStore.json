@@ -34,6 +34,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "collectionRetentions",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore.collectionRetentions",
+    "type" : "java.util.Map<java.lang.String,io.fluxzero.common.api.search.SetCollectionRetention>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "collections",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore.collections",
     "type" : "java.util.Set<java.lang.String>",
@@ -832,6 +840,20 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getSearchCollectionsAsync",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#getSearchCollectionsAsync",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.util.List<io.fluxzero.common.api.search.SearchCollection>>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "graphModelTypes",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#graphModelTypes",
     "returnType" : "java.util.Map<java.lang.String,java.lang.String>",
@@ -878,6 +900,27 @@
     "parameters" : [ {
       "name" : "text",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "holdsModelState",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#holdsModelState",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "key",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "eventSourcedTypes",
+      "type" : "java.util.List<java.lang.String>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -1353,6 +1396,38 @@
     "varArgs" : false,
     "documentation" : " Registers a monitor for updates across collections and returns a registration that removes it.\n"
   }, {
+    "name" : "removeExpiredDocuments",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#removeExpiredDocuments",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "removeExpiredDocuments",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#removeExpiredDocuments",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "written",
+      "type" : "java.util.Collection<io.fluxzero.common.api.search.SerializedDocument>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "requiresTextSummary",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#requiresTextSummary",
     "returnType" : "boolean",
@@ -1541,6 +1616,25 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "setCollectionRetention",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#setCollectionRetention",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.search.SetCollectionRetention",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Sets the retention time of a collection. Expired documents are removed immediately and on every later write to\n the collection.\n"
   }, {
     "name" : "setModelNodeSchemaInvalidation",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.InMemorySearchStore#setModelNodeSchemaInvalidation",

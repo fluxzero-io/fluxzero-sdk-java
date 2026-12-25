@@ -1,0 +1,101 @@
+{
+  "name" : "SetCollectionRetention",
+  "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention",
+  "packageName" : "io.fluxzero.common.api.search",
+  "kind" : "class",
+  "modifiers" : [ "public" ],
+  "annotations" : [ {
+    "annotationType" : "lombok.EqualsAndHashCode",
+    "values" : {
+      "callSuper" : "true"
+    }
+  }, {
+    "annotationType" : "lombok.Value",
+    "values" : {}
+  } ],
+  "documentation" : " Command to set how long documents are retained in a search collection. The last value set for a collection wins.\n <p>\n Documents become eligible for removal once their end timestamp is older than the retention time. Documents without an\n end timestamp are never removed. For an audit trail, this sets the retention time of its partitions instead: these are\n removed by start timestamp, including documents without an end timestamp.\n",
+  "typeParameters" : [ ],
+  "superClass" : "io.fluxzero.common.api.Command",
+  "interfaces" : [ ],
+  "fields" : [ {
+    "name" : "collection",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention.collection",
+    "type" : "java.lang.@lombok.NonNull String",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "documentation" : " The collection to configure.\n",
+    "constantValue" : null
+  }, {
+    "name" : "guarantee",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention.guarantee",
+    "type" : "io.fluxzero.common.Guarantee",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : " The guarantee to use when applying the retention time.\n",
+    "constantValue" : null
+  }, {
+    "name" : "modelTypes",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention.modelTypes",
+    "type" : "java.util.List<java.lang.String>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_EMPTY"
+      }
+    } ],
+    "documentation" : " The logical names of the event-sourced Models of which documents may be removed. Documents of other Models are\n kept, as they may hold the state of the Model.\n",
+    "constantValue" : null
+  }, {
+    "name" : "retentionTimeInSeconds",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention.retentionTimeInSeconds",
+    "type" : "java.lang.Long",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : " The retention time in seconds, or {@code null} to retain documents indefinitely.\n",
+    "constantValue" : null
+  } ],
+  "constructors" : [ {
+    "name" : "SetCollectionRetention",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention#SetCollectionRetention",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  } ],
+  "methods" : [ {
+    "name" : "getModelTypes",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention#getModelTypes",
+    "returnType" : "java.util.List<java.lang.String>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "routingKey",
+    "qualifiedName" : "io.fluxzero.common.api.search.SetCollectionRetention#routingKey",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Uses the collection name as routing key to ensure consistent configuration.\n"
+  } ],
+  "enumConstants" : [ ],
+  "recordComponents" : [ ],
+  "nestedTypes" : [ ]
+}

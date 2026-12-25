@@ -412,6 +412,17 @@
     "varArgs" : false,
     "documentation" : " Retrieves existing regular search collections and audit trails.\n <p>\n Implementations predating this operation may throw {@link UnsupportedOperationException}.\n\n @return the available collections with their storage types, in deterministic order\n"
   }, {
+    "name" : "getSearchCollectionsAsync",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.SearchClient#getSearchCollectionsAsync",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.util.List<io.fluxzero.common.api.search.SearchCollection>>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Asynchronously retrieves existing regular search collections and audit trails. The default implementation adapts\n {@link #getSearchCollections()} to a future. Remote clients can override this method to use a native asynchronous\n transport.\n"
+  }, {
     "name" : "index",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.SearchClient#index",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
@@ -662,6 +673,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Asynchronously executes a bounded current-state search across independent model relationships.\n"
+  }, {
+    "name" : "setCollectionRetention",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.client.SearchClient#setCollectionRetention",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "io.fluxzero.common.api.search.SetCollectionRetention",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Sets how long documents are retained in a search collection.\n\n @param request a request object specifying the collection and its retention time\n @return a future that completes according to the selected delivery guarantee\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

@@ -154,6 +154,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "retention",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$RootConfiguration.retention",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "snapshotPeriod",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$RootConfiguration.snapshotPeriod",
     "type" : "int",
@@ -273,6 +281,11 @@
       "annotations" : [ ]
     }, {
       "name" : "endPath",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "retention",
       "type" : "java.lang.String",
       "varArgs" : false,
       "annotations" : [ ]
@@ -581,6 +594,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "retention",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$RootConfiguration#retention",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "snapshotPeriod",
     "qualifiedName" : "io.fluxzero.sdk.modeling.EntityMetadata$RootConfiguration#snapshotPeriod",
     "returnType" : "int",
@@ -787,6 +811,11 @@
   }, {
     "name" : "publicationStrategy",
     "type" : "io.fluxzero.sdk.modeling.EventPublicationStrategy",
+    "annotations" : [ ],
+    "documentation" : null
+  }, {
+    "name" : "retention",
+    "type" : "java.lang.String",
     "annotations" : [ ],
     "documentation" : null
   }, {

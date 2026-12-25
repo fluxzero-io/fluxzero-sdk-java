@@ -19,7 +19,7 @@
     "name" : "SNAPSHOT_COLLECTION",
     "qualifiedName" : "io.fluxzero.sdk.persisting.eventsourcing.DefaultSnapshotStore.SNAPSHOT_COLLECTION",
     "type" : "java.lang.String",
-    "modifiers" : [ "final", "static" ],
+    "modifiers" : [ "final", "public", "static" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : "$snapshots"

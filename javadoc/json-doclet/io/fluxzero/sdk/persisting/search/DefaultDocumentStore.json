@@ -32,6 +32,20 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "collectionSettings",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore.collectionSettings",
+    "type" : "io.fluxzero.sdk.persisting.search.CollectionSettings",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Getter",
+      "values" : {
+        "lazy" : "true",
+        "value" : "PRIVATE"
+      }
+    } ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "collectionValues",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore.collectionValues",
     "type" : "boolean",
@@ -79,6 +93,14 @@
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore.modelTypesSupplier",
     "type" : "java.util.function.Supplier<java.util.List<java.lang.Class<?>>>",
     "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "propertySource",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore.propertySource",
+    "type" : "io.fluxzero.common.application.PropertySource",
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -131,6 +153,11 @@
     }, {
       "name" : "defaultGuarantee",
       "type" : "io.fluxzero.common.Guarantee",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "propertySource",
+      "type" : "io.fluxzero.common.application.PropertySource",
       "varArgs" : false,
       "annotations" : [ ]
     }, {
@@ -478,6 +505,33 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getModelName",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#getModelName",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getModelTypes",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#getModelTypes",
+    "returnType" : "java.util.List<java.lang.Class<?>>",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "getSearchCollections",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#getSearchCollections",
     "returnType" : "java.util.List<io.fluxzero.common.api.search.SearchCollection>",
@@ -813,6 +867,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "sendDeclaredRetention",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#sendDeclaredRetention",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Sends the declared retention time for Models, because their documents are not written through this store. "
+  }, {
     "name" : "serializeAction",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#serializeAction",
     "returnType" : "io.fluxzero.common.api.search.DocumentUpdate",
@@ -828,6 +903,33 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Converts a bulk update into its protocol action, resolving the collection and identifier and serializing\n index payloads unless already serialized.\n"
+  }, {
+    "name" : "setRetentionTime",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#setRetentionTime",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "collection",
+      "type" : "java.lang.@lombok.NonNull Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "retentionTime",
+      "type" : "java.time.Duration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "withCollectionValues",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#withCollectionValues",
@@ -860,6 +962,43 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Configures the concrete application delivery default before first use; namespace copies inherit it. "
+  }, {
+    "name" : "withPropertySource",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#withPropertySource",
+    "returnType" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "propertySource",
+      "type" : "io.fluxzero.common.application.PropertySource",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Configures the source of properties for search collections before first use; namespace copies inherit it. "
+  }, {
+    "name" : "writeTarget",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore#writeTarget",
+    "returnType" : "io.fluxzero.sdk.persisting.search.CollectionSettings.Target",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "collection",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "objects",
+      "type" : "java.util.Collection<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
