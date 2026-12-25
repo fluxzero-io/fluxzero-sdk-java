@@ -17,9 +17,7 @@ package io.fluxzero.common.application;
 
 import lombok.RequiredArgsConstructor;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Matcher;
@@ -139,33 +137,15 @@ public interface PropertySource {
         if (template == null) {
             return null;
         }
-        Matcher matcher = substitutionPattern.matcher(template);
-        StringBuilder resultBuilder = new StringBuilder(template);
-        List<Object> valueList = new ArrayList<>();
-
-        while (matcher.find()) {
-            String key = matcher.group(1);
-            String paramName = "${" + key + "}";
-            int index = resultBuilder.indexOf(paramName);
-
-            if (index != -1) {
-                resultBuilder.replace(index, index + paramName.length(), "%s");
-
-                var keyWithDefault = key.split(":", 2);
-                String value;
-                if (keyWithDefault.length == 1) {
-                    value = get(key);
-                } else {
-                    value = get(keyWithDefault[0], keyWithDefault[1]);
-                }
-                if (value == null) {
-                    throw new IllegalStateException("Property named \"%s\" hasn't been set".formatted(key));
-                }
-                valueList.add(value);
+        String result = substitutionPattern.matcher(template).replaceAll(match -> {
+            String key = match.group(1);
+            var keyWithDefault = key.split(":", 2);
+            String value = keyWithDefault.length == 1 ? get(key) : get(keyWithDefault[0], keyWithDefault[1]);
+            if (value == null) {
+                throw new IllegalStateException("Property named \"%s\" hasn't been set".formatted(key));
             }
-        }
-
-        String result = String.format(resultBuilder.toString(), valueList.toArray());
+            return Matcher.quoteReplacement(value);
+        });
         try {
             return result.equals(template) ? result : substituteProperties(result);
         } catch (StackOverflowError e) {
