@@ -144,7 +144,8 @@ fluxzero.search.retention.logins=P365D
 - Do not use `auditTrail` for a collection to which documents are moved: documents of a regular collection cannot be
   moved there. After deleting an audit trail, await the deletion and restart the other instances before writing to it
   again. That would otherwise create a regular collection. Awaiting is only sufficient with default guarantee `STORED`.
-- Changed properties have effect after a restart, also if they come from a watched file.
+- Changed properties have effect after a restart. If they come from a watched file, they also have effect on collections
+  to which the instance has not written yet.
 - The property ends with the exact, case-sensitive collection name, whatever characters it contains. In a `.properties`
   file, escape spaces, `:`, `=` and `\` with a backslash and write all non-ASCII characters as `\uXXXX`:
   `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes. In YAML,

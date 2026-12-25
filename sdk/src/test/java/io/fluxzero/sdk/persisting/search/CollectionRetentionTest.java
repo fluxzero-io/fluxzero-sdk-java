@@ -22,7 +22,10 @@ import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.common.api.search.bulkupdate.DeleteDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
+import io.fluxzero.common.application.DecryptingPropertySource;
 import io.fluxzero.common.application.PropertySource;
+import io.fluxzero.common.application.SimplePropertySource;
+import io.fluxzero.common.encryption.DefaultEncryption;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
@@ -52,6 +55,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
@@ -423,6 +427,38 @@ class CollectionRetentionTest {
             }
         } finally {
             fluxzero.close(true);
+        }
+    }
+
+    @Test
+    void encryptedPropertiesOfApplicationAreSupported() {
+        var encryption = new DefaultEncryption();
+        var encrypted = Map.of("fluxzero.search.retention.minutes", encryption.encrypt("P30D"),
+                               "fluxzero.search.storage.logins", encryption.encrypt("auditTrail"),
+                               "minutes.collection", encryption.encrypt("prod-minutes"));
+        var fluxzero = DefaultFluxzero.builder().disableShutdownHook().replacePropertySource(
+                existing -> new DecryptingPropertySource(
+                        new SimplePropertySource(encrypted).andThen(existing), encryption))
+                .build(LocalClient.newInstance());
+        var raw = DefaultFluxzero.builder().disableShutdownHook().replacePropertySource(
+                existing -> new SimplePropertySource(encrypted).andThen(new SimplePropertySource(
+                        Map.of("ENCRYPTION_KEY", encryption.getEncryptionKey()))).andThen(existing))
+                .build(LocalClient.newInstance());
+        try {
+            for (var application : List.of(fluxzero, raw)) {
+                var store = application.documentStore();
+                Instant expired = Instant.now().minus(Duration.ofDays(8));
+                store.index(new Minute("a", null), "a", "minutes", expired).join();
+                store.index(new ConfiguredMinute("a"), "a", "prod-minutes", expired).join();
+                store.index("login", "a", "logins").join();
+                assertEquals(1L, store.search("minutes").count());
+                assertEquals(0L, store.search("prod-minutes").count());
+                assertTrue(store.getSearchCollections().contains(
+                        new SearchCollection("logins", SearchCollectionType.auditTrail)));
+            }
+        } finally {
+            fluxzero.close(true);
+            raw.close(true);
         }
     }
 
