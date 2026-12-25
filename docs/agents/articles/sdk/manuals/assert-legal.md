@@ -171,15 +171,9 @@ void assertNotCancelled() { ... }
 
 ## Rules that `@Parent` already gives
 
-Some rules about a Model and its parent need no `@AssertLegal`. They are options on the `@Parent` field of the child.
-
-| Rule | Option on `@Parent` | Error of a refused command |
-| --- | --- | --- |
-| The parent must exist | `required = true` | `ModelErrors.parentRequired(Order.class)` when the ID is empty, `ModelErrors.parentNotFound(Order.class)` when the parent does not exist |
-| A parent has at most a number of these children | `maxChildren = 10` | `ModelErrors.maxChildrenExceeded(Order.class, Shipment.class)` |
-| A parent cannot be deleted while it has these children | `preventParentDeletion = true` | `ModelErrors.parentDeletionBlocked(Order.class, Shipment.class)` |
-
-A test expects these errors like any other: `expectExceptionalResult(ModelErrors.parentNotFound(Order.class))`.
+That the parent must exist, that a parent has at most a number of these children, or that a parent cannot be deleted
+while it has them, needs no `@AssertLegal`. These are options on the `@Parent` field of the child: `required`,
+`maxChildren` and `preventParentDeletion`. See `/docs/sdk/manuals/parent` for the options and their errors.
 
 ## Edge cases
 
@@ -207,7 +201,6 @@ A test expects these errors like any other: `expectExceptionalResult(ModelErrors
 ```java
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.modeling.Graph;
-import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;   // comes with the SDK; any annotation named Nullable works

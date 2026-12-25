@@ -90,14 +90,12 @@ A message is normally handled once. After a crash in the middle of the work, or 
 handler gets the same message a second time. Do not keep a list of handled messages. Let the thing that is changed
 decide:
 
-| The handler | The second time does no harm when |
-| --- | --- |
-| Sends a command to a Model | The command has a rule: an `@AssertLegal` that refuses it, or an `@Apply` that returns the Model unchanged. An unchanged Model publishes no event, so nothing follows |
-| Calls another party | The call carries an ID from the message, such as the payment ID, as the key by which the other party recognizes a repeat |
-| Fills a view or a document | Always; writing the same document again changes nothing |
-| Sends mail, or does something else that nobody can recognize | It cannot be excluded. First record the fact in a Model with a command as above and send from the event of that command; a repeat is then only possible when that one handler stops halfway |
+- **A command to a Model:** `@Apply` returns the Model unchanged when the work was done before, or a rule refuses it.
+- **A call to another party:** send an ID from the message, such as the payment ID, by which it recognizes a repeat.
+- **A mail:** nobody recognizes a repeat. Record the fact in a Model first and send the mail from the event of that
+  command.
 
-Examples of the first two rows are in `/docs/sdk/deep-dives/handlers`.
+Examples are in `/docs/sdk/deep-dives/handlers`.
 
 ## Options
 

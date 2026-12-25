@@ -19,7 +19,7 @@ and `/docs/sdk/manuals/stateful`.
 
 ## Store, replace and delete
 
-A document has an ID, a collection and, when it needs one, a time range: a start and an end.
+A document has an ID, a collection and, when it needs one, a time.
 
 ```java
 @Searchable(collection = "release-notes", timestampPath = "publishedAt")
@@ -57,8 +57,8 @@ documents by time, the newest first.
 | --- | --- |
 | Store or replace a document | `Fluxzero.index(document)` |
 | An ID or collection that the class does not give, or store only when the ID is new | `Fluxzero.prepareIndex(document).id(id).collection("remarks").ifNotExists(true).index()` |
+| Store or delete many documents at once, or let old ones disappear | See `/docs/sdk/deep-dives/documents` |
 | Use the stored document in the same method | `Fluxzero.prepareIndex(document).indexAndWait()` |
-| A time range, from a start to an end | `timestampPath = "from", endPath = "until"` in `@Searchable` |
 | Find documents | `Fluxzero.search(ReleaseNote.class)` in a query; see `/docs/sdk/manuals/search` |
 | One document by its ID | `Fluxzero.getDocument(id, ReleaseNote.class)`, an `Optional` |
 | Delete a document, or a whole collection | `Fluxzero.deleteDocument(id, "release-notes")`, `Fluxzero.deleteCollection("release-notes")` |
@@ -84,9 +84,9 @@ public class ReleaseNoteWatcher {
 }
 ```
 
-The method gets the documents of a collection as they are stored, much like an event handler gets events. A
-method that returns a document changes the collection; that is how stored documents get a new shape, see
-`/docs/sdk/guides/migrate-document-collection`.
+The method gets the documents of a collection as they are stored, much like an event handler gets events. It is only
+certain to get the latest version of a document; for work that must see every change, handle the event. Such a method
+can also give stored documents a new shape; see `/docs/sdk/guides/migrate-document-collection`.
 
 ## Edge cases
 
@@ -97,15 +97,6 @@ method that returns a document changes the collection; that is how stored docume
   thing it is about, such as the build ID.
 - **`Fluxzero.index(document, x)` takes a collection**, not an ID. Give an ID with `@EntityId` or `.id(...)`.
 - **Without `@Searchable` the collection is the class name.**
-- **Time.** `since(t)` finds a time range that ends at or after `t`, `before(t)` one that starts before `t`. A
-  document without a time matches every `since` and `before`.
-- **`@SearchExclude` takes everything below it out.** On a field with a nested object, nothing inside is found.
-  To keep one field of the nested class out, put `@SearchExclude` on that field. To keep only one in, put
-  `@SearchExclude` on the nested class and `@SearchInclude` on that field.
-- **Returning `null` deletes.** A `@HandleDocument` method whose return type is the type of the document deletes
-  the document when it returns `null`. A `void` method, or one that returns another type, changes nothing.
-- **Only the latest version is certain.** A handler skips versions of a document that were replaced before it
-  read them. For work that must see every change, handle the event.
 
 ## Do not
 
@@ -122,7 +113,6 @@ method that returns a document changes the collection; that is how stored docume
 
 ```java
 import io.fluxzero.common.search.SearchExclude;
-import io.fluxzero.common.search.SearchInclude;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.persisting.search.Searchable;
@@ -131,8 +121,5 @@ import io.fluxzero.sdk.tracking.handling.HandleDocument;
 
 ## More
 
-Metadata on a document and the other options of an index operation are in the Javadoc of
-`io.fluxzero.sdk.persisting.search.IndexOperation`; what a handler waits for is in the Javadoc of
-`Consumer.awaitOutgoingWrites`. Moving and deleting many documents at once is in
-`/docs/sdk/operations/search-maintenance`. For an exceptional case that needs a plain value by key there is
-also a key-value store, `Fluxzero.keyValueStore()`; see its Javadoc. Use documents otherwise.
+`/docs/sdk/deep-dives/documents` has many documents at once, documents that disappear by themselves, a period from a
+start to an end, fields in and out of the search, metadata, and what a `@HandleDocument` method gets and returns.

@@ -70,5 +70,5 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 
 ## More
 
-Segments, threads and `@RoutingKey` on a handler method are in `/docs/sdk/tracking`; consumers are in
-`/docs/sdk/manuals/consumers`.
+How the work is divided over threads, and `@RoutingKey` on a handler method, are in `/docs/sdk/deep-dives/consumers`;
+consumers are in `/docs/sdk/manuals/consumers`.

@@ -75,6 +75,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | React after something happened | `@HandleEvent` in a handler class; the payload of an applied command arrives as the event | `/docs/sdk/manuals/handlers` |
 | Get the sender, the time, the metadata or a Model in a method | A parameter of that type | `/docs/sdk/manuals/parameters` |
 | Give a handler class its own position in the message log, threads or error handling | `@Consumer(name = ...)` on the class | `/docs/sdk/manuals/consumers` |
+| Handle messages in order of another property than their routing key | `ignoreSegment = true` in `@Consumer`, and `@RoutingKey` on the handler method | `/docs/sdk/deep-dives/consumers` |
 | React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/manuals/errors` |
 
 ## Reacting to Model changes
@@ -213,7 +214,8 @@ does ask for one.
 | Find roots by the content of their children | `Fluxzero.searchGraph(Root.class)` | `/docs/sdk/manuals/search` |
 | Keep a field out of the index | `@SearchExclude`; `@SearchInclude` to bring one back | `/docs/sdk/deep-dives/search` |
 | Store a searchable document that is not a Model or stateful handler | `Fluxzero.prepareIndex(...)` | `/docs/sdk/manuals/documents` |
-| Change documents that are already stored | `@HandleDocument` that returns the changed document | `/docs/sdk/manuals/documents` |
+| Give stored documents the new shape of their class | A higher `@Revision`, and a `@HandleDocument` that returns the document | `/docs/sdk/guides/migrate-document-collection` |
+| Let old documents of a collection of your own disappear | `@Searchable(retention = "P90D")` | `/docs/sdk/deep-dives/documents` |
 | **Web** | | |
 | Values from headers, cookies, forms or part of the body | `@HeaderParam`, `@CookieParam`, `@FormParam`, `@BodyParam` | `/docs/sdk/deep-dives/web` |
 | Serve a frontend or other static files | `@ServeStatic` | `/docs/sdk/manuals/serve-static` |

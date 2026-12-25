@@ -31,10 +31,7 @@ classes of one package share a consumer per kind of message.
 | The same consumer for a whole package | `@Consumer` in `package-info.java` |
 | Try again when a handler fails | `errorHandler = RetryingErrorHandler.class` |
 | Handle messages that are already in the log | A new name and `minIndex = 0` |
-| Only some types of the log | `typeFilter = ".*Shipped"`, a regular expression on the type name |
-
-A type filter is seldom needed: Fluxzero already leaves out the messages that no handler of the consumer can
-handle.
+| Another order, a part of the log, or waiting for a returned future | See `/docs/sdk/deep-dives/consumers` |
 
 ## Handle the past again
 
@@ -49,18 +46,17 @@ public class OrderStatistics {
 ```
 
 A consumer with a new name starts at the end of the log and only gets what comes after. `minIndex = 0` lets it
-start at the beginning of the retained log. This is how a new view is filled, and
-how a changed handler is run again: give it a new name. `maxIndexExclusive` ends the range;
-`IndexUtils.indexFromTimestamp(instant)` gives the index of a moment.
+start at the beginning of the retained log. This is how a new view is filled, and how a changed handler is run
+again: give it a new name.
 
 ## When a handler fails
 
 | `errorHandler` | What it does |
 | --- | --- |
 | `LoggingErrorHandler` (the standard) | Logs the failure and goes on with the next message |
-| `RetryingErrorHandler` | Tries a technical error up to five times, then goes on; a functional error is not tried again |
+| `RetryingErrorHandler` | Tries again a few times after a technical error, then goes on; a functional error is not tried again |
 | `ForeverRetryingErrorHandler` | Keeps trying a technical error; nothing else of this consumer is handled meanwhile |
-| `ThrowingErrorHandler` | Stops the tracker that got the error until the application restarts; other instances go on |
+| `ThrowingErrorHandler` | Stops the thread that got the error until the application restarts; other instances go on |
 
 The standard is right for most handlers: a failure is logged, an `@HandleError` method can react, and the work
 can be repaired later; see `/docs/sdk/manuals/errors`.
@@ -77,11 +73,8 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
   See `/docs/sdk/guides/replay-while-live` for when two consumers are suitable; external effects must be safe to repeat.
 - **Order with more threads.** Messages with the same routing key, such as the commands and events of one Model,
   are handled in order. Messages about different things are not.
-- **A returned future.** The consumer goes on with the next messages before the future is done.
-  `awaitAsyncResults = true` makes it wait.
-- **In a test.** The asynchronous fixture runs every consumer, and a consumer that is registered later reads the
-  test's log from the beginning, with or without `minIndex`. The synchronous fixture gives each message to its
-  handlers directly: a handler that is registered later gets nothing of what came before.
+- **In a test.** Use `TestFixture.createAsync` to test what a consumer does. `TestFixture.create` gives each message to
+  its handlers directly, once.
 
 ## Do not
 
@@ -99,15 +92,13 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
 ```java
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.ForeverRetryingErrorHandler;
-import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.RetryingErrorHandler;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 ```
 
 ## More
 
-Moving a handler to another consumer without missing a message is in
+`/docs/sdk/deep-dives/consumers` has how the work is divided over threads, another order, a returned future, an error
+handler of your own and a part of the log. Moving a handler to another consumer without missing a message is in
 `/docs/sdk/guides/move-handler-between-consumers`, and handling the past again while new messages go on in
 `/docs/sdk/guides/replay-while-live`. All settings of a consumer are in the Javadoc of `Consumer`.
-`/docs/sdk/tracking` describes tracking as a whole and `/docs/sdk/tracking/error-policy` the choice of what
-happens after a failure.

@@ -8485,6 +8485,96 @@
       ]
     },
     {
+      "path": "/docs/sdk/deep-dives/documents",
+      "title": "Search collections in depth",
+      "summary": "The less common ways to store, read and delete documents in a collection of your own: many documents at once, deleting what a search finds, documents that disappear by themselves, a period, fields in and out of the search, metadata, and what a @HandleDocument method gets and returns.",
+      "source": "articles/sdk/deep-dives/documents.md",
+      "symbols": [
+        "IndexOperation",
+        "BulkUpdateBuilder",
+        "Fluxzero.bulkUpdate",
+        "Fluxzero.getDocuments",
+        "indexIfNotExists",
+        "retention",
+        "timestampPath",
+        "endPath",
+        "inPeriod",
+        "@SearchInclude",
+        "@SearchExclude",
+        "addMetadata",
+        "matchMetadata",
+        "@HandleDocument",
+        "Fluxzero.keyValueStore"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Store a searchable document that is not a Model"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/search",
+          "description": "Less common forms of a search"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/operations/search-maintenance",
+          "description": "Search maintenance operations"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/consumers",
+      "title": "Consumers in depth",
+      "summary": "The less common settings of a consumer: how the work is divided over threads, another order with ignoreSegment and @RoutingKey on a handler, one tracker for everything, waiting for a returned future, an error handler of your own, a part of the log, and handlers without @Consumer.",
+      "source": "articles/sdk/deep-dives/consumers.md",
+      "symbols": [
+        "ignoreSegment",
+        "singleTracker",
+        "awaitAsyncResults",
+        "ErrorHandler",
+        "RetryingErrorHandler",
+        "maxIndexExclusive",
+        "minIndex",
+        "typeFilter",
+        "IndexUtils.indexFromTimestamp",
+        "@RoutingKey on a handler method",
+        "fluxzero.tracking.unconfiguredHandlerConsumerMode"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Give handlers their own consumer"
+        },
+        {
+          "path": "/docs/sdk/manuals/routing-key",
+          "description": "Handle messages about one thing in order"
+        },
+        {
+          "path": "/docs/sdk/manuals/websocket",
+          "description": "WebSocket updates"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/handlers",
+          "description": "Less common situations around handlers"
+        },
+        {
+          "path": "/docs/sdk/guides/repair-failed-messages",
+          "description": "Repair failed messages"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Handle the past again while new messages go on"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/deep-dives/parent",
       "title": "@Parent in depth",
       "summary": "The less common relations between Models: a set of owners, an owner of one type or another, two owners of the same type with @Association, a tree of one type, what the rules on the relation check exactly, and what stays when an owner is deleted.",
@@ -9050,6 +9140,14 @@
         {
           "path": "/docs/sdk/deep-dives/test-fixture",
           "description": "Less common forms of a test"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/documents",
+          "description": "Less common ways to store, read and delete documents"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/consumers",
+          "description": "Less common settings of a consumer"
         }
       ]
     },
@@ -9086,6 +9184,10 @@
         {
           "path": "/docs/sdk/essentials/example-app",
           "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/parent",
+          "description": "@Parent"
         }
       ]
     },
@@ -10226,13 +10328,10 @@
         "Consumer",
         "io.fluxzero.sdk.tracking.Consumer",
         "minIndex",
-        "maxIndexExclusive",
-        "typeFilter",
         "RetryingErrorHandler",
         "ForeverRetryingErrorHandler",
         "ThrowingErrorHandler",
-        "LoggingErrorHandler",
-        "IndexUtils.indexFromTimestamp"
+        "LoggingErrorHandler"
       ],
       "links": [
         {
@@ -10248,20 +10347,16 @@
           "description": "Errors"
         },
         {
-          "path": "/docs/sdk/tracking",
-          "description": "Tracking"
-        },
-        {
-          "path": "/docs/sdk/tracking/error-policy",
-          "description": "Error policy"
-        },
-        {
           "path": "/docs/sdk/guides/move-handler-between-consumers",
           "description": "Move a handler to another consumer"
         },
         {
           "path": "/docs/sdk/guides/replay-while-live",
           "description": "Handle the past again while new messages go on"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/consumers",
+          "description": "Less common settings of a consumer"
         }
       ]
     },
@@ -10617,8 +10712,8 @@
           "description": "Consumers"
         },
         {
-          "path": "/docs/sdk/tracking",
-          "description": "Segments and threads in depth"
+          "path": "/docs/sdk/deep-dives/consumers",
+          "description": "Less common settings of a consumer"
         }
       ]
     },
@@ -11063,7 +11158,7 @@
     {
       "path": "/docs/sdk/manuals/documents",
       "title": "Store a searchable document that is not a Model",
-      "summary": "Manual for search collections of your own in the document store: Fluxzero.index, prepareIndex and @HandleDocument, store, replace, find with paging and delete a document that is not a Model, @Searchable and @EntityId, a time range, @SearchExclude and @SearchInclude, when a handler has to wait, testing through a query.",
+      "summary": "Manual for search collections of your own in the document store: Fluxzero.index, prepareIndex and @HandleDocument, store, replace, find with paging and delete a document that is not a Model, @Searchable and @EntityId, when a handler has to wait, testing through a query.",
       "source": "articles/sdk/manuals/documents.md",
       "symbols": [
         "Fluxzero.index",
@@ -11075,11 +11170,7 @@
         "@Searchable",
         "@HandleDocument",
         "@SearchExclude",
-        "IndexOperation",
-        "@SearchInclude",
-        "endPath",
-        "timestampPath",
-        "Consumer.awaitOutgoingWrites"
+        "timestampPath"
       ],
       "links": [
         {
@@ -11103,12 +11194,12 @@
           "description": "Change the shape of stored data"
         },
         {
-          "path": "/docs/sdk/operations/search-maintenance",
-          "description": "Search Document And Collection Maintenance"
-        },
-        {
           "path": "/docs/sdk/guides/migrate-document-collection",
           "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/documents",
+          "description": "Less common ways to store, read and delete documents"
         }
       ]
     },
