@@ -117,13 +117,16 @@ final class CollectionSettings {
      *
      * @param retentionTime a retention time that the declared one never replaces, or {@code null} to use the one that
      *                      this instance has already set, or otherwise the declared one
+     * @param guarantee     the guarantee of the application. {@code STORED} is used instead if a property declares the
+     *                      collection as an audit trail, or if that property is invalid
      */
-    CompletableFuture<Void> createAuditTrail(Target target, Duration retentionTime) {
+    CompletableFuture<Void> createAuditTrail(Target target, Duration retentionTime, Guarantee guarantee) {
         String collection = target.collection();
         if (retentionTime != null) {
             setExplicitRetention(collection, retentionTime);
         }
-        CreateAuditTrail request = createAuditTrailRequest(target);
+        CreateAuditTrail request = createAuditTrailRequest(
+                target, isDeclaredRegular(collection) ? guarantee : Guarantee.STORED);
         synchronized (preparations) {
             return prepare(collection, () -> store.getSearchClient().createAuditTrail(request))
                     .copy(); // later writes do not depend on what the application does with its future
@@ -202,12 +205,23 @@ final class CollectionSettings {
         String collection = target.collection();
         CompletableFuture<Void> result = preparations.get(collection);
         if (result == null || result.isCompletedExceptionally()) {
-            boolean regular = isInternal(collection) || ApplicationProperties.collectionStorage(
-                    propertySource, collection) == SearchCollectionType.regular;
-            result = prepare(collection, regular ? () -> CompletableFuture.completedFuture(null)
+            result = prepare(collection, isRegular(collection) ? () -> CompletableFuture.completedFuture(null)
                     : () -> createAuditTrailIfAbsent(target));
         }
         return result;
+    }
+
+    private boolean isRegular(String collection) {
+        return isInternal(collection) || ApplicationProperties.collectionStorage(
+                propertySource, collection) == SearchCollectionType.regular;
+    }
+
+    private boolean isDeclaredRegular(String collection) {
+        try {
+            return isRegular(collection);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** Prepares a collection after the operations that wait for it. All later operations on it follow. */
@@ -231,7 +245,7 @@ final class CollectionSettings {
                       + "documents of {} have to be updated.", collection, mutableType.get());
             return CompletableFuture.completedFuture(null);
         }
-        CreateAuditTrail request = createAuditTrailRequest(target);
+        CreateAuditTrail request = createAuditTrailRequest(target, Guarantee.STORED);
         return store.getSearchClient().getSearchCollectionsAsync().thenCompose(collections -> {
             var existing = collections.stream().filter(c -> c.getName().equals(collection)).findFirst();
             if (existing.isEmpty()) {
@@ -249,12 +263,12 @@ final class CollectionSettings {
      * Contains the current retention time, because that also determines the size of the partitions. Without it, an
      * existing audit trail would lose its retention.
      */
-    private CreateAuditTrail createAuditTrailRequest(Target target) {
+    private CreateAuditTrail createAuditTrailRequest(Target target, Guarantee guarantee) {
         SentRetention sent = sentRetentions.get(target.collection());
         Duration retentionTime = sent != null ? sent.time()
                 : getDeclaredRetention(target).map(DeclaredRetention::time).orElse(null);
         return new CreateAuditTrail(target.collection(), retentionTime == null ? null : retentionTime.getSeconds(),
-                                    Guarantee.STORED);
+                                    guarantee);
     }
 
     /**

@@ -894,6 +894,28 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void auditTrailCreatedInCodeFollowsTheConfiguredGuarantee() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("""
+                fluxzero.search.storage.declared=auditTrail
+                fluxzero.search.storage.both=auditTrail
+                fluxzero.search.storage.invalid=audit-trail
+                """, () -> {
+            subject.createAuditTrail("standard", null).join();
+            ((DefaultDocumentStore) subject).withDefaultGuarantee(Guarantee.SENT);
+            subject.createAuditTrail("configured", null).join();
+            subject.index("login", "a", "declared").join();
+            subject.createAuditTrail("both", null).join();
+            subject.createAuditTrail("invalid", null).join();
+        });
+        var captor = ArgumentCaptor.forClass(CreateAuditTrail.class);
+        verify(searchClient, times(5)).createAuditTrail(captor.capture());
+        assertEquals(List.of("standard STORED", "configured SENT", "declared STORED", "both STORED", "invalid STORED"),
+                     captor.getAllValues().stream()
+                             .map(request -> request.getCollection() + " " + request.getGuarantee()).toList());
+    }
+
+    @Test
     void auditTrailCreatedInCodeWithoutRetentionUsesTheProperty() {
         when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
         withProperties("fluxzero.search.retention.logins=P7D", () -> subject.createAuditTrail("logins", null).join());
