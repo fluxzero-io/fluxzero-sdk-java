@@ -132,6 +132,8 @@ fun handle(command: SignUpUser) { ... }
 </TabItem>
 </Tabs>
 
+Your own annotation that directly carries `@NoUserRequired` allows anonymous access in the same way, unless it also carries an annotation that requires or forbids a user or role.
+
 ## @ForbidsUser
 
 Prevents message handling if an **authenticated user is present**. This is useful for restricting certain flows to unauthenticated users — such as guest signups.
@@ -156,6 +158,8 @@ fun handle(command: SignUpAsGuest) { ... }
 
 </TabItem>
 </Tabs>
+
+Your own annotation that directly carries `@ForbidsUser` works in the same way: it refuses authenticated users and lets anonymous users in, unless it also carries `@RequiresUser` or a role annotation.
 
 ---
 
