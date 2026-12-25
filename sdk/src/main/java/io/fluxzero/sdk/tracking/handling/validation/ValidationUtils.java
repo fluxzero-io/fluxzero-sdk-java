@@ -616,8 +616,18 @@ public class ValidationUtils {
         }
         // Roles that the annotation also names were handled above; they already require a user.
         RequiresUser userRequirement = annotation.annotationType().getAnnotation(RequiresUser.class);
-        return userRequirement == null ? null : new RequiredRole[]{new RequiredRole(
-                null, throwIfUnauthorized(annotation).orElseGet(userRequirement::throwIfUnauthorized), true, false)};
+        if (userRequirement != null) {
+            return new RequiredRole[]{new RequiredRole(
+                    null, throwIfUnauthorized(annotation).orElseGet(userRequirement::throwIfUnauthorized), true, false)};
+        }
+        ForbidsUser userRestriction = annotation.annotationType().getAnnotation(ForbidsUser.class);
+        if (userRestriction != null) {
+            return new RequiredRole[]{new RequiredRole(
+                    null, throwIfUnauthorized(annotation).orElseGet(userRestriction::throwIfUnauthorized), false, true)};
+        }
+        // Checked last, so that an annotation never opens what another rule on that same annotation restricts.
+        return annotation.annotationType().isAnnotationPresent(NoUserRequired.class)
+                ? new RequiredRole[]{noUserRequired} : null;
     }
 
     static Optional<Boolean> throwIfUnauthorized(Annotation holder) {

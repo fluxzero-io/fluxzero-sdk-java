@@ -29,6 +29,11 @@ import java.lang.annotation.Target;
  * <p>
  * Useful for restricting certain behavior to unauthenticated flows only — such as registration, public APIs, or guest
  * access paths.
+ * <p>
+ * An application's own annotation that directly carries {@code @ForbidsUser} works in the same way: it refuses
+ * authenticated users and lets anonymous users in, unless it also carries {@link RequiresUser} or a role annotation.
+ * If it has a {@code throwIfUnauthorized} attribute, that value applies. Add {@link Inherited} to it if subclasses of an
+ * annotated class must inherit it.
  *
  * @see RequiresAnyRole
  * @see User

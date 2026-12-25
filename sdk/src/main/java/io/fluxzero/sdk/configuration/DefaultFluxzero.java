@@ -791,11 +791,12 @@ public class DefaultFluxzero implements Fluxzero {
                                                                   (t, i) -> i.andThen(messageRoutingInterceptor)));
 
             //enable authentication
-            if (userProvider != null) {
-                AuthenticatingInterceptor interceptor = new AuthenticatingInterceptor(userProvider);
+            AuthenticatingInterceptor authentication =
+                    userProvider == null ? null : new AuthenticatingInterceptor(userProvider);
+            if (authentication != null) {
                 Stream.of(CUSTOM, COMMAND, QUERY, SCHEDULE, WEBREQUEST).forEach(type -> {
-                    dispatchChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor));
-                    handlerChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor));
+                    dispatchChains.computeIfPresent(type, (t, i) -> i.andThen(authentication));
+                    handlerChains.computeIfPresent(type, (t, i) -> i.andThen(authentication));
                 });
             }
 
@@ -938,7 +939,8 @@ public class DefaultFluxzero implements Fluxzero {
                                               new WebParamParameterResolver(),
                                               new TimestampParameterResolver(),
                                               new WebPayloadParameterResolver(
-                                                      !disablePayloadValidation, userProvider != null),
+                                                      !disablePayloadValidation, authentication != null,
+                                                      authentication == null ? null : authentication::resolveSender),
                                               new PayloadParameterResolver(),
                                               new JsonPayloadParameterResolver(),
                                               new EntityParameterResolver()));

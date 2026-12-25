@@ -132,6 +132,8 @@ fun handle(command: SignUpUser) { ... }
 </TabItem>
 </Tabs>
 
+Your own annotation that directly carries `@NoUserRequired` allows anonymous access in the same way, unless it also carries an annotation that requires or forbids a user or role.
+
 ## @ForbidsUser
 
 Prevents message handling if an **authenticated user is present**. This is useful for restricting certain flows to unauthenticated users — such as guest signups.
@@ -157,6 +159,8 @@ fun handle(command: SignUpAsGuest) { ... }
 </TabItem>
 </Tabs>
 
+Your own annotation that directly carries `@ForbidsUser` works in the same way: it refuses authenticated users and lets anonymous users in, unless it also carries `@RequiresUser` or a role annotation.
+
 ---
 
 ## Controlling behavior on unauthorized access
@@ -166,7 +170,7 @@ Keep the default throwing behavior for ordinary access restrictions:
 - If a user is required but not present, an `UnauthenticatedException` is thrown.
 - If a user is present but lacks the required access, an `UnauthorizedException` is thrown.
 
-With `throwIfUnauthorized = false`, a denied handler is skipped instead of throwing. Other eligible handlers can still process the request. On a command or query payload, denial skips every handler for that payload. A skipped request does not produce a successful `null` response; if no handler responds, the caller may eventually time out.
+With `throwIfUnauthorized = false`, a denied handler is skipped instead of throwing. Other eligible handlers can still process the request. On a command or query payload, denial skips every handler for that payload. A skipped request does not produce a successful `null` response; if no handler responds, the caller may eventually time out. A web request with a streamed body is the exception: its payload is only checked when the handler is invoked, so a denied request fails instead of being skipped.
 
 Authorization is evaluated for the current request's user, including when handlers are prepared for reuse. For a query whose result varies by role, one authenticated handler with an explicit role branch is often the clearest option.
 
