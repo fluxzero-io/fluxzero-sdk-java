@@ -125,16 +125,15 @@ final class CollectionSettings {
         }
         CreateAuditTrail request = createAuditTrailRequest(target);
         synchronized (preparations) {
-            CompletableFuture<Void> result = queues.getOrDefault(collection, CompletableFuture.completedFuture(null))
-                    .thenCompose(ignored -> AsyncCompletionScope.takeOwnership(
-                            () -> store.getSearchClient().createAuditTrail(request)));
-            preparations.put(collection, result);
-            enqueue(Set.of(collection), result);
-            return result.copy(); // later writes do not depend on what the application does with its future
+            return prepare(collection, () -> store.getSearchClient().createAuditTrail(request))
+                    .copy(); // later writes do not depend on what the application does with its future
         }
     }
 
-    /** Deletes a collection, after which the next write applies the declared settings again. */
+    /**
+     * Deletes a collection. The next write sends the declared retention time again. It only creates a declared audit
+     * trail again once the deletion has completed.
+     */
     CompletableFuture<Void> deleteCollection(String collection, Supplier<CompletableFuture<Void>> deletion) {
         return follow(List.of(collection), () -> {
             CompletableFuture<Void> result = AsyncCompletionScope.takeOwnership(deletion);
@@ -187,6 +186,9 @@ final class CollectionSettings {
 
     /** Lets later operations on the given collections wait, whether or not this one succeeds. */
     private void enqueue(Set<String> collections, CompletableFuture<?> operation) {
+        if (operation.isDone()) {
+            return;
+        }
         CompletableFuture<Void> handled = operation.handle((ignored, error) -> null);
         collections.forEach(collection -> queues.put(collection, handled));
         handled.thenRun(() -> collections.forEach(collection -> queues.remove(collection, handled)));
@@ -200,12 +202,22 @@ final class CollectionSettings {
         String collection = target.collection();
         CompletableFuture<Void> result = preparations.get(collection);
         if (result == null || result.isCompletedExceptionally()) {
-            result = isInternal(collection) || ApplicationProperties.collectionStorage(propertySource, collection)
-                                               == SearchCollectionType.regular
-                    ? CompletableFuture.completedFuture(null)
-                    : createAuditTrailIfAbsent(target);
-            preparations.put(collection, result);
+            boolean regular = isInternal(collection) || ApplicationProperties.collectionStorage(
+                    propertySource, collection) == SearchCollectionType.regular;
+            result = prepare(collection, regular ? () -> CompletableFuture.completedFuture(null)
+                    : () -> createAuditTrailIfAbsent(target));
         }
+        return result;
+    }
+
+    /** Prepares a collection after the operations that wait for it. All later operations on it follow. */
+    private CompletableFuture<Void> prepare(String collection, Supplier<CompletableFuture<Void>> preparation) {
+        Supplier<CompletableFuture<Void>> inContext = ThreadLocalContext.capture().wrap(
+                () -> AsyncCompletionScope.takeOwnership(preparation));
+        CompletableFuture<Void> result = queues.getOrDefault(collection, CompletableFuture.completedFuture(null))
+                .thenCompose(ignored -> inContext.get());
+        preparations.put(collection, result);
+        enqueue(Set.of(collection), result);
         return result;
     }
 

@@ -630,6 +630,26 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void auditTrailIsNotOvertakenIfTheWriteThatNeedsItIsRejected() {
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        withProperties("""
+                fluxzero.search.storage.logins=auditTrail
+                fluxzero.search.retention.logins=P30D
+                fluxzero.search.storage.invalid=unknown
+                """, () -> {
+            assertThrows(DocumentStoreException.class, () -> subject.bulkUpdate(
+                    List.of(new IndexDocument("login", "a", "logins", null, null),
+                            new IndexDocument("other", "a", "invalid", null, null)), Guarantee.STORED));
+            var disabled = subject.setRetentionTime("logins", null);
+            assertEquals(List.of(), sentRetentions());
+            creation.complete(null);
+            disabled.join();
+        });
+        assertEquals(List.of(retention("logins", null, Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
     void handledFailureOfAWaitingWriteDoesNotFailTheBatch() {
         var creation = new CompletableFuture<Void>();
         when(searchClient.createAuditTrail(any())).thenReturn(creation);
