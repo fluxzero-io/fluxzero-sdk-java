@@ -45,6 +45,12 @@ import java.lang.annotation.Target;
  *     // This can be invoked by anonymous users
  * }
  * }</pre>
+ *
+ * <p>
+ * An application's own annotation that directly carries {@code @NoUserRequired} allows anonymous access in the same way,
+ * unless it also carries an annotation that requires or forbids a user or role. Add {@link Inherited} to it if
+ * subclasses of an annotated class must inherit it.
+ * </p>
  */
 @Documented
 @Target({ElementType.TYPE, ElementType.CONSTRUCTOR, ElementType.METHOD, ElementType.ANNOTATION_TYPE, ElementType.PACKAGE})
