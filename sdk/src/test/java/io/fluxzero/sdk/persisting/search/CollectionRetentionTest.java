@@ -25,7 +25,9 @@ import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.EntityMetadata;
@@ -65,7 +67,6 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
-import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -393,9 +394,43 @@ class CollectionRetentionTest {
     @Test
     void unreadablePropertyLeavesTheCurrentRetention() {
         withProperties(name -> {
-            throw new IllegalStateException("mock");
-        }, () -> ((DefaultDocumentStore) subject).sendDeclaredRetention(Minute.class, "minutes"));
+            if (name.startsWith("fluxzero.search.retention.")) {
+                throw new IllegalStateException("mock");
+            }
+            return null;
+        }, () -> {
+            subject.index(new Minute("a", now), "a", "minutes").join();
+            subject.deleteCollection("minutes").join();
+            subject.index(new Minute("a", now), "a", "minutes").join();
+        });
         assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void propertyOfApplicationIsUsedOutsideItsContext() {
+        var fluxzero = DefaultFluxzero.builder().disableShutdownHook()
+                .replacePropertySource(existing -> name -> name.equals("fluxzero.search.retention.minutes") ? "P30D"
+                        : existing.get(name)).build(LocalClient.newInstance());
+        try {
+            for (var store : List.of(fluxzero.documentStore(), fluxzero.documentStore().forNamespace("other"))) {
+                store.index(new Minute("a", null), "a", "minutes", Instant.now().minus(Duration.ofDays(8))).join();
+                assertEquals(1L, store.search("minutes").count());
+            }
+        } finally {
+            fluxzero.close(true);
+        }
+    }
+
+    @Test
+    void propertyAppliesToMovedDocumentsButNotToSnapshots() {
+        when(searchClient.move(any(), any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.move(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties(name -> name.startsWith("fluxzero.search.retention.") ? "P7D" : null, () -> {
+            subject.moveDocument("a", "minutes", "archive", Guarantee.STORED).join();
+            subject.search("minutes").move("history").join();
+            subject.index("snapshot", "a", "$snapshots").join();
+        });
+        assertEquals(List.of("archive", "history"), sentRetentions().stream().map(Retention::collection).toList());
     }
 
     @Test
@@ -460,7 +495,7 @@ class CollectionRetentionTest {
             subject.index("login", "b", "logins").join();
             subject.index(new Unspecified("a"), "a", "minutes").join();
         });
-        verify(searchClient).createAuditTrail(auditTrail("logins", null));
+        verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(365).getSeconds()));
         assertEquals(List.of(retention("logins", Duration.ofDays(365), Guarantee.STORED)), sentRetentions());
     }
 
@@ -476,7 +511,7 @@ class CollectionRetentionTest {
             subject.moveDocument("a", "logins", "archive", Guarantee.STORED).join();
         });
         InOrder order = inOrder(searchClient);
-        order.verify(searchClient).createAuditTrail(auditTrail("logins", null));
+        order.verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(7).getSeconds()));
         order.verify(searchClient).setCollectionRetention(any());
         order.verify(searchClient).createAuditTrail(auditTrail("archive", null));
         order.verify(searchClient).move(any(), any(), any(), any());
@@ -524,6 +559,36 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void explicitRetentionIsNotReplacedIfTheAuditTrailCouldNotBeCreated() {
+        when(searchClient.createAuditTrail(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("mock")))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("""
+                fluxzero.search.storage.logins=auditTrail
+                fluxzero.search.retention.logins=P1D
+                """, () -> {
+            assertThrows(DocumentStoreException.class,
+                         () -> subject.setRetentionTime("logins", Duration.ofDays(365)));
+            subject.index("login", "a", "logins").join();
+        });
+        verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(365).getSeconds()));
+        verify(searchClient).createAuditTrail(auditTrail("logins", null));
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void storagePropertyStillAppliesIfCreatingTheAuditTrailInCodeFails() {
+        when(searchClient.createAuditTrail(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("mock")))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
+            assertTrue(subject.createAuditTrail("logins", null).isCompletedExceptionally());
+            subject.index("login", "a", "logins").join();
+        });
+        verify(searchClient, times(2)).createAuditTrail(any());
+    }
+
+    @Test
     void auditTrailIsRejectedForDocumentsThatAreUpdatedOrIfInvalid() {
         ((DefaultDocumentStore) subject).configureModelGraphSupport(
                 mock(ModelRepository.class), () -> List.of(Draft.class));
@@ -547,18 +612,15 @@ class CollectionRetentionTest {
     }
 
     @SneakyThrows
-    private static void withProperties(String text, Runnable task) {
+    private void withProperties(String text, Runnable task) {
         Properties properties = new Properties();
         properties.load(new ByteArrayInputStream(text.getBytes(StandardCharsets.ISO_8859_1)));
         withProperties(properties::getProperty, task);
     }
 
-    private static void withProperties(PropertySource source, Runnable task) {
-        Fluxzero fluxzero = mock(Fluxzero.class);
-        when(fluxzero.propertySource()).thenReturn(source);
-        doCallRealMethod().when(fluxzero).execute(any());
-        doCallRealMethod().when(fluxzero).apply(any());
-        fluxzero.execute(fc -> task.run());
+    private void withProperties(PropertySource source, Runnable task) {
+        ((DefaultDocumentStore) subject).withPropertySource(source);
+        task.run();
     }
 
     @Test

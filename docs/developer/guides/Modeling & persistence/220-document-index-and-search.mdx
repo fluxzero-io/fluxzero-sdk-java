@@ -937,10 +937,12 @@ fluxzero.search.retention.logins=P365D
 ```
 
 Any collection name works. In a `.properties` file, put a backslash before spaces, `:`, `=` and `\`, as in
-`fluxzero.search.retention.my\ items=P7D`. The environment variable `FLUXZERO_SEARCH_RETENTION_MY_ITEMS` applies to
-`my items`, but also to `my-items` and `myItems`, so use exact names in a file if your application has more than one of
-these.
-A regular collection that already exists cannot become an audit trail.
+`fluxzero.search.retention.my\ items=P7D`, and write non-ASCII characters as `\uXXXX`. The environment variable
+`FLUXZERO_SEARCH_RETENTION_MY_ITEMS` applies to `my items`, but also to `my-items` and `myItems`. With Spring Boot, a
+property for one of these names in a file can apply to the others too. If your application has more than one of them,
+give each its own property in the same file.
+
+A regular collection that already exists cannot become an audit trail, and you cannot move its documents to one.
 
 The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
 to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not

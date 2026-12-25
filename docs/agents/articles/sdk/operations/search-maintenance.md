@@ -133,14 +133,21 @@ fluxzero.search.retention.logins=P365D
 - The storage type is `regular` (default) or `auditTrail`. It only affects a collection that does not exist yet: an
   existing regular collection remains regular, and a warning is logged. The first write waits until the audit trail has
   been created. It fails if that fails, if the value is invalid, or if the collection stores Models, Aggregates or
-  `@Stateful` handlers, because their documents have to be updated. Commits of Models ignore the storage type.
+  `@Stateful` handlers, because their documents have to be updated. Commits of Models ignore the storage type. This
+  needs Fluxzero Runtime 1.60 or later.
+- Do not use `auditTrail` for a collection to which documents are moved: documents of a regular collection cannot be
+  moved there. After deleting an audit trail, restart the other instances before they write to it again. They would
+  otherwise create a regular collection.
 - Changed properties have effect after a restart, also if they come from a watched file.
 - The property ends with the exact, case-sensitive collection name, whatever characters it contains. In a `.properties`
-  file, escape spaces, `:`, `=` and `\` with a backslash and write other characters than Latin-1 as `\uXXXX`:
-  `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes.
+  file, escape spaces, `:`, `=` and `\` with a backslash and write all non-ASCII characters as `\uXXXX`:
+  `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes. The
+  internal `$snapshots` collection ignores both properties.
 - The conventional environment variable of `my-items` is `FLUXZERO_SEARCH_RETENTION_MY_ITEMS`. It also applies to
-  collections such as `my_items`, `myItems` and `My Items`, and overrides other sources. If an application has several
-  of these, use their exact names in a properties or JSON file instead: retention permanently deletes documents.
+  collections such as `my_items`, `myItems` and `My Items`, and overrides other sources. With Spring Boot, a property for
+  `myItems` in a file also applies to `my-items` and `myitems`, unless these have their own property in the same source.
+  If an application has several of these, give each its own property in one file, with its exact name and `"-"` for no
+  retention: retention permanently deletes documents.
 
 ### Retention of Models
 

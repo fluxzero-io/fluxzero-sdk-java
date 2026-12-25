@@ -251,7 +251,8 @@ public class ApplicationProperties {
      * Prefix of the retention time of a single search collection, followed by the exact name of that collection. For
      * example {@code fluxzero.search.retention.minutes=P7D}, or {@code "-"} to disable retention. This replaces the
      * retention time in annotations of types that are stored in the collection. Blank values are ignored.
-     * Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}.
+     * Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}. Like any property in Spring Boot, it can also
+     * apply to a collection whose name only differs in case or punctuation.
      */
     public static final String COLLECTION_RETENTION_PROPERTY_PREFIX = "fluxzero.search.retention.";
 
@@ -264,14 +265,14 @@ public class ApplicationProperties {
     public static final String COLLECTION_STORAGE_PROPERTY_PREFIX = "fluxzero.search.storage.";
 
     /** Returns the configured retention time of the given search collection, or {@code null} if there is none. */
-    public static String collectionRetention(String collection) {
-        return getNonBlankProperty(COLLECTION_RETENTION_PROPERTY_PREFIX + collection);
+    public static String collectionRetention(PropertySource source, String collection) {
+        return getNonBlankProperty(source, COLLECTION_RETENTION_PROPERTY_PREFIX + collection);
     }
 
     /** Returns the configured storage type of the given search collection, which is regular by default. */
-    public static SearchCollectionType collectionStorage(String collection) {
+    public static SearchCollectionType collectionStorage(PropertySource source, String collection) {
         String name = COLLECTION_STORAGE_PROPERTY_PREFIX + collection;
-        String configured = getNonBlankProperty(name);
+        String configured = getNonBlankProperty(source, name);
         return configured == null ? SearchCollectionType.regular
                 : Stream.of(SearchCollectionType.regular, SearchCollectionType.auditTrail)
                         .filter(type -> type.name().equalsIgnoreCase(configured)).findFirst()
@@ -279,8 +280,8 @@ public class ApplicationProperties {
                                 "Property `%s` must be regular or auditTrail".formatted(name)));
     }
 
-    private static String getNonBlankProperty(String name) {
-        String value = getProperty(name);
+    private static String getNonBlankProperty(PropertySource source, String name) {
+        String value = source.get(name);
         return value == null || value.isBlank() ? null : value.trim();
     }
 
