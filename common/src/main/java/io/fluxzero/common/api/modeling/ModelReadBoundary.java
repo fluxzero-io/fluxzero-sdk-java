@@ -105,15 +105,23 @@ public record ModelReadBoundary(
         return resolved(resolvedStateIndex, false);
     }
 
-    /** Pins this selection while explicitly retaining or excluding active message-batch values. */
+    /**
+     * Pins this selection while explicitly retaining or excluding active message-batch values.
+     *
+     * <p>A selection that may fall back to current state becomes the selected state itself. Requesting its event again
+     * could otherwise fall back to a newer state.</p>
+     */
     public ModelReadBoundary resolved(long resolvedStateIndex, boolean includeMessageBatch) {
+        if (fallbackToCurrent) {
+            return state(resolvedStateIndex, includeMessageBatch);
+        }
         if (stateIndex != null && stateIndex == resolvedStateIndex
             && this.includeMessageBatch == includeMessageBatch) {
             return this;
         }
         return new ModelReadBoundary(
                 resolvedStateIndex, commitId, substep, eventIndex,
-                before, includeMessageBatch, fallbackToCurrent);
+                before, includeMessageBatch, false);
     }
 
     /** Returns this boundary without active message-batch visibility. */
