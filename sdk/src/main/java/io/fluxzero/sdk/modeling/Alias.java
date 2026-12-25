@@ -40,8 +40,11 @@ import java.lang.annotation.Target;
  * aliases.
  * <p>
  * When an {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method selects a Model through an
- * alias with one of the {@code Fluxzero} load methods, the event retains the selected Model ID. Replay therefore selects
- * the same Model after the alias has moved. Events stored without that ID resolve the alias as it is at replay.
+ * alias, with one of the {@code Fluxzero} load methods or with a Model parameter, the event retains the selected Model
+ * ID. Replay therefore selects the same Model after the alias has moved. Events stored without that ID resolve the
+ * alias as it is at replay. With {@code fluxzero.model.aliasTargets=true}, a Model parameter only selects a Model by its
+ * ID or through a declared alias property; replay then refuses to select one through an alias that the event does not
+ * identify.
  * <p>
  * With {@code fluxzero.model.aliasTargets=true}, a mutation property with the same name as an alias property selects
  * through that alias when no explicit Graph, association, primary-ID property or typed ID selects the Model.

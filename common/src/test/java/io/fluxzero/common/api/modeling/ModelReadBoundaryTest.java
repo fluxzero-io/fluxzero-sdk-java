@@ -120,6 +120,17 @@ class ModelReadBoundaryTest {
     }
 
     @Test
+    void anEventThatMayFallBackToCurrentStateKeepsTheStateItResolvedTo() {
+        ModelReadBoundary resolved = ModelReadBoundary.eventOrCurrent(42L).resolved(7L);
+        assertEquals(ModelReadBoundary.state(7L, false), resolved);
+        assertEquals(ModelReadBoundary.state(7L, false), resolved.forRequest());
+        assertEquals(ModelReadBoundary.state(7L, false).asBefore(), resolved.asBefore());
+
+        ModelReadBoundary exact = ModelReadBoundary.event(42L);
+        assertEquals(exact, exact.resolved(7L).forRequest());
+    }
+
+    @Test
     void retainsPendingValuesOnlyWhenResolutionExplicitlyRequestsThem() {
         assertFalse(ModelReadBoundary.current().resolved(42L).includeMessageBatch());
         ModelReadBoundary includingBatch = ModelReadBoundary.current().resolved(42L, true);

@@ -19,6 +19,8 @@ import lombok.Builder.Default;
 import lombok.NonNull;
 import lombok.Value;
 
+import java.time.Duration;
+
 /**
  * Configuration for the local HTTP server used to handle {@code WebRequest} messages outside of Fluxzero's own
  * web handling framework.
@@ -48,4 +50,17 @@ public class LocalServerConfig {
      */
     @Default
     boolean ignore404 = true;
+
+    /**
+     * The maximum time to wait for the complete response of the local server.
+     * <p>
+     * A request that takes longer is cancelled and answered with status 504 (Gateway Timeout). Defaults to 200 seconds,
+     * which is also how long the Fluxzero proxy and {@code WebRequestGateway} wait for a response by default.
+     * <p>
+     * This does not limit how long a WebSocket stays open. Every socket message is forwarded as a request of its own, and
+     * the socket of the client is not closed if such a request takes too long.
+     */
+    @Default
+    @NonNull
+    Duration timeout = Duration.ofSeconds(200);
 }

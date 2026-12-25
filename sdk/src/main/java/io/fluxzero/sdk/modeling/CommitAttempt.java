@@ -18,6 +18,7 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelRelationshipRead;
@@ -28,6 +29,7 @@ import io.fluxzero.sdk.persisting.repository.ModelAncestorResolver;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -279,6 +281,7 @@ public final class CommitAttempt {
     }
 
     void joinReads(CommitAttempt parent) {
+        insideCheck = true;
         selectionOwner = parent.selectionOwner;
         readCollector = parent.readCollector;
         // Applies that a nested check runs only inform that check. They are apply reads of the active mutation only
@@ -326,15 +329,92 @@ public final class CommitAttempt {
     private CommitAttempt selectionOwner = this;
     /** Selected Model id by {@link #aliasLookupKey lookup key}; null if replay resolves the lookup as usual. */
     private Map<String, String> lookupSelections;
+    /** The Models that the ids in the payload selected for an apply. */
+    private Map<String, String> injectedSelections;
     private Map<String, String> replayedSelections;
+    /** Whether an apply or assertion started this context to check another update. */
+    private boolean insideCheck;
 
     /** Binds the alias selections retained with a stored event to the context that rebuilds a Model from it. */
-    public CommitAttempt withAliasSelections(String aliasBindings) {
-        if (aliasBindings != null && aliasBindings.contains("\"" + ALIAS_LOOKUP)) {
-            replayedSelections = JsonUtils.fromJson(aliasBindings, factory ->
-                    factory.constructMapType(LinkedHashMap.class, String.class, String.class));
-        }
+    public CommitAttempt withAliasSelections(Map<String, String> retainedSelections) {
+        replayedSelections = retainedSelections;
         return this;
+    }
+
+    /** Reads the alias selections retained with a stored event; empty if it has none. */
+    public static Map<String, String> retainedAliasSelections(DeserializingMessage event) {
+        String bindings = event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS);
+        return bindings == null || !bindings.contains("\"" + ALIAS_LOOKUP) ? Map.of()
+                : JsonUtils.fromJson(bindings, factory ->
+                        factory.constructMapType(LinkedHashMap.class, String.class, String.class));
+    }
+
+    /** The alias selections of the replayed event; empty if it has none. */
+    public Map<String, String> replayedAliasSelections() {
+        return selectionOwner.replayedSelections == null ? Map.of() : selectionOwner.replayedSelections;
+    }
+
+    /**
+     * The id of the Model that was injected for {@code modelId} when the event was applied, or null if the event did
+     * not retain it. It equals {@code modelId} if no Model was selected through an alias.
+     */
+    public static String injectedSelection(Map<String, String> retainedSelections, String modelId) {
+        if (retainedSelections.isEmpty()) { return null; }
+        String key = injectedAliasKey(modelId);
+        return retainedSelections.containsKey(key) ? selectedOwner(retainedSelections.get(key), modelId) : null;
+    }
+
+    /** Differs from every {@link #aliasLookupKey lookup key}, so a lookup never decides which Model is injected. */
+    private static String injectedAliasKey(String modelId) {
+        return ALIAS_LOOKUP + "param:" + ConsistentHashing.computeSegment(modelId, 1 << 16);
+    }
+
+    /**
+     * Records which Models the ids in the payload select for an apply: the id of the Model, or an empty id if the
+     * payload id may be an alias but selected nothing. Replay does not run the checks inside an apply.
+     */
+    private void recordInjectedSelections() {
+        List<MutationPlan.ResolvedModel> targets = resolution.models();
+        if (insideCheck || aliasSelections.isEmpty() && targets.size() == 1 && targets.getFirst().access().writes()) {
+            return;
+        }
+        synchronized (selectionOwner) {
+            if (selectionOwner.injectedSelections == null) { selectionOwner.injectedSelections = new HashMap<>(); }
+            Map<String, String> selections = selectionOwner.injectedSelections;
+            aliasSelections.forEach((alias, id) -> {
+                if (!alias.equals(id)) { recordInjectedSelection(selections, alias, id); }
+            });
+            for (MutationPlan.ResolvedModel target : targets) {
+                String id = target.modelId();
+                Entity<?> entity = entities.get(id);
+                boolean absent = !target.access().writes() && (entity == null || entity.isEmpty())
+                                 && (EntityMetadata.of(target.modelType()).hasAliases()
+                                     || Modifier.isAbstract(target.modelType().getModifiers()));
+                recordInjectedSelection(selections, id, absent ? "" : id);
+            }
+        }
+    }
+
+    /** A later phase may find a Model that was still absent. Selections that contradict each other are not retained. */
+    private static void recordInjectedSelection(Map<String, String> selections, String payloadId, String selected) {
+        selections.merge(payloadId, selected, (first, next) ->
+                first.isEmpty() || first.equals(next) ? next : payloadId);
+    }
+
+    /**
+     * Replay bindings of the injected Models. A Model that was selected by its own id needs none, but other payload ids
+     * with the same key must not decide for it either.
+     */
+    private static Map<String, String> injectedBindings(Map<String, String> selections) {
+        Map<String, String> result = new HashMap<>();
+        Set<String> ambiguous = new HashSet<>();
+        selections.forEach((payloadId, selected) -> {
+            String key = injectedAliasKey(payloadId);
+            String previous = result.putIfAbsent(key, selected);
+            if (selected.equals(payloadId) || previous != null && !previous.equals(selected)) { ambiguous.add(key); }
+        });
+        result.keySet().removeAll(ambiguous);
+        return result;
     }
 
     /** Shares the alias selections with a context that was loaded while an apply ran. */
@@ -351,9 +431,12 @@ public final class CommitAttempt {
         Map<String, String> selections = selectionOwner.replayedSelections;
         if (selections == null || !Entity.isLoading()) { return null; }
         String key = aliasLookupKey(requested.toString(), primary, type);
-        if (!selections.containsKey(key)) { return null; }
-        String selected = selections.get(key);
-        return selected == null || selected.isEmpty() ? primary : selected;
+        return selections.containsKey(key) ? selectedOwner(selections.get(key), primary) : null;
+    }
+
+    /** An empty owner, which is read as null, means that the lookup did not select a Model through an alias. */
+    private static String selectedOwner(String retained, String primary) {
+        return retained == null || retained.isEmpty() ? primary : retained;
     }
 
     /**
@@ -376,7 +459,8 @@ public final class CommitAttempt {
     }
 
     Map<String, String> aliasReplayBindings() {
-        if (identitySelections.isEmpty() && selectionOwner.lookupSelections == null) { return Map.of(); }
+        if (identitySelections.isEmpty() && selectionOwner.lookupSelections == null
+            && selectionOwner.injectedSelections == null) { return Map.of(); }
         Map<String, String> result = new LinkedHashMap<>();
         for (var selection : identitySelections) {
             for (var selector : selection.target().values()) {
@@ -389,6 +473,9 @@ public final class CommitAttempt {
                 selectionOwner.lookupSelections.forEach((key, owner) -> {
                     if (owner != null) { result.put(key, owner); }
                 });
+            }
+            if (selectionOwner.injectedSelections != null) {
+                result.putAll(injectedBindings(selectionOwner.injectedSelections));
             }
         }
         return Map.copyOf(result);
@@ -1249,6 +1336,7 @@ public final class CommitAttempt {
     Set<String> collectReads(Set<String> collector) {
         Set<String> previous = readCollector;
         readCollector = collector;
+        if (collectsApplyReads() && mutationContext()) { recordInjectedSelections(); }
         return previous;
     }
 
@@ -1323,6 +1411,7 @@ public final class CommitAttempt {
         result.readCollector = readCollector;
         result.checkReadsOnly = checkReadsOnly;
         result.selectionOwner = selectionOwner;
+        result.insideCheck = insideCheck;
         if (graphUpdated != null) {
             graphUpdated.putAll(updated);
             result.graphOverlayEntities = immutable(graphUpdated);

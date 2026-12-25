@@ -96,7 +96,9 @@ fields, or high-cardinality sensitive data. Verify preservation and addition on 
 
 `forwardWebRequestsToLocalServer(port)` bridges Fluxzero web requests to an existing local HTTP server. It is a
 compatibility path for an application that already owns another HTTP stack, not the default for Fluxzero-first web
-handlers. Test path, identity, timeout, body-size, and response mapping across the bridge.
+handlers. A request without a complete response after 200 seconds is cancelled and answered with 504; change this with
+`LocalServerConfig.builder().port(port).timeout(...)`. Test path, identity, timeout, body-size, and response mapping
+across the bridge.
 
 `LocalClient.newInstance()` is useful for isolated tools/tests and loses state on restart. `WebSocketClient` with an
 explicit `ClientConfig` is for a standalone non-Spring client that must connect to a configured runtime. Normal Cloud

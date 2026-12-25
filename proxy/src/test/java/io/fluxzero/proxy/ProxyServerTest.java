@@ -34,6 +34,7 @@ import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.Parent;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.publishing.RequestHandler;
+import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -42,6 +43,7 @@ import io.fluxzero.sdk.web.ApiDoc;
 import io.fluxzero.sdk.web.ApiDocInfo;
 import io.fluxzero.sdk.web.BodyBinding;
 import io.fluxzero.sdk.web.BodyParam;
+import io.fluxzero.sdk.web.ForwardingWebConsumer;
 import io.fluxzero.sdk.web.HandleGet;
 import io.fluxzero.sdk.web.HandleOptions;
 import io.fluxzero.sdk.web.HandlePost;
@@ -52,6 +54,7 @@ import io.fluxzero.sdk.web.HandleSocketMessage;
 import io.fluxzero.sdk.web.HandleSocketOpen;
 import io.fluxzero.sdk.web.HandleSocketPong;
 import io.fluxzero.sdk.web.HttpRequestMethod;
+import io.fluxzero.sdk.web.LocalServerConfig;
 import io.fluxzero.sdk.web.Path;
 import io.fluxzero.sdk.web.PathParam;
 import io.fluxzero.sdk.web.SocketSession;
@@ -103,12 +106,14 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -124,6 +129,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 @Slf4j
 @Execution(ExecutionMode.SAME_THREAD)
@@ -1863,6 +1869,20 @@ class ProxyServerTest {
 
         @Test
         @ResourceLock(JWKS_URL_PROPERTY)
+        void signedNamespaceHeaderIsNotRejectedWithoutKeys() {
+            String jwt = TestJwtUtil.create("test", "unfetched_kid").getKey();
+            withJwksServer("{\"keys\": []}", url -> testFixture.whenApplying(fc -> {
+                var request = newRequest().GET().header(FLUXZERO_NAMESPACE_HEADER, jwt).build();
+                assertEquals(500, httpClient.send(request, BodyHandlers.ofString()).statusCode());
+                return httpClient.send(request, BodyHandlers.ofString()); // may not fetch again yet
+            }).verifyResult(response -> {
+                assertEquals(503, response.statusCode());
+                assertEquals("The namespace token cannot be verified at the moment", response.body());
+            }));
+        }
+
+        @Test
+        @ResourceLock(JWKS_URL_PROPERTY)
         void signedNamespaceHeaderIsRevalidatedForRepeatedValues() {
             Instant expiresAt = Instant.parse("2026-01-01T12:00:00Z");
             jwtClock.setDelegate(Clock.fixed(expiresAt, ZoneOffset.UTC));
@@ -2014,6 +2034,58 @@ class ProxyServerTest {
                     configuredProxy.cancel();
                 }
                 restoreProperty(ProxyServer.RESPONSE_HEADER_BUFFER_SIZE_PROPERTY, previous);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void socketStaysOpenAfterForwardedSocketRequestsTimedOut() {
+            testFixture.registerHandlers(new Object() {
+                @HandleSocketMessage("/")
+                String echo(String message) {
+                    return "echo " + message;
+                }
+            });
+            CountDownLatch timeouts = new CountDownLatch(3); // for the handshake, the open request and the message
+            // accepts connections without ever responding
+            try (ServerSocket server = new ServerSocket(0, 0, InetAddress.getLoopbackAddress());
+                 ForwardingWebConsumer forwarder = new ForwardingWebConsumer(
+                         LocalServerConfig.builder().port(server.getLocalPort()).timeout(Duration.ofMillis(100)).build(),
+                         ConsumerConfiguration.builder().name("forward-to-stalled-server").build()) {
+                     @Override
+                     protected GatewayClient responseGateway(Fluxzero fluxzero) {
+                         GatewayClient gateway = super.responseGateway(fluxzero);
+                         return mock(GatewayClient.class, invocation -> {
+                             Object result = invocation.getMethod().invoke(gateway, invocation.getRawArguments());
+                             timeouts.countDown();
+                             return result;
+                         });
+                     }
+                 }) {
+                forwarder.start(testFixture.getFluxzero());
+                BlockingQueue<String> received = new LinkedBlockingQueue<>();
+                WebSocket webSocket = await(httpClient.newWebSocketBuilder().buildAsync(baseUri(), new WebSocket.Listener() {
+                    @Override
+                    public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                        received.add(data.toString());
+                        webSocket.request(1);
+                        return null;
+                    }
+
+                    @Override
+                    public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+                        received.add("closed with " + statusCode);
+                        return null;
+                    }
+                }));
+                await(webSocket.sendText("first", true));
+                assertEquals("echo first", received.poll(5, TimeUnit.SECONDS));
+                assertTrue(timeouts.await(10, TimeUnit.SECONDS));
+
+                await(webSocket.sendText("second", true));
+                assertEquals("echo second", received.poll(5, TimeUnit.SECONDS));
+                assertFalse(webSocket.isInputClosed());
+                webSocket.abort();
             }
         }
 

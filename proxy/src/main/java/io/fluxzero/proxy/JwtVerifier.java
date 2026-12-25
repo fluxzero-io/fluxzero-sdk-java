@@ -61,8 +61,12 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
  * <p>
  * Cached keys remain usable while a refresh is running or after it failed, so an unavailable JWKS endpoint does not
  * cause tokens with a known key to be rejected. This is limited to 24 hours after the last successful fetch: from then
- * on tokens are rejected until the keys can be fetched again. A key that has been removed from the JWKS is no longer
+ * on tokens are refused until the keys can be fetched again. A key that has been removed from the JWKS is no longer
  * accepted after the first successful refresh.
+ * <p>
+ * Without any usable keys, for example while they are fetched for the first time or after that failed, nothing can be
+ * said about a token. Verification then fails with a {@link KeysUnavailableException} instead of a
+ * {@link SecurityException}.
  */
 @Slf4j
 public final class JwtVerifier {
@@ -159,7 +163,8 @@ public final class JwtVerifier {
 
     /**
      * Resolves a public key by key identifier from the cached JWKS, refreshing stale keys and forcing another
-     * refresh on a miss. Throws {@link SecurityException} if the identifier remains unknown.
+     * refresh on a miss. Throws {@link SecurityException} if the identifier remains unknown, or
+     * {@link KeysUnavailableException} if there are no usable keys to compare it with.
      * <p>
      * A cached key is returned without waiting for a refresh that is already running, and also if refreshing stale keys
      * fails, provided that the last successful fetch was less than 24 hours ago. Otherwise, retrieval failures
@@ -189,6 +194,9 @@ public final class JwtVerifier {
         cached = keyCache.get(kid);
         if (cached != null) {
             return cached;
+        }
+        if (!keyCache.isUsable()) {
+            throw new KeysUnavailableException();
         }
         throw new SecurityException("Unknown kid");
     }
@@ -277,9 +285,20 @@ public final class JwtVerifier {
         return Base64.getDecoder().decode(padded);
     }
 
+    /** Signals that a token cannot be judged yet, because no usable keys have been fetched. */
+    public static final class KeysUnavailableException extends IllegalStateException {
+        private KeysUnavailableException() {
+            super("No usable JWKS keys");
+        }
+    }
+
     private record CachedKeys(Map<String, PublicKey> keys, Instant usableUntil) {
         PublicKey get(String kid) {
-            return Fluxzero.currentTime().isBefore(usableUntil) ? keys.get(kid) : null;
+            return isUsable() ? keys.get(kid) : null;
+        }
+
+        boolean isUsable() {
+            return Fluxzero.currentTime().isBefore(usableUntil);
         }
     }
 

@@ -511,6 +511,11 @@ public class ProxyRequestHandler extends AbstractNamespaced<ProxyRequestHandler>
         } catch (SecurityException e) {
             sendResponse(exchange, 401, e.getMessage());
             return;
+        } catch (JwtVerifier.KeysUnavailableException e) {
+            // not logged, as any request can cause this; the failed fetch itself has been logged
+            sendResponse(exchange, HttpStatus.SERVICE_UNAVAILABLE_503,
+                         "The namespace token cannot be verified at the moment");
+            return;
         }
         if (namespace != null) {
             forNamespace(namespace).sendResolvedWebRequest(exchange, webRequest, chunked);

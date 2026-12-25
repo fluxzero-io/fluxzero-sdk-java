@@ -25,11 +25,23 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.SocketException;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -97,6 +109,38 @@ public class WebRequestForwardingTest {
                     assertArrayEquals("get".getBytes(UTF_8), ((WebResponse) response).getPayload());
                     return true;
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"})
+    void requestIsCancelledWhenLocalServerDoesNotCompleteItsResponse(String partialResponse) throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Void> connectionClosed = CompletableFuture.runAsync(() -> {
+                try (var socket = server.accept()) {
+                    var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), UTF_8));
+                    String header;
+                    do {
+                        header = in.readLine();
+                    } while (header != null && !header.isEmpty());
+                    socket.getOutputStream().write(partialResponse.getBytes(UTF_8));
+                    socket.getOutputStream().flush();
+                    try {
+                        in.skip(Long.MAX_VALUE); // skips the request body and waits until the client disconnects
+                    } catch (SocketException ignored) {
+                        // a reset also means that the client gave up on the connection
+                    }
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }, runnable -> Thread.ofVirtual().start(runnable));
+
+            TestFixture.createAsync(DefaultFluxzero.builder().forwardWebRequestsToLocalServer(
+                            LocalServerConfig.builder().port(server.getLocalPort()).timeout(Duration.ofMillis(200))
+                                    .build(), UnaryOperator.identity()))
+                    .whenApplying(fc -> fc.webRequestGateway().sendAndWait(WebRequest.get("/get").build()))
+                    .<WebResponse>expectResult(response -> response.getStatus() == 504);
+            connectionClosed.get(30, TimeUnit.SECONDS);
+        }
     }
 
     @Test

@@ -35,6 +35,8 @@ import io.fluxzero.sdk.modeling.Model;
 import io.fluxzero.sdk.modeling.Parent;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -306,6 +308,54 @@ class CurrentGraphBoundaryTest {
             }
         }
     }
+
+    @Test
+    void eventWithoutModelCommitKeepsItsFirstGraphBoundaryDuringAncestorLookup() {
+        var parents = new CopyOnWriteArrayList<Object>();
+        var handler = new Object() {
+            @HandleEvent
+            void inspect(InspectChild event, DeserializingMessage message) {
+                assertNotNull(message.getIndex());
+                var child = Fluxzero.loadGraph(event.childId(), FreshnessChild.class);
+                assertEquals("first", child.get().rootId());
+
+                // Commit outside the handler's event context, between the value and relationship reads.
+                var app = Fluxzero.get();
+                CompletableFuture.runAsync(() -> commit(app, new UpsertChild(event.childId(), "second")))
+                        .orTimeout(5, TimeUnit.SECONDS).join();
+                parents.add(child.ancestor(FreshnessRoot.class).orElseThrow().id());
+            }
+        };
+        TestFixture.createAsync(handler)
+                .givenCommands(new CreateRoot("first"), new CreateRoot("second"), new UpsertChild("child", "first"))
+                .whenEvent(new InspectChild("child"))
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    assertEquals(List.of("first"), parents);
+                    assertEquals("second", Fluxzero.loadCurrentGraph("child", FreshnessChild.class).get().rootId());
+                });
+    }
+
+    @Test
+    void eventWithoutModelCommitCanNavigateFromThePreviousRevision() {
+        var parents = new CopyOnWriteArrayList<Object>();
+        var handler = new Object() {
+            @HandleEvent
+            void inspect(InspectChild event) {
+                var child = Fluxzero.loadGraph(event.childId(), FreshnessChild.class);
+                assertEquals("second", child.get().rootId());
+                parents.add(child.previous().ancestor(FreshnessRoot.class).orElseThrow().id());
+            }
+        };
+        TestFixture.createAsync(handler)
+                .givenCommands(new CreateRoot("first"), new CreateRoot("second"),
+                               new UpsertChild("child", "first"), new UpsertChild("child", "second"))
+                .whenEvent(new InspectChild("child"))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of("first"), parents));
+    }
+
+    record InspectChild(String childId) {}
 
     @Test
     void currentGraphIncludesCommittedChildrenWhileRootCacheTrackingLags() throws Exception {
