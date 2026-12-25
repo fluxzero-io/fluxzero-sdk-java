@@ -76,9 +76,22 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
         return super.sendCommand(CollectionSearchProtocol.required(command) ? new CollectionSearchCommand(command) : command);
     }
 
+    /** An older Runtime rejects a batch as a whole if it contains an unknown request, so never combine it with others. */
+    @Override
+    protected int maxRequestBatchSize(List<Request> requests) {
+        return requests.stream().anyMatch(SetCollectionRetention.class::isInstance)
+                ? 1 : super.maxRequestBatchSize(requests);
+    }
+
     @Override
     public List<SearchCollection> getSearchCollections() {
         return this.<GetSearchCollectionsResult>sendAndWait(new GetSearchCollections()).getSearchCollections();
+    }
+
+    @Override
+    public CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return this.<GetSearchCollectionsResult>send(new GetSearchCollections())
+                .thenApply(GetSearchCollectionsResult::getSearchCollections);
     }
 
     @Override
@@ -235,7 +248,8 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
     @Override
     public GetDocumentResult fetchModelDocument(GetDocument request) {
         return sendAndWait(new GetDocument(
-                request.getId(), request.getCollection(), true, request.isVerifyModelState(), request.isIncludeDocumentVersion()));
+                request.getId(), request.getCollection(), true, request.isVerifyModelState(),
+                request.isIncludeDocumentVersion(), request.isAllowMissingDocument()));
     }
 
     @Override
@@ -327,5 +341,12 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
         return sendCommand(request.getGuarantee() == Guarantee.DEFAULT
                 ? new CreateAuditTrail(request.getCollection(), request.getRetentionTimeInSeconds(),
                                        resolveGuarantee(Guarantee.DEFAULT)) : request);
+    }
+
+    @Override
+    public CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
+        return sendCommand(request.getGuarantee() == Guarantee.DEFAULT
+                ? new SetCollectionRetention(request.getCollection(), request.getRetentionTimeInSeconds(),
+                                             request.getModelTypes(), resolveGuarantee(Guarantee.DEFAULT)) : request);
     }
 }

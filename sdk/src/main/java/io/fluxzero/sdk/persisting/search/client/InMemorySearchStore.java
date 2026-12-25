@@ -54,6 +54,7 @@ import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchModelDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.common.api.search.constraints.AllConstraint;
 import io.fluxzero.common.api.search.constraints.AnyConstraint;
 import io.fluxzero.common.api.search.constraints.ContainsConstraint;
@@ -86,6 +87,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -144,6 +146,7 @@ public class InMemorySearchStore implements SearchClient {
     private final List<BiConsumer<String, List<SerializedMessage>>> monitors = new CopyOnWriteArrayList<>();
     private final Set<String> collections = ConcurrentHashMap.newKeySet();
     private final Set<String> auditTrails = ConcurrentHashMap.newKeySet();
+    private final Map<String, SetCollectionRetention> collectionRetentions = new ConcurrentHashMap<>();
 
     @Getter
     @Setter
@@ -195,6 +198,11 @@ public class InMemorySearchStore implements SearchClient {
     }
 
     @Override
+    public CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return CompletableFuture.completedFuture(getSearchCollections());
+    }
+
+    @Override
     public CompletableFuture<Void> index(List<SerializedDocument> documents, Guarantee guarantee, boolean ifNotExists) {
         Map<String, SerializedDocument> updates = documents.stream()
                 .map(d -> d.getCollectionSortKeys().isEmpty() ? d : d.toBuilder().collectionSortKeys(null).build())
@@ -208,6 +216,7 @@ public class InMemorySearchStore implements SearchClient {
                         key, nextDocumentIndex.incrementAndGet()));
         updates.values().stream().map(SerializedDocument::getCollection).forEach(collections::add);
         storeMessages(updates);
+        removeExpiredDocuments(updates.values());
         return CompletableFuture.completedFuture(null);
     }
 
@@ -486,6 +495,9 @@ public class InMemorySearchStore implements SearchClient {
                 ? version.head() : null;
         SerializedDocument document = head == null ? null
                 : documents.get(asIdentifier(request.getCollection(), request.getId()));
+        if (request.isAllowMissingDocument() && document == null && head != null && !head.isDeleted()) {
+            return new GetDocumentResult(request.getRequestId(), null, null, request.isVerifyModelState());
+        }
         if (request.isVerifyModelState() && version != null && !Objects.equals(version.proof(), of(document, head))) {
             throw new IllegalStateException("Model document body no longer matches its durable version: " + request.getId()
                                             + "; use a Model commit to update state, not an ordinary document write");
@@ -581,16 +593,16 @@ public class InMemorySearchStore implements SearchClient {
         if (isErasedModel(document.getId())) { return null; }
         DirectDocumentVersion version = modelDocumentVersions.get(key);
         SerializedDocument current = documents.get(key);
-        if (version == null) {
-            if (current != null || request.getExpectedProof() != null || !request.getExpectedHead().isHistoryComplete()) {
-                return null;
-            }
+        if (version != null && (version.projection()
+                || version.head().getStateIndex() > request.getExpectedHead().getStateIndex() || version.head().isDeleted()
+                || !Objects.equals(version.head().getModelType(), request.getExpectedHead().getModelType()))) { return null; }
+        if (current == null) {
+            // The source was never written or has been removed. It can be created from complete history.
+            if (request.getExpectedProof() != null || !request.getExpectedHead().isHistoryComplete()) { return null; }
         } else {
-            if (version.projection() || version.head().getStateIndex() > request.getExpectedHead().getStateIndex()
-                || version.head().isDeleted() || !Objects.equals(version.head().getModelType(), request.getExpectedHead().getModelType())
-                || !Objects.equals(version.proof(), of(current, version.head()))) { return null; }
+            if (version == null || !Objects.equals(version.proof(), of(current, version.head()))) { return null; }
             Long stored = modelStorageIndices.get(key);
-            if (current != null && version.head().equals(request.getExpectedHead()) && request.getCutoff() != null && stored != null && stored >= request.getCutoff()) {
+            if (version.head().equals(request.getExpectedHead()) && request.getCutoff() != null && stored != null && stored >= request.getCutoff()) {
                 return () -> { };
             }
             if (!Objects.equals(request.getExpectedProof(), version.proof())) { return null; }
@@ -601,6 +613,7 @@ public class InMemorySearchStore implements SearchClient {
         modelStorageIndices.put(key, System.currentTimeMillis() << 16);
         modelDocumentVersions.put(key, new DirectDocumentVersion(document.getCollection(), request.getExpectedHead(), document));
         Runnable publication = prepareMessages(Map.of(key, document));
+        removeExpiredDocuments(List.of(document));
         return () -> {
             modelSchemaInvalidation.accept(document.getId(), request.getExpectedHead().getModelType());
             publication.run();
@@ -979,8 +992,59 @@ public class InMemorySearchStore implements SearchClient {
         return CompletableFuture.completedFuture(null);
     }
 
+    /**
+     * Sets the retention time of a collection. Expired documents are removed immediately and on every later write to
+     * the collection.
+     */
+    @Override
+    public CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
+        if (request.getRetentionTimeInSeconds() == null) {
+            collectionRetentions.remove(request.getCollection());
+        } else {
+            collectionRetentions.put(request.getCollection(), request);
+            removeExpiredDocuments(request.getCollection());
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
+    private void removeExpiredDocuments(Collection<SerializedDocument> written) {
+        if (!collectionRetentions.isEmpty()) {
+            written.stream().map(SerializedDocument::getCollection).distinct().forEach(this::removeExpiredDocuments);
+        }
+    }
+
+    private void removeExpiredDocuments(String collection) {
+        SetCollectionRetention retention = collectionRetentions.get(collection);
+        if (retention == null) {
+            return;
+        }
+        long threshold = Fluxzero.currentTime().toEpochMilli()
+                         - TimeUnit.SECONDS.toMillis(retention.getRetentionTimeInSeconds());
+        var expired = documents.entrySet().stream().filter(entry -> {
+            SerializedDocument document = entry.getValue();
+            return collection.equals(document.getCollection()) && document.getEnd() != null
+                   && document.getEnd() < threshold && !holdsModelState(entry.getKey(), retention.getModelTypes());
+        }).map(Map.Entry::copyOf).toList();
+        expired.forEach(entry -> { // documents that are written again meanwhile are kept
+            String key = entry.getKey();
+            Long index = documentIndices.get(key);
+            Long storageIndex = modelStorageIndices.get(key);
+            if (documents.remove(key, entry.getValue())) {
+                documentIndices.remove(key, index);
+                modelStorageIndices.remove(key, storageIndex);
+            }
+        });
+    }
+
+    private boolean holdsModelState(String key, List<String> eventSourcedTypes) {
+        DirectDocumentVersion version = modelDocumentVersions.get(key);
+        return version != null && !version.projection() && !version.head().isDeleted()
+               && !(version.head().isHistoryComplete() && eventSourcedTypes.contains(version.head().getModelType()));
+    }
+
     @Override
     public CompletableFuture<Void> deleteCollection(String collection, Guarantee guarantee) {
+        collectionRetentions.remove(collection);
         truncateCollection(collection);
         return CompletableFuture.completedFuture(null);
     }
@@ -1157,9 +1221,12 @@ public class InMemorySearchStore implements SearchClient {
                     }
                 }
             }
-            return commit.stagesMigrationDocuments()
-                    ? () -> { }
-                    : prepareMessages(indexed);
+            if (commit.stagesMigrationDocuments()) {
+                return () -> { };
+            }
+            Runnable publication = prepareMessages(indexed);
+            removeExpiredDocuments(indexed.values());
+            return publication;
         }
     }
 
@@ -1340,8 +1407,13 @@ public class InMemorySearchStore implements SearchClient {
                 modelGraphProjectionStateIndices.put(
                         projectionKey,
                         stateIndex);
-                if (previous != null
-                    || !hasGraphTombstone(configuration.getCollection(), rootId)) {
+                // If only the document of the Model has been removed, for example by retention, its Graph cannot be
+                // updated and may hold data that has been erased since. It returns with the document.
+                DirectDocumentVersion source = modelDocumentVersions.get(
+                        asIdentifier(configuration.getRootCollection(), rootId));
+                boolean modelRemains = source != null && !source.projection() && !source.head().isDeleted();
+                if (!modelRemains && (previous != null
+                    || !hasGraphTombstone(configuration.getCollection(), rootId))) {
                     tombstones.add(asGraphTombstone(
                             rootId, configuration.getRootModelType(), stateIndex,
                             previous == null ? null

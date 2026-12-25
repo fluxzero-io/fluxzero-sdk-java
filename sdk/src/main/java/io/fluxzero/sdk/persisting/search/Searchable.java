@@ -91,4 +91,32 @@ public @interface Searchable {
      * to model data that is valid between two moments in time. If left empty, the start timestamp is also used as the end.
      */
     String endPath() default "";
+
+    /**
+     * How long documents in this type's {@link #collection()} are retained, as an ISO-8601 duration in days or smaller
+     * units, such as {@code "P7D"}. Documents are removed some time after their end timestamp is older than this
+     * duration. Documents without an end timestamp are kept, so set {@link #timestampPath()} or {@link #endPath()}, or
+     * pass timestamps when indexing. {@link DocumentStore} ignores these paths when a list of objects is indexed
+     * together with a collection name, or with {@code indexIfNotExists}.
+     * <p>
+     * This is shorthand for {@link DocumentStore#setRetentionTime(Object, java.time.Duration)}. Each application
+     * instance sends one value per collection and namespace: that of the first type written to its annotated
+     * collection, unless the instance already set a retention time for that collection explicitly. So types that share
+     * a collection should declare the same value. It is sent again after the instance deleted the collection. The last
+     * value set by any instance wins, so after a rolling deployment the old value may still apply. Set a longer
+     * retention time in code as well, once all old instances have stopped. Writing this type to another collection does
+     * not affect that collection. If the value is invalid or cannot be sent, an error is logged and it is not sent
+     * again until the application restarts.
+     * <p>
+     * If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured
+     * value does <em>not</em> disable retention. Use {@code "-"} to disable it.
+     * <p>
+     * The property {@code fluxzero.search.retention.<collection>}, ending with the exact name of the collection,
+     * replaces this value. It is sent on the first write of any type to that collection.
+     * <p>
+     * This value is ignored for a {@link io.fluxzero.sdk.tracking.handling.Stateful} handler, as removing its document
+     * removes the handler instance. For a {@link io.fluxzero.sdk.modeling.Model}, use
+     * {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} instead.
+     */
+    String retention() default "";
 }

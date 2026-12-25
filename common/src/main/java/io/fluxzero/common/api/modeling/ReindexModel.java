@@ -30,7 +30,7 @@ public class ReindexModel extends Request {
     @NonNull SerializedDocument document;
     /** Complete authoritative head at reconstruction time. */
     @NonNull ModelHeadState expectedHead;
-    /** Verified previous source proof, or null when creating a source from complete event history. */
+    /** Verified previous source proof, or null when creating an absent source from complete event history. */
     String expectedProof;
     /** Fixed consumer time cutoff, or null to refresh unconditionally. */
     Long cutoff;

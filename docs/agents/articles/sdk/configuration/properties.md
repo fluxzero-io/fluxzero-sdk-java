@@ -297,3 +297,7 @@ Absent/older defaults preserve replacement-only behavior. Explicit `AssertCurren
 Collection-value search uses threshold `2026.10.09` and override `fluxzero.search.collectionValues`
 (`FLUXZERO_SEARCH_COLLECTION_VALUES`). The override wins in either direction. Prepare indexed collections on a compatible
 Runtime before enabling it; see [search maintenance](../operations/search-maintenance.md).
+
+Retention and storage of a single search collection use `fluxzero.search.retention.<collection>` and
+`fluxzero.search.storage.<collection>`; see
+[settings per collection](../operations/search-maintenance.md#settings-per-collection-in-application-properties).

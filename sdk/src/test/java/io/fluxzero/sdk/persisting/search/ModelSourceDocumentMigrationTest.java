@@ -189,6 +189,49 @@ class ModelSourceDocumentMigrationTest {
         HiddenProject rewrite(HiddenProject project) { return project; }
     }
 
+    @org.junit.jupiter.api.Test
+    void removedSourceIsOnlySkippedIfTheEventsAreAuthoritative() {
+        TestFixture.create().registerCasters(new MoveName()).whenExecuting(fc -> {
+            seed(fc);
+            seedEventSourced(fc);
+            var project = removeSource(fc, "project", SOURCE);
+            assertThrows(IllegalStateException.class, () -> ModelSourceDocumentMigration.prepare(
+                    project, Project.class, SOURCE, fc.documentStore().getSerializer(), fc.client().getSearchClient()));
+
+            var eventSourced = removeSource(fc, "sourced", "sourced-nodes");
+            ModelSourceDocumentMigration.prepare(
+                    eventSourced, EventSourced.class, "sourced-nodes", fc.documentStore().getSerializer(),
+                    fc.client().getSearchClient()).finish(new EventSourced("sourced"));
+            assertTrue(fc.client().getSearchClient().fetch(new GetDocument("sourced", "sourced-nodes")).isEmpty());
+        }).expectNoErrors();
+    }
+
+    static io.fluxzero.sdk.common.serialization.DeserializingMessage removeSource(
+            Fluxzero fc, String id, String collection) {
+        var client = fc.client().getSearchClient();
+        var stored = client.fetchModelDocument(new GetDocument(id, collection, true, true)).getDocument();
+        client.delete(id, collection, Guarantee.STORED).join();
+        var message = new io.fluxzero.common.api.SerializedMessage(stored.getDocument(), Metadata.empty(), id, 0L);
+        return fc.serializer().deserializeMessages(java.util.stream.Stream.of(message),
+                io.fluxzero.common.MessageType.DOCUMENT, collection).findFirst().orElseThrow();
+    }
+
+    static void seedEventSourced(Fluxzero fc) {
+        var source = fc.documentStore().getSerializer().toDocument(
+                new EventSourced("sourced"), "sourced", "sourced-nodes", null, null, Metadata.empty());
+        var target = ModelCommitTarget.builder().modelId("sourced").modelType("EventSourced")
+                .expectedSequenceNumber(-1L).updateState(true)
+                .document(new ModelDocumentMutation("sourced-nodes", source))
+                .relationships(List.of()).aliases(List.of()).build();
+        fc.client().getEventStoreClient().commitModels(new CommitModels("seed-sourced", -1L, List.of("sourced"),
+                List.of(new ModelCommitStep(null, false, List.of(target))), ModelConflictPolicy.ACCEPT,
+                Guarantee.STORED, false)).join();
+    }
+
+    @Model(searchable = true, searchSettings = @io.fluxzero.sdk.modeling.SearchSettings(collection = "sourced-nodes"))
+    @Revision(1)
+    record EventSourced(@EntityId String id) {}
+
     private static void seed(Fluxzero fc) {
         seed(fc, fc.client());
     }
