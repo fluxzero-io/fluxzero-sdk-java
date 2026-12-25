@@ -4,14 +4,28 @@ Fluxzero derives automatic stable versions from Conventional Commits since the l
 The branch declares the active stable major in [`.github/release-major`](.github/release-major), while
 `.github/scripts/resolve-release-version.sh` is the executable owner of allowed branch/version combinations.
 
-## Before 2.0 GA
+## Release lines
 
-- `main` publishes the next stable 1.x update automatically after every accepted change.
-- `next/2.0` receives `main` regularly and is the integration branch for 2.0.
-- A milestone or release candidate is started manually from `next/2.0` with an explicit version such as
-  `2.0.0-M1` or `2.0.0-rc.11`.
-- Prereleases are published under their immutable Maven, GitHub and package-image version. The moving package tag is
-  `2.0-prerelease`; `latest`, the stable Javadoc destination and the public SDK-site signal remain untouched.
+- `main` is the active 2.x line. Every accepted change publishes the next stable 2.x version, except documentation-only pushes.
+- `1.x` is the maintenance line and publishes 1.x patches under its own workflow.
+
+Changes on `main` use `fix`, `perf`, `deps`, `revert`, `docs`, `chore` and `test` for a patch bump;
+`feat` takes precedence and produces a minor bump. Other commit types do not raise a detected patch bump.
+When no release-bearing type is present, the historical minor fallback remains. Both scoped and unscoped
+subjects are supported. A `!` subject or `BREAKING CHANGE:`/`BREAKING-CHANGE:` footer stops automatic
+publication within the declared major; make the major transition explicitly through `.github/release-major`.
+The first release of a newly declared major remains `<major>.0.0`. Existing tags on the current commit are reused
+for reruns. Prerelease tags and stable tags outside the current history do not select the base; a conflicting
+version already reserved elsewhere fails instead of overwriting it.
+
+For example, a fix after `2.1.0` produces `2.1.1`; a feature produces `2.2.0`.
+Explicit dispatch versions remain subject to the branch's major/prerelease restrictions. A non-documentation push to
+`1.x` publishes the next 1.x patch automatically; the `1.x` branch's own RELEASING.md owns that process. A fix
+that applies to both lines is merged to `main` first.
+
+## Historical 2.0 prereleases
+
+`next/2.0` was the integration branch until 2.0.0 and no longer receives changes. Its milestones and release candidates were each started manually with an explicit version; no new ones are published from it. Prereleases keep their immutable Maven, GitHub and package-image version; the moving package tag is `2.0-prerelease`. They never touch `latest`, the stable Javadoc destination or the public SDK-site signal.
 
 ### Release-candidate spelling
 
@@ -28,31 +42,6 @@ important for the transition: SemVer compares `RC.11` below the historical `RC10
 Existing `M1`/`RC1`-style tags and artifact paths remain immutable. The policy still accepts those spellings for
 historical reruns; do not rename them or alternate formats for future RCs. Exact dependency pins must use the
 published spelling, even when Maven considers two different version strings equivalent.
-
-Run the SDK milestone before the matching Runtime milestone so the Runtime can build from the immutable SDK tag.
-Normal changes flow from `main` to `next/2.0`; only deliberately selected 2.0 fixes flow back.
-
-## 2.0 GA
-
-1. Make sure the final 1.x release is green and `next/2.0` contains that exact `main` tip.
-2. Create and protect `1.x` from the final 1.x tip. It publishes maintenance patches under its own workflow.
-3. Merge `next/2.0`, including `.github/release-major` set to `2`, into `main`.
-4. The resulting `main` run publishes `2.0.0`, because no stable major-2 tag exists yet.
-5. Remove `next/2.0` only after the SDK and Runtime GA releases and downstream checks are green.
-
-Subsequent accepted changes on `main` use `fix`, `perf`, `deps`, `revert`, `docs`, `chore` and `test` for a patch bump;
-`feat` takes precedence and produces a minor bump. Other commit types do not raise a detected patch bump.
-When no release-bearing type is present, the historical minor fallback remains. Both scoped and unscoped
-subjects are supported. A `!` subject or `BREAKING CHANGE:`/`BREAKING-CHANGE:` footer stops automatic
-publication within the declared major; make the major transition explicitly through `.github/release-major`.
-The first release of a newly declared major remains `<major>.0.0`. Existing tags on the current commit are reused
-for reruns. Prerelease tags and stable tags outside the current history do not select the base; a conflicting
-version already reserved elsewhere fails instead of overwriting it.
-
-For example, a fix after `2.1.0` produces `2.1.1`; a feature produces `2.2.0`.
-Explicit dispatch versions remain subject to the branch's major/prerelease restrictions. A non-documentation push to
-`1.x` publishes the next 1.x patch automatically; the `1.x` branch's own RELEASING.md owns that process. Keep each
-maintenance repair on `main` as well when applicable.
 
 ## Documentation-only changes
 
