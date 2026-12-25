@@ -170,6 +170,10 @@ class LogHandler {
 Explicitly allows unauthenticated access. Useful for login or registration endpoints when a package-level
 `@RequiresUser` is active.
 
+An application annotation that directly carries `@RequiresUser`, `@ForbidsUser` or `@NoUserRequired` works like that
+annotation. When it carries several access rules, role annotations take precedence, then `@RequiresUser`,
+`@ForbidsUser` and `@NoUserRequired`.
+
 ---
 
 <a name="security-precedence"></a>
