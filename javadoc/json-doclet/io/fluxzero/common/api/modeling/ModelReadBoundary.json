@@ -359,7 +359,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Pins this selection while explicitly retaining or excluding active message-batch values. "
+    "documentation" : " Pins this selection while explicitly retaining or excluding active message-batch values.\n\n <p>A selection that may fall back to current state becomes the selected state itself. Requesting its event again\n could otherwise fall back to a newer state.</p>\n"
   }, {
     "name" : "state",
     "qualifiedName" : "io.fluxzero.common.api.modeling.ModelReadBoundary#state",

@@ -8,7 +8,7 @@
     "annotationType" : "lombok.extern.slf4j.Slf4j",
     "values" : {}
   } ],
-  "documentation" : " JwtVerifier provides functionality to verify the cryptographic signature of a JSON Web Token (JWT) and validate its\n claims.\n <p>\n This class relies on a JWKS (JSON Web Key Set) endpoint to resolve public keys used to verify the JWT signature. It\n supports the RS256 algorithm for signature verification.\n <p>\n The public keys are cached after being fetched from the JWKS endpoint to reduce network calls. They are refreshed\n after 15 minutes, or earlier when a token refers to an unknown key, but never more than once per minute. A fetch that\n takes longer than 10 seconds fails.\n <p>\n Cached keys remain usable while a refresh is running or after it failed, so an unavailable JWKS endpoint does not\n cause tokens with a known key to be rejected. This is limited to 24 hours after the last successful fetch: from then\n on tokens are rejected until the keys can be fetched again. A key that has been removed from the JWKS is no longer\n accepted after the first successful refresh.\n",
+  "documentation" : " JwtVerifier provides functionality to verify the cryptographic signature of a JSON Web Token (JWT) and validate its\n claims.\n <p>\n This class relies on a JWKS (JSON Web Key Set) endpoint to resolve public keys used to verify the JWT signature. It\n supports the RS256 algorithm for signature verification.\n <p>\n The public keys are cached after being fetched from the JWKS endpoint to reduce network calls. They are refreshed\n after 15 minutes, or earlier when a token refers to an unknown key, but never more than once per minute. A fetch that\n takes longer than 10 seconds fails.\n <p>\n Cached keys remain usable while a refresh is running or after it failed, so an unavailable JWKS endpoint does not\n cause tokens with a known key to be rejected. This is limited to 24 hours after the last successful fetch: from then\n on tokens are refused until the keys can be fetched again. A key that has been removed from the JWKS is no longer\n accepted after the first successful refresh.\n <p>\n Without any usable keys, for example while they are fetched for the first time or after that failed, nothing can be\n said about a token. Verification then fails with a {@link KeysUnavailableException} instead of a\n {@link SecurityException}.\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ ],
@@ -299,7 +299,7 @@
     } ],
     "thrownTypes" : [ "java.lang.Exception" ],
     "varArgs" : false,
-    "documentation" : " Resolves a public key by key identifier from the cached JWKS, refreshing stale keys and forcing another\n refresh on a miss. Throws {@link SecurityException} if the identifier remains unknown.\n <p>\n A cached key is returned without waiting for a refresh that is already running, and also if refreshing stale keys\n fails, provided that the last successful fetch was less than 24 hours ago. Otherwise, retrieval failures\n propagate.\n"
+    "documentation" : " Resolves a public key by key identifier from the cached JWKS, refreshing stale keys and forcing another\n refresh on a miss. Throws {@link SecurityException} if the identifier remains unknown, or\n {@link KeysUnavailableException} if there are no usable keys to compare it with.\n <p>\n A cached key is returned without waiting for a refresh that is already running, and also if refreshing stale keys\n fails, provided that the last successful fetch was less than 24 hours ago. Otherwise, retrieval failures\n propagate.\n"
   }, {
     "name" : "send",
     "qualifiedName" : "io.fluxzero.proxy.JwtVerifier#send",
@@ -369,5 +369,11 @@
       "annotationType" : "lombok.Value",
       "values" : {}
     } ]
+  }, {
+    "name" : "KeysUnavailableException",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$KeysUnavailableException",
+    "kind" : "class",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ]
   } ]
 }

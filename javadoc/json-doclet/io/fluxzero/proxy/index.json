@@ -60,6 +60,11 @@
     "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$JwtClaims",
     "kind" : "class"
   }, {
+    "file" : "JwtVerifier.KeysUnavailableException.json",
+    "name" : "JwtVerifier.KeysUnavailableException",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$KeysUnavailableException",
+    "kind" : "class"
+  }, {
     "file" : "NamespaceSelector.json",
     "name" : "NamespaceSelector",
     "qualifiedName" : "io.fluxzero.proxy.NamespaceSelector",

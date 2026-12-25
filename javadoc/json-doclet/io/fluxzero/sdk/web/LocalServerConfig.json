@@ -37,6 +37,20 @@
     } ],
     "documentation" : " The port number on which the local server should listen.\n <p>\n Required to forward web requests to the external server.\n",
     "constantValue" : null
+  }, {
+    "name" : "timeout",
+    "qualifiedName" : "io.fluxzero.sdk.web.LocalServerConfig.timeout",
+    "type" : "java.time.@lombok.NonNull Duration",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "lombok.Builder.Default",
+      "values" : {}
+    }, {
+      "annotationType" : "lombok.NonNull",
+      "values" : {}
+    } ],
+    "documentation" : " The maximum time to wait for the complete response of the local server.\n <p>\n A request that takes longer is cancelled and answered with status 504 (Gateway Timeout). Defaults to 200 seconds,\n which is also how long the Fluxzero proxy and {@code WebRequestGateway} wait for a response by default.\n <p>\n This does not limit how long a WebSocket stays open. Every socket message is forwarded as a request of its own, and\n the socket of the client is not closed if such a request takes too long.\n",
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "LocalServerConfig",

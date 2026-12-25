@@ -91,6 +91,17 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isUsable",
+    "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#isUsable",
+    "returnType" : "boolean",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "keys",
     "qualifiedName" : "io.fluxzero.proxy.JwtVerifier$CachedKeys#keys",
     "returnType" : "java.util.Map<java.lang.String,java.security.PublicKey>",

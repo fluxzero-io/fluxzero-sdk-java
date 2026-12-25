@@ -338,6 +338,22 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "injectedSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.injectedSelections",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : "The Models that the ids in the payload selected for an apply. ",
+    "constantValue" : null
+  }, {
+    "name" : "insideCheck",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.insideCheck",
+    "type" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "documentation" : "Whether an apply or assertion started this context to check another update. ",
+    "constantValue" : null
+  }, {
     "name" : "localValues",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt.localValues",
     "type" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.Entity<?>>",
@@ -1643,6 +1659,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "injectedAliasKey",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#injectedAliasKey",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Differs from every {@link #aliasLookupKey lookup key}, so a lookup never decides which Model is injected. "
+  }, {
     "name" : "injectedAliasReadProof",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#injectedAliasReadProof",
     "returnType" : "io.fluxzero.sdk.modeling.CommitAttempt.GraphReadProof",
@@ -1658,6 +1690,43 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "injectedBindings",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#injectedBindings",
+    "returnType" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "selections",
+      "type" : "java.util.Map<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Replay bindings of the injected Models. A Model that was selected by its own id needs none, but other payload ids\n with the same key must not decide for it either.\n"
+  }, {
+    "name" : "injectedSelection",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#injectedSelection",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "retainedSelections",
+      "type" : "java.util.Map<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "modelId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " The id of the Model that was injected for {@code modelId} when the event was applied, or null if the event did\n not retain it. It equals {@code modelId} if no Model was selected through an alias.\n"
   }, {
     "name" : "isAliasCreationTarget",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#isAliasCreationTarget",
@@ -2258,6 +2327,43 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "recordInjectedSelection",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#recordInjectedSelection",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "selections",
+      "type" : "java.util.Map<java.lang.String,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "payloadId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "selected",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "A later phase may find a Model that was still absent. Selections that contradict each other are not retained. "
+  }, {
+    "name" : "recordInjectedSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#recordInjectedSelections",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Records which Models the ids in the payload select for an apply: the id of the Model, or an empty id if the\n payload id may be an alias but selected nothing. Replay does not run the checks inside an apply.\n"
+  }, {
     "name" : "recordRead",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#recordRead",
     "returnType" : "io.fluxzero.sdk.modeling.Entity<?>",
@@ -2348,6 +2454,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : "Lazily supplies the durable erasure fence of the reconstruction that is applying this event. "
+  }, {
+    "name" : "replayedAliasSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#replayedAliasSelections",
+    "returnType" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The alias selections of the replayed event; empty if it has none. "
   }, {
     "name" : "replayedSelection",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#replayedSelection",
@@ -2551,6 +2668,22 @@
     "varArgs" : false,
     "documentation" : "Retains precommit stamps and deletion identities for graph reads in later substeps. "
   }, {
+    "name" : "retainedAliasSelections",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#retainedAliasSelections",
+    "returnType" : "java.util.Map<java.lang.String,java.lang.String>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "event",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Reads the alias selections retained with a stored event; empty if it has none. "
+  }, {
     "name" : "selectedModelsBeyond",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#selectedModelsBeyond",
     "returnType" : "boolean",
@@ -2566,6 +2699,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Whether this evaluation selected Models by alias or relationship, other than by the ancestry of its initial\n context. A commit can change such a selection without changing a Model that was read.\n"
+  }, {
+    "name" : "selectedOwner",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#selectedOwner",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "retained",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "primary",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "An empty owner, which is read as null, means that the lookup did not select a Model through an alias. "
   }, {
     "name" : "shareBoundary",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt#shareBoundary",
@@ -2836,8 +2990,8 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
-      "name" : "aliasBindings",
-      "type" : "java.lang.String",
+      "name" : "retainedSelections",
+      "type" : "java.util.Map<java.lang.String,java.lang.String>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
