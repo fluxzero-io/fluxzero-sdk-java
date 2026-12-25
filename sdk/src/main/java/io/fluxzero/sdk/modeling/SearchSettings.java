@@ -73,8 +73,9 @@ public @interface SearchSettings {
      * The value is sent when a Model of this type is first committed or reindexed. It follows the same rules as
      * {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: every application instance sends one value per
      * collection and namespace, the last value set wins, an empty value leaves the current setting in place, and
-     * {@code "-"} disables retention. An invalid value makes the Model itself invalid, unless it contains a property
-     * placeholder: then an error is logged and the current setting stays in place.
+     * {@code "-"} disables retention. The property {@code fluxzero.search.retention.<collection>} replaces this value
+     * too. An invalid value makes the Model itself invalid, unless it contains a property placeholder: then an error is
+     * logged and the current setting stays in place.
      */
     String retention() default "";
 }

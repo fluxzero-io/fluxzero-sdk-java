@@ -114,6 +114,34 @@ Rules for every collection:
 - If the annotated value is invalid or could not be sent, an error is logged and it is not sent again until a restart. A
   Model with an invalid value is rejected instead, unless that value contains a property placeholder.
 
+### Settings per collection in application properties
+
+Retention and the storage type can also be configured per collection, for example to use another value per environment:
+
+```properties
+fluxzero.search.retention.minutes=P30D
+fluxzero.search.storage.logins=auditTrail
+fluxzero.search.retention.logins=P365D
+```
+
+- The application that writes to the collection reads these through `ApplicationProperties`, so all its sources, their
+  precedence and encrypted values work. They apply in every namespace to which it writes.
+- The retention property replaces the annotated value, but not an explicit `setRetentionTime`. Each instance sends it
+  once, on the first write of any type to the collection, including `@Stateful` types and Models. The other rules above
+  apply to it as well. A blank property is ignored, and `"-"` disables retention. If the property is invalid, an error
+  is logged and the annotated value is not used either.
+- The storage type is `regular` (default) or `auditTrail`. It only affects a collection that does not exist yet: an
+  existing regular collection remains regular, and a warning is logged. The first write waits until the audit trail has
+  been created. It fails if that fails, if the value is invalid, or if the collection stores Models, Aggregates or
+  `@Stateful` handlers, because their documents have to be updated. Commits of Models ignore the storage type.
+- Changed properties have effect after a restart, also if they come from a watched file.
+- The property ends with the exact, case-sensitive collection name, whatever characters it contains. In a `.properties`
+  file, escape spaces, `:`, `=` and `\` with a backslash and write other characters than Latin-1 as `\uXXXX`:
+  `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes.
+- The conventional environment variable of `my-items` is `FLUXZERO_SEARCH_RETENTION_MY_ITEMS`. It also applies to
+  collections such as `my_items`, `myItems` and `My Items`, and overrides other sources. If an application has several
+  of these, use their exact names in a properties or JSON file instead: retention permanently deletes documents.
+
 ### Retention of Models
 
 A searchable, event-sourced Model can have retention too. Configure it with

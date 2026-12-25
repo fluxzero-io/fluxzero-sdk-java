@@ -111,6 +111,9 @@ public @interface Searchable {
      * If left empty, nothing is sent and the collection keeps its current setting: removing a previously configured
      * value does <em>not</em> disable retention. Use {@code "-"} to disable it.
      * <p>
+     * The property {@code fluxzero.search.retention.<collection>}, ending with the exact name of the collection,
+     * replaces this value. It is sent on the first write of any type to that collection.
+     * <p>
      * This value is ignored for a {@link io.fluxzero.sdk.tracking.handling.Stateful} handler, as removing its document
      * removes the handler instance. For a {@link io.fluxzero.sdk.modeling.Model}, use
      * {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} instead.

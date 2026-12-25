@@ -2180,7 +2180,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         .orElse(reindexProjectionCompletion) == GraphProjectionCompletion.AWAIT)
                 .map(EntityMetadata.GraphProjectionRoot::modelType).distinct().toList();
         awaited.forEach(type -> registerGraphProjection(type, false).join());
-        sendAnnotatedRetention(modelType, collection);
+        sendDeclaredRetention(modelType, collection);
         var searchClient = client.getSearchClient();
         DocumentSerializer documents = documentStore.getSerializer();
         var settings = metadata.rootConfiguration().orElseThrow();
@@ -2235,9 +2235,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         throw new EventSourcingException("Model changed repeatedly during reindex; retry: " + modelId);
     }
 
-    private void sendAnnotatedRetention(Class<?> modelType, String collection) {
+    private void sendDeclaredRetention(Class<?> modelType, String collection) {
         if (documentStore instanceof io.fluxzero.sdk.persisting.search.DefaultDocumentStore store) {
-            store.sendAnnotatedRetention(modelType, collection);
+            store.sendDeclaredRetention(modelType, collection);
         }
     }
 
@@ -2537,7 +2537,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
             prepared.changes.forEach((target, change) -> {
                 if (target.getDocument() != null && target.getDocument().getDocument() != null) {
-                    sendAnnotatedRetention(change.metadata().type(), target.getDocument().getCollection());
+                    sendDeclaredRetention(change.metadata().type(), target.getDocument().getCollection());
                 }
             });
             java.util.function.Consumer<CommitModelsResult> deadlineCompletion =

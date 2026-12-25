@@ -926,6 +926,22 @@ If the document has already expired, first disable or extend retention: it is ot
 projection remains searchable until something in it changes. Read the Javadoc of `SearchSettings.retention` before you
 combine this with graph handlers, or change the persistence of such a model.
 
+To use another value per environment, set the retention time in your
+[application properties](/docs/guides/configuration/application-properties). The property ends with the name of the
+collection and replaces the annotated value. You can also store a new collection as an audit trail this way:
+
+```properties
+fluxzero.search.retention.minutes=P30D
+fluxzero.search.storage.logins=auditTrail
+fluxzero.search.retention.logins=P365D
+```
+
+Any collection name works. In a `.properties` file, put a backslash before spaces, `:`, `=` and `\`, as in
+`fluxzero.search.retention.my\ items=P7D`. The environment variable `FLUXZERO_SEARCH_RETENTION_MY_ITEMS` applies to
+`my items`, but also to `my-items` and `myItems`, so use exact names in a file if your application has more than one of
+these.
+A regular collection that already exists cannot become an audit trail.
+
 The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
 to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not
 bring them back. During a rolling deployment, an old instance can still set its old value, so extend the retention time

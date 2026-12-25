@@ -17,6 +17,7 @@ package io.fluxzero.sdk.configuration;
 
 import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.application.ApplicationEnvironmentPropertiesSource;
 import io.fluxzero.common.application.ApplicationPropertiesSource;
 import io.fluxzero.common.application.DecryptingPropertySource;
@@ -44,6 +45,7 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Central utility for resolving configuration properties within a Fluxzero application.
@@ -243,6 +245,43 @@ public class ApplicationProperties {
         String configured = source.get(COLLECTION_VALUES_PROPERTY);
         return configured == null ? defaultsVersionAtLeast(source, COLLECTION_VALUES_DEFAULTS_VERSION)
                 : Boolean.parseBoolean(configured.trim());
+    }
+
+    /**
+     * Prefix of the retention time of a single search collection, followed by the exact name of that collection. For
+     * example {@code fluxzero.search.retention.minutes=P7D}, or {@code "-"} to disable retention. This replaces the
+     * retention time in annotations of types that are stored in the collection. Blank values are ignored.
+     * Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}.
+     */
+    public static final String COLLECTION_RETENTION_PROPERTY_PREFIX = "fluxzero.search.retention.";
+
+    /**
+     * Prefix of the storage type of a single search collection, followed by the exact name of that collection. For
+     * example {@code fluxzero.search.storage.logins=auditTrail}. The default is {@code regular}. This only has an effect
+     * on collections that do not exist yet. Blank values are ignored.
+     * Environment variable: {@code FLUXZERO_SEARCH_STORAGE_LOGINS}.
+     */
+    public static final String COLLECTION_STORAGE_PROPERTY_PREFIX = "fluxzero.search.storage.";
+
+    /** Returns the configured retention time of the given search collection, or {@code null} if there is none. */
+    public static String collectionRetention(String collection) {
+        return getNonBlankProperty(COLLECTION_RETENTION_PROPERTY_PREFIX + collection);
+    }
+
+    /** Returns the configured storage type of the given search collection, which is regular by default. */
+    public static SearchCollectionType collectionStorage(String collection) {
+        String name = COLLECTION_STORAGE_PROPERTY_PREFIX + collection;
+        String configured = getNonBlankProperty(name);
+        return configured == null ? SearchCollectionType.regular
+                : Stream.of(SearchCollectionType.regular, SearchCollectionType.auditTrail)
+                        .filter(type -> type.name().equalsIgnoreCase(configured)).findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Property `%s` must be regular or auditTrail".formatted(name)));
+    }
+
+    private static String getNonBlankProperty(String name) {
+        String value = getProperty(name);
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /** Property-aware Model identity selection override. Requires a Runtime advertising identity selection version 1. */

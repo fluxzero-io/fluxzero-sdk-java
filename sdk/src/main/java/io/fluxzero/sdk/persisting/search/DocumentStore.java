@@ -489,6 +489,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
 
     /**
      * Configures Fluxzero to use a search collection as a searchable audit trail with the given retention time and {@link Guarantee#DEFAULT}.
+     * This has no effect on an existing regular collection. The property
+     * {@code fluxzero.search.storage.<collection>=auditTrail} does the same before the first document is written.
      */
     CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime);
 
@@ -518,7 +520,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * type is passed. The documents of {@link io.fluxzero.sdk.tracking.handling.Stateful} handlers are removed like any
      * other, including those of active handlers. {@code null} is always accepted.
      * <p>
-     * Call this method when the application starts to override {@link Searchable#retention()}. The returned future fails
+     * Call this method when the application starts to override {@link Searchable#retention()} and the property
+     * {@code fluxzero.search.retention.<collection>}. The returned future fails
      * if the connected Runtime does not support collection retention, which requires Fluxzero Runtime 2.21.0 or later. A
      * value that could not be set is not replaced by the annotated one, so call this method again in that case.
      *

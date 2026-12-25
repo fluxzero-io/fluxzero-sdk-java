@@ -16,8 +16,12 @@
 package io.fluxzero.sdk.persisting.search;
 
 import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.api.search.CreateAuditTrail;
+import io.fluxzero.common.api.search.SearchCollection;
+import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
+import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
@@ -34,14 +38,21 @@ import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Stateful;
+import lombok.SneakyThrows;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
+import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -52,8 +63,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -336,9 +351,214 @@ class CollectionRetentionTest {
         when(client.getSearchClient()).thenReturn(searchClient);
         var store = new DefaultDocumentStore(client, new JacksonSerializer(), mock(LocalDocumentHandlerRegistry.class),
                                              "shop.");
-        store.sendAnnotatedRetention(Visit.class, Visit.class);
+        store.sendDeclaredRetention(Visit.class, store.determineCollection(Visit.class));
         assertEquals(List.of(store.determineCollection(Visit.class)),
                      sentRetentions().stream().map(Retention::collection).toList());
+    }
+
+    @Test
+    void propertyReplacesAnnotation() {
+        withProperties("""
+                fluxzero.search.retention.minutes=P30D
+                fluxzero.search.retention.hours=P90D
+                fluxzero.search.retention.disabled=
+                """, () -> {
+            subject.index("any type", "a", "hours").join();
+            subject.index(new Minute("a", now), "a", "hours").join();
+            subject.index(new Minute("a", now), "a", "minutes").join();
+            subject.index(new Disabled("a"), "a", "disabled").join();
+        });
+        assertEquals(List.of(retention("hours", Duration.ofDays(90), Guarantee.STORED),
+                             retention("minutes", Duration.ofDays(30), Guarantee.STORED),
+                             retention("disabled", null, Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void propertyDisablesAnnotatedRetention() {
+        withProperties("fluxzero.search.retention.minutes=-", () ->
+                subject.index(new Minute("a", now), "a", "minutes").join());
+        assertEquals(List.of(retention("minutes", null, Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void invalidPropertyLeavesTheCurrentRetention() {
+        withProperties("fluxzero.search.retention.minutes=30 days", () -> {
+            subject.index(new Minute("a", now), "a", "minutes").join();
+            subject.index(new Minute("b", now), "b", "minutes").join();
+        });
+        verify(searchClient, times(2)).index(anyList(), any(), anyBoolean());
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void unreadablePropertyLeavesTheCurrentRetention() {
+        withProperties(name -> {
+            throw new IllegalStateException("mock");
+        }, () -> ((DefaultDocumentStore) subject).sendDeclaredRetention(Minute.class, "minutes"));
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
+    void explicitRetentionTakesPrecedenceOverProperty() {
+        withProperties("fluxzero.search.retention.minutes=P30D", () -> {
+            subject.setRetentionTime("minutes", Duration.ofDays(90)).join();
+            subject.index(new Minute("a", now), "a", "minutes").join();
+        });
+        assertEquals(List.of(retention("minutes", Duration.ofDays(90), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void propertyReplacesAnnotationOfModel() {
+        String collection = subject.determineCollection(Visit.class);
+        TestFixture.create().withProperty("fluxzero.search.retention." + collection, "P30D").atFixedTime(now)
+                .givenCommands(new CreateVisit("old", now.minus(Duration.ofDays(31))))
+                .givenCommands(new CreateVisit("new", now.minus(Duration.ofDays(8))))
+                .whenApplying(fc -> Fluxzero.search(Visit.class).<Visit>fetchAll().stream().map(Visit::id).toList())
+                .expectResult(List.of("new"));
+    }
+
+    @Test
+    void propertiesSupportAnyCollectionName() {
+        var names = List.of("my-items", "Foo Bar", "a:b=c", "com.example/Outer$Inner", "$x", "#1", "100%", "${x}", "*",
+                            "back\\slash", "'quotes\"", "caf\u00e9 \ud83d\ude80", "retention.x");
+        withProperties("""
+                fluxzero.search.retention.my-items=P1D
+                fluxzero.search.retention.Foo\\ Bar=P2D
+                fluxzero.search.retention.a\\:b\\=c=P3D
+                fluxzero.search.retention.com.example/Outer$Inner=P4D
+                fluxzero.search.retention.$x=P5D
+                fluxzero.search.retention.#1=P6D
+                fluxzero.search.retention.100%=P7D
+                fluxzero.search.retention.${x}=P8D
+                fluxzero.search.retention.*=P9D
+                fluxzero.search.retention.back\\\\slash=P10D
+                fluxzero.search.retention.'quotes"=P11D
+                fluxzero.search.retention.caf\\u00e9\\ \\ud83d\\ude80=P12D
+                fluxzero.search.retention.retention.x=P13D
+                """, () -> names.forEach(name -> subject.index("any type", "a", name).join()));
+        assertEquals(IntStream.range(0, names.size()).mapToObj(
+                             i -> retention(names.get(i), Duration.ofDays(i + 1), Guarantee.STORED)).toList(),
+                     sentRetentions());
+    }
+
+    @Test
+    void collectionBecomesAuditTrailBeforeItsFirstDocumentIsWritten() {
+        var created = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenAnswer(invocation -> {
+            created.completeAsync(() -> {
+                verify(searchClient, never()).index(anyList(), any(), anyBoolean());
+                return null;
+            });
+            return created;
+        });
+        withProperties("""
+                fluxzero.search.storage.logins=auditTrail
+                fluxzero.search.retention.logins=P365D
+                fluxzero.search.storage.minutes=regular
+                """, () -> {
+            subject.index("login", "a", "logins").join();
+            subject.index("login", "b", "logins").join();
+            subject.index(new Unspecified("a"), "a", "minutes").join();
+        });
+        verify(searchClient).createAuditTrail(auditTrail("logins", null));
+        assertEquals(List.of(retention("logins", Duration.ofDays(365), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void collectionBecomesAuditTrailBeforeRetentionOrMove() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.move(any(), any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("""
+                fluxzero.search.storage.logins=audittrail
+                fluxzero.search.storage.archive=auditTrail
+                """, () -> {
+            subject.setRetentionTime("logins", Duration.ofDays(7)).join();
+            subject.moveDocument("a", "logins", "archive", Guarantee.STORED).join();
+        });
+        InOrder order = inOrder(searchClient);
+        order.verify(searchClient).createAuditTrail(auditTrail("logins", null));
+        order.verify(searchClient).setCollectionRetention(any());
+        order.verify(searchClient).createAuditTrail(auditTrail("archive", null));
+        order.verify(searchClient).move(any(), any(), any(), any());
+    }
+
+    @Test
+    void existingCollectionKeepsItsStorageType() {
+        when(searchClient.getSearchCollections()).thenReturn(List.of(
+                new SearchCollection("logins", SearchCollectionType.auditTrail),
+                new SearchCollection("minutes", SearchCollectionType.regular)));
+        withProperties("""
+                fluxzero.search.storage.logins=auditTrail
+                fluxzero.search.storage.minutes=auditTrail
+                """, () -> {
+            subject.index("login", "a", "logins").join();
+            subject.index(new Minute("a", now), "a", "minutes").join();
+        });
+        verify(searchClient, never()).createAuditTrail(any());
+        verify(searchClient, times(2)).index(anyList(), any(), anyBoolean());
+    }
+
+    @Test
+    void propertyDoesNotReplaceAuditTrailCreatedInCode() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
+            subject.createAuditTrail("logins", Duration.ofDays(1)).join();
+            subject.index("login", "a", "logins").join();
+        });
+        verify(searchClient).createAuditTrail(auditTrail("logins", 86400L));
+    }
+
+    @Test
+    void auditTrailIsTriedAgainAfterAFailureAndCreatedAgainAfterDeletion() {
+        when(searchClient.createAuditTrail(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("mock")))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
+            assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
+            verify(searchClient, never()).index(anyList(), any(), anyBoolean());
+            subject.index("login", "a", "logins").join();
+            subject.deleteCollection("logins").join();
+            subject.index("login", "a", "logins").join();
+        });
+        verify(searchClient, times(3)).createAuditTrail(any());
+    }
+
+    @Test
+    void auditTrailIsRejectedForDocumentsThatAreUpdatedOrIfInvalid() {
+        ((DefaultDocumentStore) subject).configureModelGraphSupport(
+                mock(ModelRepository.class), () -> List.of(Draft.class));
+        withProperties("""
+                fluxzero.search.storage.drafts=auditTrail
+                fluxzero.search.storage.handlers=auditTrail
+                fluxzero.search.storage.logins=unknown
+                """, () -> {
+            assertThrows(DocumentStoreException.class, () -> subject.index("text", "a", "drafts"));
+            assertThrows(DocumentStoreException.class,
+                         () -> subject.index(new SearchableFirst("a"), "a", SearchableFirst.class));
+            assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
+        });
+        verify(searchClient, never()).createAuditTrail(any());
+        verify(searchClient, never()).index(anyList(), any(), anyBoolean());
+    }
+
+    private static CreateAuditTrail auditTrail(String collection, Long retention) {
+        return argThat(request -> request.getCollection().equals(collection)
+                                  && Objects.equals(request.getRetentionTimeInSeconds(), retention));
+    }
+
+    @SneakyThrows
+    private static void withProperties(String text, Runnable task) {
+        Properties properties = new Properties();
+        properties.load(new ByteArrayInputStream(text.getBytes(StandardCharsets.ISO_8859_1)));
+        withProperties(properties::getProperty, task);
+    }
+
+    private static void withProperties(PropertySource source, Runnable task) {
+        Fluxzero fluxzero = mock(Fluxzero.class);
+        when(fluxzero.propertySource()).thenReturn(source);
+        doCallRealMethod().when(fluxzero).execute(any());
+        doCallRealMethod().when(fluxzero).apply(any());
+        fluxzero.execute(fc -> task.run());
     }
 
     @Test
