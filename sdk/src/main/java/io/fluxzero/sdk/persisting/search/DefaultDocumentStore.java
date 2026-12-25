@@ -488,7 +488,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime) {
         try {
             var target = CollectionSettings.Target.of(collection, determineCollection(collection));
-            return AsyncCompletionScope.register(getCollectionSettings().createAuditTrail(target, retentionTime));
+            return AsyncCompletionScope.register(getCollectionSettings().createAuditTrail(
+                    target, retentionTime, defaultGuarantee));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not create audit trail %s", collection), e);
         }
