@@ -130,7 +130,7 @@ Do not replace these lists with a standalone feature article, Highlights, or Git
 The generator's explicit size-limit fallback remains available for genuinely oversized histories.
 
 Put substantial feature explanations, examples and migration guidance inside the relevant item's expandable body.
-Essential upgrade warnings may also appear in the short opening so they remain visible with details collapsed.
+Essential upgrade warnings must also appear in the short opening so they remain visible with details collapsed.
 Preserve previous editorial corrections against the final tagged diff; blindly regenerating a release can restore
 superseded claims. Do not remove unrelated categories or commits while adding a feature explanation.
 
