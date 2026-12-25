@@ -70,7 +70,7 @@ Use `-Dtest.console.level=INFO` to include fixture lifecycle and diagnostic trac
 
 Tell us what changed and why. Add or update tests when behavior changes, and update the documentation when people need to use the SDK differently. Keeping a pull request focused usually makes review easier, but related cleanup is fine when it helps explain or complete the change.
 
-Coding agents should read [AGENTS.md](AGENTS.md) before making changes. It contains the repository structure, commands, and conventions.
+Coding agents should read [AGENTS.md](AGENTS.md) before making changes. It contains the delivery route, commands, and conventions.
 
 ## Review and releases
 
