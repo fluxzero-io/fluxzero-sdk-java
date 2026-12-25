@@ -619,16 +619,18 @@ final class ModelPipeline {
      */
     private Long missedCommit(CommitAttempt attempt, Throwable failure) {
         boolean nested = attempt.nestedCheckFailed();
-        if (!ModelBatchScope.canReevaluate(failure)
-            || attempt.defersBoundary() && !(nested && attempt.unverifiedBoundary())
-            || !(attempt.readResolver() instanceof CommitLoader loader)
-            || loader.provisionalBoundary == null) { return null; }
+        if (!ModelBatchScope.canReevaluate(failure)) { return null; }
+        // Only the initial state can be stale here: its boundary is verified before any other Model is read.
+        if (attempt.defersBoundary()) { return nested ? attempt.changedInitialState() : null; }
+        if (!(attempt.readResolver() instanceof CommitLoader loader) || loader.provisionalBoundary == null) {
+            return null;
+        }
         CommitAttempt initial = loader.initial;
         Set<String> reads = new LinkedHashSet<>(loader.commitEntities.keySet());
         reads.addAll(attempt.graphReadIds());
         // A Model that already moved past the boundary fails before its read is recorded.
-        boolean selected = failure instanceof CommitAttempt.ReadBoundaryConflict || repository.readMoved(failure)
-                           || attempt.selectedModelsBeyond(initial);
+        boolean selected = failure instanceof CommitAttempt.ReadBoundaryConflict || attempt.readMoved()
+                           || repository.readMoved(failure) || attempt.selectedModelsBeyond(initial);
         if (initial != null && !selected && !nested && reads.stream().allMatch(id -> initial.target(id) != null
                 || initial.ancestorReads() != null && initial.ancestorReads().modelTypes().containsKey(id))) {
             return null;
@@ -1454,7 +1456,7 @@ final class ModelPipeline {
         private boolean requiresStorageBoundary;
         /** The boundary of this evaluation when it can precede commits that had already completed. */
         private Long provisionalBoundary;
-        /** The cached context that established the provisional boundary, if any. */
+        /** The first context at the provisional boundary. */
         private CommitAttempt initial;
         private boolean assertionsOnly;
         private boolean durableOnly;
@@ -1549,8 +1551,9 @@ final class ModelPipeline {
                     context.withDeferredBoundary(() -> repository.verifyCurrentModelBoundary(
                             target.modelId(), prefetched.modelStateIndex));
                     deferredContext = context;
+                } else {
+                    provisional(context);
                 }
-                provisional(context);
                 commitEntities.put(target.modelId(), context.entity(target.modelId()));
                 return new ModelReducer.ResolvedSubstep(context, definition.reducer());
             }
@@ -1633,6 +1636,7 @@ final class ModelPipeline {
                 }
                 var head = stream.getHead();
                 if (head != null && head.getStateIndex() > selectedBoundary) {
+                    CommitAttempt.noteMovedRead();
                     throw new CommitAttempt.ReadBoundaryConflict(lookups.get(i), response.getStateIndex());
                 }
                 String owner = head == null ? null : head.getModelId();
@@ -1878,7 +1882,9 @@ final class ModelPipeline {
                                     resolution, boundary, stagedValues, !durableOnly);
             if (durableOnly) { loaded.durableReadsOnly(); }
             if (deferred) { deferredContext = loaded; }
-            if (boundary == null && (deferred || loaded.cachedBoundary())) { provisional(loaded); }
+            if (boundary == null && loaded.cachedBoundary()) { provisional(loaded); }
+            // A retry pins the provisional boundary before it loads anything.
+            else if (provisionalBoundary != null && initial == null) { initial = loaded; }
             if (boundary != null && loaded.readStateIndex() != boundary) {
                 if (!advanceIncompleteDocumentBoundary
                     || loaded.readStateIndex() < boundary) {

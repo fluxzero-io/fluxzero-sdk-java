@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -215,6 +216,29 @@ class ModelCommittedReadTest {
         fixture.whenCommand(new LinkByDocumentCheck("first", "document", 4)).expectSuccessfulResult();
     }
 
+    /** A document has no earlier state: the read at the cached boundary fails, and a rule can hide that failure. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleThatHidesAFailedReadSeesAJustCommittedDocument(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new PutDocument("document", 1));
+        try (Fluxzero other = otherInstance()) {
+            int version = 1;
+            for (boolean nested : new boolean[]{false, true}) {
+                for (boolean untyped : new boolean[]{false, true}) {
+                    // Moves the cached boundary past the version that the other instance replaces.
+                    fixture.givenCommands(new Link("first"));
+                    int next = ++version;
+                    other.apply(fc -> { Fluxzero.assertAndApply(new PutDocument("document", next)); return null; });
+                    fixture.whenCommand(new LinkByHiddenRead("first", "document", next, untyped, nested))
+                            .expectSuccessfulResult();
+                }
+            }
+            fixture.whenCommand(new LinkByHiddenRead("first", "document", 1, false, false))
+                    .expectExceptionalResult(IllegalCommandException.class);
+            assertEquals(8, links("first"));
+        }
+    }
+
     /** Also when the nested check depends on nothing but the changed Model. */
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void aNestedCheckSeesWhatAnotherInstanceChanged(boolean async) throws Exception {
@@ -286,6 +310,53 @@ class ModelCommittedReadTest {
                 fixture.whenCommand(command).expectSuccessfulResult();
             }
             assertEquals(4, links("first"));
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRefusalOnTheChangedModelAfterAConflictMakesNoRequest(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        try (Fluxzero other = otherInstance()) {
+            // The first commit of the other instance starts its own cache.
+            other.apply(fc -> { Fluxzero.assertAndApply(new AddCard("other")); return null; });
+            client.beforeCommit = () -> other.apply(fc -> { Fluxzero.assertAndApply(new Link("first")); return null; });
+            client.requests.clear();
+            assertRefused(new LinkUnlinked("first"));
+            assertEquals(0, Collections.frequency(client.requests, "updates"));
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aNestedCheckOfADocumentOnlyVerifiesThatDocument(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new PutDocument("document", 1));
+        for (int i = 0; i < 300; i++) { fixture.givenCommands(new AddCard("card" + i)); }
+        // More commits than one request returns do not cause another evaluation.
+        for (String documentId : List.of("document", "missing")) {
+            checks.set(0);
+            client.requests.clear();
+            assertRefused(new RaiseDocumentByCheck(documentId, 2));
+            assertEquals(1, checks.get());
+            assertEquals(0, Collections.frequency(client.requests, "updates"));
+        }
+        fixture.whenCommand(new RaiseDocumentByCheck("document", 1)).expectSuccessfulResult();
+        try (Fluxzero other = otherInstance()) {
+            other.apply(fc -> { Fluxzero.assertAndApply(new PutDocument("document", 5)); return null; });
+            fixture.whenCommand(new RaiseDocumentByCheck("document", 5)).expectSuccessfulResult();
+        }
+    }
+
+    /** A command on a parent that children protect only verifies its cached value when it reads another Model. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aNestedCheckOfAProtectedParentSeesWhatAnotherInstanceChanged(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new PutShelf("shelf", 1), new AddBook("book", "shelf"));
+        assertRefused(new RaiseShelfByCheck("shelf", 2));
+        try (Fluxzero other = otherInstance()) {
+            other.apply(fc -> { Fluxzero.assertAndApply(new PutShelf("shelf", 5)); return null; });
+            client.requests.clear();
+            fixture.whenCommand(new RaiseShelfByCheck("shelf", 5)).expectSuccessfulResult();
+            assertEquals(0, Collections.frequency(client.requests, "updates"));
         }
     }
 
@@ -371,6 +442,59 @@ class ModelCommittedReadTest {
         @AssertLegal void check(Document document) { require(document.version() == version); }
     }
 
+    record LinkByHiddenRead(String cardId, String documentId, int version, boolean untyped, boolean nested) {
+        @AssertLegal void check() {
+            HiddenRead read = new HiddenRead(documentId, version, untyped);
+            if (nested) { Fluxzero.assertLegal(read); } else { read.check(); }
+        }
+        @Apply Card apply(Card card) { return card.link(); }
+    }
+
+    record HiddenRead(String readId, int version, boolean untyped) {
+        @AssertLegal void check() {
+            Object value;
+            try {
+                value = untyped ? Fluxzero.loadEntity((Object) readId).get()
+                        : Fluxzero.loadModel(readId, Document.class).get();
+            } catch (RuntimeException failure) {
+                throw new IllegalCommandException("Refused");
+            }
+            require(value instanceof Document document && document.version() == version);
+        }
+    }
+
+    record RaiseDocumentByCheck(String documentId, int version) {
+        @AssertLegal void check() { Fluxzero.assertLegal(new CheckVersion(documentId, version)); }
+        @Apply Document apply(@Nullable Document current) { return new Document(documentId, version + 1); }
+    }
+
+    record CheckVersion(String documentId, int version) {
+        @AssertLegal void check(@Nullable Document document) {
+            require(document != null && document.version() == version);
+        }
+    }
+
+    @Model(searchable = false)
+    record Shelf(@EntityId String shelfId, int version) {}
+
+    @Model(searchable = false)
+    record Book(@EntityId String bookId, @Parent(value = Shelf.class, preventParentDeletion = true) String shelfId) {}
+
+    record PutShelf(String shelfId, int version) {
+        @Apply Shelf apply(@Nullable Shelf current) { return new Shelf(shelfId, version); }
+    }
+
+    record AddBook(String bookId, String shelfId) { @Apply Book apply() { return new Book(bookId, shelfId); } }
+
+    record RaiseShelfByCheck(String shelfId, int version) {
+        @AssertLegal void check() { Fluxzero.assertLegal(new CheckShelf(shelfId, version)); }
+        @Apply Shelf apply(Shelf current) { return new Shelf(shelfId, version + 1); }
+    }
+
+    record CheckShelf(String shelfId, int version) {
+        @AssertLegal void check(Shelf shelf) { require(shelf.version() == version); }
+    }
+
     record LinkIfLinkedByCheck(String cardId) {
         @AssertLegal void check() { Fluxzero.assertLegal(new CheckLinked(cardId)); }
         @Apply Card apply(Card card) { return card.link(); }
@@ -404,6 +528,11 @@ class ModelCommittedReadTest {
 
     record Refuse(String cardId) {
         @AssertLegal void check(Card card) { require(card.links() < 0); }
+        @Apply Card apply(Card card) { return card.link(); }
+    }
+
+    record LinkUnlinked(String cardId) {
+        @AssertLegal void check(Card card) { require(card.links() == 0); }
         @Apply Card apply(Card card) { return card.link(); }
     }
 

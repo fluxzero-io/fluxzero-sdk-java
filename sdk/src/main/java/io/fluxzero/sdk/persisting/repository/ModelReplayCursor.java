@@ -38,6 +38,7 @@ import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.modeling.ModelRelationshipQueries;
 import io.fluxzero.sdk.common.ThreadLocalContext;
+import io.fluxzero.sdk.common.exception.ServiceException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownTypeStrategy;
@@ -296,7 +297,13 @@ final class ModelReplayCursor {
             ModelReadBoundary boundary,
             Supplier<T> reader,
             Predicate<T> exactBoundary) {
-        T response = reader.get();
+        T response;
+        try {
+            response = reader.get();
+        } catch (Throwable failure) {
+            if (readMoved(failure)) { CommitAttempt.noteMovedRead(); }
+            throw failure;
+        }
         if (!awaitMissingEventBoundary(
                 boundary, exactBoundary.test(response))) {
             return response;
@@ -1614,6 +1621,7 @@ final class ModelReplayCursor {
                                   modelId, historicalHead,
                                   requestedStateIndex, documentHead));
             this.stateIndex = stateIndex;
+            CommitAttempt.noteMovedRead();
         }
     }
 
@@ -2875,6 +2883,15 @@ final class ModelReplayCursor {
         }
     }
 
+    /** Whether a read failed because its Model can no longer be read at the requested boundary. */
+    static boolean readMoved(Throwable failure) {
+        // A client or the application can have wrapped the failure. The limit guards against a circular chain.
+        return Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(100)
+                .anyMatch(cause -> cause instanceof GraphBoundaryMovedException
+                        || cause instanceof IncompleteDocumentBoundaryException
+                        || cause instanceof ServiceException service && service.getModelHistoryUnavailable() != null);
+    }
+
     static final class GraphBoundaryMovedException extends EventSourcingException {
         final String documentModelId;
 
@@ -2885,6 +2902,7 @@ final class ModelReplayCursor {
         private GraphBoundaryMovedException(String message, String documentModelId) {
             super(message);
             this.documentModelId = documentModelId;
+            CommitAttempt.noteMovedRead();
         }
     }
 

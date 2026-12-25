@@ -189,6 +189,7 @@ public final class CommitAttempt {
         identityReads = null;
         deferredBoundary = null;
         nestedCheckFailed = false;
+        readMoved = false;
         failedPreparationReads = null;
         cascadeRootIds = Set.of();
         deadlineUpdates = List.of();
@@ -1548,9 +1549,22 @@ public final class CommitAttempt {
     /** Whether this evaluation establishes its boundary at the storage before it reads a further Model. */
     boolean defersBoundary() { return deferredBoundary != null; }
 
-    /** Whether nothing required the deferred boundary yet, so that the initial state is all that was read. */
-    boolean unverifiedBoundary() {
-        return deferredBoundary != null && deferredBoundary.verification != null && deferredBoundary.failure == null;
+    /**
+     * Returns the current state index when the initial state is all that was read and has changed at the storage, or
+     * {@code null} when it has not, when its boundary was already established or when the storage cannot tell.
+     */
+    Long changedInitialState() {
+        if (deferredBoundary == null || deferredBoundary.verification == null || deferredBoundary.failure != null) {
+            return null;
+        }
+        try {
+            deferredBoundary.verify();
+            return null;
+        } catch (ReadBoundaryConflict conflict) {
+            return conflict.conflict().getCurrentStateIndex();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     private boolean nestedCheckFailed;
@@ -1559,6 +1573,19 @@ public final class CommitAttempt {
     void failNestedCheck() { (graphReadOwner == null ? this : graphReadOwner).nestedCheckFailed = true; }
 
     boolean nestedCheckFailed() { return nestedCheckFailed; }
+
+    private boolean readMoved;
+
+    /**
+     * Notes on the active mutation, if any, that a Model was committed after its read boundary and can no longer be
+     * read there. Application code can hide the failure of that read, for example behind an error of its own.
+     */
+    public static void noteMovedRead() {
+        CommitAttempt context = graphInvocation.get();
+        if (context != null) { (context.graphReadOwner == null ? context : context.graphReadOwner).readMoved = true; }
+    }
+
+    boolean readMoved() { return readMoved; }
 
     /** The Models read through a Graph or the repository, besides those that the loader resolved. */
     synchronized Set<String> graphReadIds() {

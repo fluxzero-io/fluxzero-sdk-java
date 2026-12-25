@@ -109,8 +109,9 @@ The same rule can inject `Graph<Product>` and check `get()`. A returned validati
 reads too. Independent calls made outside a mutation remain read-only checks, not reservations of future writes.
 
 If Product changes after a successful read but before commit, RETRY reevaluates and rejects an inactive Product;
-FAIL reports the conflict. A cached starting state is allowed. An assertion that already rejects is final: no
-freshness request or retry is made merely to see whether newer state might permit it.
+FAIL reports the conflict. A cached starting state is allowed. A rejection on the injected starting state
+alone is final. A rejection after reading other Models is evaluated once more if a commit that the cache had not seen
+can have changed them.
 
 ## Read boundaries are not interchangeable
 
