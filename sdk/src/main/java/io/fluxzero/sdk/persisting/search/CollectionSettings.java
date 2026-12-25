@@ -104,18 +104,25 @@ final class CollectionSettings {
                 : afterPreparing(Set.of(target), ignored -> retention, Set.of(), operation);
     }
 
-    /** Creates an audit trail for the application. Writes that follow are sent after it, like for a declared one. */
-    CompletableFuture<Void> createAuditTrail(CreateAuditTrail request) {
-        if (request.getRetentionTimeInSeconds() != null) {
-            markExplicit(request.getCollection());
+    /**
+     * Creates an audit trail for the application. Writes that follow are sent after it, like for a declared one.
+     *
+     * @param retentionTime a retention time that the declared one never replaces, or {@code null} to use that one
+     */
+    CompletableFuture<Void> createAuditTrail(Target target, Duration retentionTime) {
+        String collection = target.collection();
+        var request = new CreateAuditTrail(collection, retentionTime == null ? getUnsentRetentionTime(target)
+                : (Long) retentionTime.getSeconds(), Guarantee.STORED);
+        if (retentionTime != null) {
+            markExplicit(collection);
         }
         synchronized (preparations) {
             CompletableFuture<Void> result = preparations
-                    .getOrDefault(request.getCollection(), CompletableFuture.completedFuture(null))
+                    .getOrDefault(collection, CompletableFuture.completedFuture(null))
                     .handle((ignored, error) -> null)
                     .thenCompose(ignored -> store.getSearchClient().createAuditTrail(request));
-            preparations.put(request.getCollection(), result);
-            return result;
+            preparations.put(collection, result);
+            return result.copy(); // later writes do not depend on what the application does with its future
         }
     }
 
@@ -199,14 +206,14 @@ final class CollectionSettings {
 
     private CompletableFuture<Void> createAuditTrailIfAbsent(Target target, Long retentionInSeconds) {
         String collection = target.collection();
-        Stream.concat(Stream.ofNullable(target.type()), store.getModelTypes().stream())
+        var mutableType = Stream.concat(Stream.ofNullable(target.type()), store.getModelTypes().stream())
                 .filter(type -> isStateful(type) || EntityMetadata.of(type).rootConfiguration().isPresent()
-                                                    && isStoredIn(collection, type))
-                .findFirst().ifPresent(type -> {
-                    throw new IllegalArgumentException(
-                            "Collection %s cannot be an audit trail: its documents of %s have to be updated"
-                                    .formatted(collection, type.getName()));
-                });
+                                                    && isStoredIn(collection, type)).findFirst();
+        if (mutableType.isPresent()) {
+            log.error("Collection {} is configured as an audit trail, but remains a regular collection, because its "
+                      + "documents of {} have to be updated.", collection, mutableType.get());
+            return CompletableFuture.completedFuture(null);
+        }
         // The retention time also determines the size of the partitions, so it is not left to a later request.
         var request = new CreateAuditTrail(collection, retentionInSeconds, Guarantee.STORED);
         return store.getSearchClient().getSearchCollectionsAsync().thenCompose(collections -> {

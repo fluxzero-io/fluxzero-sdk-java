@@ -742,24 +742,51 @@ class CollectionRetentionTest {
     }
 
     @Test
-    void auditTrailIsRejectedForDocumentsThatAreUpdatedOrIfInvalid() {
+    void documentsThatAreUpdatedRemainInARegularCollection() {
         ((DefaultDocumentStore) subject).configureModelGraphSupport(
                 mock(ModelRepository.class), () -> List.of(Draft.class));
         withProperties("""
                 fluxzero.search.storage.drafts=auditTrail
                 fluxzero.search.storage.handlers=auditTrail
-                fluxzero.search.storage.logins=unknown
+                fluxzero.search.storage.states=auditTrail
+                fluxzero.search.storage.Total=auditTrail
                 """, () -> {
-            assertThrows(DocumentStoreException.class, () -> subject.index("text", "a", "drafts"));
-            assertThrows(DocumentStoreException.class,
-                         () -> subject.index(new SearchableFirst("a"), "a", SearchableFirst.class));
-            var serialized = subject.getSerializer().toDocument(new SearchableFirst("a"), "a", "handlers", now, now);
-            assertThrows(DocumentStoreException.class, () -> subject.bulkUpdate(
-                    List.of(IndexDocument.fromDocument(serialized)), Guarantee.STORED));
-            assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
+            subject.index("text", "a", "drafts").join();
+            subject.index(new SearchableFirst("a"), "a", SearchableFirst.class).join();
+            subject.index(new Total("a"), "a", Total.class).join();
+            var serialized = subject.getSerializer().toDocument(new SearchableFirst("a"), "a", "states", now, now);
+            subject.bulkUpdate(List.of(IndexDocument.fromDocument(serialized)), Guarantee.STORED).join();
         });
         verify(searchClient, never()).createAuditTrail(any());
+        verify(searchClient, times(3)).index(anyList(), any(), anyBoolean());
+        verify(searchClient).bulkUpdate(any(), any());
+    }
+
+    @Test
+    void writesFailAsLongAsTheStoragePropertyIsInvalid() {
+        withProperties("fluxzero.search.storage.logins=unknown", () -> {
+            assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
+            assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
+        });
         verify(searchClient, never()).index(anyList(), any(), anyBoolean());
+    }
+
+    @Test
+    void auditTrailCreatedInCodeWithoutRetentionUsesTheProperty() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.retention.logins=P7D", () -> subject.createAuditTrail("logins", null).join());
+        verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(7).getSeconds()));
+    }
+
+    @Test
+    void writesDoNotDependOnTheFutureOfTheApplication() {
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        subject.createAuditTrail("logins", null).cancel(true);
+        var write = subject.index("login", "a", "logins");
+        verify(searchClient, never()).index(anyList(), any(), anyBoolean());
+        creation.complete(null);
+        write.join();
     }
 
     private static CreateAuditTrail auditTrail(String collection, Long retention) {

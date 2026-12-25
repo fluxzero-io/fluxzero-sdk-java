@@ -250,7 +250,8 @@ public class ApplicationProperties {
     /**
      * Prefix of the retention time of a single search collection, followed by the exact name of that collection. For
      * example {@code fluxzero.search.retention.minutes=P7D}, or {@code "-"} to disable retention. This replaces the
-     * retention time in annotations of types that are stored in the collection. Blank values are ignored.
+     * retention time in annotations of types that are stored in the collection. A blank value counts as not configured,
+     * but also hides values from sources with a lower precedence.
      * Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}. Like any property in Spring Boot, it can also
      * apply to a collection whose name only differs in case or punctuation.
      */
@@ -259,8 +260,9 @@ public class ApplicationProperties {
     /**
      * Prefix of the storage type of a single search collection, followed by the exact name of that collection. For
      * example {@code fluxzero.search.storage.logins=auditTrail}. The default is {@code regular}. This only has an effect
-     * on collections that do not exist yet. The first write fails if the value is invalid, or if its documents have to
-     * be updated, like those of Models, Aggregates and stateful handlers. Blank values are ignored.
+     * on collections that do not exist yet. It is ignored if the documents have to be updated, like those of Models,
+     * Aggregates and stateful handlers. Writes fail as long as the value is invalid. A blank value counts as not
+     * configured.
      * Environment variable: {@code FLUXZERO_SEARCH_STORAGE_LOGINS}.
      */
     public static final String COLLECTION_STORAGE_PROPERTY_PREFIX = "fluxzero.search.storage.";

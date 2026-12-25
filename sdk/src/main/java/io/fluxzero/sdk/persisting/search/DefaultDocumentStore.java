@@ -19,7 +19,6 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.search.BulkUpdate;
 import io.fluxzero.common.api.search.Constraint;
-import io.fluxzero.common.api.search.CreateAuditTrail;
 import io.fluxzero.common.api.search.DocumentStats;
 import io.fluxzero.common.api.search.DocumentUpdate;
 import io.fluxzero.common.api.search.FacetStats;
@@ -487,10 +486,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime) {
         try {
-            String name = determineCollection(collection);
-            CreateAuditTrail request = new CreateAuditTrail(
-                    name, retentionTime == null ? null : retentionTime.getSeconds(), defaultGuarantee);
-            return AsyncCompletionScope.register(getCollectionSettings().createAuditTrail(request));
+            var target = new CollectionSettings.Target(
+                    determineCollection(collection), ReflectionUtils.ifClass(collection));
+            return AsyncCompletionScope.register(getCollectionSettings().createAuditTrail(target, retentionTime));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not create audit trail %s", collection), e);
         }

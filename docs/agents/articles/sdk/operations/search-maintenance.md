@@ -129,18 +129,19 @@ fluxzero.search.retention.logins=P365D
   precedence and encrypted values work. They apply in every namespace to which it writes.
 - The retention property replaces the annotated value, but not a value that the instance has already set in code, with
   `setRetentionTime` or `createAuditTrail`. Each instance sends it once, on the first write of any type to the
-  collection, including `@Stateful` types and Models. The other rules above apply to it as well. A blank property is
-  ignored, and `"-"` disables retention. If the property is invalid, an error is logged and the annotated value is not
-  used either.
+  collection, including `@Stateful` types and Models. The other rules above apply to it as well. `"-"` disables
+  retention. A blank value counts as not configured, but also hides values from sources with a lower precedence. If the
+  property is invalid, an error is logged and the annotated value is not used either.
 - The storage type is `regular` (default) or `auditTrail`. It only affects a collection that does not exist yet: an
   existing regular collection remains regular, and a warning is logged. The first operations are sent in their original
-  order once the audit trail has been created, so await them before closing the application. Writes fail if that fails
-  or if the value is invalid. The first write also fails if its document is an Aggregate or a `@Stateful` handler, or if
-  the collection stores Models, because those documents have to be updated. Do not store them in it later either.
-  Commits of Models ignore the storage type. This needs Fluxzero Runtime 1.60 or later.
+  order once the audit trail has been created, so await them before closing the application. Writes fail if that fails,
+  and as long as the value is invalid. This needs Fluxzero Runtime 1.60 or later.
+- Documents of Models, Aggregates and `@Stateful` handlers have to be updated, so they cannot be stored in an audit
+  trail. If they are in the first write to a collection, or if it stores Models, an error is logged and the collection
+  becomes a regular one. Do not write them to an audit trail later either.
 - Do not use `auditTrail` for a collection to which documents are moved: documents of a regular collection cannot be
   moved there. After deleting an audit trail, await the deletion and restart the other instances before writing to it
-  again. That would otherwise create a regular collection.
+  again. That would otherwise create a regular collection. Awaiting is only sufficient with default guarantee `STORED`.
 - Changed properties have effect after a restart, also if they come from a watched file.
 - The property ends with the exact, case-sensitive collection name, whatever characters it contains. In a `.properties`
   file, escape spaces, `:`, `=` and `\` with a backslash and write all non-ASCII characters as `\uXXXX`:
