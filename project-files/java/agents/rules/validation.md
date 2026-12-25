@@ -149,6 +149,7 @@ An annotation on a package automatically covers all classes within it and its su
 To silently skip a handler without throwing an error if the user lacks permissions, combine security annotations with
 `throwIfUnauthorized = false` on the authorization annotation. A denied handler is skipped so another eligible
 handler can respond. A denied payload skips all handlers and produces no response, including no successful `null`.
+A streamed web request body is only checked at invocation, where a denial fails with an exception.
 Authorization is rechecked per request and before invocation, including asynchronous handling. Negative role checks
 require an authenticated caller; an empty negative-role list silently skips anonymous callers.
 

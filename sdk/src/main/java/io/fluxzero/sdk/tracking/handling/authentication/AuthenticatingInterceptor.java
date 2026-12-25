@@ -174,6 +174,28 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
         return true;
     }
 
+    /**
+     * Resolves the sender of a message while its handlers are being selected. The provider is asked once for all
+     * candidates, such as the instances of a stateful handler. Invocation always resolves the user again.
+     * @hidden
+     */
+    public User resolveSender(DeserializingMessage message) {
+        if (message.getContext(RefreshableUser.class).isPresent()) {
+            return getCurrentUser(message); // refreshed at most once per message
+        }
+        User activeUser = User.getCurrent();
+        var known = message.getContext(SelectionSender.class).orElse(null);
+        // Copies share their context, but may identify another sender.
+        if (known == null || known.message() != message || known.activeUser() != activeUser) {
+            known = new SelectionSender(message, activeUser, getCurrentUser(message));
+            message.putContext(SelectionSender.class, known);
+        }
+        return known.user();
+    }
+
+    private record SelectionSender(DeserializingMessage message, User activeUser, User user) {
+    }
+
     protected User getCurrentUser(DeserializingMessage m) {
         return getAuthorizingUser(m);
     }
