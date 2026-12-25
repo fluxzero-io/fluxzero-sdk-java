@@ -259,8 +259,8 @@ public class ApplicationProperties {
     /**
      * Prefix of the storage type of a single search collection, followed by the exact name of that collection. For
      * example {@code fluxzero.search.storage.logins=auditTrail}. The default is {@code regular}. This only has an effect
-     * on collections that do not exist yet. Writes fail if the value is invalid, or if the documents have to be updated,
-     * like those of Models, Aggregates and stateful handlers. Blank values are ignored.
+     * on collections that do not exist yet. The first write fails if the value is invalid, or if its documents have to
+     * be updated, like those of Models, Aggregates and stateful handlers. Blank values are ignored.
      * Environment variable: {@code FLUXZERO_SEARCH_STORAGE_LOGINS}.
      */
     public static final String COLLECTION_STORAGE_PROPERTY_PREFIX = "fluxzero.search.storage.";

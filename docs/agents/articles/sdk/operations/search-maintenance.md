@@ -133,10 +133,11 @@ fluxzero.search.retention.logins=P365D
   ignored, and `"-"` disables retention. If the property is invalid, an error is logged and the annotated value is not
   used either.
 - The storage type is `regular` (default) or `auditTrail`. It only affects a collection that does not exist yet: an
-  existing regular collection remains regular, and a warning is logged. The first writes are sent in their original
-  order once the audit trail has been created. They fail if that fails, if the value is invalid, or if the collection
-  stores Models, Aggregates or `@Stateful` handlers, because their documents have to be updated. Commits of Models
-  ignore the storage type. This needs Fluxzero Runtime 1.60 or later.
+  existing regular collection remains regular, and a warning is logged. The first operations are sent in their original
+  order once the audit trail has been created, so await them before closing the application. Writes fail if that fails
+  or if the value is invalid. The first write also fails if its document is an Aggregate or a `@Stateful` handler, or if
+  the collection stores Models, because those documents have to be updated. Do not store them in it later either.
+  Commits of Models ignore the storage type. This needs Fluxzero Runtime 1.60 or later.
 - Do not use `auditTrail` for a collection to which documents are moved: documents of a regular collection cannot be
   moved there. After deleting an audit trail, await the deletion and restart the other instances before writing to it
   again. That would otherwise create a regular collection.

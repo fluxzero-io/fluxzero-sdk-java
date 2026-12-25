@@ -491,7 +491,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * Configures Fluxzero to use a search collection as a searchable audit trail with the given retention time and {@link Guarantee#DEFAULT}.
      * This has no effect on an existing regular collection. The property
      * {@code fluxzero.search.storage.<collection>=auditTrail} does the same before the first document is written.
-     * A retention time that is passed here is not replaced by one in a property or annotation.
+     * A retention time that is passed here is not replaced by one in a property or annotation. Writes that follow
+     * immediately are sent after the audit trail has been created, and fail if that fails.
      */
     CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime);
 

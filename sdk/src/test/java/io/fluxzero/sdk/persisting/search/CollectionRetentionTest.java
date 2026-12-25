@@ -20,6 +20,7 @@ import io.fluxzero.common.api.search.CreateAuditTrail;
 import io.fluxzero.common.api.search.SearchCollection;
 import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.api.search.SetCollectionRetention;
+import io.fluxzero.common.api.search.bulkupdate.DeleteDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.sdk.Fluxzero;
@@ -63,9 +64,11 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -570,6 +573,79 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void otherOperationsDoNotOvertakeWritesThatWaitForTheAuditTrail() {
+        var creation = new CompletableFuture<Void>();
+        var done = CompletableFuture.<Void>completedFuture(null);
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        when(searchClient.delete(any(), any(), any())).thenReturn(done);
+        when(searchClient.delete(any(), any(), anyInt())).thenReturn(done);
+        when(searchClient.move(any(), any(), any(), any())).thenReturn(done);
+        when(searchClient.move(any(), any(), any())).thenReturn(done);
+        subject.createAuditTrail("logins", null);
+        subject.index("login", "a", "logins");
+        subject.deleteDocument("a", "logins");
+        subject.bulkUpdate(List.of(new DeleteDocument("a", "logins")), Guarantee.STORED);
+        subject.moveDocument("a", "logins", "archive");
+        subject.search("logins").move("archive");
+        subject.search("logins").delete();
+        subject.setRetentionTime("logins", null);
+        var last = subject.deleteCollection("logins");
+        subject.deleteDocument("a", "others").join();
+        verify(searchClient, never()).deleteCollection(any(), any());
+        creation.complete(null);
+        last.join();
+        InOrder order = inOrder(searchClient);
+        order.verify(searchClient).createAuditTrail(any());
+        order.verify(searchClient).delete(any(), eq("others"), any());
+        order.verify(searchClient).index(anyList(), any(), anyBoolean());
+        order.verify(searchClient).delete(any(), eq("logins"), any());
+        order.verify(searchClient).bulkUpdate(any(), any());
+        order.verify(searchClient).move(any(), any(), any(), any());
+        order.verify(searchClient).move(any(), any(), any());
+        order.verify(searchClient).delete(any(), any(), anyInt());
+        order.verify(searchClient).setCollectionRetention(any());
+        order.verify(searchClient).deleteCollection(any(), any());
+    }
+
+    @Test
+    void deletionStillFollowsAFailedAuditTrailWhichIsTriedAgainAfterwards() {
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenReturn(creation)
+                .thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.delete(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
+            var write = subject.index("login", "a", "logins");
+            var deletion = subject.deleteDocument("a", "logins");
+            creation.completeExceptionally(new IllegalStateException("mock"));
+            assertTrue(write.isCompletedExceptionally());
+            deletion.join();
+            subject.index("login", "a", "logins").join();
+        });
+        verify(searchClient, times(2)).createAuditTrail(any());
+    }
+
+    @Test
+    void retentionCanBeDisabledRegardlessOfTheStorageProperty() {
+        withProperties("fluxzero.search.storage.logins=unknown",
+                       () -> subject.setRetentionTime("logins", null).join());
+        assertEquals(List.of(retention("logins", null, Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void firstTypeInAListDeterminesTheRetention() {
+        subject.index(List.of(new SharedWeek("a"), new SharedMonth("b")), "shared").join();
+        assertEquals(List.of(retention("shared", Duration.ofDays(7), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void serializedDocumentWithoutTypeIsStored() {
+        var document = subject.getSerializer().toDocument("text", "a", "texts", now, now);
+        subject.bulkUpdate(List.of(IndexDocument.fromDocument(document.withData(
+                () -> document.getDocument().withType(null)))), Guarantee.STORED).join();
+        verify(searchClient).bulkUpdate(any(), any());
+    }
+
+    @Test
     void failedWriteDoesNotFailTheOnesThatFollow() {
         var creation = new CompletableFuture<Void>();
         when(searchClient.createAuditTrail(any())).thenReturn(creation);
@@ -832,6 +908,14 @@ class CollectionRetentionTest {
     @Stateful
     @Searchable(collection = "handlers", retention = "P7D")
     record StatefulFirst(@EntityId String id) {
+    }
+
+    @Searchable(collection = "shared", retention = "P7D")
+    record SharedWeek(@EntityId String id) {
+    }
+
+    @Searchable(collection = "shared", retention = "P30D")
+    record SharedMonth(@EntityId String id) {
     }
 
     @Stateful

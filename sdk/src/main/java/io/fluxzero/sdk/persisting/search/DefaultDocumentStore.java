@@ -70,6 +70,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -85,9 +86,9 @@ import java.util.stream.Stream;
 
 import static java.lang.String.format;
 import static java.util.function.UnaryOperator.identity;
+import static java.util.stream.Collectors.toCollection;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toMap;
-import static java.util.stream.Collectors.toSet;
 
 @Slf4j
 public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> implements DocumentStore, HasLocalHandlers {
@@ -261,20 +262,21 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 return CompletableFuture.completedFuture(null);
             }
             Set<CollectionSettings.Target> targets = new LinkedHashSet<>();
+            Set<String> deletedFrom = new HashSet<>();
             updates.forEach(update -> {
                 switch (update) {
                     case IndexDocument u -> targets.add(writeTarget(
                             u.getObject(), determineCollection(u.getCollection())));
                     case IndexDocumentIfNotExists u -> targets.add(writeTarget(
                             u.getObject(), determineCollection(u.getCollection())));
-                    default -> { }
+                    default -> deletedFrom.add(determineCollection(update.getCollection()));
                 }
             });
             var actions = updates.stream().map(this::serializeAction)
                     .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()), identity(), (a, b) -> b))
                     .values();
             return AsyncCompletionScope.register(getCollectionSettings().write(
-                    targets, () -> getSearchClient().bulkUpdate(actions, resolveGuarantee(guarantee))));
+                    targets, deletedFrom, () -> getSearchClient().bulkUpdate(actions, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException("Could not apply batch of search actions", e);
         }
@@ -446,7 +448,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> deleteDocument(Object id, Object collection, Guarantee guarantee) {
         try {
-            return AsyncCompletionScope.register(getSearchClient().delete(id.toString(), determineCollection(collection), resolveGuarantee(guarantee)));
+            String name = determineCollection(collection);
+            return AsyncCompletionScope.register(getCollectionSettings().follow(
+                    Set.of(name), () -> getSearchClient().delete(id.toString(), name, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not delete document %s from collection %s", id, collection),
                                              e);
@@ -459,7 +463,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         try {
             String source = determineCollection(collection), target = determineCollection(targetCollection);
             return AsyncCompletionScope.register(getCollectionSettings().write(
-                    Set.of(new CollectionSettings.Target(target, null)),
+                    Set.of(new CollectionSettings.Target(target, null)), Set.of(source),
                     () -> getSearchClient().move(id.toString(), source, target, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException(format(
@@ -472,7 +476,8 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public CompletableFuture<Void> deleteCollection(Object collection) {
         try {
             String name = determineCollection(collection);
-            return AsyncCompletionScope.register(getSearchClient().deleteCollection(name, defaultGuarantee)
+            return AsyncCompletionScope.register(getCollectionSettings().follow(
+                    Set.of(name), () -> getSearchClient().deleteCollection(name, defaultGuarantee))
                                                          .thenRun(() -> getCollectionSettings().reset(name)));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not delete collection %s", collection), e);
@@ -511,14 +516,15 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     }
 
     private static Set<CollectionSettings.Target> writeTargets(Collection<?> objects, String collection) {
-        return objects.stream().map(object -> writeTarget(object, collection)).collect(toSet());
+        return objects.stream().map(object -> writeTarget(object, collection)).collect(toCollection(LinkedHashSet::new));
     }
 
     private static CollectionSettings.Target writeTarget(Object object, String collection) {
         return new CollectionSettings.Target(collection, switch (object) {
             case null -> null;
             case Entity<?> entity -> entity.type();
-            case SerializedDocument document -> ReflectionUtils.classForName(document.getDocument().getType(), null);
+            case SerializedDocument document -> document.getDocument().getType() == null ? null
+                    : ReflectionUtils.classForName(document.getDocument().getType(), null);
             default -> object.getClass();
         });
     }
@@ -924,8 +930,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         @Override
         public CompletableFuture<Void> delete(int batchSize, Guarantee guarantee) {
             requireOrdinarySearch("bulk delete");
-            return AsyncCompletionScope.register(getSearchClient().delete(
-                    buildQuery(), resolveGuarantee(guarantee), batchSize));
+            SearchQuery query = buildQuery();
+            return AsyncCompletionScope.register(getCollectionSettings().follow(
+                    query.getCollections(),
+                    () -> getSearchClient().delete(query, resolveGuarantee(guarantee), batchSize)));
         }
 
         @Override
@@ -934,7 +942,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             String target = determineCollection(targetCollection);
             SearchQuery query = buildQuery();
             return AsyncCompletionScope.register(getCollectionSettings().write(
-                    Set.of(new CollectionSettings.Target(target, null)),
+                    Set.of(new CollectionSettings.Target(target, null)), query.getCollections(),
                     () -> getSearchClient().move(query, target, defaultGuarantee)));
         }
 

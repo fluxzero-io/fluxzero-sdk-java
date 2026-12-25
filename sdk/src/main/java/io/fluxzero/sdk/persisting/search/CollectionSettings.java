@@ -31,6 +31,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,20 +74,37 @@ final class CollectionSettings {
 
     /** Performs a write after the declared settings of its collections have been applied. */
     CompletableFuture<Void> write(Set<Target> targets, Supplier<CompletableFuture<Void>> write) {
-        return afterPreparing(targets, this::getUnsentRetentionTime, () -> {
+        return write(targets, Set.of(), write);
+    }
+
+    /**
+     * Performs a write that also removes documents.
+     *
+     * @param sources the collections from which documents are removed, see {@link #follow}
+     */
+    CompletableFuture<Void> write(Set<Target> targets, Collection<String> sources,
+                                  Supplier<CompletableFuture<Void>> write) {
+        return afterPreparing(targets, this::getUnsentRetentionTime, sources, () -> {
             targets.forEach(this::sendDeclaredRetention);
             return write.get();
         });
     }
 
+    /** Performs an operation that does not apply declared settings, after earlier writes to the same collections. */
+    CompletableFuture<Void> follow(Collection<String> collections, Supplier<CompletableFuture<Void>> operation) {
+        return afterPreparing(Set.of(), this::getUnsentRetentionTime, collections, operation);
+    }
+
     /** Sets a retention time that the declared one never replaces, also if this fails. */
     CompletableFuture<Void> setRetentionTime(Target target, SetCollectionRetention request) {
         markExplicit(target.collection());
-        return afterPreparing(Set.of(target), ignored -> request.getRetentionTimeInSeconds(),
-                              () -> store.getSearchClient().setCollectionRetention(request));
+        Long retention = request.getRetentionTimeInSeconds();
+        Supplier<CompletableFuture<Void>> operation = () -> store.getSearchClient().setCollectionRetention(request);
+        return retention == null ? follow(Set.of(target.collection()), operation)
+                : afterPreparing(Set.of(target), ignored -> retention, Set.of(), operation);
     }
 
-    /** Creates an audit trail for the application. Writes that follow wait for it, like for a declared one. */
+    /** Creates an audit trail for the application. Writes that follow are sent after it, like for a declared one. */
     CompletableFuture<Void> createAuditTrail(CreateAuditTrail request) {
         if (request.getRetentionTimeInSeconds() != null) {
             markExplicit(request.getCollection());
@@ -101,7 +121,7 @@ final class CollectionSettings {
 
     /** Applies the declared settings again on the next write, since a deleted collection has lost its settings. */
     void reset(String collection) {
-        preparations.remove(collection);
+        preparations.computeIfPresent(collection, (name, preparation) -> preparation.isDone() ? null : preparation);
         configuredRetentions.remove(collection, RetentionSource.DECLARED);
     }
 
@@ -114,27 +134,50 @@ final class CollectionSettings {
     /**
      * Performs an operation right away, unless one of its collections first has to become an audit trail. It then
      * follows without blocking the caller, which may be a thread that is needed to receive the results of the Runtime.
-     * Operations on the same collection are sent in the order in which they arrived. They fail if the audit trail could
-     * not be created, because the collection would otherwise become a regular one. The next operation tries it again.
+     * Operations on the same collection are sent in the order in which they arrived.
+     *
+     * @param targets collections to which documents are written. The operation fails if one of them could not become an
+     *                audit trail, because it would otherwise become a regular collection. The next write tries a
+     *                declared audit trail again
+     * @param others  other collections of which only earlier operations have to be sent first
      */
     private CompletableFuture<Void> afterPreparing(Set<Target> targets, Function<Target, Long> retentionInSeconds,
+                                                   Collection<String> others,
                                                    Supplier<CompletableFuture<Void>> operation) {
-        if (!targets.stream().allMatch(target -> isReady(preparations.get(target.collection())))) {
-            synchronized (preparations) {
-                CompletableFuture<Void> ready = CompletableFuture.allOf(
-                        targets.stream().map(target -> prepare(target, retentionInSeconds))
-                                .toArray(CompletableFuture<?>[]::new));
-                if (!isReady(ready)) {
-                    Supplier<CompletableFuture<Void>> inContext = ThreadLocalContext.capture().wrap(operation);
-                    CompletableFuture<CompletableFuture<Void>> sent = ready.thenApply(ignored -> inContext.get());
-                    CompletableFuture<Void> next =
-                            ready.thenCombine(sent.handle((result, error) -> null), (first, second) -> null);
-                    targets.forEach(target -> preparations.put(target.collection(), next));
-                    return sent.thenCompose(Function.identity());
+        if (targets.stream().allMatch(target -> isReady(preparations.get(target.collection())))
+            && others.stream().noneMatch(collection -> isPending(preparations.get(collection)))) {
+            return operation.get();
+        }
+        synchronized (preparations) {
+            Map<String, CompletableFuture<Void>> current = new HashMap<>();
+            List<CompletableFuture<?>> required = new ArrayList<>();
+            others.forEach(collection -> {
+                CompletableFuture<Void> preparation = preparations.get(collection);
+                if (isPending(preparation)) {
+                    current.put(collection, preparation);
+                    required.add(preparation.handle((ignored, error) -> null));
                 }
+            });
+            targets.forEach(target -> {
+                CompletableFuture<Void> preparation = prepare(target, retentionInSeconds);
+                current.put(target.collection(), preparation);
+                required.add(preparation);
+            });
+            CompletableFuture<Void> ready = CompletableFuture.allOf(required.toArray(CompletableFuture<?>[]::new));
+            if (!isReady(ready)) {
+                Supplier<CompletableFuture<Void>> inContext = ThreadLocalContext.capture().wrap(operation);
+                CompletableFuture<CompletableFuture<Void>> sent = ready.thenApply(ignored -> inContext.get());
+                CompletableFuture<Void> handled = sent.handle((ignored, error) -> null);
+                current.forEach((collection, preparation) -> preparations.put(
+                        collection, preparation.thenCombine(handled, (first, second) -> null)));
+                return sent.thenCompose(Function.identity());
             }
         }
         return operation.get();
+    }
+
+    private static boolean isPending(CompletableFuture<Void> preparation) {
+        return preparation != null && !preparation.isDone();
     }
 
     private static boolean isReady(CompletableFuture<Void> preparation) {
