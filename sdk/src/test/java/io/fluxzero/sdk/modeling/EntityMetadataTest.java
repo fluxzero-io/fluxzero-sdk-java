@@ -313,7 +313,8 @@ class EntityMetadataTest {
         expectedConfiguration.removeAll(Set.of("searchSettings", "searchable", "name", "persistence"));
         expectedConfiguration.add("materializeGraph");
         expectedConfiguration.addAll(Set.of(
-                "eventSourced", "directDocument", "publicDocument", "collection", "timestampPath", "endPath"));
+                "eventSourced", "directDocument", "publicDocument", "collection", "timestampPath", "endPath",
+                "retention"));
         assertEquals(expectedConfiguration, configurationSettings);
     }
 

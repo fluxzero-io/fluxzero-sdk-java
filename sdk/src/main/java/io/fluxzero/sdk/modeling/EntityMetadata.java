@@ -46,7 +46,9 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -1038,7 +1040,21 @@ public final class EntityMetadata {
         }
         boolean eventSourced = persistence.contains(ModelPersistence.EVENT_SOURCED);
         boolean storesDocument = persistence.contains(ModelPersistence.DOCUMENT);
+        String retention = annotation.searchSettings().retention();
+        if (!retention.isEmpty() && !retention.contains("$")) {
+            try {
+                parseRetention(retention);
+            } catch (IllegalArgumentException e) {
+                throw invalid("Invalid @SearchSettings.retention on %s. %s".formatted(type.getName(), e.getMessage()));
+            }
+        }
         if (!eventSourced) {
+            if (!List.of("", "-").contains(retention)) {
+                throw invalid(("@SearchSettings.retention on %s requires event-sourced persistence. If it was set "
+                               + "before, first disable it in a separate deployment and reindex the Models "
+                               + "without a document")
+                                      .formatted(type.getName()));
+            }
             if (annotation.ignoreUnknownEvents()) {
                 throw invalid("@Model.ignoreUnknownEvents on %s requires event-sourced persistence"
                                       .formatted(type.getName()));
@@ -1817,6 +1833,26 @@ public final class EntityMetadata {
     }
 
     /**
+     * Parses a declared retention time, returning {@code null} if it disables retention.
+     */
+    public static Duration parseRetention(String value) {
+        if (value.equals("-")) {
+            return null;
+        }
+        try {
+            Duration result = Duration.parse(value);
+            if (result.getSeconds() >= 1) {
+                return result;
+            }
+        } catch (DateTimeParseException ignored) {
+            // reported below
+        }
+        throw new IllegalArgumentException(
+                "Search retention should be an ISO-8601 duration of at least one second, in days or smaller units, "
+                + "or \"-\": " + value);
+    }
+
+    /**
      * Aggregate-neutral persistence settings of an explicitly annotated root.
      */
     public record RootConfiguration(
@@ -1839,7 +1875,8 @@ public final class EntityMetadata {
             GraphProjection graphProjection,
             String collection,
             String timestampPath,
-            String endPath) {
+            String endPath,
+            String retention) {
 
         String resolvedCollection(Class<?> type) {
             return resolvedCollection(type, ApplicationProperties.getProperty(
@@ -1870,7 +1907,7 @@ public final class EntityMetadata {
                     storesDocument, annotation.searchable(),
                     annotation.graphProjection().mode() != GraphProjectionMode.NONE, annotation.graphProjection(),
                     annotation.searchSettings().collection(), annotation.searchSettings().timestampPath(),
-                    annotation.searchSettings().endPath());
+                    annotation.searchSettings().endPath(), annotation.searchSettings().retention());
         }
 
         static RootConfiguration aggregate(Aggregate annotation) {
@@ -1882,7 +1919,7 @@ public final class EntityMetadata {
                     annotation.eventPublication(), annotation.publicationStrategy(),
                     annotation.searchable(), annotation.searchable(), false, null,
                     annotation.collection(), annotation.timestampPath(),
-                    annotation.endPath());
+                    annotation.endPath(), "");
         }
 
         /** Resolves root and handler-level transition settings without retaining either annotation shape. */
@@ -1921,7 +1958,7 @@ public final class EntityMetadata {
                     kind, conflictPolicy, automaticHandling, eventSourced, ignoreUnknownEvents,
                     snapshotPeriod, maxSnapshotCount, cached, cachingDepth, checkpointPeriod, commitPolicy,
                     eventPublication, publicationStrategy, directDocument, publicDocument, materializeGraph,
-                    graphProjection, collection, timestampPath, endPath);
+                    graphProjection, collection, timestampPath, endPath, retention);
         }
 
         /** Resolves the shared periodic snapshot policy for this persisted root. */

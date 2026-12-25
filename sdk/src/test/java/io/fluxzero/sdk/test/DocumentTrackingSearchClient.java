@@ -37,6 +37,7 @@ import io.fluxzero.common.api.search.SearchModelDocuments;
 import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.sdk.persisting.search.SearchHit;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import lombok.RequiredArgsConstructor;
@@ -64,6 +65,11 @@ class DocumentTrackingSearchClient implements SearchClient {
     @Override
     public List<SearchCollection> getSearchCollections() {
         return delegate.getSearchCollections();
+    }
+
+    @Override
+    public CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return delegate.getSearchCollectionsAsync();
     }
 
     @Override
@@ -253,6 +259,11 @@ class DocumentTrackingSearchClient implements SearchClient {
     @Override
     public CompletableFuture<Void> createAuditTrail(CreateAuditTrail request) {
         return delegate.createAuditTrail(request);
+    }
+
+    @Override
+    public CompletableFuture<Void> setCollectionRetention(SetCollectionRetention request) {
+        return delegate.setCollectionRetention(request);
     }
 
     @Override

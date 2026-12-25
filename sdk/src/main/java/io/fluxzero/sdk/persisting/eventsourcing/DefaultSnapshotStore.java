@@ -48,7 +48,7 @@ import static java.lang.String.format;
 @Slf4j
 @AllArgsConstructor
 public class DefaultSnapshotStore extends AbstractNamespaced<SnapshotStore> implements SnapshotStore {
-    static final String SNAPSHOT_COLLECTION = "$snapshots";
+    public static final String SNAPSHOT_COLLECTION = "$snapshots";
 
     private final DocumentStore documentStore;
     private final Serializer serializer;

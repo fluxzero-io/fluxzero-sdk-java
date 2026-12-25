@@ -3050,7 +3050,7 @@ Choose the following boundaries independently, then configure the places where t
 | `@Model` | An independent state, persistence and lifecycle boundary. |
 | `@Parent` | A directed relationship to another Model. `pathInParent` opts the edge into composition, `propagateSearch` gates inherited search, `validateAncestors` gates inherited assertions, and `deleteOnParentDeletion` controls lifecycle ownership. `required`, `maxChildren`, and `preventParentDeletion` are SDK validation shorthands. It also declares ownership for scheduled payloads. |
 | `@GraphProperty` | A serialized value derived from the current node or its typed ancestor Graphs. Its optional `value` sets the JSON property name. |
-| `@SearchSettings` | Per-node search collection, temporal paths and descendant scope, nested in `@Model(searchSettings = ...)`. |
+| `@SearchSettings` | Per-node search collection, temporal paths, retention and descendant scope, nested in `@Model(searchSettings = ...)`. |
 | `@GraphProjection` | Settings for the complete materialized view, nested in `@Model(graphProjection = ...)`. |
 | `@GraphPathOverride` | A projection-local replacement of a relationship path; does not change the domain relation. |
 | `@EntityId`, `@Alias` | Primary and alternative identity, including prefixes and scoped identity. |
@@ -3132,7 +3132,7 @@ must be unique across independent Models. An alias is not another Model or anoth
 
 | Configuration | Settings and defaults |
 | --- | --- |
-| `@SearchSettings` | `includeDescendants = true`; blank collection derives an internal type-isolated name; optional `timestampPath` and `endPath` select node document time fields. |
+| `@SearchSettings` | `includeDescendants = true`; blank collection derives an internal type-isolated name; optional `timestampPath` and `endPath` select node document time fields; optional `retention` removes old search documents of event-sourced Models. |
 | `@GraphProjection` | `mode = NONE` by default: no complete Graph is stored and searchable nodes are composed live. ASYNC materializes a complete Graph without normally waiting; AWAIT materializes it and waits for affected updates. Blank collection derives the Graph collection; `pathOverrides = {}` leaves canonical paths unchanged. |
 | `@GraphPathOverride` | Required `path` and `projectionPath`: replace a canonical path in this Graph search view, both live and stored. |
 

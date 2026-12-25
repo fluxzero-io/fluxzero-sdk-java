@@ -2183,10 +2183,14 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         .orElse(reindexProjectionCompletion) == GraphProjectionCompletion.AWAIT)
                 .map(EntityMetadata.GraphProjectionRoot::modelType).distinct().toList();
         awaited.forEach(type -> registerGraphProjection(type, false).join());
+        sendDeclaredRetention(modelType, collection);
         var searchClient = client.getSearchClient();
         DocumentSerializer documents = documentStore.getSerializer();
+        var settings = metadata.rootConfiguration().orElseThrow();
         for (int attempt = 0; attempt < 8; attempt++) {
-            var source = searchClient.fetchModelDocument(new GetDocument(modelId, collection, true, true));
+            // A removed document can only be restored if the events are authoritative.
+            var source = searchClient.fetchModelDocument(
+                    new GetDocument(modelId, collection, true, true).withAllowMissingDocument(settings.eventSourced()));
             if (!source.isModelStateVerified()) {
                 throw new UnsupportedOperationException("Reindex requires verified Model source support");
             }
@@ -2203,11 +2207,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (source.getModelHead() != null
                 && source.getModelHead().getStateIndex() > expected.getStateIndex()) { continue; }
             // Bypass both historical handler boundaries and uncommitted batch overlays.
+            // This fails if the document is missing and the stored history is incomplete.
             Entity<?> current = loadDurable(modelId, modelType, ModelReadBoundary.at(expected.getStateIndex()), null);
             if (current.isEmpty() || !expected.equals(
                     replayCursor.loadHeads(List.of(modelId), ModelReadBoundary.current()).heads().get(modelId))) { continue; }
             var old = source.getDocument();
-            var settings = metadata.rootConfiguration().orElseThrow();
             boolean sameHead = old != null && expected.equals(source.getModelHead());
             Instant begin = parseTimeProperty(settings.timestampPath().isBlank() ? null : settings.timestampPath(),
                     current.get(), false, () -> sameHead
@@ -2215,8 +2219,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             Instant end = parseTimeProperty(settings.endPath().isBlank() ? null : settings.endPath(),
                     current.get(), true, () -> sameHead
                             ? old.getEnd() == null ? null : Instant.ofEpochMilli(old.getEnd()) : begin);
-            SerializedDocument document = documents.toDocument(current.get(), modelId, collection, begin, end,
-                    old == null ? Metadata.empty() : old.getMetadata().without(io.fluxzero.common.search.ModelSearchDocument.SUMMARY));
+            var deadlines = DeadlineMetadata.get(current);
+            Metadata documentMetadata = old != null
+                    ? old.getMetadata().without(io.fluxzero.common.search.ModelSearchDocument.SUMMARY)
+                    : deadlines.isEmpty() ? Metadata.empty()
+                    : DeadlineMetadata.with(Metadata.empty(), modelId, deadlines);
+            SerializedDocument document = documents.toDocument(
+                    current.get(), modelId, collection, begin, end, documentMetadata);
             document = metadata.isSearchable() ? io.fluxzero.common.search.ModelSearchDocument.preserveSummary(document)
                     : document.withoutSearchIndexes();
             var request = new io.fluxzero.common.api.modeling.ReindexModel(document, expected,
@@ -2227,6 +2236,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
         }
         throw new EventSourcingException("Model changed repeatedly during reindex; retry: " + modelId);
+    }
+
+    private void sendDeclaredRetention(Class<?> modelType, String collection) {
+        if (documentStore instanceof io.fluxzero.sdk.persisting.search.DefaultDocumentStore store) {
+            store.sendDeclaredRetention(modelType, collection);
+        }
     }
 
     private void awaitReindexProjections(List<Class<?>> awaited, String modelId, long stateIndex) {
@@ -2254,7 +2269,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             } catch (RuntimeException failure) {
                 if (failure instanceof ModelReadException contextual) { throw contextual; }
                 throw new EventSourcingException(
-                        "Current-state read for Model '%s' (%s) failed document verification or decoding"
+                        ("Current-state read for Model '%s' (%s) failed: its document is missing, or could not be "
+                         + "verified or decoded. Graph.reindex() restores the document of an event-sourced Model")
                                 .formatted(modelId, modelType.getName()), failure);
             }
             if (Objects.equals(expected, document.head())) {
@@ -2522,6 +2538,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (prepared.commit() == null) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
+            prepared.changes.forEach((target, change) -> {
+                if (target.getDocument() != null && target.getDocument().getDocument() != null) {
+                    sendDeclaredRetention(change.metadata().type(), target.getDocument().getCollection());
+                }
+            });
             java.util.function.Consumer<CommitModelsResult> deadlineCompletion =
                     !prepared.commit().getDeadlineUpdates().isEmpty()
                     ? Fluxzero.get().messageScheduler().forNamespace(client.namespace())

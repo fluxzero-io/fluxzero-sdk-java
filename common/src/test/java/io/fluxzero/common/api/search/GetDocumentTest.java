@@ -44,6 +44,13 @@ class GetDocumentTest {
     }
 
     @Test
+    void allowingAMissingDocumentIsExplicit() {
+        assertFalse(JsonUtils.valueToTree(new GetDocument("model", "models", true, true)).has("allowMissingDocument"));
+        assertTrue(JsonUtils.convertValue(new GetDocument("model", "models", true, true, false, true), GetDocument.class)
+                           .isAllowMissingDocument());
+    }
+
+    @Test
     void roundTripsVersionedModelDocumentResult() {
         ModelHeadState head = new ModelHeadState(
                 "model-1", "example.Model", 3L, 11L, true, true);

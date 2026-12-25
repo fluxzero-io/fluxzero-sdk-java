@@ -16,9 +16,11 @@
 
 package io.fluxzero.sdk.persisting.search.client;
 
+import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.RequestResult;
+import io.fluxzero.common.api.search.IndexDocuments;
 import io.fluxzero.common.api.search.ModelGraphComposition;
 import io.fluxzero.common.api.search.ModelRelationConstraint;
 import io.fluxzero.common.api.search.SearchDocuments;
@@ -27,6 +29,7 @@ import io.fluxzero.common.api.search.SearchModelDocuments;
 import io.fluxzero.common.api.search.SearchModelGraphDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
+import io.fluxzero.common.api.search.SetCollectionRetention;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.persisting.search.SearchHit;
 import org.junit.jupiter.api.Test;
@@ -43,6 +46,7 @@ import java.util.function.Function;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebSocketSearchClientPaginationTest {
 
@@ -84,6 +88,16 @@ class WebSocketSearchClientPaginationTest {
                                 search, List.of(), ModelGraphComposition.builder().build()),
                         2).join(),
                 request -> ((SearchModelGraphDocuments) request).getSearch());
+    }
+
+    @Test
+    void retentionIsNeverCombinedWithRequestsThatAnOlderRuntimeWouldThenReject() {
+        try (StubClient client = new StubClient()) {
+            var write = new IndexDocuments(List.of(), false, Guarantee.STORED);
+            var retention = new SetCollectionRetention("minutes", 60L, List.of("Task"), Guarantee.STORED);
+            assertEquals(1, client.maxRequestBatchSize(List.of(write, retention, write)));
+            assertTrue(client.maxRequestBatchSize(List.of(write, write)) > 1);
+        }
     }
 
     private static void assertSynchronousPagination(

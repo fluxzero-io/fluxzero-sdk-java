@@ -19,7 +19,6 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.search.BulkUpdate;
 import io.fluxzero.common.api.search.Constraint;
-import io.fluxzero.common.api.search.CreateAuditTrail;
 import io.fluxzero.common.api.search.DocumentStats;
 import io.fluxzero.common.api.search.DocumentUpdate;
 import io.fluxzero.common.api.search.FacetStats;
@@ -40,6 +39,8 @@ import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocumentIfNotExists;
+import io.fluxzero.common.application.PropertySource;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.search.ModelGraphDocumentManifest;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
@@ -48,11 +49,13 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.ModelNames;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
@@ -65,11 +68,15 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -94,6 +101,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     private final DocumentSerializer serializer;
     private boolean collectionValues;
     private Guarantee defaultGuarantee = Guarantee.STORED;
+    private PropertySource propertySource = ApplicationProperties::getProperty;
     @Delegate
     private final HasLocalHandlers handlerRegistry;
     private final String modelNamePrefix;
@@ -125,6 +133,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             DocumentSerializer serializer,
             boolean collectionValues,
             Guarantee defaultGuarantee,
+            PropertySource propertySource,
             HasLocalHandlers handlerRegistry,
             String modelNamePrefix,
             Supplier<ModelRepository> modelRepositorySupplier,
@@ -133,6 +142,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         this.modelRepositorySupplier = modelRepositorySupplier;
         this.modelTypesSupplier = modelTypesSupplier;
         this.defaultGuarantee = defaultGuarantee;
+        this.propertySource = propertySource;
         this.collectionValues = collectionValues;
     }
 
@@ -148,6 +158,12 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             throw new IllegalArgumentException("The default delivery guarantee must be concrete");
         }
         defaultGuarantee = guarantee;
+        return this;
+    }
+
+    /** Configures the source of properties for search collections before first use; namespace copies inherit it. */
+    public DefaultDocumentStore withPropertySource(PropertySource propertySource) {
+        this.propertySource = Objects.requireNonNull(propertySource);
         return this;
     }
 
@@ -168,6 +184,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Getter(lazy = true)
     private final SearchClient searchClient = client.getSearchClient();
 
+    @Getter(lazy = true, value = AccessLevel.PRIVATE)
+    private final CollectionSettings collectionSettings = new CollectionSettings(this, propertySource);
+
     @Override
     public List<SearchCollection> getSearchCollections() {
         try {
@@ -183,10 +202,11 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                                          boolean ifNotExists) {
         try {
             object = object instanceof Entity<?> e ? e.get() : object;
-            return AsyncCompletionScope.register(getSearchClient().index(List.of(serializer.toDocument(object, id.toString(),
-                                                                         determineCollection(collection), begin, end,
-                                                                         metadata)),
-                                           resolveGuarantee(guarantee), ifNotExists));
+            String name = determineCollection(collection);
+            var documents = List.of(serializer.toDocument(object, id.toString(), name, begin, end, metadata));
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    writeTarget(name, Collections.singletonList(object)),
+                    () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(format(
                     "Failed to store a document %s to collection %s", id, collection), e);
@@ -202,7 +222,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 .ifNotExists(ifNotExists).toDocument()).toList();
         try {
             return documents.isEmpty() ? CompletableFuture.completedFuture(null)
-                    : AsyncCompletionScope.register(getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists));
+                    : AsyncCompletionScope.register(getCollectionSettings().write(
+                            writeTarget(determineCollection(collection), objects),
+                            () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(
                     format("Could not store a list of documents for collection %s", collection), e);
@@ -222,7 +244,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 .ifNotExists(ifNotExists).toDocument()).toList();
         try {
             return documents.isEmpty() ? CompletableFuture.completedFuture(null)
-                    : AsyncCompletionScope.register(getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists));
+                    : AsyncCompletionScope.register(getCollectionSettings().write(
+                            writeTarget(determineCollection(collection), objects),
+                            () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(
                     format("Could not store a list of documents for collection %s", collection), e);
@@ -232,11 +256,28 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> bulkUpdate(Collection<? extends BulkUpdate> updates, Guarantee guarantee) {
         try {
-            return updates.isEmpty() ? CompletableFuture.completedFuture(null) : AsyncCompletionScope.register(getSearchClient()
-                    .bulkUpdate(updates.stream().map(this::serializeAction)
-                                        .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()),
-                                                       identity(), (a, b) -> b)).values(),
-                                resolveGuarantee(guarantee)));
+            if (updates.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            Map<String, List<Object>> written = new LinkedHashMap<>();
+            Set<String> deletedFrom = new HashSet<>();
+            updates.forEach(update -> {
+                String collection = determineCollection(update.getCollection());
+                switch (update) {
+                    case IndexDocument u -> written.computeIfAbsent(
+                            collection, name -> new ArrayList<>()).add(u.getObject());
+                    case IndexDocumentIfNotExists u -> written.computeIfAbsent(
+                            collection, name -> new ArrayList<>()).add(u.getObject());
+                    default -> deletedFrom.add(collection);
+                }
+            });
+            var targets = written.entrySet().stream()
+                    .map(entry -> writeTarget(entry.getKey(), entry.getValue())).toList();
+            var actions = updates.stream().map(this::serializeAction)
+                    .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()), identity(), (a, b) -> b))
+                    .values();
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    targets, deletedFrom, () -> getSearchClient().bulkUpdate(actions, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException("Could not apply batch of search actions", e);
         }
@@ -278,7 +319,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         Class<?> targetModelType = model == null ? null : collection;
         String queryCollection = model != null && !EntityMetadata.of(collection).isSearchable()
                 ? NON_SEARCHABLE_MODEL_QUERY_PREFIX
-                  + io.fluxzero.sdk.modeling.ModelNames.name(collection, modelNamePrefix)
+                  + ModelNames.name(collection, modelNamePrefix)
                 : determineCollection(collection);
         return new DefaultSearch<>(
                 SearchQuery.builder().collection(queryCollection),
@@ -408,7 +449,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> deleteDocument(Object id, Object collection, Guarantee guarantee) {
         try {
-            return AsyncCompletionScope.register(getSearchClient().delete(id.toString(), determineCollection(collection), resolveGuarantee(guarantee)));
+            String name = determineCollection(collection);
+            return AsyncCompletionScope.register(getCollectionSettings().follow(
+                    Set.of(name), () -> getSearchClient().delete(id.toString(), name, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not delete document %s from collection %s", id, collection),
                                              e);
@@ -419,9 +462,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public CompletableFuture<Void> moveDocument(Object id, Object collection, Object targetCollection,
                                                 Guarantee guarantee) {
         try {
-            return AsyncCompletionScope.register(getSearchClient().move(id.toString(), determineCollection(collection),
-                                          determineCollection(targetCollection),
-                                          resolveGuarantee(guarantee)));
+            String source = determineCollection(collection), target = determineCollection(targetCollection);
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    List.of(new CollectionSettings.Target(target, List.of())), Set.of(source),
+                    () -> getSearchClient().move(id.toString(), source, target, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException(format(
                     "Could not move document %s from collection %s to collection %s", id, collection, targetCollection),
@@ -432,7 +476,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> deleteCollection(Object collection) {
         try {
-            return AsyncCompletionScope.register(getSearchClient().deleteCollection(determineCollection(collection), defaultGuarantee));
+            String name = determineCollection(collection);
+            return AsyncCompletionScope.register(getCollectionSettings().deleteCollection(
+                    name, () -> getSearchClient().deleteCollection(name, defaultGuarantee)));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not delete collection %s", collection), e);
         }
@@ -441,12 +487,57 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime) {
         try {
-            return AsyncCompletionScope.register(getSearchClient().createAuditTrail(
-                    new CreateAuditTrail(determineCollection(collection), Optional.ofNullable(
-                            retentionTime).map(Duration::getSeconds).orElse(null), defaultGuarantee)));
+            var target = CollectionSettings.Target.of(collection, determineCollection(collection));
+            return AsyncCompletionScope.register(getCollectionSettings().createAuditTrail(target, retentionTime));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not create audit trail %s", collection), e);
         }
+    }
+
+    @Override
+    public CompletableFuture<Void> setRetentionTime(@NonNull Object collection, Duration retentionTime) {
+        if (retentionTime != null && retentionTime.getSeconds() < 1) {
+            throw new IllegalArgumentException("Retention time should be at least one second: " + retentionTime);
+        }
+        var target = CollectionSettings.Target.of(collection, determineCollection(collection));
+        try {
+            return AsyncCompletionScope.register(getCollectionSettings().setRetentionTime(target, retentionTime));
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new DocumentStoreException(format("Could not set retention time of collection %s", collection), e);
+        }
+    }
+
+    /** Sends the declared retention time for Models, because their documents are not written through this store. */
+    public void sendDeclaredRetention(Class<?> type, String collection) {
+        getCollectionSettings().sendDeclaredRetention(new CollectionSettings.Target(collection, List.of(type)));
+    }
+
+    private static CollectionSettings.Target writeTarget(String collection, Collection<?> objects) {
+        Set<Class<?>> types = new LinkedHashSet<>();
+        for (Object object : objects) {
+            Class<?> type = switch (object) {
+                case null -> null;
+                case Entity<?> entity -> entity.type();
+                case SerializedDocument document when document.getDocument().getType() != null ->
+                        ReflectionUtils.classForName(document.getDocument().getType(), null);
+                case SerializedDocument ignored -> null;
+                default -> object.getClass();
+            };
+            if (type != null) {
+                types.add(type);
+            }
+        }
+        return new CollectionSettings.Target(collection, types);
+    }
+
+    List<Class<?>> getModelTypes() {
+        return modelTypesSupplier.get();
+    }
+
+    String getModelName(Class<?> modelType) {
+        return ModelNames.name(modelType, modelNamePrefix);
     }
 
     @Override
@@ -456,12 +547,12 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 ? local.forNamespace(namespace) : handlerRegistry;
         return namespacedClient == client && namespacedHandlerRegistry == handlerRegistry ? this
                 : new DefaultDocumentStore(
-                        namespacedClient, serializer, collectionValues, defaultGuarantee,
+                        namespacedClient, serializer, collectionValues, defaultGuarantee, propertySource,
                         namespacedHandlerRegistry,
                         modelNamePrefix,
                         () -> modelRepositorySupplier.get()
                                 .forNamespace(namespace),
-                        modelTypesSupplier).withCollectionValues(collectionValues);
+                        () -> modelTypesSupplier.get()).withCollectionValues(collectionValues);
     }
 
     protected class DefaultSearch<R> implements Search<R> {
@@ -842,15 +933,20 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         @Override
         public CompletableFuture<Void> delete(int batchSize, Guarantee guarantee) {
             requireOrdinarySearch("bulk delete");
-            return AsyncCompletionScope.register(getSearchClient().delete(
-                    buildQuery(), resolveGuarantee(guarantee), batchSize));
+            SearchQuery query = buildQuery();
+            return AsyncCompletionScope.register(getCollectionSettings().follow(
+                    query.getCollections(),
+                    () -> getSearchClient().delete(query, resolveGuarantee(guarantee), batchSize)));
         }
 
         @Override
         public CompletableFuture<Void> move(Object targetCollection) {
             requireOrdinarySearch("bulk move");
-            return AsyncCompletionScope.register(getSearchClient().move(buildQuery(), determineCollection(targetCollection),
-                                          defaultGuarantee));
+            String target = determineCollection(targetCollection);
+            SearchQuery query = buildQuery();
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    List.of(new CollectionSettings.Target(target, List.of())), query.getCollections(),
+                    () -> getSearchClient().move(query, target, defaultGuarantee)));
         }
 
         private SearchDocuments searchRequest(

@@ -488,9 +488,55 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
     CompletableFuture<Void> deleteCollection(Object collection);
 
     /**
-     * Configures Fluxzero to use a search collection as a searchable audit trail with the given retention time and {@link Guarantee#DEFAULT}.
+     * Configures Fluxzero to use a search collection as a searchable audit trail with the given retention time and
+     * {@link Guarantee#STORED}. This has no effect on an existing regular collection. The property
+     * {@code fluxzero.search.storage.<collection>=auditTrail} does the same before the first document is written.
+     * A retention time that is passed here is not replaced by one in a property or annotation, also if the collection
+     * remains regular. With {@code null}, the retention time that this instance has already set in code applies, or
+     * otherwise the one in a property or annotation. Documents are retained indefinitely if there is none. Writes that
+     * follow immediately are sent after the audit trail has been created, and fail if that fails.
      */
     CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime);
+
+    /**
+     * Sets how long documents are retained in the given collection, using {@link Guarantee#STORED}. Pass {@code null}
+     * to retain documents indefinitely, which is the default.
+     * <p>
+     * Fluxzero Runtime stores one retention time per collection and namespace, and keeps enforcing it while the
+     * application is offline. The last value set wins, so applications sharing a collection should configure the same
+     * value. Deleting the collection also removes the setting. For an audit trail, this replaces the retention time
+     * passed to {@link #createAuditTrail}: its partitions are removed by start timestamp, including documents without
+     * an end timestamp.
+     * <p>
+     * Other documents are removed some time after their end timestamp is older than the retention time. Documents
+     * without an end timestamp are kept. Reducing the retention time permanently deletes older documents; increasing it
+     * later does not restore them. For an event-sourced {@link io.fluxzero.sdk.modeling.Model} this only removes
+     * documents used for search: the Model itself can still be loaded from its events, and its document returns when
+     * the Model changes or is reindexed. A document that has already expired is then removed again, unless retention is
+     * disabled or extended first. See {@link io.fluxzero.sdk.modeling.SearchSettings#retention()} for the conditions.
+     * Without its document, the Model is missing from search results, including composed Graphs returned by a search.
+     * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} reads the document itself, so it fails too.
+     * <p>
+     * Documents of other Models hold their state. A retention time is rejected for the collection of such a Model if
+     * this application knows it. In any case, the Runtime only removes documents of event-sourced Models for which the
+     * retention time was set. To be sure that these are recognized, pass their type instead of the collection name. An
+     * {@link io.fluxzero.sdk.modeling.Aggregate} that is not event-sourced is only recognized, and rejected, if its
+     * type is passed. The documents of {@link io.fluxzero.sdk.tracking.handling.Stateful} handlers are removed like any
+     * other, including those of active handlers. {@code null} is always accepted.
+     * <p>
+     * Call this method when the application starts to override {@link Searchable#retention()} and the property
+     * {@code fluxzero.search.retention.<collection>}. The returned future fails
+     * if the connected Runtime does not support collection retention, which requires Fluxzero Runtime 2.21.0 or later. A
+     * value that could not be set is not replaced by the annotated one, so call this method again in that case.
+     *
+     * @param collection    the collection name, or a type whose collection should be configured
+     * @param retentionTime the time to retain documents (at least one second), or {@code null} to disable retention
+     * @throws IllegalArgumentException if the retention time is too short or is rejected for this collection
+     */
+    default CompletableFuture<Void> setRetentionTime(Object collection, Duration retentionTime) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                getClass().getSimpleName() + " does not support collection retention"));
+    }
 
     /**
      * Resolves a given collection specifier to a collection name, using {@link ClientUtils#determineSearchCollection}.
