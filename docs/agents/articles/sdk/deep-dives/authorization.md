@@ -56,8 +56,9 @@ public @interface RequiresRole {
 }
 ```
 
-In the same way, `@ForbidsAnyRole` makes an annotation such as `@ForbidsRole`, and `@RequiresUser` one such as
-`@SignedIn`.
+In the same way, `@ForbidsAnyRole` makes an annotation such as `@ForbidsRole`, `@RequiresUser` one such as
+`@SignedIn`, and `@NoUserRequired` one such as `@PublicAccess`. On a method, such an annotation replaces the one on
+the class.
 
 ## Only without a user
 
