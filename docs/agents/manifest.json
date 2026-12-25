@@ -8712,6 +8712,38 @@
       ]
     },
     {
+      "path": "/docs/sdk/deep-dives/downcasting",
+      "title": "Downcasting",
+      "summary": "How to keep giving a reader outside the application an older shape: @Downcast and Fluxzero.downcast for an old version of a web API, a list or nested value, a message to a partner, the old shape as input, filtering before downcasting, and a test.",
+      "source": "articles/sdk/deep-dives/downcasting.md",
+      "symbols": [
+        "Downcast",
+        "@Downcast",
+        "io.fluxzero.sdk.common.serialization.casting.Downcast",
+        "Fluxzero.downcast",
+        "registerCasters",
+        "filterContent"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Revisions and upcasters"
+        },
+        {
+          "path": "/docs/sdk/guides/upcast-stored-data",
+          "description": "Upcast stored data"
+        },
+        {
+          "path": "/docs/sdk/manuals/web",
+          "description": "Web endpoints"
+        },
+        {
+          "path": "/docs/sdk/manuals/filter-content",
+          "description": "Leave parts out of a result depending on the user"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/models/contract-diagnostics",
       "title": "Model contract diagnostics and replay qualification",
       "summary": "Distinguish missing local contracts, invalid data and application failures; compare bounded stream/Graph metadata without importing or replaying it.",
@@ -9148,6 +9180,14 @@
         {
           "path": "/docs/sdk/deep-dives/consumers",
           "description": "Less common settings of a consumer"
+        },
+        {
+          "path": "/docs/sdk/guides/upcast-stored-data",
+          "description": "Upcast stored data"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/downcasting",
+          "description": "Give a client an older shape"
         }
       ]
     },
@@ -10253,40 +10293,24 @@
           "description": "What to use for what"
         },
         {
-          "path": "/docs/sdk/serialization",
-          "description": "Serialization"
+          "path": "/docs/sdk/guides/upcast-stored-data",
+          "description": "Upcast stored data"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/downcasting",
+          "description": "Give a client an older shape"
         },
         {
           "path": "/docs/sdk/serialization/type-aliases",
           "description": "Type aliases"
         },
         {
-          "path": "/docs/sdk/serialization/split-event-upcasters",
-          "description": "Split-event upcasters"
-        },
-        {
-          "path": "/docs/sdk/serialization/metadata-upcasting",
-          "description": "Metadata upcasting"
-        },
-        {
           "path": "/docs/sdk/testing/revisioned-json",
           "description": "Revisioned JSON"
         },
         {
-          "path": "/docs/sdk/models/migration",
-          "description": "Model migration"
-        },
-        {
-          "path": "/docs/sdk/search/document-lifecycle",
-          "description": "Document lifecycle"
-        },
-        {
           "path": "/docs/sdk/guides/migrate-document-collection",
           "description": "Migrate a document collection"
-        },
-        {
-          "path": "/docs/sdk/models/migration-testing",
-          "description": "Testing Model migrations and retained storage"
         }
       ]
     },
@@ -10924,6 +10948,50 @@
       ]
     },
     {
+      "path": "/docs/sdk/guides/upcast-stored-data",
+      "title": "Upcast stored data",
+      "summary": "Guide for changing a class whose data is already stored: is an upcaster needed, raising @Revision, writing and testing the @Upcast method, one method for several types, a class that is renamed, an event that becomes two or disappears, changed metadata, and what goes wrong without it.",
+      "source": "articles/sdk/guides/upcast-stored-data.md",
+      "symbols": [
+        "@Upcast",
+        "@Revision",
+        "Upcast",
+        "Data.withType",
+        "Data.withRevision",
+        "whenUpcasting",
+        "givenModelEvents",
+        "rename a field",
+        "split an event",
+        "drop an event"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/versioning",
+          "description": "Revisions and upcasters"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/downcasting",
+          "description": "Give a client an older shape"
+        },
+        {
+          "path": "/docs/sdk/guides/migrate-document-collection",
+          "description": "Migrate a document collection"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "JSON files in tests"
+        },
+        {
+          "path": "/docs/sdk/serialization/type-aliases",
+          "description": "Type aliases"
+        },
+        {
+          "path": "/docs/sdk/models/migration-testing",
+          "description": "Testing Model migrations and retained storage"
+        }
+      ]
+    },
+    {
       "path": "/docs/sdk/guides/migrate-document-collection",
       "title": "Migrate a document collection",
       "summary": "Guide for stored documents that get a new shape, with a revision, an upcaster and a @HandleDocument handler that stores them again, and for moving documents to another collection.",
@@ -10958,6 +11026,10 @@
         {
           "path": "/docs/sdk/operations/search-maintenance",
           "description": "Search maintenance operations"
+        },
+        {
+          "path": "/docs/sdk/guides/upcast-stored-data",
+          "description": "Upcast stored data"
         }
       ]
     },

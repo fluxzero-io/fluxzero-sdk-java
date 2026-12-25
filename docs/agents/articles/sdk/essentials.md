@@ -222,7 +222,8 @@ does ask for one.
 | OpenAPI documentation for endpoints | `@ApiDoc` | `/docs/sdk/manuals/api-doc` |
 | **Data protection and versioning** | | |
 | Keep a sensitive value out of the message log | `@ProtectData` on the field; `@DropProtectedData` on the handler that uses it last | `/docs/sdk/manuals/protected-data` |
-| Give a reader that expects an older shape what it expects | `@Downcast` | `/docs/sdk/manuals/versioning` |
+| Give a client outside the application the older shape that it expects | `@Downcast` and `Fluxzero.downcast(value, revision)` | `/docs/sdk/deep-dives/downcasting` |
+| Rename a stored class and change its shape, split an event, or drop it | `@Upcast` with `Data<ObjectNode>`, `Stream<Data<JsonNode>>` or `void` | `/docs/sdk/guides/upcast-stored-data` |
 | A secret in a properties file | A value that starts with `encrypted`; `ApplicationProperties` decrypts it | `/docs/sdk/manuals/configuration` |
 | **Metrics** | | |
 | Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/manuals/metrics` |
@@ -304,7 +305,7 @@ does ask for one.
 | Filter content per user | `/docs/sdk/manuals/filter-content` |
 | Keep personal data out of the message log | `/docs/sdk/manuals/protected-data` |
 | Erase a Model and its personal data | `/docs/sdk/guides/erase-personal-data` |
-| Upcast stored data, downcast for older readers | `/docs/sdk/manuals/versioning` |
+| Upcast stored data | `/docs/sdk/guides/upcast-stored-data` |
 | **Testing** | |
 | Test handlers | `/docs/sdk/manuals/test-fixture` |
 | Test web endpoints | `/docs/sdk/manuals/web` |

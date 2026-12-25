@@ -64,35 +64,21 @@ TestFixture.create(new RenameProductUpcaster())
 The file goes through the upcaster and then through the application, as stored data does. To test the upcaster
 alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(...)`.
 
-## Options
-
-- **Several revisions.** One upcaster per step: from 0 to 1, from 1 to 2. Data of revision 0 goes through both.
-- **Another type as well.** A method that takes and returns `Data<JsonNode>` can change the type and the
-  revision: `data.withType("...").withRevision(2)`.
-- **An older shape for a caller.** `@Downcast` is the other way round: it brings a current value to an older
-  revision, with `Fluxzero.downcast(value, revision)`. Use it to keep answering a client of an API in the shape
-  that the client was built for.
-- **An event that becomes several, or disappears.** See `/docs/sdk/serialization/split-event-upcasters`.
-
 ## Edge cases
 
-- **No upcaster for an old shape.** Nothing fails: the old data is read into the new class and a field that is
-  not there is `null`. This is by design, so a change of shape without an upcaster loses the value without a
-  sign.
-- **A class that is renamed or moved without a type alias.** A handler skips a message of a type that it does
-  not know. Old messages of the moved class are then no longer handled, and nothing fails.
-- **Rewrite stored documents.** An upcaster works each time a document is read; the stored document and what a
-  search finds keep the old shape. A handler with `@HandleDocument` that returns the document stores it in the
-  current shape; see `/docs/sdk/guides/migrate-document-collection`.
-- **Registering.** In a Spring application an upcaster class is a bean. In a test it is passed to
-  `TestFixture.create(...)` like a handler.
+- **Several revisions.** One upcaster per step: from 0 to 1, from 1 to 2. Data of revision 0 goes through both.
+- **`@Revision` is not raised.** New data is then stored as revision 0 too, and the upcaster also changes the new
+  data.
+- **No upcaster for an old shape.** A renamed or moved field is `null`, without an error. A field that got another
+  type cannot be read: handlers skip the message, and a Model with that event cannot be loaded.
+- **A class that is renamed or moved without a type alias.** The same: handlers skip its old messages, and a Model
+  with such an event cannot be loaded.
 - **A value type inside other types.** An upcaster works on a stored type as a whole. When a value type such as
   `ProductDetails` changes, every stored type that holds it gets a new revision and an upcaster.
-- **The Model itself.** The state of a Model is rebuilt from its events, so the events get the upcasters. The
-  Model class needs a revision only when its stored state or its searchable document must be read in the old
-  shape; see `/docs/sdk/models/migration-testing`.
-- **Is there old data?** An application that has never run in production has none. Then change the class and
-  write no upcaster.
+- **Search.** A search looks at the stored shape, so it does not find a renamed field in old documents until they are
+  stored again; see `/docs/sdk/guides/migrate-document-collection`.
+- **Registering.** In a Spring application an upcaster class is a bean. In a test it is passed to
+  `TestFixture.create(...)` like a handler.
 
 ## Do not
 
@@ -107,15 +93,13 @@ alone: `whenUpcasting("/catalog/rename-product-revision-0.json").expectResult(..
 ## Types
 
 ```java
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.fluxzero.common.api.Data;
 import io.fluxzero.common.serialization.Revision;
-import io.fluxzero.sdk.common.serialization.casting.Downcast;
 import io.fluxzero.sdk.common.serialization.casting.Upcast;
 ```
 
 ## More
 
-`/docs/sdk/serialization` describes serialization as a whole, `/docs/sdk/testing/revisioned-json` the JSON files
-for old data, and `/docs/sdk/serialization/metadata-upcasting` a change of metadata.
+`/docs/sdk/guides/upcast-stored-data` takes you through a change step by step, with a class that is renamed, an event
+that becomes two or disappears, and changed metadata. `/docs/sdk/deep-dives/downcasting` describes how to keep giving
+a client an older shape, and `/docs/sdk/testing/revisioned-json` the JSON files for old data.
