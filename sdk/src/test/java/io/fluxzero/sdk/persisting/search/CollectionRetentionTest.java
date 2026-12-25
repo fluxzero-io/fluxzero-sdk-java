@@ -741,6 +741,21 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void collectionsAreResolvedOutsideTheContextOfTheApplication() {
+        withProperties("""
+                totals.collection=prod-totals
+                minutes.collection=prod-minutes
+                fluxzero.search.retention.prod-totals=P7D
+                fluxzero.search.storage.prod-totals=auditTrail
+                """, () -> {
+            subject.index(new ConfiguredTotal("a"), "a", "prod-totals").join();
+            subject.index(new ConfiguredMinute("a"), "a", "prod-minutes").join();
+        });
+        verify(searchClient, never()).createAuditTrail(any());
+        assertEquals(List.of(retention("prod-minutes", Duration.ofDays(7), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
     void documentsThatAreUpdatedRemainInARegularCollection() {
         ((DefaultDocumentStore) subject).configureModelGraphSupport(
                 mock(ModelRepository.class), () -> List.of(Draft.class));
@@ -996,6 +1011,14 @@ class CollectionRetentionTest {
         @Searchable(collection = "steps", retention = "P7D")
         record Step(String id) {
         }
+    }
+
+    @Aggregate(eventSourced = false, searchable = true, collection = "${totals.collection:totals}")
+    record ConfiguredTotal(@EntityId String id) {
+    }
+
+    @Searchable(collection = "${minutes.collection:minutes}", retention = "P7D")
+    record ConfiguredMinute(@EntityId String id) {
     }
 
     @Aggregate(eventSourced = false, searchable = true, collection = "${missing}")

@@ -298,7 +298,7 @@ final class CollectionSettings {
                             .map(value -> new DeclaredRetention(
                                     collection, EntityMetadata.parseRetention(value), true));
         } catch (Exception e) {
-            log.error("Ignored the invalid retention property of collection {}. Its current retention remains.",
+            log.error("Ignored the invalid retention property of collection {}. An annotated value is not used either.",
                       collection, e);
             return Optional.of(new DeclaredRetention(collection, null, false));
         }
@@ -311,7 +311,7 @@ final class CollectionSettings {
             return value.isBlank() || isStateful(type)
                     ? Optional.empty()
                     : Optional.of(new DeclaredRetention(
-                            store.determineCollection(type), EntityMetadata.parseRetention(value), true));
+                            determineCollection(type), EntityMetadata.parseRetention(value), true));
         } catch (Exception e) {
             log.error("Ignored the invalid retention time of {}. The current retention of its collection remains.",
                       type, e);
@@ -323,8 +323,22 @@ final class CollectionSettings {
         return EntityMetadata.of(type).rootConfiguration()
                 .filter(configuration -> configuration.kind() == EntityMetadata.RootKind.MODEL)
                 .map(EntityMetadata.RootConfiguration::retention)
-                .or(() -> ReflectionUtils.getAnnotationAs(type, Searchable.class, Map.class)
-                        .map(attributes -> (String) attributes.get("retention"))).orElse("");
+                .or(() -> getSearchableValue(type, "retention")).orElse("");
+    }
+
+    private static Optional<String> getSearchableValue(Class<?> type, String attribute) {
+        return ReflectionUtils.getAnnotationAs(type, Searchable.class, Map.class)
+                .map(attributes -> (String) attributes.get(attribute));
+    }
+
+    /**
+     * Resolves placeholders with the properties of the application itself, because documents may be written outside its
+     * context. Aggregates do so once their events have been stored.
+     */
+    private String determineCollection(Class<?> type) {
+        return EntityMetadata.of(type).isModel() ? store.determineCollection(type)
+                : getSearchableValue(type, "collection").filter(collection -> !collection.isEmpty())
+                        .map(propertySource::substituteProperties).orElseGet(type::getSimpleName);
     }
 
     /**
@@ -359,7 +373,7 @@ final class CollectionSettings {
 
     private boolean isStoredIn(String collection, Class<?> type) {
         try {
-            return collection.equals(store.determineCollection(type));
+            return collection.equals(determineCollection(type));
         } catch (Exception e) {
             // The collection cannot be resolved here, for example because a property is missing. The Runtime recognizes
             // and keeps documents of Models by itself, but not those of Aggregates.

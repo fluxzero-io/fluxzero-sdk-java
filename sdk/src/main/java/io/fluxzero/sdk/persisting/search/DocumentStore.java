@@ -493,8 +493,8 @@ public interface DocumentStore extends Namespaced<DocumentStore> {
      * {@code fluxzero.search.storage.<collection>=auditTrail} does the same before the first document is written.
      * A retention time that is passed here is not replaced by one in a property or annotation. With {@code null}, the
      * retention time that this instance has already set in code applies, or otherwise the one in a property or
-     * annotation. Writes that follow immediately are sent after the audit trail has been created, and fail if that
-     * fails.
+     * annotation. Documents are retained indefinitely if there is none. Writes that follow immediately are sent after
+     * the audit trail has been created, and fail if that fails.
      */
     CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime);
 

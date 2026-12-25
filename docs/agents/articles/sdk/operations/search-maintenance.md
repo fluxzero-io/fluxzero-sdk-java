@@ -58,7 +58,8 @@ count and result preview, and identify whether a replay can rebuild the collecti
 any dependent public query or socket snapshot.
 
 `DocumentStore.createAuditTrail(collection, retentionTime)` configures a collection as a searchable audit trail whose
-history is pruned according to its retention. A null retention delegates retention choice to the runtime. Treat audit
+history is pruned according to its retention. With a null retention, the value that this instance has already set in
+code applies, or otherwise the one in a property or annotation; without any, history is kept indefinitely. Treat audit
 retention as a data-governance decision and do not copy a platform default into application assumptions.
 
 Deleting a search collection is not complete domain-data deletion. To remove a persisted Model including its
@@ -145,8 +146,8 @@ fluxzero.search.retention.logins=P365D
 - Changed properties have effect after a restart, also if they come from a watched file.
 - The property ends with the exact, case-sensitive collection name, whatever characters it contains. In a `.properties`
   file, escape spaces, `:`, `=` and `\` with a backslash and write all non-ASCII characters as `\uXXXX`:
-  `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes. The
-  internal `$snapshots` collection ignores both properties.
+  `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes. In YAML,
+  put `"-"` between quotes. The internal `$snapshots` collection ignores both properties.
 - For a Model, use the name that `DocumentStore.determineCollection(Task.class)` returns. Without a configured
   collection that is `$modelGraphComponents/Task`, not `Task`.
 - The conventional environment variable of `my-items` is `FLUXZERO_SEARCH_RETENTION_MY_ITEMS`. It also applies to
