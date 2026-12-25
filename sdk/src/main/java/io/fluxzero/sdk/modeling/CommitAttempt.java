@@ -22,6 +22,7 @@ import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelRelationshipRead;
+import io.fluxzero.common.api.search.ModelGraphComposition;
 import io.fluxzero.common.ConsistentHashing;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -31,6 +32,7 @@ import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -45,6 +47,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Internal state of one model commit attempt, from its loaded begin-state through ordered changes and completion.
@@ -331,7 +334,11 @@ public final class CommitAttempt {
     private Map<String, String> lookupSelections;
     /** The Models that the ids in the payload selected for an apply. */
     private Map<String, String> injectedSelections;
+    /** The ancestors to retain, by {@link #ancestorKey key}. */
+    private Map<String, String> ancestorSelections;
     private Map<String, String> replayedSelections;
+    /** What earlier applies of the replayed update made of other Models, by the phase that receives them and id. */
+    private Map<MutationPlan.ReplayPhase, Map<String, Object>> replayedResults = Map.of();
     /** Whether an apply or assertion started this context to check another update. */
     private boolean insideCheck;
 
@@ -339,6 +346,16 @@ public final class CommitAttempt {
     public CommitAttempt withAliasSelections(Map<String, String> retainedSelections) {
         replayedSelections = retainedSelections;
         return this;
+    }
+
+    /** Binds what earlier applies of a replayed update made of the other Models that each later phase receives. */
+    public CommitAttempt withReplayedResults(Map<MutationPlan.ReplayPhase, Map<String, Object>> results) {
+        replayedResults = results;
+        return this;
+    }
+
+    Map<String, Object> replayedResults(MutationPlan.ReplayPhase receiver) {
+        return replayedResults.getOrDefault(receiver, Map.of());
     }
 
     /** Reads the alias selections retained with a stored event; empty if it has none. */
@@ -362,6 +379,109 @@ public final class CommitAttempt {
         if (retainedSelections.isEmpty()) { return null; }
         String key = injectedAliasKey(modelId);
         return retainedSelections.containsKey(key) ? selectedOwner(retainedSelections.get(key), modelId) : null;
+    }
+
+    /**
+     * The id of the ancestor retained for applies of {@code updatedType}, an empty id if they received none, or null if
+     * replay has to search for it.
+     */
+    public static String ancestorSelection(
+            Map<String, String> retainedSelections, Class<?> updatedType, MutationPlan.AncestorDependency dependency) {
+        if (retainedSelections.isEmpty()) { return null; }
+        String key = ancestorKey(updatedType, dependency.modelType(), dependency.association());
+        // An empty id is read back as null.
+        return retainedSelections.containsKey(key) ? Objects.requireNonNullElse(retainedSelections.get(key), "") : null;
+    }
+
+    private static String ancestorKey(Class<?> updatedType, Class<?> ancestorType, String association) {
+        return ALIAS_LOOKUP + "ancestor:" + EntityMetadata.of(ancestorType).localModelName() + ":"
+               + (association == null ? "" : association) + ":" + EntityMetadata.of(baseModelType(updatedType)).localModelName();
+    }
+
+    /** The most general Model type of the given one, as an apply may declare a supertype of the Model that it creates. */
+    private static Class<?> baseModelType(Class<?> type) {
+        return Stream.concat(Stream.ofNullable(type.getSuperclass()), Arrays.stream(type.getInterfaces()))
+                .map(CommitAttempt::baseModelType).filter(base -> EntityMetadata.rootConfiguration(base).isPresent()
+                                                                 && EntityMetadata.of(base).isModel())
+                .findFirst().orElse(type);
+    }
+
+    /** Whether the applies of this update may receive ancestors that have to be retained for replay. */
+    boolean retainsAncestors() { return ancestorReads != null && !insideCheck && mutationContext(); }
+
+    /**
+     * Retains the ancestors of an apply on a Model itself that was skipped, possibly for lack of such an ancestor. Replay
+     * selects them before it finds that the apply was skipped.
+     */
+    void recordAncestorSelections(EntityMetadata.HandlerMethod skipped, Object payload) {
+        if (skipped.receiverModelType() == null || !retainsAncestors()) { return; }
+        Entity<?> receiver;
+        try {
+            receiver = resolve(skipped.receiverModelType(), null);
+        } catch (IllegalStateException ambiguous) {
+            return;
+        }
+        if (receiver != null) {
+            recordAncestorSelections(skipped, payload, receiver.type(), Set.of(receiver.id().toString()));
+        }
+    }
+
+    /**
+     * Records the ancestors that an apply received for the given updated Models of one type. They are retained if replay
+     * may select others, because it only searches from the updated Model and the Models that the apply itself uses.
+     * This does not cover an updated Model that no apply or assertion of the update addressed: its parents are unknown.
+     */
+    void recordAncestorSelections(
+            EntityMetadata.HandlerMethod handler, Object payload, Class<?> updatedType, Set<String> updatedIds) {
+        if (!retainsAncestors()) { return; }
+        List<EntityMetadata.ModelParameter> indirect = new ArrayList<>();
+        Set<String> own = new HashSet<>();
+        for (EntityMetadata.ModelParameter parameter : handler.modelParameters()) {
+            MutationPlan.DirectReferences references = references(parameter);
+            if (references == null || !references.present()) { indirect.add(parameter); }
+            if (references != null) {
+                own.addAll(references.modelIds());
+                if (references.modelId() != null) { own.add(references.modelId()); }
+            }
+        }
+        if (indirect.isEmpty()) { return; }
+        boolean declaredTarget = !handler.dynamicApplyResult() && !handler.collectionApplyResult();
+        // Replay passes the updated Model itself to the only parameter that can receive it.
+        boolean receivesTarget = declaredTarget && indirect.stream().filter(parameter ->
+                EntityMetadata.compatibleTypes(parameter.modelType(), updatedType)).count() == 1;
+        if (updatedIds.size() == 1) { own.addAll(updatedIds); }
+        if (declaredTarget) {
+            try {
+                MutationPlan.payloadParents(payload, updatedType).forEach(parent -> own.add(parent.modelId()));
+            } catch (RuntimeException ignored) {
+                // The payload uses the name of a parent property for something else, which is no reason to reject it.
+            }
+        }
+        if (own.containsAll(ancestorReads.roots())) { return; }
+        List<Graphs.AncestorPlacement> found = Graphs.ancestors(
+                own, ancestorReads.edges(), ModelGraphComposition.UNBOUNDED, ModelGraphComposition.UNBOUNDED);
+        for (EntityMetadata.ModelParameter parameter : indirect) {
+            String association = parameter.associationProperty();
+            Entity<?> ancestor;
+            try {
+                ancestor = resolve(parameter.modelType(), association);
+            } catch (IllegalStateException ambiguous) {
+                continue; // The apply was skipped before it needed this parameter.
+            }
+            String id = ancestor == null ? "" : ancestor.id().toString();
+            if (receivesTarget && updatedIds.contains(id)) { continue; }
+            List<String> selectedAgain = found.stream().filter(placement -> {
+                Class<?> type = ancestorReads.modelTypes().get(placement.id());
+                return (type == null || EntityMetadata.compatibleTypes(parameter.modelType(), type))
+                       && (association == null || placement.incoming().stream()
+                        .anyMatch(edge -> association.equals(edge.getPath())));
+            }).map(Graphs.AncestorPlacement::id).toList();
+            if (selectedAgain.equals(id.isEmpty() ? List.of() : List.of(id))) { continue; }
+            synchronized (selectionOwner) {
+                if (selectionOwner.ancestorSelections == null) { selectionOwner.ancestorSelections = new HashMap<>(); }
+                selectionOwner.ancestorSelections.put(ancestorKey(updatedType, parameter.modelType(), association), id);
+            }
+        }
     }
 
     /** Differs from every {@link #aliasLookupKey lookup key}, so a lookup never decides which Model is injected. */
@@ -460,7 +580,9 @@ public final class CommitAttempt {
 
     Map<String, String> aliasReplayBindings() {
         if (identitySelections.isEmpty() && selectionOwner.lookupSelections == null
-            && selectionOwner.injectedSelections == null) { return Map.of(); }
+            && selectionOwner.injectedSelections == null && selectionOwner.ancestorSelections == null) {
+            return Map.of();
+        }
         Map<String, String> result = new LinkedHashMap<>();
         for (var selection : identitySelections) {
             for (var selector : selection.target().values()) {
@@ -476,6 +598,9 @@ public final class CommitAttempt {
             }
             if (selectionOwner.injectedSelections != null) {
                 result.putAll(injectedBindings(selectionOwner.injectedSelections));
+            }
+            if (selectionOwner.ancestorSelections != null) {
+                result.putAll(selectionOwner.ancestorSelections);
             }
         }
         return Map.copyOf(result);

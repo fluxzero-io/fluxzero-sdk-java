@@ -120,6 +120,11 @@ public final class MutationPlan {
         return reducer.requiresMemberDependencies();
     }
 
+    /** Whether applies of members or, in the last phase, of the Model itself receive Models of the given type. */
+    public boolean receives(ReplayPhase phase, Class<?> modelType) {
+        return reducer.receives(phase, modelType);
+    }
+
     /** Compiles immutable definition data with application-specific parameter resolvers. */
     public static final class Compiler {
         private final List<ParameterResolver<? super DeserializingMessage>> parameterResolvers;
@@ -360,8 +365,16 @@ public final class MutationPlan {
          * Returns the cached replay plan for the supplied payload and Model types, compiling it on first use.
          */
         public MutationPlan compileReplay(Class<?> payloadType, Class<?> modelType) {
+            return compileReplay(payloadType, modelType, ReplayPhase.MODEL);
+        }
+
+        /**
+         * Returns the cached replay plan for the applies up to and including the given phase. Unless that is the last
+         * phase, its replay returns the unchanged value if none of them changed the Model.
+         */
+        public MutationPlan compileReplay(Class<?> payloadType, Class<?> modelType, ReplayPhase lastPhase) {
             return replayPlans.computeIfAbsent(
-                    new ReplayKey(payloadType, modelType), this::compileReplay);
+                    new ReplayKey(payloadType, modelType, lastPhase), this::compileReplay);
         }
 
         private MutationPlan compileReplay(ReplayKey key) {
@@ -372,25 +385,59 @@ public final class MutationPlan {
                                                .anyMatch(target -> EntityMetadata.compatibleTypes(
                                                        target, key.modelType())))
                     .forEach(selected::add);
-            EntityMetadata.of(key.modelType()).applyMethods().stream()
-                    .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType()))
-                    .forEach(selected::add);
+            if (key.lastPhase() == ReplayPhase.MODEL) {
+                EntityMetadata.of(key.modelType()).applyMethods().stream()
+                        .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType()))
+                        .forEach(selected::add);
+            }
             List<EntityMetadata.HandlerMethod> handlers = List.copyOf(selected);
-            List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(key.payloadType(), List.of(key.modelType()));
+            List<EmbeddedModelPlan> embedded = key.lastPhase() == ReplayPhase.PAYLOAD ? List.of()
+                    : EmbeddedModelPlan.compile(key.payloadType(), List.of(key.modelType()));
             DirectSingleTargetApply direct = embedded.isEmpty() && handlers.size() == 1
+                    && key.lastPhase() == ReplayPhase.MODEL
                     && handlers.getFirst().targetModelTypes().size() == 1
                     && EntityMetadata.compatibleTypes(
                             handlers.getFirst().targetModelTypes().getFirst(), key.modelType())
                     ? directSingleTargetApply(handlers.getFirst(), key.payloadType()) : null;
             return new MutationPlan(
-                    new ModelReducer(compileHandlers(handlers), direct, List.of(), this, embedded),
+                    new ModelReducer(compileHandlers(handlers), direct, List.of(), this, embedded,
+                                     key.lastPhase()),
                     compile(key.payloadType(), handlers, List.of(), embedded, true),
                     ModelCommitPolicy.SYNC_AFTER_HANDLER, !handlers.isEmpty() || !embedded.isEmpty(), false);
         }
 
-        private record ReplayKey(Class<?> payloadType, Class<?> modelType) {
+        private record ReplayKey(Class<?> payloadType, Class<?> modelType, ReplayPhase lastPhase) {
         }
 
+    }
+
+    /** The order in which the applies of one update run. Each phase receives the results of those before it. */
+    public enum ReplayPhase { PAYLOAD, MEMBERS, MODEL }
+
+    /** Whether the payload has a property that identifies a Model of the given type. */
+    static boolean identifies(Class<?> payloadType, Class<?> modelType) {
+        return Payload.of(payloadType).direct(modelType, null) != null;
+    }
+
+    /** The parents that the payload names for an updated Model of the given type. */
+    static List<ResolvedModel> payloadParents(Object payload, Class<?> modelType) {
+        List<ResolvedModel> result = new ArrayList<>();
+        Payload payloadMetadata = Payload.of(payload.getClass());
+        for (EntityMetadata.ParentReference parent : EntityMetadata.of(modelType).parentReferences()) {
+            Property payloadProperty = payloadMetadata.properties.get(parent.property().name());
+            if (payloadProperty == null) { continue; }
+            for (Object parentId : parent.ids(payloadProperty.read(payload))) {
+                Class<?> parentType = parent.parentModelType(parentId);
+                if (parentType == null) { continue; }
+                LinkedHashSet<String> sources = new LinkedHashSet<>();
+                sources.add(payloadProperty.name());
+                sources.add(EntityMetadata.of(parentType).entityIdName());
+                if (!parent.pathInParent().isEmpty()) { sources.add(parent.pathInParent()); }
+                result.add(new ResolvedModel(parent.repositoryId(parentId), parentType, Access.READ_ONLY,
+                                             sources.stream().filter(Objects::nonNull).toList()));
+            }
+        }
+        return result;
     }
 
     public record DirectSingleTargetApply(MemberInvoker invoker, boolean receiver) {
@@ -1532,6 +1579,31 @@ public final class MutationPlan {
             return resolve(input, null, null, false, Objects.requireNonNull(replayTarget));
         }
 
+        /**
+         * Whether the applies may change a Model that was resolved for another handler of the same update. Only the
+         * payload is considered, so this also returns true if it does not name the Models that they change.
+         */
+        public boolean mayChange(Object input, ResolvedModel model) {
+            if (!deferred.isEmpty() || handlerMethods.stream().anyMatch(
+                    handler -> handler.dynamicApplyResult() || handler.collectionApplyResult())) {
+                return true;
+            }
+            Object payload = checkedPayload(input);
+            for (Slot slot : slots) {
+                if (!slot.access.writes() || !EntityMetadata.compatibleTypes(slot.requestedType, model.modelType())) {
+                    continue;
+                }
+                if (slot.property.missing() || !slot.property.aliases().isEmpty()) { return true; }
+                try {
+                    if (resolveIds(input, payload, slot).contains(model.modelId())) { return true; }
+                } catch (RuntimeException ignored) {
+                    // Without a usable id the payload names no Model, for instance as its apply was not used.
+                }
+            }
+            return ancestors.stream().map(PlannedAncestor::dependency).anyMatch(ancestor -> ancestor.access().writes()
+                    && EntityMetadata.compatibleTypes(ancestor.modelType(), model.modelType()));
+        }
+
         Resolution resolve(Object input, Class<?> explicitType, boolean appliesOnly) {
             return resolve(input, null, explicitType, appliesOnly);
         }
@@ -1787,35 +1859,8 @@ public final class MutationPlan {
         private void addProspectiveParents(
                 Object payload,
                 Map<String, ResolvedModel> result) {
-            Payload payloadMetadata = Payload.of(payloadType);
-            List<ResolvedModel> writeTargets = result.values().stream()
-                    .filter(target -> target.access().writes()).toList();
-            for (ResolvedModel target : writeTargets) {
-                for (EntityMetadata.ParentReference parent :
-                        EntityMetadata.of(target.modelType()).parentReferences()) {
-                    Property payloadProperty = payloadMetadata.properties.get(
-                            parent.property().name());
-                    if (payloadProperty == null) {
-                        continue;
-                    }
-                    for (Object parentId : parent.ids(payloadProperty.read(payload))) {
-                        Class<?> parentType = parent.parentModelType(parentId);
-                        if (parentType == null) {
-                            continue;
-                        }
-                        LinkedHashSet<String> sources = new LinkedHashSet<>();
-                        sources.add(payloadProperty.name());
-                        sources.add(EntityMetadata.of(parentType).entityIdName());
-                        if (!parent.pathInParent().isEmpty()) {
-                            sources.add(parent.pathInParent());
-                        }
-                        merge(result, new ResolvedModel(
-                                parent.repositoryId(parentId), parentType,
-                                Access.READ_ONLY,
-                                sources.stream().filter(Objects::nonNull).toList()));
-                    }
-                }
-            }
+            result.values().stream().filter(target -> target.access().writes()).toList().forEach(
+                    target -> payloadParents(payload, target.modelType()).forEach(parent -> merge(result, parent)));
         }
 
         private List<String> resolveIds(Object input, Object payload, Slot slot) {
