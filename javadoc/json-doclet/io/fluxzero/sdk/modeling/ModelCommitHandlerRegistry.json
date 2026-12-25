@@ -259,6 +259,27 @@
     "varArgs" : false,
     "documentation" : "Checks whether an update would be accepted, except for its after-handler assertions, without committing. "
   }, {
+    "name" : "assertLegal",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#assertLegal",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "target",
+      "type" : "io.fluxzero.sdk.modeling.Graph<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Checks whether an update of the given Graph would be accepted, including the changes made in that Graph. "
+  }, {
     "name" : "automaticHandler",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#automaticHandler",
     "returnType" : "io.fluxzero.common.handling.Handler<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
@@ -524,6 +545,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Applies one existing globally published event without republishing it. Call from the matching event\n tracker batch or supply the original message ID and metadata outside event tracking. The SDK needs\n the original protected keys and their namespace to link them to the new Models.\n"
+  }, {
+    "name" : "modelMessage",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#modelMessage",
+    "returnType" : "io.fluxzero.sdk.common.Message",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Creates the message of an explicit update; a payload gets the metadata and time of the handled message. "
   }, {
     "name" : "pipeline",
     "qualifiedName" : "io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry#pipeline",

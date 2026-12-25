@@ -659,6 +659,27 @@
     "varArgs" : false,
     "documentation" : " Checks whether the update would be accepted, without storing or publishing anything.\n <p>\n This is an infrastructure extension point used by {@link #assertLegal(Object)}. Custom Fluxzero implementations\n that support independent models should override it.\n\n @param update message containing the model update to validate\n @return completion of the validation-only model evaluation\n"
   }, {
+    "name" : "executeModelAssertions",
+    "qualifiedName" : "io.fluxzero.sdk.Fluxzero#executeModelAssertions",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "target",
+      "type" : "io.fluxzero.sdk.modeling.Graph<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Checks whether the update would be accepted for the Model of the given Graph, without storing or publishing\n anything. This is the infrastructure extension used by {@link Graph#assertLegal(Object)}; custom implementations\n supporting independent models should override it alongside {@link #executeModelAssertions(Message)}.\n\n @param update message containing the model update to validate\n @param target graph that selects the Model, including changes that were only made in that graph\n @return completion of the validation-only model evaluation, or {@code null} if this implementation does not\n support it: the graph then checks the update against its own value only\n"
+  }, {
     "name" : "executeModelCommit",
     "qualifiedName" : "io.fluxzero.sdk.Fluxzero#executeModelCommit",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",

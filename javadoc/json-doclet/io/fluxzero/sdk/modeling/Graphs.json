@@ -1068,6 +1068,22 @@
     "varArgs" : false,
     "documentation" : "Loads ordinary Model collections at the attempt's input while preserving batched storage reads. "
   }, {
+    "name" : "localValues",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#localValues",
+    "returnType" : "java.util.Map<java.lang.String,io.fluxzero.sdk.modeling.Entity<?>>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "graph",
+      "type" : "io.fluxzero.sdk.modeling.Graph<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "The Models by ID that operations on this Graph changed in memory, without storing them. "
+  }, {
     "name" : "lookupStream",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Graphs#lookupStream",
     "returnType" : "java.util.stream.Stream<io.fluxzero.sdk.modeling.Graph<?>>",

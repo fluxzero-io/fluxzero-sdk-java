@@ -3530,6 +3530,22 @@
     "varArgs" : false,
     "documentation" : " Translates loss of a pinned document during mutation preparation. Unrelated application, replay and\n serialization failures retain their original contract; fresh current reads use their own bounded retry path.\n"
   }, {
+    "name" : "readMoved",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#readMoved",
+    "returnType" : "boolean",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "failure",
+      "type" : "java.lang.Throwable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether a read failed because its Model can no longer be read at the requested boundary. "
+  }, {
     "name" : "rebuildApplicationGraphProjections",
     "qualifiedName" : "io.fluxzero.sdk.persisting.repository.DefaultModelRepository#rebuildApplicationGraphProjections",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",

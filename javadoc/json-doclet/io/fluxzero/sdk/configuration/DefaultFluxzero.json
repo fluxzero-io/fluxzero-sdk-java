@@ -419,6 +419,30 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "executeModelAssertions",
+    "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero#executeModelAssertions",
+    "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "update",
+      "type" : "io.fluxzero.sdk.common.Message",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "target",
+      "type" : "io.fluxzero.sdk.modeling.Graph<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "executeModelCommit",
     "qualifiedName" : "io.fluxzero.sdk.configuration.DefaultFluxzero#executeModelCommit",
     "returnType" : "java.util.concurrent.CompletableFuture<java.lang.Void>",

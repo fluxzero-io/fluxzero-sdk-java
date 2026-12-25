@@ -59,6 +59,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "overlay",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$NestedCheck#overlay",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "modelIds",
+      "type" : "java.util.Set<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Notes the Models whose values exist only in the checked Graph, so that nothing keeps those values. "
+  }, {
     "name" : "restore",
     "qualifiedName" : "io.fluxzero.sdk.modeling.CommitAttempt$NestedCheck#restore",
     "returnType" : "void",
