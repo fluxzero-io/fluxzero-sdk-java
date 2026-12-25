@@ -44,8 +44,8 @@ public class GetDocumentResult extends AbstractRequestResult {
     SerializedDocument document;
 
     /**
-     * Durable head written atomically with a direct Model document, or {@code null} for an
-     * ordinary document read or a Model that has never existed.
+     * Durable head written atomically with a direct Model document, or {@code null} for an ordinary document read, a
+     * Model that has never existed, or a removed document that was allowed to be missing.
      */
     ModelHeadState modelHead;
 

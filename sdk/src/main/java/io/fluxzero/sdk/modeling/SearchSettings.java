@@ -46,4 +46,38 @@ public @interface SearchSettings {
 
     /** Optional property path used as the document's end timestamp. */
     String endPath() default "";
+
+    /**
+     * How long search documents of this Model are retained after their end timestamp, as an ISO-8601 duration in days
+     * or smaller units, such as {@code "P90D"}. Without timestamp paths, that is the time since the Model last changed.
+     * <p>
+     * Only the search document is removed: the Model itself can still be loaded, and its document returns when the
+     * Model changes or is reindexed with {@link Graph#reindex()}. If the document has already expired, first disable or
+     * extend retention, as it is otherwise removed again. Until the document returns,
+     * {@link io.fluxzero.sdk.Fluxzero#loadCurrentModelState(String, Class)} fails, because it reads that document.
+     * Retention requires event-sourced persistence, as the documents of other Models hold their state. Models that ever
+     * changed without storing the event are kept. If the namespace had Models before Fluxzero Runtime 2.16, they are
+     * all kept until the Runtime has completed its backfill of Model events.
+     * <p>
+     * Before switching a Model to {@link ModelPersistence#DOCUMENT} only, use {@code "-"} in a separate deployment.
+     * Once all old instances have stopped, disable retention using
+     * {@link io.fluxzero.sdk.persisting.search.DocumentStore#setRetentionTime} as well, and then reindex the Models
+     * without a document.
+     * <p>
+     * A stored Graph projection remains searchable after the document of its root is removed, until something in it
+     * changes: that Graph is then removed as well, until the document returns. A child without a document is left out
+     * when a stored Graph is updated. A {@link io.fluxzero.sdk.tracking.handling.HandleDocument} method for a
+     * {@link Graph} does not receive a Model while its document is missing. SDK versions without this setting report
+     * the Model as deleted to such methods, so upgrade those applications first.
+     * <p>
+     * The value is sent when a Model of this type is first committed or reindexed. It follows the same rules as
+     * {@link io.fluxzero.sdk.persisting.search.Searchable#retention()}: every application instance sends one value per
+     * collection and namespace, the last value set wins, an empty value leaves the current setting in place, and
+     * {@code "-"} disables retention. The property {@code fluxzero.search.retention.<collection>} replaces this value
+     * too. It ends with the name that {@link io.fluxzero.sdk.persisting.search.DocumentStore#determineCollection}
+     * returns for the type: without a configured collection, that is not the name of the Model. An invalid value makes
+     * the Model itself invalid, unless it contains a property placeholder: then an error is logged and the current
+     * setting stays in place.
+     */
+    String retention() default "";
 }

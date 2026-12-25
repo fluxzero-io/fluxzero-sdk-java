@@ -148,9 +148,9 @@ class SearchDocumentsMetricTest {
 
     @Test
     void documentReadsGraphRewritesAndSnapshotSearchesCanLeaveOutModelIdentifiers() {
-        assertEquals(new GetDocument.Metric("orders", true, true, false),
+        assertEquals(new GetDocument.Metric("orders", true, true, false, false),
                      new GetDocument("order-1", "orders", true, true).withoutModelIdentifiers());
-        assertEquals(new GetDocument.Metric("orders", false, false, false),
+        assertEquals(new GetDocument.Metric("orders", false, false, false, false),
                      new GetDocument("order-1", "orders").withoutModelIdentifiers());
 
         var graphDocument = new SerializedDocument("order-1", 20L, 30L, "orders",

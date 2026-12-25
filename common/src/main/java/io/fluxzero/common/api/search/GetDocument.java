@@ -19,6 +19,7 @@ import io.fluxzero.common.api.Request;
 import io.fluxzero.common.api.modeling.ModelIdentifierMetric;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
+import lombok.With;
 
 import java.beans.ConstructorProperties;
 
@@ -55,6 +56,15 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     boolean includeDocumentVersion;
 
+    /**
+     * Report a live Model whose document has been removed like a Model that has never existed, without a document and
+     * head, instead of failing. Only suitable if the events of the Model are authoritative: otherwise the removed
+     * document held its state.
+     */
+    @With
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    boolean allowMissingDocument;
+
     public GetDocument(String id, String collection) {
         this(id, collection, false);
     }
@@ -67,9 +77,16 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
         this(id, collection, includeModelHead, verifyModelState, false);
     }
 
-    @ConstructorProperties({"id", "collection", "includeModelHead", "verifyModelState", "includeDocumentVersion"})
     public GetDocument(String id, String collection, boolean includeModelHead, boolean verifyModelState,
                        boolean includeDocumentVersion) {
+        this(id, collection, includeModelHead, verifyModelState, includeDocumentVersion, false);
+    }
+
+    @ConstructorProperties({"id", "collection", "includeModelHead", "verifyModelState", "includeDocumentVersion",
+            "allowMissingDocument"})
+    public GetDocument(String id, String collection, boolean includeModelHead, boolean verifyModelState,
+                       boolean includeDocumentVersion, boolean allowMissingDocument) {
+        this.allowMissingDocument = allowMissingDocument;
         this.includeDocumentVersion = includeDocumentVersion;
         this.id = id;
         this.collection = collection;
@@ -87,10 +104,10 @@ public class GetDocument extends Request implements ModelIdentifierMetric {
      */
     @Override
     public Object withoutModelIdentifiers() {
-        return new Metric(collection, includeModelHead, verifyModelState, includeDocumentVersion);
+        return new Metric(collection, includeModelHead, verifyModelState, includeDocumentVersion, allowMissingDocument);
     }
 
     /** One document read, without the document it reads. */
     public record Metric(String collection, boolean includeModelHead, boolean verifyModelState,
-                         boolean includeDocumentVersion) {}
+                         boolean includeDocumentVersion, boolean allowMissingDocument) {}
 }

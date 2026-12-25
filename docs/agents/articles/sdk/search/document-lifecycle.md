@@ -23,8 +23,10 @@ before using it as a retention or public temporal-query boundary.
 ## Separate audit retention from message-log retention
 
 `DocumentStore.createAuditTrail(collection, retention)` configures a searchable audit collection whose old documents
-are pruned according to document timestamps and platform behavior. It does not change event/custom/metrics log
-retention. Conversely, `GenericGateway.setRetentionTime(...)` does not prune a search collection.
+are pruned according to document timestamps and platform behavior. `DocumentStore.setRetentionTime(collection, duration)`
+or `@Searchable(retention = "P7D")` does the same for an ordinary mutable collection, based on each document's end
+timestamp; see `/docs/sdk/operations/search-maintenance`. Neither changes event/custom/metrics log retention.
+Conversely, `GenericGateway.setRetentionTime(...)` does not prune a search collection.
 
 Do not claim a precise physical deletion instant from a retention duration. Test that the application writes the right
 timestamp and collection; use supported operational observation for actual pruning.

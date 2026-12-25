@@ -866,6 +866,92 @@ To remove documents from the index:
   </TabItem>
 </Tabs>
 
+### Removing old documents automatically
+
+Set a retention time to let Fluxzero remove documents some time after their end timestamp has passed, even while your
+application is offline. Documents without an end timestamp are kept. This requires Fluxzero Runtime 2.21.0 or later:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    @Searchable(collection = "minutes", timestampPath = "start", endPath = "end", retention = "P7D")
+    public record MinuteWindow(@EntityId String id, Instant start, Instant end) {
+    }
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    @Searchable(collection = "minutes", timestampPath = "start", endPath = "end", retention = "P7D")
+    data class MinuteWindow(@EntityId val id: String, val start: Instant, val end: Instant)
+    ```
+  </TabItem>
+</Tabs>
+
+If you write the same type to several collections, set the retention time per collection when your application starts:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90)).join();
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    Fluxzero.get().documentStore().setRetentionTime("hours", Duration.ofDays(90)).join()
+    ```
+  </TabItem>
+</Tabs>
+
+For a searchable, event-sourced model, use the search settings of the model:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    @Model(searchable = true, searchSettings = @SearchSettings(retention = "P90D"))
+    public record Task(@EntityId TaskId id, String title) {
+    }
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    @Model(searchable = true, searchSettings = SearchSettings(retention = "P90D"))
+    data class Task(@EntityId val id: TaskId, val title: String)
+    ```
+  </TabItem>
+</Tabs>
+
+Without timestamp paths, the period starts at the last change of the model. This only removes the model from search. You
+can still load it from its events, and it becomes searchable again when it changes or when you call `graph.reindex()`.
+If the document has already expired, first disable or extend retention: it is otherwise removed again. A stored graph
+projection remains searchable until something in it changes. Read the Javadoc of `SearchSettings.retention` before you
+combine this with graph handlers, or change the persistence of such a model.
+
+To use another value per environment, set the retention time in your
+[application properties](/docs/guides/configuration/application-properties). The property ends with the name of the
+collection and replaces the annotated value. You can also store a new collection as an audit trail this way:
+
+```properties
+fluxzero.search.retention.minutes=P30D
+fluxzero.search.storage.logins=auditTrail
+fluxzero.search.retention.logins=P365D
+```
+
+For a model without a configured collection, the name is not that of the model: the property for the `Task` above is
+`fluxzero.search.retention.$modelGraphComponents/Task`. `DocumentStore.determineCollection(Task.class)` returns it.
+
+Any collection name works. In a `.properties` file, put a backslash before spaces, `:`, `=` and `\`, as in
+`fluxzero.search.retention.my\ items=P7D`, and write non-ASCII characters as `\uXXXX`. The environment variable
+`FLUXZERO_SEARCH_RETENTION_MY_ITEMS` applies to `my items`, but also to `my-items` and `myItems`. With Spring Boot, a
+property for one of these names in a file can apply to the others too. If your application has more than one of them,
+give each its own property in the same file.
+
+A regular collection that already exists cannot become an audit trail, and you cannot move its documents to one.
+
+The last value set for a collection wins. Removing `retention` from the annotation keeps the current value; use `"-"`
+to disable retention. Reducing the retention time permanently deletes older documents, and increasing it later does not
+bring them back. During a rolling deployment, an old instance can still set its old value, so extend the retention time
+in code as well, once all old instances have stopped.
+
 ---
 
 ## Summary
@@ -878,10 +964,10 @@ To remove documents from the index:
 
 ## Delivery and completion
 
-Indexing, `indexIfNotExists`, `indexAndForget`, deletion/movement, collection deletion, and audit-trail creation use
-`Guarantee.DEFAULT` in SDK 2.x. The major-version default is `STORED`; override it with
-`fluxzero.publishing.defaultGuarantee` (`FLUXZERO_PUBLISHING_DEFAULT_GUARANTEE`). The defaults date has no effect.
-`indexAndWait` keeps explicit `STORED`. Ordinary bulk `execute()` keeps `STORED`, while `executeAndForget()` uses
+Indexing, `indexIfNotExists`, `indexAndForget`, deletion/movement, and collection deletion use `Guarantee.DEFAULT` in
+SDK 2.x. The major-version default is `STORED`; override it with `fluxzero.publishing.defaultGuarantee`
+(`FLUXZERO_PUBLISHING_DEFAULT_GUARANTEE`). The defaults date has no effect. `indexAndWait`, `setRetentionTime`, and
+`createAuditTrail` use explicit `STORED`. Ordinary bulk `execute()` keeps `STORED`, while `executeAndForget()` uses
 `DEFAULT`. A future completes according to its selected guarantee; with `NONE`, joining it does not prove storage.
 Commands started in an active tracking batch participate in its completion barrier even if their futures are ignored.
 Outside tracking, retain the future to observe delivery failures. An explicit guarantee overrides application policy.

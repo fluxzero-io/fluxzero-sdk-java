@@ -16,6 +16,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.ModelHeadState;
+import io.fluxzero.common.api.search.GetDocument;
 import io.fluxzero.common.api.search.GetDocumentResult;
 import io.fluxzero.common.api.search.ModelGraphComposition;
 import io.fluxzero.common.api.search.RewriteModelSourceDocument;
@@ -25,6 +26,7 @@ import io.fluxzero.common.search.ModelGraphDocumentStitcher;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.test.TestFixture;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -111,6 +113,39 @@ class GraphSourceDocumentMigrationTest {
                 }
             }
         }).expectNoErrors().expectNoEvents();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void removedSourceOfAnEventSourcedModelIsSkipped() {
+        TestFixture.create().whenExecuting(fc -> {
+            var serializer = fc.documentStore().getSerializer();
+            var client = fc.client().getSearchClient();
+            var method = EventSourcedRewrite.class.getDeclaredMethod("rewrite", Graph.class);
+            seedEventSourced(fc);
+            var source = client.fetchModelDocument(
+                    new GetDocument("sourced", "sourced-nodes", true, true)).getDocument();
+            var projected = ModelGraphDocumentStitcher.stitch(List.of(source), List.of(), Map.of("sourced", source),
+                    Map.of("sourced", "EventSourced"), ModelGraphComposition.builder().build(), 0).getFirst();
+            var message = fc.serializer().deserializeMessages(Stream.of(new SerializedMessage(projected.getDocument(),
+                    projected.getMetadata(), "sourced", 0L)), MessageType.DOCUMENT, "EventSourced-graphs")
+                    .findFirst().orElseThrow();
+            Graph<EventSourced> graph = mock(Graph.class);
+            when(graph.id()).thenReturn("sourced");
+            when(graph.type()).thenReturn(EventSourced.class);
+            when(graph.isRoot()).thenReturn(true);
+            when(graph.children()).thenReturn(List.of());
+            when(graph.get()).thenReturn(new EventSourced("sourced"));
+            GraphSourceDocumentMigration.capture(message, method, graph, serializer);
+            removeSource(fc, "sourced", "sourced-nodes");
+
+            GraphSourceDocumentMigration.finish(message, method, graph, serializer, client);
+            assertTrue(client.fetch(new GetDocument("sourced", "sourced-nodes")).isEmpty());
+        }).expectNoErrors();
+    }
+
+    static class EventSourcedRewrite {
+        Graph<EventSourced> rewrite(Graph<EventSourced> graph) { return graph; }
     }
 
     private static SerializedDocument legacy(DocumentSerializer serializer, String name, String collection) {

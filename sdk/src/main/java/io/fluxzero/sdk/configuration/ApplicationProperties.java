@@ -17,6 +17,7 @@ package io.fluxzero.sdk.configuration;
 
 import io.fluxzero.common.FileWatcher;
 import io.fluxzero.common.Guarantee;
+import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.application.ApplicationEnvironmentPropertiesSource;
 import io.fluxzero.common.application.ApplicationPropertiesSource;
 import io.fluxzero.common.application.DecryptingPropertySource;
@@ -44,6 +45,7 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Central utility for resolving configuration properties within a Fluxzero application.
@@ -243,6 +245,50 @@ public class ApplicationProperties {
         String configured = source.get(COLLECTION_VALUES_PROPERTY);
         return configured == null ? defaultsVersionAtLeast(source, COLLECTION_VALUES_DEFAULTS_VERSION)
                 : Boolean.parseBoolean(configured.trim());
+    }
+
+    /**
+     * Prefix of the retention time of a single search collection, followed by the exact name of that collection. For
+     * example {@code fluxzero.search.retention.minutes=P7D}, or {@code "-"} to disable retention. This replaces the
+     * retention time in annotations of types that are stored in the collection. A blank value counts as not
+     * configured, but also hides values from sources with a lower precedence. A retention time is rejected if the
+     * collection holds the state of Models that are not event-sourced, or if the first write contains such an
+     * Aggregate. Do not write those to it later.
+     * <p>
+     * Environment variable: {@code FLUXZERO_SEARCH_RETENTION_MINUTES}. Like any property in Spring Boot, it can also
+     * apply to a collection whose name only differs in case or punctuation.
+     */
+    public static final String COLLECTION_RETENTION_PROPERTY_PREFIX = "fluxzero.search.retention.";
+
+    /**
+     * Prefix of the storage type of a single search collection, followed by the exact name of that collection. For
+     * example {@code fluxzero.search.storage.logins=auditTrail}. The default is {@code regular}. This only has an effect
+     * on collections that do not exist yet. It is ignored if the collection stores Models, or if the first write
+     * contains an Aggregate or stateful handler, because those documents have to be updated. Writes fail as long as the
+     * value is invalid. A blank value counts as not configured.
+     * Environment variable: {@code FLUXZERO_SEARCH_STORAGE_LOGINS}.
+     */
+    public static final String COLLECTION_STORAGE_PROPERTY_PREFIX = "fluxzero.search.storage.";
+
+    /** Returns the configured retention time of the given search collection, or {@code null} if there is none. */
+    public static String collectionRetention(PropertySource source, String collection) {
+        return getNonBlankProperty(source, COLLECTION_RETENTION_PROPERTY_PREFIX + collection);
+    }
+
+    /** Returns the configured storage type of the given search collection, which is regular by default. */
+    public static SearchCollectionType collectionStorage(PropertySource source, String collection) {
+        String name = COLLECTION_STORAGE_PROPERTY_PREFIX + collection;
+        String configured = getNonBlankProperty(source, name);
+        return configured == null ? SearchCollectionType.regular
+                : Stream.of(SearchCollectionType.regular, SearchCollectionType.auditTrail)
+                        .filter(type -> type.name().equalsIgnoreCase(configured)).findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Property `%s` must be regular or auditTrail".formatted(name)));
+    }
+
+    private static String getNonBlankProperty(PropertySource source, String name) {
+        String value = source.get(name);
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /** Property-aware Model identity selection override. Requires a Runtime advertising identity selection version 1. */

@@ -15,7 +15,8 @@ deadline and platform policy may affect physical eviction. Before shortening ret
 required replay/recovery window and every consumer position. Verify the update through metrics and a bounded historical
 read rather than assuming a fixed default.
 
-Search audit collections use `DocumentStore.createAuditTrail(...)`, not message-log retention. Keep that separate from
+Search collections use `DocumentStore.setRetentionTime(...)`, and audit collections
+`DocumentStore.createAuditTrail(...)`, not message-log retention. Keep that separate from
 custom-topic retention because the query and pruning behavior differs.
 
 ## Truncation

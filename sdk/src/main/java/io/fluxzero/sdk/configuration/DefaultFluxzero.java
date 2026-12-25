@@ -1344,7 +1344,7 @@ public class DefaultFluxzero implements Fluxzero {
                             repositorySupplier), dispatchChains.get(DOCUMENT), serializer)
                             : HandlerRegistry.noOp(),
                     propertySource.get(ApplicationProperties.MODEL_NAME_PREFIX_PROPERTY))
-                    .withDefaultGuarantee(deliveryGuarantee));
+                    .withDefaultGuarantee(deliveryGuarantee).withPropertySource(applicationProperties));
             runtimeDocumentStore = documentStore.get();
 
             //event sourcing
