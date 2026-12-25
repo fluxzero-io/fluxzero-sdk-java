@@ -44,8 +44,9 @@ public final class ModelEventMetadata {
     /**
      * Canonical Model references observed by this substep, encoded as a JSON string map. Property-qualified entries hold
      * the Model that an alias property selected. Entries that start with {@code $alias:} hold the Model that a lookup in
-     * an {@code @Apply} method selected through an alias, or an empty id if it found nothing. They end with a 16-bit
-     * hash of the lookup, never with the looked-up value. Readers ignore entries they do not know.
+     * an {@code @Apply} method, or one of its Model parameters, selected through an alias, or an empty id if it found
+     * nothing. They end with a 16-bit hash of the lookup, never with the looked-up value. Readers ignore entries they do
+     * not know.
      */
     public static final String ALIAS_BINDINGS = "$modelAliasBindings";
 

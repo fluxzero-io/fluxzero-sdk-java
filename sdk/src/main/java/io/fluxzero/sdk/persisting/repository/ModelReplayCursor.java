@@ -26,7 +26,6 @@ import io.fluxzero.common.api.modeling.GetModelEventsResult;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.GetModelGraphResult;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
-import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelEventPayload;
 import io.fluxzero.common.api.modeling.ModelEventStream;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
@@ -4389,8 +4388,9 @@ final class ModelReplayCursor {
                                     event, context, definition));
                     continue;
                 }
-                MutationPlan.Resolution resolution =
-                        preparedReplay.resolution();
+                Map<String, String> aliases = new LinkedHashMap<>();
+                MutationPlan.Resolution resolution = selectRetainedAliases(
+                        preparedReplay.resolution(), CommitAttempt.retainedAliasSelections(event), aliases);
                 if (resolution.hasAncestorDependencies()) {
                     long relationshipBoundary =
                             membership.getReadStateIndex();
@@ -4495,8 +4495,8 @@ final class ModelReplayCursor {
                         loaded.put(dependency.modelId(), entity);
                     }
                 }
-                CommitAttempt context = CommitAttempt.create(
-                        membership.getReadStateIndex(), resolution, loaded);
+                CommitAttempt context = replayContext(
+                        membership.getReadStateIndex(), resolution, loaded, aliases);
                 result = updateValue(
                         result, replayValue(
                                 target, membership,
@@ -4608,7 +4608,7 @@ final class ModelReplayCursor {
                         ? ModelReadBoundary.at(membership.getReadStateIndex())
                         : ModelReadBoundary.commit(membership.getCommitId(), membership.getSubstep() - 1),
                         membership, replayStorageFence)
-                        .withAliasSelections(event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS));
+                        .withAliasSelections(CommitAttempt.retainedAliasSelections(event));
                 DeserializingMessage replayEvent = definition.direct()
                         ? event : new DeserializingMessage(
                                 event.toMessage(), EVENT, null, serializer);
@@ -4625,8 +4625,62 @@ final class ModelReplayCursor {
             }
         }
 
+        /** Replaces ids in the payload by those of the Models that they selected as an alias when it was applied. */
+        private MutationPlan.Resolution selectRetainedAliases(
+                MutationPlan.Resolution resolution, Map<String, String> retained, Map<String, String> aliases) {
+            if (retained.isEmpty()) { return resolution; }
+            Map<String, MutationPlan.ResolvedModel> targets = new LinkedHashMap<>();
+            for (MutationPlan.ResolvedModel target : resolution.models()) {
+                String owner = target.access().writes() ? null
+                        : CommitAttempt.injectedSelection(retained, target.modelId());
+                if (owner != null) {
+                    aliases.put(target.modelId(), owner);
+                    target = withId(target, owner);
+                }
+                MutationPlan.merge(targets, target);
+            }
+            return aliases.isEmpty() ? resolution : resolution.withResolvedModels(List.copyOf(targets.values()));
+        }
+
+        /**
+         * Creates the begin-state of a replayed apply. An id for which the event retained no selection follows the
+         * alias as it is now. If Models are injected by id only, the apply may have received no Model instead, so
+         * the context then refuses the Model that the alias selects.
+         */
+        private CommitAttempt replayContext(long readStateIndex, MutationPlan.Resolution resolution,
+                                            Map<String, Entity<?>> loaded, Map<String, String> aliases) {
+            Map<String, MutationPlan.ResolvedModel> targets = new LinkedHashMap<>();
+            Map<String, Entity<?>> canonical = new LinkedHashMap<>();
+            for (MutationPlan.ResolvedModel target : resolution.models()) {
+                Entity<?> entity = loaded.get(target.modelId());
+                String id = entity.id().toString();
+                if (id.equals(target.modelId()) || target.access().writes()) {
+                    canonical.put(target.modelId(), entity);
+                } else if (aliases.containsValue(target.modelId())) {
+                    canonical.put(target.modelId(), empty(target)); // has become an alias of another Model since
+                } else if (modelDefinitionCompiler.aliasTargets()) {
+                    canonical.put(target.modelId(), entity);
+                } else {
+                    aliases.put(target.modelId(), id);
+                    target = withId(target, id);
+                    canonical.putIfAbsent(id, entity);
+                }
+                MutationPlan.merge(targets, target);
+            }
+            return CommitAttempt.create(readStateIndex, aliases.isEmpty() ? resolution
+                            : resolution.withResolvedModels(List.copyOf(targets.values())), canonical)
+                    .withAliasResolutions(aliases);
+        }
+
+        private static MutationPlan.ResolvedModel withId(MutationPlan.ResolvedModel target, String modelId) {
+            return new MutationPlan.ResolvedModel(
+                    modelId, target.modelType(), target.access(), target.sourceProperties());
+        }
+
         private CommitAttempt replayDependencies(MutationPlan.Resolution resolution, CommitAttempt context,
                                                   ModelEventMembership membership) {
+            Map<String, String> aliases = new LinkedHashMap<>();
+            resolution = selectRetainedAliases(resolution, context.replayedAliasSelections(), aliases);
             if (resolution.hasAncestorDependencies()) {
                 Map<String, Object> staged = new LinkedHashMap<>();
                 context.entities().forEach((id, entity) -> staged.put(id, entity.get()));
@@ -4647,7 +4701,7 @@ final class ModelReplayCursor {
                 loaded.putAll(viewsAt(missing, membership.getReadStateIndex(), membership.getCommitId(),
                         membership.getSubstep(), membership.getStateIndex()));
             }
-            return CommitAttempt.create(context.readStateIndex(), resolution, loaded)
+            return replayContext(context.readStateIndex(), resolution, loaded, aliases)
                     .withReplayReads(repository, context.graphReadBoundary(), membership, replayStorageFence)
                     .withAliasSelections(context);
         }

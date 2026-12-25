@@ -335,8 +335,9 @@ consumed alias lookups also participate in commit conflict detection, including 
 relation-only access. Exact-ID reads remain independent of alias mappings. Root lookup errors are not empty child
 collections.
 
-A Model/Graph lookup inside `@Apply` that selects a Model through an alias stores the ID of that Model in the event's
-metadata, next to a 16-bit hash that tells the lookups of one update apart. A lookup of a type with aliases that finds
+A Model/Graph lookup inside `@Apply`, or a Model/Graph parameter such as `@Association("email")`, that selects a Model
+through an alias stores the ID of that Model in the event's metadata, next to a 16-bit hash that tells the lookups of
+one update apart. A lookup of a type with aliases that finds
 nothing is stored too. Replay therefore selects the same Model after the alias has moved, an erased owner stays absent,
 and a lookup that found nothing still finds nothing. The looked-up value itself is never stored; lookups by primary ID
 and unused lazy Graphs add nothing. Replay resolves the alias as it is by then for events

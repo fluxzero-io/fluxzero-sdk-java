@@ -191,7 +191,8 @@ or an identity-/relationship-only read. Alias assignment, removal, reassignment 
 validated atomically; exact-ID reads do not depend on aliases. `RETRY` reevaluates a successful stale decision;
 `FAIL` rejects its commit.
 
-When an `@Apply` method finds a Model through an alias, the event keeps the ID of that Model. Replay selects the same
+When an `@Apply` method finds a Model through an alias, with a load method or as a parameter such as
+`@Association("email") Member member`, the event keeps the ID of that Model. Replay selects the same
 Model, also after the alias has moved to another one. If the selected Model has been erased, replay treats it as absent
 and does not use the new owner of the alias. Events stored by an SDK without this support, explicit historical Graph
 lookups, and a Graph of which only `previous()` is read, resolve the alias as it is now.
