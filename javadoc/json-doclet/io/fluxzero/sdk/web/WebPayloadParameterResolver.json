@@ -4,11 +4,8 @@
   "packageName" : "io.fluxzero.sdk.web",
   "kind" : "class",
   "modifiers" : [ "public" ],
-  "annotations" : [ {
-    "annotationType" : "lombok.AllArgsConstructor",
-    "values" : {}
-  } ],
-  "documentation" : " Resolves a method parameter from the payload of a {@link io.fluxzero.sdk.web.WebRequest}.\n <p>\n This resolver is only applied to methods annotated with {@link HandleWeb} or any of its meta-annotations (e.g.\n {@link HandlePost}). It converts the deserialized payload to the method parameter's declared type.\n A {@code String}, {@code byte[]} or {@link InputStream} parameter receives the full HTTP body exactly as the caller\n sent it, whatever its content type. A JSON body that is itself a string therefore keeps its quotes. Individual\n multipart fields and files are resolved via {@link FormParam}.\n <p>\n Optionally, the resolver can enforce validation and authorization:\n <ul>\n   <li>If {@code validatePayload} is {@code true}, the resolved payload is validated using {@code assertValid()}.</li>\n   <li>If {@code authoriseUser} is {@code true}, the current {@link User} must be authorized to execute the payload’s type via {@code assertAuthorized()}.</li>\n </ul>\n\n A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.\n A nonempty body containing only JSON whitespace is invalid.\n Body deserialization failures are reported during invocation rather than treated as a route mismatch.\n The default web response mapper returns HTTP 413 for an exceeded body limit and HTTP 400 for malformed input.\n\n @see HandleWeb\n",
+  "annotations" : [ ],
+  "documentation" : " Resolves a method parameter from the payload of a {@link io.fluxzero.sdk.web.WebRequest}.\n <p>\n This resolver is only applied to methods annotated with {@link HandleWeb} or any of its meta-annotations (e.g.\n {@link HandlePost}). It converts the deserialized payload to the method parameter's declared type.\n A {@code String}, {@code byte[]} or {@link InputStream} parameter receives the full HTTP body exactly as the caller\n sent it, whatever its content type. A JSON body that is itself a string therefore keeps its quotes. Individual\n multipart fields and files are resolved via {@link FormParam}.\n <p>\n Optionally, the resolver can enforce validation and authorization:\n <ul>\n   <li>If {@code validatePayload} is {@code true}, the resolved payload is validated using {@code assertValid()}.</li>\n   <li>If {@code authoriseUser} is {@code true}, the current {@link User} must be authorized to execute the payload’s type via {@code assertAuthorized()}.\n   With {@code throwIfUnauthorized = false}, a refused handler is skipped during selection. A streamed body can only be\n   checked during invocation; a refusal is then reported as an exception.</li>\n </ul>\n\n A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.\n A nonempty body containing only JSON whitespace is invalid.\n Body deserialization failures are reported during invocation rather than treated as a route mismatch.\n The default web response mapper returns HTTP 413 for an exceeded body limit and HTTP 400 for malformed input.\n\n @see HandleWeb\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.handling.PreparedParameterResolver<io.fluxzero.sdk.common.HasMessage>" ],
@@ -24,6 +21,14 @@
     "name" : "elementNullability",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver.elementNullability",
     "type" : "java.util.function.Function<java.lang.reflect.Parameter,java.util.List<java.lang.Boolean>>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
+    "name" : "senderResolver",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver.senderResolver",
+    "type" : "java.util.function.Function<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.sdk.tracking.handling.authentication.User>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -51,12 +56,63 @@
     "modifiers" : [ "public" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "validatePayload",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "authoriseUser",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Creates a resolver that authorizes payloads for the user that is active on the current thread.\n\n @param validatePayload whether to validate the resolved payload\n @param authoriseUser   whether to check the access rules of the payload type\n"
+  }, {
+    "name" : "WebPayloadParameterResolver",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#WebPayloadParameterResolver",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "validatePayload",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "authoriseUser",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "senderResolver",
+      "type" : "java.util.function.Function<io.fluxzero.sdk.common.serialization.DeserializingMessage,io.fluxzero.sdk.tracking.handling.authentication.User>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Creates a resolver that authorizes payloads for the sender of the web request.\n\n @param validatePayload whether to validate the resolved payload\n @param authoriseUser   whether to check the access rules of the payload type\n @param senderResolver  determines the sender while a handler is being selected, before authentication makes it\n                        the active user; {@code null} to use the active user\n"
+  } ],
+  "methods" : [ {
+    "name" : "assertAccess",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#assertAccess",
+    "returnType" : "void",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "payloadType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
-  } ],
-  "methods" : [ {
+  }, {
     "name" : "checkPayload",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#checkPayload",
     "returnType" : "java.lang.Object",
@@ -419,10 +475,15 @@
     "name" : "shouldIgnore",
     "qualifiedName" : "io.fluxzero.sdk.web.WebPayloadParameterResolver#shouldIgnore",
     "returnType" : "boolean",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.HasMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "payload",
       "type" : "java.lang.Object",
       "varArgs" : false,
