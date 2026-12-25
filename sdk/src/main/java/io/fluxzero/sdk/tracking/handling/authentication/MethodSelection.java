@@ -52,13 +52,13 @@ final class MethodSelection {
             if (declaresAuthorization(method.getExecutable())) {
                 return true;
             }
-            if (method.getExecutable().isAnnotationPresent(NoUserRequired.class)) {
-                open = true;
-            } else {
+            if (ValidationUtils.requiresAuthorization(method.getTargetClass(), method.getExecutable())) {
                 inherited = true;
+            } else {
+                open = true;
             }
         }
-        return open && inherited && ValidationUtils.requiresAuthorization(methods.getFirst().getTargetClass());
+        return open && inherited;
     }
 
     static final Comparator<MethodHandlerMatcher<?>> preference =

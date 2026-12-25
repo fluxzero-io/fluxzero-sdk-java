@@ -101,7 +101,7 @@ public @interface RequiresRole {
 }
 ```
 
-Fluxzero security annotations can be applied at package, type, constructor, and method level. Package-level `@RequiresUser` is the recommended default; `@NoUserRequired` permits anonymous access and overrides broader user requirements for explicit public surfaces.
+Fluxzero security annotations can be applied at package, type, constructor, and method level. Package-level `@RequiresUser` is the recommended default; `@NoUserRequired` permits anonymous access and overrides broader user requirements for explicit public surfaces. An application annotation that directly carries `@RequiresUser`, `@ForbidsUser` or `@NoUserRequired` works like that annotation. When it carries several access rules, role annotations take precedence, then `@RequiresUser`, `@ForbidsUser` and `@NoUserRequired`.
 
 For payloads, authorization annotations on the type take precedence over package policy. For handlers, precedence is method, then class, then package. In both cases, use the nearest package with authorization annotations; its policy replaces broader package policies, while requirements declared together in that package still apply together. Packages with only unrelated annotations do not stop inheritance. Put broad defaults high in the package tree and explicit exceptions only at the endpoint or payload that needs them. If multiple JARs define `package-info` for the same package, use the first definition selected by the classloader for all classes in that package; definitions from other JARs are not combined. Application packaging and classloader configuration determine this order. Ancestor authorization packages are resolved with the payload or handler class's defining loader, including when the SDK lives in a parent loader; the thread context loader does not select another application's policy.
 
@@ -111,7 +111,8 @@ A typical explicit exception is a `@NoUserRequired` healthcheck method in a web 
 
 `throwIfUnauthorized` belongs on auth annotations such as `@RequiresUser` and `@RequiresAnyRole`, not on
 `@HandleQuery`. Keep the default throwing behavior for ordinary denial. With `false`, an unauthorized handler is
-skipped; denial on a command/query payload skips all handlers for that payload. Skipping produces no response,
+skipped; denial on a command/query payload skips all handlers for that payload. A silent rule on a web payload
+skips the handler too, but a streamed body is only checked at invocation, where a denial fails with an exception. Skipping produces no response,
 including no successful `null` response, so a caller may time out if no handler responds. Authorization is evaluated
 for each request's user even when handler plans are reused. A refusal after deferred/asynchronous interception also produces no response; a handler that actually returns `null` still has a normal result. For queries whose result varies by role, one authenticated
 handler with an explicit role branch is often clearer.
