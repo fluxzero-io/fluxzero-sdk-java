@@ -1616,6 +1616,12 @@ public final class ModelReducer {
 
             Map<String, Object> stagedValues = new LinkedHashMap<>();
             if (parent != null) { parent.graphEntities().forEach((id, entity) -> stagedValues.put(id, entity.get())); }
+            if (mode == Mode.ASSERT) {
+                initialMessage.getContext(ModelPipeline.LocalValues.class).ifPresent(local -> {
+                    stagedValues.putAll(local.values());
+                    if (parent != null) { attempt.nestedCheck().overlay(local.values().keySet()); }
+                });
+            }
             LinkedHashSet<String> readModelIds = new LinkedHashSet<>();
             resolvedReadIds = readModelIds;
             LinkedHashSet<String> applyReadModelIds = new LinkedHashSet<>();

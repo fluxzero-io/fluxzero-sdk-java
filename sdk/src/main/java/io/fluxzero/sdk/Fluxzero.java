@@ -815,12 +815,7 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     private static Message modelMessage(Object update) {
-        if (update instanceof HasMessage) {
-            return Message.asMessage(update);
-        }
-        DeserializingMessage current = DeserializingMessage.getCurrent();
-        return current == null ? Message.asMessage(update)
-                : new Message(update, current.getMetadata(), null, current.getTimestamp());
+        return io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.modelMessage(update);
     }
 
     private static void awaitModelCommit(CompletableFuture<Void> completion) {
@@ -2198,6 +2193,20 @@ public interface Fluxzero extends AutoCloseable {
     default CompletableFuture<Void> executeModelAssertions(Message update) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException(
                 "This Fluxzero implementation does not support direct model assertions"));
+    }
+
+    /**
+     * Checks whether the update would be accepted for the Model of the given Graph, without storing or publishing
+     * anything. This is the infrastructure extension used by {@link Graph#assertLegal(Object)}; custom implementations
+     * supporting independent models may override it alongside {@link #executeModelAssertions(Message)}.
+     *
+     * @param update message containing the model update to validate
+     * @param target graph that selects the Model, including changes that were only made in that graph
+     * @return completion of the validation-only model evaluation
+     */
+    default CompletableFuture<Void> executeModelAssertions(Message update, Graph<?> target) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                "This Fluxzero implementation does not support targeted model assertions"));
     }
 
     /**

@@ -660,6 +660,17 @@ public final class CommitAttempt {
             }
         }
 
+        /** Notes the Models whose values exist only in the checked Graph, so that nothing keeps those values. */
+        void overlay(Set<String> modelIds) {
+            if (owner == null) { return; }
+            synchronized (owner) {
+                for (String id : modelIds) {
+                    origins.putIfAbsent(id, null);
+                    if (!known.containsKey(id)) { unread.add(id); }
+                }
+            }
+        }
+
         void restore() {
             if (owner == null) { return; }
             synchronized (owner) {

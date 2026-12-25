@@ -51,6 +51,7 @@ import io.fluxzero.sdk.modeling.DefaultEntityHelper;
 import io.fluxzero.sdk.modeling.ModelApplyPublicationGuard;
 import io.fluxzero.sdk.modeling.DefaultHandlerRepository;
 import io.fluxzero.sdk.modeling.EntityParameterResolver;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.GraphProjectionCompletion;
 import io.fluxzero.sdk.modeling.HandlerRepository;
 import io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry;
@@ -339,6 +340,15 @@ public class DefaultFluxzero implements Fluxzero {
             return Fluxzero.super.executeModelAssertions(update);
         }
         return executor.assertLegal(update);
+    }
+
+    @Override
+    public CompletableFuture<Void> executeModelAssertions(Message update, Graph<?> target) {
+        ModelCommitHandlerRegistry executor = modelCommitExecutor.get();
+        if (executor == null) {
+            return Fluxzero.super.executeModelAssertions(update, target);
+        }
+        return executor.assertLegal(update, target);
     }
 
     @Getter(value = AccessLevel.PRIVATE, lazy = true)

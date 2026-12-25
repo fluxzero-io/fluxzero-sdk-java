@@ -56,6 +56,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.BiConsumer;
@@ -653,6 +654,11 @@ public final class Graphs {
         return graph instanceof GraphView<?> view && view.state().isApplyResult();
     }
 
+    /** The values by Model ID that operations on this Graph changed in memory, without storing them. */
+    static Map<String, Object> localValues(Graph<?> graph) {
+        return graph instanceof GraphView<?> view ? view.state().localValues() : Map.of();
+    }
+
     static List<GraphMutation> stagedChanges(Graph<?> graph) {
         return graph instanceof GraphView<?> view ? List.copyOf(view.state().stagedChanges().values()) : List.of();
     }
@@ -964,6 +970,8 @@ final class GraphState {
     private boolean historicalValues;
     // An eager apply has no replayable mutation, even when a later view or update derives from it.
     private boolean applyResult;
+    /** The values that update, delete and apply gave to Models in this view only; null for a deleted Model. */
+    private Map<String, Object> localValues = Map.of();
     private ModelBatchScope.Snapshot initialSnapshot;
     final Map<String, Entity<?>> knownModels;
     final List<ModelGraphEdge> edges;
@@ -1417,7 +1425,8 @@ final class GraphState {
                 modelId, entity.type(), expectedStateIndex, readStateIndex, initiallyAbsent, entity.get(), replay);
         changes.merge(modelId, addition, GraphMutation::then);
         return inheritSnapshot(GraphState.entity(entity, stateIndex(), repository, updated, historical,
-                                                 exactBoundary || navigation != null, boundary(), changes)).root();
+                                                 exactBoundary || navigation != null, boundary(), changes))
+                .withLocalValue(entity).root();
     }
 
     <T> Graph<T> replaceUnstaged(Entity<T> entity, boolean fromApply) {
@@ -1425,12 +1434,22 @@ final class GraphState {
         updated.put(entity.id().toString(), entity);
         GraphState result = inheritSnapshot(GraphState.entity(entity, stateIndex(), repository, updated, historical,
                                                               exactBoundary || navigation != null, boundary(), Map.of()));
-        if (fromApply) { result.applyResult = true; }
+        if (fromApply) { result.withLocalValue(entity).applyResult = true; }
         return result.root();
     }
 
+    private GraphState withLocalValue(Entity<?> entity) {
+        Map<String, Object> values = new LinkedHashMap<>(localValues);
+        values.put(entity.id().toString(), entity.get());
+        localValues = Collections.unmodifiableMap(values);
+        return this;
+    }
+
+    Map<String, Object> localValues() { return localValues; }
+
     private GraphState inheritSnapshot(GraphState derived) {
         derived.applyResult = applyResult;
+        derived.localValues = localValues;
         return derived.valueHistory(navigation == null ? historicalValues : navigation.historicalValues)
                 .retainIdentity(identityRead)
                 .batchSnapshot(navigation == null ? initialSnapshot : navigation.stagedSnapshot);
@@ -3054,6 +3073,14 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public <E extends Exception> Graph<T> assertLegal(Object update) throws E {
+        if (checkedAsCommit()) {
+            try {
+                Fluxzero.get().executeModelAssertions(ModelCommitHandlerRegistry.modelMessage(update), this).join();
+            } catch (CompletionException e) {
+                ObjectUtils.forceThrow(ObjectUtils.unwrapException(e));
+            }
+            return this;
+        }
         Entity<?> entity = node.data().entity(node);
         if (entity == null) {
             node.data().durable().assertLegal(update);
@@ -3061,6 +3088,19 @@ final class GraphView<T> implements Graph<T> {
             entity.assertLegal(update);
         }
         return this;
+    }
+
+    /** Whether this is a Model of the current application, in the namespace to which that application commits. */
+    private boolean checkedAsCommit() {
+        Fluxzero fluxzero = Fluxzero.getOptionally().orElse(null);
+        // Not type(): that reads the value, and an active operation would take a local value for the stored one.
+        if (fluxzero == null || knownType().filter(type -> EntityMetadata.of(type).isModel()).isEmpty()) {
+            return false;
+        }
+        ModelRepository repository = state.repository();
+        return repository instanceof DefaultModelRepository standard
+                ? standard.sharesReadContext(fluxzero.modelRepository())
+                : repository != null && repository == fluxzero.modelRepository();
     }
 
     @Override

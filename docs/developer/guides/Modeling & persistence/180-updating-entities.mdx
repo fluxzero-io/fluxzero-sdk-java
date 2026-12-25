@@ -98,8 +98,8 @@ and what it publishes is not part of the commit. Fluxzero rejects such a publica
 handler instead, or use `@Deadline` for delayed work. Reading other Models and logging remain possible.
 
 Put checks in an `@AssertLegal` rule, not in the `@Apply` method. If an `@Apply` method does call
-`Fluxzero.assertLegal(...)`, the check runs only for the live update. A rebuild skips it, because the update was
-accepted before. So do not catch its error to choose the new state: a rebuild would choose differently.
+`Fluxzero.assertLegal(...)` or `graph.assertLegal(...)`, the check runs only for the live update. A rebuild skips it,
+because the update was accepted before. So do not catch its error to choose the new state: a rebuild would choose differently.
 
 Your own interceptors and other hooks can check this scope too: `Graph.isApplying()` is `true` while a Model's
 `@Apply` method runs, and `Graph.isLoading()` while a Model that is not cached is rebuilt from its stored events.

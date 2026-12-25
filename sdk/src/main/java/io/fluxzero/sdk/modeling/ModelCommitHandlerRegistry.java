@@ -24,6 +24,7 @@ import io.fluxzero.common.handling.HandlerFilter;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -190,6 +191,21 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
     /** Checks whether an update would be accepted, except for its after-handler assertions, without committing. */
     public CompletableFuture<Void> assertLegal(Message update) {
         return pipeline.assertLegal(update);
+    }
+
+    /** Checks whether an update of the given Graph would be accepted, including the changes made in that Graph. */
+    public CompletableFuture<Void> assertLegal(Message update, Graph<?> target) {
+        return pipeline.assertLegal(update, target);
+    }
+
+    /** Creates the message of an explicit update; a payload gets the metadata and time of the handled message. */
+    public static Message modelMessage(Object update) {
+        if (update instanceof HasMessage) {
+            return Message.asMessage(update);
+        }
+        DeserializingMessage current = DeserializingMessage.getCurrent();
+        return current == null ? Message.asMessage(update)
+                : new Message(update, current.getMetadata(), null, current.getTimestamp());
     }
 
     /** Replays one already accepted event without command assertions or interception. */

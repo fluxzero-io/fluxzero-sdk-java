@@ -400,11 +400,25 @@ final class ModelPipeline {
      * @return completion of the validation-only evaluation
      */
     public CompletableFuture<Void> assertLegal(Message update) {
+        return assertLegal(update, null);
+    }
+
+    /**
+     * Checks an update of one explicitly selected Model, as {@link #assertAndApply(Message, String, Class)} would
+     * execute it. Values that the Graph changed in memory take the place of the stored ones.
+     */
+    public CompletableFuture<Void> assertLegal(Message update, Graph<?> target) {
         if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         try {
             assertValid(Objects.requireNonNull(update, "update"));
             DeserializingMessage message =
                     new DeserializingMessage(update, MessageType.COMMAND, serializer);
+            if (target != null) {
+                message = message.putContext(ExplicitModelTarget.class, new ExplicitModelTarget(
+                        target.id().toString(), target.knownType().orElseThrow()));
+                Map<String, Object> values = Graphs.localValues(target);
+                if (!values.isEmpty()) { message = message.putContext(LocalValues.class, new LocalValues(values)); }
+            }
             CommitAttempt parent = CommitAttempt.currentReadContext(repository);
             if (parent != null) {
                 ModelReducer.assertWithin(message, parent);
@@ -1414,6 +1428,10 @@ final class ModelPipeline {
     record ExplicitModelTarget(String modelId, Class<?> modelType) {
     }
 
+    /** The values by Model ID that a checked Graph changed in memory. */
+    record LocalValues(Map<String, Object> values) {
+    }
+
     enum AutomaticExecution { INSTANCE }
 
     private final class CommitLoader implements ModelReducer.SubstepResolver {
@@ -1575,7 +1593,9 @@ final class ModelPipeline {
                 DeserializingMessage message, CommitAttempt context, Map<String, Object> values) {
             MutationPlan definition = definitionFor(message);
             if (definition.reducer().requiresStorageBoundary()) { context.ensureReadBoundary(); }
-            MutationPlan.Resolution resolution = definition.targets().resolve(message, null, false);
+            ExplicitModelTarget explicit = message.getContext(ExplicitModelTarget.class).orElse(null);
+            MutationPlan.Resolution resolution = explicit == null ? definition.targets().resolve(message, null, false)
+                    : definition.targets().resolve(message, explicit.modelId(), explicit.modelType(), false);
             return new ModelReducer.ResolvedSubstep(
                     resolveIdentities(resolution, context.readStateIndex(), values), definition.reducer());
         }
