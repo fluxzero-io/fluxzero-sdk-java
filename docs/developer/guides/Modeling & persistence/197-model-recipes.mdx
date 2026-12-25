@@ -253,6 +253,7 @@ A child-stored `primary` flag is a valid alternative when that better expresses 
 | Check whether an action is allowed now | `Fluxzero.assertLegal(command)` | Throws what executing it would throw, except from `afterHandler` rules; stores and publishes nothing |
 | Execute a local Model action | `Fluxzero.assertAndApply(command)` | Full Model pipeline; one atomic multi-Model action |
 | Dispatch a command and await its result | `Fluxzero.sendCommandAndWait(command)` | Normal dispatch, routing and handler selection |
+| Check an action on one Model | `graph.assertLegal(command)` | Throws what `graph.assertAndApply(command)` would throw, except from `afterHandler` rules; includes changes made in the Graph |
 | Apply specifically to one Model | `graph.assertAndApply(command)` | Selected writes and Model-owned handlers; all applicable command assertions |
 
 The Graph target restricts writes, not the command's business conditions. A Reservation command's

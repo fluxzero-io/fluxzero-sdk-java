@@ -38,6 +38,7 @@ import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.modeling.ModelRelationshipQueries;
 import io.fluxzero.sdk.common.ThreadLocalContext;
+import io.fluxzero.sdk.common.exception.ServiceException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownTypeStrategy;
@@ -296,7 +297,13 @@ final class ModelReplayCursor {
             ModelReadBoundary boundary,
             Supplier<T> reader,
             Predicate<T> exactBoundary) {
-        T response = reader.get();
+        T response;
+        try {
+            response = reader.get();
+        } catch (Throwable failure) {
+            if (readMoved(failure)) { CommitAttempt.noteMovedRead(); }
+            throw failure;
+        }
         if (!awaitMissingEventBoundary(
                 boundary, exactBoundary.test(response))) {
             return response;
@@ -1176,6 +1183,7 @@ final class ModelReplayCursor {
         Map<String, Entity<?>> loaded = new LinkedHashMap<>();
         long stateIndex;
         Map<String, ModelCache.Stamp> cachePublications = new LinkedHashMap<>();
+        boolean cachedBoundary = false;
         if (replayTargets.isEmpty()) {
             CurrentProjection current = !forceStorageBoundary && !historicalBoundary && ancestorStateIndex == null
                     ? currentProjection(documentTargets, cacheTracker)
@@ -1183,7 +1191,7 @@ final class ModelReplayCursor {
             if (current != null) {
                 return CommitAttempt.create(
                         current.stateIndex(), resolution,
-                        current.entities());
+                        current.entities()).atCachedBoundary();
             }
             stateIndex = currentDocumentHeads != null ? currentDocumentHeads.stateIndex() : ancestorStateIndex == null
                     ? historicalDocumentStateIndex >= 0L
@@ -1233,6 +1241,7 @@ final class ModelReplayCursor {
             } else {
                 stateIndex = current.stateIndex();
                 loaded.putAll(current.entities());
+                cachedBoundary = true;
             }
         }
 
@@ -1421,8 +1430,9 @@ final class ModelReplayCursor {
         if (ancestryOwner != null && observedAncestry != null) {
             cacheTracker.rememberAncestry(ancestryOwner, observedAncestry);
         }
-        return CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
+        CommitAttempt context = CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
                 .withAliasResolutions(aliasReads == null ? Map.of() : aliasReads);
+        return cachedBoundary ? context.atCachedBoundary() : context;
         } finally {
             if (resolvedTypeReads != null) {
                 resolvedTypeReads.values().forEach(ModelCache.ReadToken::close);
@@ -1595,7 +1605,7 @@ final class ModelReplayCursor {
         }
     }
 
-    private static final class IncompleteDocumentBoundaryException
+    static final class IncompleteDocumentBoundaryException
             extends EventSourcingException {
         private final long stateIndex;
 
@@ -1611,6 +1621,7 @@ final class ModelReplayCursor {
                                   modelId, historicalHead,
                                   requestedStateIndex, documentHead));
             this.stateIndex = stateIndex;
+            CommitAttempt.noteMovedRead();
         }
     }
 
@@ -2872,6 +2883,15 @@ final class ModelReplayCursor {
         }
     }
 
+    /** Whether a read failed because its Model can no longer be read at the requested boundary. */
+    static boolean readMoved(Throwable failure) {
+        // A client or the application can have wrapped the failure. The limit guards against a circular chain.
+        return Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(100)
+                .anyMatch(cause -> cause instanceof GraphBoundaryMovedException
+                        || cause instanceof IncompleteDocumentBoundaryException
+                        || cause instanceof ServiceException service && service.getModelHistoryUnavailable() != null);
+    }
+
     static final class GraphBoundaryMovedException extends EventSourcingException {
         final String documentModelId;
 
@@ -2882,6 +2902,7 @@ final class ModelReplayCursor {
         private GraphBoundaryMovedException(String message, String documentModelId) {
             super(message);
             this.documentModelId = documentModelId;
+            CommitAttempt.noteMovedRead();
         }
     }
 
@@ -3252,7 +3273,7 @@ final class ModelReplayCursor {
             }
             loaded.put(target.modelId(), entity);
         }
-        return CommitAttempt.create(validThrough, selection.resolution(), loaded).withAncestorReads(
+        return CommitAttempt.create(validThrough, selection.resolution(), loaded).atCachedBoundary().withAncestorReads(
                 new ModelAncestorResolver.AncestorReads(
                         validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
     }

@@ -46,6 +46,10 @@ Interceptors, applies and `@Deadline` methods run in memory during the check, so
 check is stricter than sending in one respect: it also runs the matching `cascade` rules of Models that the command only
 reads, and of parents that an apply exempts with `ancestorValidation = DISABLED`.
 
+`graph.assertLegal(command)` checks the command for the Model of that Graph, as `graph.assertAndApply(command)` would
+execute it: on the current state, also if the Graph shows an older one. Changes made in the Graph itself count, so
+`graph.apply(first).assertLegal(second)` checks `second` after `first`.
+
 Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
 without reading it is not looked up, so an existing one gives a conflict later. A check inside a rule or interceptor
 also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it unchecked.
@@ -105,8 +109,9 @@ The same rule can inject `Graph<Product>` and check `get()`. A returned validati
 reads too. Independent calls made outside a mutation remain read-only checks, not reservations of future writes.
 
 If Product changes after a successful read but before commit, RETRY reevaluates and rejects an inactive Product;
-FAIL reports the conflict. A cached starting state is allowed. An assertion that already rejects is final: no
-freshness request or retry is made merely to see whether newer state might permit it.
+FAIL reports the conflict. A cached starting state is allowed. A rejection on the injected starting state
+alone is final. A rejection after reading other Models is evaluated once more if a commit that the cache had not seen
+can have changed them.
 
 ## Read boundaries are not interchangeable
 

@@ -1548,6 +1548,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 ModelReadBoundary.state(stateIndex, true), options);
     }
 
+    /** Whether a read failed because its Model can no longer be read at the requested boundary. */
+    public boolean readMoved(Throwable failure) { return ModelReplayCursor.readMoved(failure); }
+
     /**
      * Translates loss of a pinned document during mutation preparation. Unrelated application, replay and
      * serialization failures retain their original contract; fresh current reads use their own bounded retry path.

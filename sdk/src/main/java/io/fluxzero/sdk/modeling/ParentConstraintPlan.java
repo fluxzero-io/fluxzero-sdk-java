@@ -252,8 +252,10 @@ final class ParentConstraintPlan {
             return parents.computeIfAbsent(new ParentKey(modelId, modelType), key -> attempt.trackGraph(
                     repository.loadGraph(
                             key.id(), key.type(),
-                            ModelReadBoundary.state(
-                                    attempt.readStateIndex(), !attempt.readsDurableStateOnly()),
+                            // A current read keeps the boundary of the attempt and adds the values of a checked Graph.
+                            attempt.localValues().isEmpty() ? ModelReadBoundary.state(
+                                    attempt.readStateIndex(), !attempt.readsDurableStateOnly())
+                                    : ModelReadBoundary.current(),
                             Graph.Options.DEFAULT),
                     repository));
         }

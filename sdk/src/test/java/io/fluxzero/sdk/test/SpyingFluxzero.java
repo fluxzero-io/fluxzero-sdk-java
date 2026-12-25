@@ -29,6 +29,7 @@ import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.FluxzeroConfiguration;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.persisting.eventsourcing.EventStore;
 import io.fluxzero.sdk.persisting.eventsourcing.SnapshotStore;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
@@ -281,6 +282,11 @@ public class SpyingFluxzero implements Fluxzero {
     @Override
     public CompletableFuture<Void> executeModelAssertions(Message update) {
         return delegate.executeModelAssertions(update);
+    }
+
+    @Override
+    public CompletableFuture<Void> executeModelAssertions(Message update, Graph<?> target) {
+        return delegate.executeModelAssertions(update, target);
     }
 
     @Override

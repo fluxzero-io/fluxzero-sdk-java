@@ -188,8 +188,12 @@ public final class CommitAttempt {
         deadlineOrigins = null;
         identityReads = null;
         deferredBoundary = null;
-        cachedCheckRefused = false;
+        nestedCheckFailed = false;
+        readMoved = false;
         failedPreparationReads = null;
+        cascadeRootIds = Set.of();
+        deadlineUpdates = List.of();
+        deadlineReevaluation = null;
         protectedAssertions = false;
         cascadeInvocations = null;
         currentAssertions = null;
@@ -657,6 +661,17 @@ public final class CommitAttempt {
             }
         }
 
+        /** Notes the Models whose values exist only in the checked Graph, so that nothing keeps those values. */
+        void overlay(Set<String> modelIds) {
+            if (owner == null) { return; }
+            synchronized (owner) {
+                for (String id : modelIds) {
+                    origins.putIfAbsent(id, null);
+                    if (!known.containsKey(id)) { unread.add(id); }
+                }
+            }
+        }
+
         void restore() {
             if (owner == null) { return; }
             synchronized (owner) {
@@ -951,6 +966,11 @@ public final class CommitAttempt {
         CommitAttempt result = new CommitAttempt();
         result.readStateIndex = readStateIndex();
         result.entities = values;
+        if (!localValues.isEmpty()) {
+            Map<String, Entity<?>> visible = new LinkedHashMap<>(localValues);
+            visible.putAll(values);
+            result.graphOverlayEntities = visible;
+        }
         result.graphReadOwner = this;
         result.readCollector = new LinkedHashSet<>();
         return result;
@@ -960,6 +980,10 @@ public final class CommitAttempt {
     CommitAttempt validationContext() {
         CommitAttempt result = new CommitAttempt();
         result.readStateIndex = readStateIndex();
+        if (!localValues.isEmpty()) {
+            result.localValues = localValues;
+            result.graphOverlayEntities = localValues;
+        }
         result.graphReadOwner = this;
         result.readCollector = new LinkedHashSet<>();
         return result;
@@ -1288,7 +1312,9 @@ public final class CommitAttempt {
         result.readStateIndex = readStateIndex;
         result.resolution = resolution;
         result.entities = immutable(updated);
+        result.localValues = localValues;
         result.deferredBoundary = deferredBoundary;
+        result.cachedBoundary = cachedBoundary;
         result.replayRepository = replayRepository;
         result.replayBoundary = replayBoundary;
         result.replayMembership = replayMembership;
@@ -1308,6 +1334,37 @@ public final class CommitAttempt {
         result.identityObservations = identityObservations;
         result.overlayAliasSelections(values);
         return result;
+    }
+
+    private Map<String, Entity<?>> localValues = Map.of();
+
+    /**
+     * The Models whose value exists only in the Graph that is checked, or in a Graph whose check encloses this one.
+     * For this evaluation they are the stored state: they are not changes of the checked update.
+     */
+    Map<String, Entity<?>> localValues() { return localValues; }
+
+    void localValues(Map<String, Entity<?>> values, CommitAttempt parent) {
+        if (values.isEmpty() && (parent == null || parent.localValues.isEmpty())) { return; }
+        Map<String, Entity<?>> result = new LinkedHashMap<>();
+        if (parent != null) {
+            Map<String, Entity<?>> enclosing = parent.graphEntities();
+            parent.localValues.forEach((id, entity) -> result.put(id, enclosing.getOrDefault(id, entity)));
+        }
+        result.putAll(values);
+        localValues = Collections.unmodifiableMap(result);
+    }
+
+    /** Lets Graph reads in this context see the Models that are only locally deleted, which has no staged type. */
+    CommitAttempt withLocalValues(CommitAttempt attempt, Map<String, Object> values) {
+        if (attempt.localValues.isEmpty()) { return this; }
+        localValues = attempt.localValues;
+        LinkedHashMap<String, Entity<?>> visible = new LinkedHashMap<>(graphEntities());
+        localValues.forEach((id, entity) -> {
+            if (values.get(id) == null && entity.get() == null) { visible.putIfAbsent(id, entity); }
+        });
+        graphOverlayEntities = immutable(visible);
+        return this;
     }
 
     /** Keep durable lookup proof while rebinding reads to aliases changed by earlier local substeps. */
@@ -1519,13 +1576,82 @@ public final class CommitAttempt {
         return cascadeParent == null ? Map.of() : cascadeParent.graphEntities();
     }
 
-    private boolean cachedCheckRefused;
+    private boolean cachedBoundary;
 
-    /** Notes on the active mutation that a nested check refused on state whose boundary came from the cache. */
-    void refuseCachedCheck() { (graphReadOwner == null ? this : graphReadOwner).cachedCheckRefused = true; }
+    /** Internal loading provenance: the read boundary was proven by the cache, not observed at the storage. */
+    public CommitAttempt atCachedBoundary() {
+        cachedBoundary = true;
+        return this;
+    }
 
-    /** Whether a nested check may have refused only because it could not see a commit that already completed. */
-    boolean cachedCheckRefused() { return cachedCheckRefused; }
+    /** Whether commits that completed before this context was loaded can be missing at its read boundary. */
+    public boolean cachedBoundary() { return cachedBoundary; }
+
+    /** Whether this evaluation establishes its boundary at the storage before it reads a further Model. */
+    boolean defersBoundary() { return deferredBoundary != null; }
+
+    /**
+     * Returns the current state index when the initial state is all that was read and has changed at the storage, or
+     * {@code null} when it has not, when its boundary was already established or when the storage cannot tell.
+     */
+    Long changedInitialState() {
+        if (deferredBoundary == null || deferredBoundary.verification == null || deferredBoundary.failure != null) {
+            return null;
+        }
+        try {
+            deferredBoundary.verify();
+            return null;
+        } catch (ReadBoundaryConflict conflict) {
+            return conflict.conflict().getCurrentStateIndex();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private boolean nestedCheckFailed;
+
+    /** Notes on the active mutation that a nested check failed, also if the application handles that failure. */
+    void failNestedCheck() { (graphReadOwner == null ? this : graphReadOwner).nestedCheckFailed = true; }
+
+    boolean nestedCheckFailed() { return nestedCheckFailed; }
+
+    private boolean readMoved;
+
+    /**
+     * Notes on the active mutation, if any, that a Model was committed after its read boundary and can no longer be
+     * read there. Application code can hide the failure of that read, for example behind an error of its own.
+     */
+    public static void noteMovedRead() {
+        CommitAttempt context = graphInvocation.get();
+        if (context != null) { (context.graphReadOwner == null ? context : context.graphReadOwner).readMoved = true; }
+    }
+
+    boolean readMoved() { return readMoved; }
+
+    /** The Models read through a Graph or the repository, besides those that the loader resolved. */
+    synchronized Set<String> graphReadIds() {
+        return graphReadTypes == null ? Set.of() : Set.copyOf(graphReadTypes.keySet());
+    }
+
+    /** An absent Model is recorded as an alias read too, although nothing else can own the ID of a type without them. */
+    private boolean identifiesOnlyItself(String alias) {
+        Class<?> type = graphReadTypes == null ? null : graphReadTypes.get(alias);
+        return type != null && java.lang.reflect.Modifier.isFinal(type.getModifiers())
+               && !EntityMetadata.of(type).hasAliases();
+    }
+
+    /**
+     * Whether this evaluation selected Models by alias or relationship, other than by the ancestry of its initial
+     * context. A commit can change such a selection without changing a Model that was read.
+     */
+    synchronized boolean selectedModelsBeyond(CommitAttempt initial) {
+        if (graphAliases != null && !graphAliases.stream().allMatch(this::identifiesOnlyItself)) { return true; }
+        if (graphRelationships == null || graphRelationships.isEmpty()) { return false; }
+        Set<String> ancestry = initial == null || initial.ancestorReads == null ? Set.of()
+                : initial.ancestorReads.parentCollections();
+        return graphRelationships.stream().anyMatch(read -> read.path() != null
+                || read.direction() != ModelRelationshipRead.Direction.PARENTS || !ancestry.contains(read.modelId()));
+    }
 
     void protectAssertionReads() {
         protectedAssertions = true;

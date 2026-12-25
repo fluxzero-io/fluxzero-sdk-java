@@ -862,7 +862,19 @@ public interface Graph<T> {
         throw new UnsupportedOperationException("This Graph has no guarded reindex capability");
     }
 
-    /** Verifies that the supplied update is legal and returns this graph. */
+    /**
+     * Checks whether the supplied update may be applied now, and returns this graph. Nothing is stored or published.
+     * <p>
+     * For an independent {@link Model} this throws the error that {@link #assertAndApply(Object)} on this graph would
+     * throw, except from rules marked with {@link AssertLegal#afterHandler()}; see {@link Fluxzero#assertLegal(Object)}
+     * for what a check covers. The graph selects the Model, also if the update carries another ID. Like
+     * {@code assertAndApply}, the check uses the current state, not an older state that this graph shows. Unlike
+     * {@code assertAndApply}, it includes changes made in this graph with {@link #apply(Object)},
+     * {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored ones.
+     * <p>
+     * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the
+     * update against its own value only. Rules with a Model parameter do not run in that case.
+     */
     <E extends Exception> Graph<T> assertLegal(Object update) throws E;
 
     /**
