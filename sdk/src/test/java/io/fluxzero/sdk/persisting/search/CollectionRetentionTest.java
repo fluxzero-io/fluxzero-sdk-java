@@ -573,6 +573,42 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void waitingOperationIsNotOvertakenOnItsOtherCollections() {
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
+            subject.bulkUpdate(List.of(new DeleteDocument("a", "work"),
+                                       new IndexDocument("old", "a", "logins", null, null)), Guarantee.STORED);
+            var newer = subject.index("new", "a", "work");
+            subject.index("other", "a", "others").join();
+            verify(searchClient, never()).bulkUpdate(any(), any());
+            verify(searchClient).index(anyList(), any(), anyBoolean());
+            creation.complete(null);
+            newer.join();
+        });
+        InOrder order = inOrder(searchClient);
+        order.verify(searchClient).index(anyList(), any(), anyBoolean());
+        order.verify(searchClient).bulkUpdate(any(), any());
+        order.verify(searchClient).index(anyList(), any(), anyBoolean());
+    }
+
+    @Test
+    void handledFailureOfAWaitingWriteDoesNotFailTheBatch() {
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        when(searchClient.index(anyList(), any(), anyBoolean())).thenAnswer(
+                i -> AsyncCompletionScope.register(CompletableFuture.failedFuture(new IllegalStateException("mock"))));
+        subject.createAuditTrail("logins", null);
+        assertDoesNotThrow(() -> AsyncCompletionScope.runAndAwait(() -> {
+            var write = AsyncCompletionScope.takeOwnership(() -> subject.index("login", "a", "logins"));
+            creation.complete(null);
+            assertTrue(write.isCompletedExceptionally());
+        }));
+        assertThrows(Exception.class, () -> AsyncCompletionScope.runAndAwait(
+                () -> subject.index("login", "a", "logins")));
+    }
+
+    @Test
     void otherOperationsDoNotOvertakeWritesThatWaitForTheAuditTrail() {
         var creation = new CompletableFuture<Void>();
         var done = CompletableFuture.<Void>completedFuture(null);

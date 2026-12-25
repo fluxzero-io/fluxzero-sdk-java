@@ -936,6 +936,9 @@ fluxzero.search.storage.logins=auditTrail
 fluxzero.search.retention.logins=P365D
 ```
 
+For a model without a configured collection, the name is not that of the model: the property for the `Task` above is
+`fluxzero.search.retention.$modelGraphComponents/Task`. `DocumentStore.determineCollection(Task.class)` returns it.
+
 Any collection name works. In a `.properties` file, put a backslash before spaces, `:`, `=` and `\`, as in
 `fluxzero.search.retention.my\ items=P7D`, and write non-ASCII characters as `\uXXXX`. The environment variable
 `FLUXZERO_SEARCH_RETENTION_MY_ITEMS` applies to `my items`, but also to `my-items` and `myItems`. With Spring Boot, a

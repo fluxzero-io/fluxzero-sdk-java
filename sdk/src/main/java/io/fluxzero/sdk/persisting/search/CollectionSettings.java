@@ -33,9 +33,10 @@ import lombok.extern.slf4j.Slf4j;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -61,8 +62,11 @@ final class CollectionSettings {
     private final Map<String, Optional<DeclaredRetention>> retentionProperties = new ConcurrentHashMap<>();
     private final Map<String, SentRetention> sentRetentions = new ConcurrentHashMap<>();
 
-    /** Completes once a collection has its storage type and the writes that waited for that have been sent. */
+    /** Completes once a collection has its storage type. Also guards changes to {@link #queues}. */
     private final Map<String, CompletableFuture<Void>> preparations = new ConcurrentHashMap<>();
+
+    /** Completes once all operations on a collection that had to wait have been sent. Absent if there are none. */
+    private final Map<String, CompletableFuture<Void>> queues = new ConcurrentHashMap<>();
 
     /**
      * A collection to which documents are written.
@@ -121,11 +125,10 @@ final class CollectionSettings {
         }
         CreateAuditTrail request = createAuditTrailRequest(target);
         synchronized (preparations) {
-            CompletableFuture<Void> result = preparations
-                    .getOrDefault(collection, CompletableFuture.completedFuture(null))
-                    .handle((ignored, error) -> null)
+            CompletableFuture<Void> result = queues.getOrDefault(collection, CompletableFuture.completedFuture(null))
                     .thenCompose(ignored -> store.getSearchClient().createAuditTrail(request));
             preparations.put(collection, result);
+            enqueue(Set.of(collection), result);
             return result.copy(); // later writes do not depend on what the application does with its future
         }
     }
@@ -158,40 +161,34 @@ final class CollectionSettings {
      */
     private CompletableFuture<Void> afterPreparing(Collection<Target> targets, Collection<String> others,
                                                    Supplier<CompletableFuture<Void>> operation) {
-        if (targets.stream().allMatch(target -> isReady(preparations.get(target.collection())))
-            && others.stream().noneMatch(collection -> isPending(preparations.get(collection)))) {
+        if (queues.isEmpty() && targets.stream().allMatch(t -> isReady(preparations.get(t.collection())))) {
             return operation.get();
         }
         synchronized (preparations) {
-            Map<String, CompletableFuture<Void>> current = new HashMap<>();
-            List<CompletableFuture<?>> required = new ArrayList<>();
-            others.forEach(collection -> {
-                CompletableFuture<Void> preparation = preparations.get(collection);
-                if (isPending(preparation)) {
-                    current.put(collection, preparation);
-                    required.add(preparation.handle((ignored, error) -> null));
-                }
-            });
+            Set<String> collections = new HashSet<>(others);
+            List<CompletableFuture<Void>> required = new ArrayList<>();
             targets.forEach(target -> {
-                CompletableFuture<Void> preparation = prepare(target);
-                current.put(target.collection(), preparation);
-                required.add(preparation);
+                collections.add(target.collection());
+                required.add(prepare(target));
             });
+            collections.stream().map(queues::get).filter(Objects::nonNull).forEach(required::add);
             CompletableFuture<Void> ready = CompletableFuture.allOf(required.toArray(CompletableFuture<?>[]::new));
             if (!isReady(ready)) {
-                Supplier<CompletableFuture<Void>> inContext = ThreadLocalContext.capture().wrap(operation);
+                Supplier<CompletableFuture<Void>> inContext = ThreadLocalContext.capture().wrap(
+                        () -> AsyncCompletionScope.takeOwnership(operation));
                 CompletableFuture<CompletableFuture<Void>> sent = ready.thenApply(ignored -> inContext.get());
-                CompletableFuture<Void> handled = sent.handle((ignored, error) -> null);
-                current.forEach((collection, preparation) -> preparations.put(
-                        collection, preparation.thenCombine(handled, (first, second) -> null)));
+                enqueue(collections, sent);
                 return sent.thenCompose(Function.identity());
             }
         }
         return operation.get();
     }
 
-    private static boolean isPending(CompletableFuture<Void> preparation) {
-        return preparation != null && !preparation.isDone();
+    /** Lets later operations on the given collections wait, whether or not this one succeeds. */
+    private void enqueue(Set<String> collections, CompletableFuture<?> operation) {
+        CompletableFuture<Void> handled = operation.handle((ignored, error) -> null);
+        collections.forEach(collection -> queues.put(collection, handled));
+        handled.thenRun(() -> collections.forEach(collection -> queues.remove(collection, handled)));
     }
 
     private static boolean isReady(CompletableFuture<Void> preparation) {
