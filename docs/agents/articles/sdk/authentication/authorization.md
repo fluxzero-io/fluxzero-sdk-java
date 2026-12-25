@@ -111,7 +111,8 @@ A typical explicit exception is a `@NoUserRequired` healthcheck method in a web 
 
 `throwIfUnauthorized` belongs on auth annotations such as `@RequiresUser` and `@RequiresAnyRole`, not on
 `@HandleQuery`. Keep the default throwing behavior for ordinary denial. With `false`, an unauthorized handler is
-skipped; denial on a command/query payload skips all handlers for that payload. Skipping produces no response,
+skipped; denial on a command/query payload skips all handlers for that payload. A silent rule on a web payload
+skips the handler too, but a streamed body is only checked at invocation, where a denial fails with an exception. Skipping produces no response,
 including no successful `null` response, so a caller may time out if no handler responds. Authorization is evaluated
 for each request's user even when handler plans are reused. A refusal after deferred/asynchronous interception also produces no response; a handler that actually returns `null` still has a normal result. For queries whose result varies by role, one authenticated
 handler with an explicit role branch is often clearer.

@@ -26,8 +26,9 @@ import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
-import lombok.AllArgsConstructor;
 import lombok.SneakyThrows;
 
 import java.io.ByteArrayInputStream;
@@ -45,6 +46,7 @@ import java.util.function.Function;
 import static io.fluxzero.common.ObjectUtils.memoize;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertAuthorized;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.assertValid;
+import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.canIgnoreSilently;
 import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignoreSilently;
 
 /**
@@ -59,7 +61,9 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  * Optionally, the resolver can enforce validation and authorization:
  * <ul>
  *   <li>If {@code validatePayload} is {@code true}, the resolved payload is validated using {@code assertValid()}.</li>
- *   <li>If {@code authoriseUser} is {@code true}, the current {@link User} must be authorized to execute the payload’s type via {@code assertAuthorized()}.</li>
+ *   <li>If {@code authoriseUser} is {@code true}, the current {@link User} must be authorized to execute the payload’s type via {@code assertAuthorized()}.
+ *   With {@code throwIfUnauthorized = false}, a refused handler is skipped during selection. A streamed body can only be
+ *   checked during invocation; a refusal is then reported as an exception.</li>
  * </ul>
  *
  * A zero-length HTTP JSON body binds to {@code null} for ordinary DTO parameters.
@@ -69,14 +73,39 @@ import static io.fluxzero.sdk.tracking.handling.validation.ValidationUtils.ignor
  *
  * @see HandleWeb
  */
-@AllArgsConstructor
 public class WebPayloadParameterResolver implements PreparedParameterResolver<HasMessage> {
     private static final JsonFactory strictJson = JsonFactory.builder()
             .enable(com.fasterxml.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
     private final boolean validatePayload;
     private final boolean authoriseUser;
+    private final Function<DeserializingMessage, User> senderResolver;
     private final Function<Parameter, List<Boolean>> elementNullability = memoize(ExactJsonBinding::elementNullability);
+
+    /**
+     * Creates a resolver that authorizes payloads for the user that is active on the current thread.
+     *
+     * @param validatePayload whether to validate the resolved payload
+     * @param authoriseUser   whether to check the access rules of the payload type
+     */
+    public WebPayloadParameterResolver(boolean validatePayload, boolean authoriseUser) {
+        this(validatePayload, authoriseUser, null);
+    }
+
+    /**
+     * Creates a resolver that authorizes payloads for the sender of the web request.
+     *
+     * @param validatePayload whether to validate the resolved payload
+     * @param authoriseUser   whether to check the access rules of the payload type
+     * @param senderResolver  determines the sender while a handler is being selected, before authentication makes it
+     *                        the active user; {@code null} to use the active user
+     */
+    public WebPayloadParameterResolver(boolean validatePayload, boolean authoriseUser,
+                                       Function<DeserializingMessage, User> senderResolver) {
+        this.validatePayload = validatePayload;
+        this.authoriseUser = authoriseUser;
+        this.senderResolver = senderResolver;
+    }
 
     /** Prepare the binding once when selection is independent of the current user and message. */
     @Override
@@ -109,7 +138,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
                 assertValid(payload);
             }
             if (authoriseUser) {
-                assertAuthorized(payload.getClass(), User.getCurrent());
+                assertAccess(payload.getClass());
             }
         }
         return payload;
@@ -129,7 +158,7 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
             if (authoriseUser && !hasStreamingPayload(message, policy)) {
                 Type type = parameter.getParameterizedType();
                 Object payload = resolvePayload(message, parameter, type, policy);
-                if (shouldIgnore(payload)) {
+                if (shouldIgnore(message, payload)) {
                     return null;
                 }
                 if (policy.requiresInput() || policy.binding() == BodyBinding.STRICT && !isRaw(type)) {
@@ -148,11 +177,30 @@ public class WebPayloadParameterResolver implements PreparedParameterResolver<Ha
     public boolean test(HasMessage message, Parameter parameter) {
         var policy = WebBodyPolicy.of(parameter.getDeclaringExecutable());
         return !authoriseUser || hasStreamingPayload(message, policy)
-               || !shouldIgnore(resolvePayload(message, parameter, parameter.getParameterizedType(), policy));
+               || !shouldIgnore(message, resolvePayload(message, parameter, parameter.getParameterizedType(), policy));
     }
 
-    private static boolean shouldIgnore(Object payload) {
-        return payload != null && ignoreSilently(payload.getClass(), User.getCurrent());
+    private static void assertAccess(Class<?> payloadType) {
+        User user = User.getCurrent();
+        if (!assertAuthorized(payloadType, user)) {
+            // The body could not be checked during selection, so the handler can no longer be skipped.
+            throw user == null ? new UnauthenticatedException("Authentication required.")
+                    : new UnauthorizedException("You are not allowed to perform this action.");
+        }
+    }
+
+    private boolean shouldIgnore(HasMessage message, Object payload) {
+        if (payload == null || !canIgnoreSilently(payload.getClass())) {
+            return false;
+        }
+        User user;
+        try {
+            user = senderResolver != null && message instanceof DeserializingMessage m
+                    ? senderResolver.apply(m) : User.getCurrent();
+        } catch (Throwable ignored) {
+            return false; // Access is checked again, and enforced, when the handler is invoked.
+        }
+        return ignoreSilently(payload.getClass(), user);
     }
 
     private boolean hasStreamingPayload(HasMessage message, WebBodyPolicy policy) {
