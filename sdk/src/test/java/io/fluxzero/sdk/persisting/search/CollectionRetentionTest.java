@@ -88,6 +88,7 @@ class CollectionRetentionTest {
         when(searchClient.bulkUpdate(any(), any())).thenReturn(CompletableFuture.completedFuture(null));
         when(searchClient.setCollectionRetention(any())).thenReturn(CompletableFuture.completedFuture(null));
         when(searchClient.deleteCollection(anyString(), any())).thenReturn(CompletableFuture.completedFuture(null));
+        when(searchClient.getSearchCollectionsAsync()).thenReturn(CompletableFuture.completedFuture(List.of()));
         subject = new DefaultDocumentStore(client, new JacksonSerializer(), mock(LocalDocumentHandlerRegistry.class));
     }
 
@@ -519,9 +520,9 @@ class CollectionRetentionTest {
 
     @Test
     void existingCollectionKeepsItsStorageType() {
-        when(searchClient.getSearchCollections()).thenReturn(List.of(
+        when(searchClient.getSearchCollectionsAsync()).thenReturn(CompletableFuture.completedFuture(List.of(
                 new SearchCollection("logins", SearchCollectionType.auditTrail),
-                new SearchCollection("minutes", SearchCollectionType.regular)));
+                new SearchCollection("minutes", SearchCollectionType.regular))));
         withProperties("""
                 fluxzero.search.storage.logins=auditTrail
                 fluxzero.search.storage.minutes=auditTrail
@@ -531,6 +532,67 @@ class CollectionRetentionTest {
         });
         verify(searchClient, never()).createAuditTrail(any());
         verify(searchClient, times(2)).index(anyList(), any(), anyBoolean());
+    }
+
+    @Test
+    void writesFollowTheAuditTrailInOrderWithoutBlocking() {
+        var collections = new CompletableFuture<List<SearchCollection>>();
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.getSearchCollectionsAsync()).thenReturn(collections);
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        withProperties("""
+                fluxzero.search.storage.logins=auditTrail
+                fluxzero.search.retention.logins=P7D
+                """, () -> {
+            var writes = IntStream.range(0, 5).mapToObj(i -> i % 2 == 0 ? subject.index("login", "" + i, "logins")
+                    : subject.bulkUpdate(List.of(new IndexDocument("login", "" + i, "logins", null, null)),
+                                         Guarantee.STORED)).toList();
+            subject.index("other", "a", "others").join();
+            verify(searchClient, times(1)).index(anyList(), any(), anyBoolean());
+
+            collections.complete(List.of());
+            assertTrue(writes.stream().noneMatch(CompletableFuture::isDone));
+            creation.complete(null);
+            writes.forEach(CompletableFuture::join);
+        });
+        InOrder order = inOrder(searchClient);
+        order.verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(7).getSeconds()));
+        order.verify(searchClient).setCollectionRetention(any());
+        for (int i = 0; i < 5; i++) {
+            String id = "" + i;
+            if (i % 2 == 0) {
+                order.verify(searchClient).index(argThat(d -> d.getFirst().getId().equals(id)), any(), anyBoolean());
+            } else {
+                order.verify(searchClient).bulkUpdate(
+                        argThat(u -> u.iterator().next().getId().equals(id)), any());
+            }
+        }
+    }
+
+    @Test
+    void failedWriteDoesNotFailTheOnesThatFollow() {
+        var creation = new CompletableFuture<Void>();
+        when(searchClient.createAuditTrail(any())).thenReturn(creation);
+        when(searchClient.index(anyList(), any(), anyBoolean())).thenThrow(new IllegalStateException("mock"))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
+            var first = subject.index("login", "a", "logins");
+            var second = subject.index("login", "b", "logins");
+            creation.complete(null);
+            assertTrue(first.isCompletedExceptionally());
+            second.join();
+        });
+        verify(searchClient).createAuditTrail(any());
+    }
+
+    @Test
+    void retentionOfAuditTrailCreatedInCodeIsKept() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.retention.logins=P7D", () -> {
+            subject.createAuditTrail("logins", Duration.ofDays(3650)).join();
+            subject.index("login", "a", "logins").join();
+        });
+        assertEquals(List.of(), sentRetentions());
     }
 
     @Test
@@ -549,7 +611,7 @@ class CollectionRetentionTest {
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("mock")))
                 .thenReturn(CompletableFuture.completedFuture(null));
         withProperties("fluxzero.search.storage.logins=auditTrail", () -> {
-            assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
+            assertTrue(subject.index("login", "a", "logins").isCompletedExceptionally());
             verify(searchClient, never()).index(anyList(), any(), anyBoolean());
             subject.index("login", "a", "logins").join();
             subject.deleteCollection("logins").join();
@@ -567,8 +629,7 @@ class CollectionRetentionTest {
                 fluxzero.search.storage.logins=auditTrail
                 fluxzero.search.retention.logins=P1D
                 """, () -> {
-            assertThrows(DocumentStoreException.class,
-                         () -> subject.setRetentionTime("logins", Duration.ofDays(365)));
+            assertTrue(subject.setRetentionTime("logins", Duration.ofDays(365)).isCompletedExceptionally());
             subject.index("login", "a", "logins").join();
         });
         verify(searchClient).createAuditTrail(auditTrail("logins", Duration.ofDays(365).getSeconds()));
@@ -589,6 +650,22 @@ class CollectionRetentionTest {
     }
 
     @Test
+    void documentsNestedInStatefulHandlersAreOrdinaryDocuments() {
+        when(searchClient.createAuditTrail(any())).thenReturn(CompletableFuture.completedFuture(null));
+        withProperties("fluxzero.search.storage.steps=auditTrail",
+                       () -> subject.index(new Process.Step("a"), "a", "steps").join());
+        verify(searchClient).createAuditTrail(auditTrail("steps", Duration.ofDays(7).getSeconds()));
+        assertEquals(List.of(retention("steps", Duration.ofDays(7), Guarantee.STORED)), sentRetentions());
+    }
+
+    @Test
+    void stateOfAggregateIsKeptIfItsCollectionCannotBeResolved() {
+        withProperties("fluxzero.search.retention.totals=P7D",
+                       () -> ((DefaultDocumentStore) subject).sendDeclaredRetention(UnresolvedTotal.class, "totals"));
+        assertEquals(List.of(), sentRetentions());
+    }
+
+    @Test
     void auditTrailIsRejectedForDocumentsThatAreUpdatedOrIfInvalid() {
         ((DefaultDocumentStore) subject).configureModelGraphSupport(
                 mock(ModelRepository.class), () -> List.of(Draft.class));
@@ -600,6 +677,9 @@ class CollectionRetentionTest {
             assertThrows(DocumentStoreException.class, () -> subject.index("text", "a", "drafts"));
             assertThrows(DocumentStoreException.class,
                          () -> subject.index(new SearchableFirst("a"), "a", SearchableFirst.class));
+            var serialized = subject.getSerializer().toDocument(new SearchableFirst("a"), "a", "handlers", now, now);
+            assertThrows(DocumentStoreException.class, () -> subject.bulkUpdate(
+                    List.of(IndexDocument.fromDocument(serialized)), Guarantee.STORED));
             assertThrows(DocumentStoreException.class, () -> subject.index("login", "a", "logins"));
         });
         verify(searchClient, never()).createAuditTrail(any());
@@ -752,6 +832,17 @@ class CollectionRetentionTest {
     @Stateful
     @Searchable(collection = "handlers", retention = "P7D")
     record StatefulFirst(@EntityId String id) {
+    }
+
+    @Stateful
+    record Process(@EntityId String id) {
+        @Searchable(collection = "steps", retention = "P7D")
+        record Step(String id) {
+        }
+    }
+
+    @Aggregate(eventSourced = false, searchable = true, collection = "${missing}")
+    record UnresolvedTotal(@EntityId String id) {
     }
 
     @Aggregate(eventSourced = false, searchable = true)

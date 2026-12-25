@@ -84,8 +84,8 @@ Rules for every collection:
 - The Runtime stores one value per namespace and collection. The last value set wins, so applications and types that
   share a collection must configure the same value. If they store different Models in it, only documents of the Models
   that the last sender knew when it sent the value are removed.
-- On an audit trail, this value replaces the retention passed to `createAuditTrail`. Its partitions are removed by start
-  timestamp, including documents without an end timestamp.
+- On an audit trail, `setRetentionTime` replaces the retention passed to `createAuditTrail`. Its partitions are removed
+  by start timestamp, including documents without an end timestamp.
 - Other documents are removed periodically once their end timestamp is older than the retention time. Without an
   `endPath` the end equals the start timestamp. Documents without an end timestamp are kept, so set a `timestampPath` or
   `endPath`, or pass timestamps when indexing. `DocumentStore` ignores these paths when a list of objects is indexed
@@ -96,7 +96,8 @@ Rules for every collection:
   extend or disable retention, change the annotation, and call `setRetentionTime` once all old instances have stopped.
 - Each application instance sends one annotated value per collection and namespace: that of the first type written to
   its annotated collection (for a Model, the first commit or reindex), unless the instance already called
-  `setRetentionTime` for it. It does not apply when the type is written to another collection.
+  `setRetentionTime` for it, or `createAuditTrail` with a retention. It does not apply when the type is written to
+  another collection.
 - Removing `retention` from the annotation leaves the stored value in place. Use `"-"`, or
   `setRetentionTime(collection, null)`, to disable retention.
 - Deleting the collection also removes the value. The instance that deleted it sends an annotated value again on its
@@ -126,28 +127,32 @@ fluxzero.search.retention.logins=P365D
 
 - The application that writes to the collection reads these through `ApplicationProperties`, so all its sources, their
   precedence and encrypted values work. They apply in every namespace to which it writes.
-- The retention property replaces the annotated value, but not an explicit `setRetentionTime`. Each instance sends it
-  once, on the first write of any type to the collection, including `@Stateful` types and Models. The other rules above
-  apply to it as well. A blank property is ignored, and `"-"` disables retention. If the property is invalid, an error
-  is logged and the annotated value is not used either.
+- The retention property replaces the annotated value, but not a value that the instance has already set in code, with
+  `setRetentionTime` or `createAuditTrail`. Each instance sends it once, on the first write of any type to the
+  collection, including `@Stateful` types and Models. The other rules above apply to it as well. A blank property is
+  ignored, and `"-"` disables retention. If the property is invalid, an error is logged and the annotated value is not
+  used either.
 - The storage type is `regular` (default) or `auditTrail`. It only affects a collection that does not exist yet: an
-  existing regular collection remains regular, and a warning is logged. The first write waits until the audit trail has
-  been created. It fails if that fails, if the value is invalid, or if the collection stores Models, Aggregates or
-  `@Stateful` handlers, because their documents have to be updated. Commits of Models ignore the storage type. This
-  needs Fluxzero Runtime 1.60 or later.
+  existing regular collection remains regular, and a warning is logged. The first writes are sent in their original
+  order once the audit trail has been created. They fail if that fails, if the value is invalid, or if the collection
+  stores Models, Aggregates or `@Stateful` handlers, because their documents have to be updated. Commits of Models
+  ignore the storage type. This needs Fluxzero Runtime 1.60 or later.
 - Do not use `auditTrail` for a collection to which documents are moved: documents of a regular collection cannot be
-  moved there. After deleting an audit trail, restart the other instances before they write to it again. They would
-  otherwise create a regular collection.
+  moved there. After deleting an audit trail, await the deletion and restart the other instances before writing to it
+  again. That would otherwise create a regular collection.
 - Changed properties have effect after a restart, also if they come from a watched file.
 - The property ends with the exact, case-sensitive collection name, whatever characters it contains. In a `.properties`
   file, escape spaces, `:`, `=` and `\` with a backslash and write all non-ASCII characters as `\uXXXX`:
   `fluxzero.search.retention.my\ items\:2026=P7D`. JSON configuration files only need the usual JSON escapes. The
   internal `$snapshots` collection ignores both properties.
+- For a Model, use the name that `DocumentStore.determineCollection(Task.class)` returns. Without a configured
+  collection that is `$modelGraphComponents/Task`, not `Task`.
 - The conventional environment variable of `my-items` is `FLUXZERO_SEARCH_RETENTION_MY_ITEMS`. It also applies to
-  collections such as `my_items`, `myItems` and `My Items`, and overrides other sources. With Spring Boot, a property for
-  `myItems` in a file also applies to `my-items` and `myitems`, unless these have their own property in the same source.
-  If an application has several of these, give each its own property in one file, with its exact name and `"-"` for no
-  retention: retention permanently deletes documents.
+  collections such as `my_items`, `myItems` and `My Items`, and overrides other sources. With Spring Boot, a property
+  for `myItems` in a file also applies to `my-items` and `myitems`, unless these have their own property in the same
+  source. Names that consist of little more than punctuation can be confused even then. If an application has several of
+  these, give each its own property in one file, with its exact name and `"-"` for no retention: retention permanently
+  deletes documents.
 
 ### Retention of Models
 

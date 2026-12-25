@@ -74,6 +74,15 @@ public interface SearchClient extends AutoCloseable {
     }
 
     /**
+     * Asynchronously retrieves existing regular search collections and audit trails. The default implementation adapts
+     * {@link #getSearchCollections()} to a future. Remote clients can override this method to use a native asynchronous
+     * transport.
+     */
+    default CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return SearchClientAsyncSupport.supplyAsync(this::getSearchCollections);
+    }
+
+    /**
      * Indexes a list of serialized documents into the search engine.
      *
      * @param documents   the documents to index

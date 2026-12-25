@@ -89,6 +89,12 @@ public class WebSocketSearchClient extends AbstractWebsocketClient implements Se
     }
 
     @Override
+    public CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return this.<GetSearchCollectionsResult>send(new GetSearchCollections())
+                .thenApply(GetSearchCollectionsResult::getSearchCollections);
+    }
+
+    @Override
     public CompletableFuture<Void> index(List<SerializedDocument> documents, Guarantee guarantee, boolean ifNotExists) {
         return sendCommand(new IndexDocuments(documents, ifNotExists, resolveGuarantee(guarantee)));
     }

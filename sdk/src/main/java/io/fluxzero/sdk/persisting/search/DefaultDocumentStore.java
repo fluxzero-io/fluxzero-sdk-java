@@ -32,7 +32,6 @@ import io.fluxzero.common.api.search.ModelRelationConstraint;
 import io.fluxzero.common.api.search.ModelGraphComposition;
 import io.fluxzero.common.api.modeling.ModelGraphPathOverride;
 import io.fluxzero.common.api.search.SearchCollection;
-import io.fluxzero.common.api.search.SearchCollectionType;
 import io.fluxzero.common.api.search.SearchDocuments;
 import io.fluxzero.common.api.search.SearchHistogram;
 import io.fluxzero.common.api.search.SearchModelDocuments;
@@ -53,13 +52,12 @@ import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.EntityMetadata;
 import io.fluxzero.sdk.modeling.ModelNames;
-import io.fluxzero.sdk.persisting.eventsourcing.DefaultSnapshotStore;
 import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.search.client.LocalDocumentHandlerRegistry;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import io.fluxzero.sdk.tracking.handling.HasLocalHandlers;
-import io.fluxzero.sdk.tracking.handling.Stateful;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NonNull;
@@ -73,14 +71,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -90,6 +87,7 @@ import static java.lang.String.format;
 import static java.util.function.UnaryOperator.identity;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toMap;
+import static java.util.stream.Collectors.toSet;
 
 @Slf4j
 public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> implements DocumentStore, HasLocalHandlers {
@@ -110,10 +108,6 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     private final String modelNamePrefix;
     private volatile Supplier<ModelRepository> modelRepositorySupplier = () -> null;
     private volatile Supplier<List<Class<?>>> modelTypesSupplier = List::of;
-    private final Map<Class<?>, Optional<DeclaredRetention>> annotatedRetentions = new ConcurrentHashMap<>();
-    private final Map<String, Optional<DeclaredRetention>> retentionProperties = new ConcurrentHashMap<>();
-    private final Map<String, RetentionSource> configuredRetentions = new ConcurrentHashMap<>();
-    private final Map<String, CompletableFuture<Void>> preparedCollections = new ConcurrentHashMap<>();
 
     public DefaultDocumentStore(
             Client client,
@@ -191,6 +185,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Getter(lazy = true)
     private final SearchClient searchClient = client.getSearchClient();
 
+    @Getter(lazy = true, value = AccessLevel.PRIVATE)
+    private final CollectionSettings collectionSettings = new CollectionSettings(this, propertySource);
+
     @Override
     public List<SearchCollection> getSearchCollections() {
         try {
@@ -206,11 +203,11 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                                          boolean ifNotExists) {
         try {
             object = object instanceof Entity<?> e ? e.get() : object;
-            prepareWrite(object, collection);
-            return AsyncCompletionScope.register(getSearchClient().index(List.of(serializer.toDocument(object, id.toString(),
-                                                                         determineCollection(collection), begin, end,
-                                                                         metadata)),
-                                           resolveGuarantee(guarantee), ifNotExists));
+            String name = determineCollection(collection);
+            var documents = List.of(serializer.toDocument(object, id.toString(), name, begin, end, metadata));
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    Set.of(writeTarget(object, name)),
+                    () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(format(
                     "Failed to store a document %s to collection %s", id, collection), e);
@@ -225,9 +222,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                         this, v, collection, idPath, beginPath, endPath)
                 .ifNotExists(ifNotExists).toDocument()).toList();
         try {
-            prepareWrites(objects, collection);
             return documents.isEmpty() ? CompletableFuture.completedFuture(null)
-                    : AsyncCompletionScope.register(getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists));
+                    : AsyncCompletionScope.register(getCollectionSettings().write(
+                            writeTargets(objects, determineCollection(collection)),
+                            () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(
                     format("Could not store a list of documents for collection %s", collection), e);
@@ -246,9 +244,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                         (Function) idFunction, (Function) beginFunction, (Function) endFunction)
                 .ifNotExists(ifNotExists).toDocument()).toList();
         try {
-            prepareWrites(objects, collection);
             return documents.isEmpty() ? CompletableFuture.completedFuture(null)
-                    : AsyncCompletionScope.register(getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists));
+                    : AsyncCompletionScope.register(getCollectionSettings().write(
+                            writeTargets(objects, determineCollection(collection)),
+                            () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(
                     format("Could not store a list of documents for collection %s", collection), e);
@@ -258,18 +257,24 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Override
     public CompletableFuture<Void> bulkUpdate(Collection<? extends BulkUpdate> updates, Guarantee guarantee) {
         try {
+            if (updates.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            Set<CollectionSettings.Target> targets = new LinkedHashSet<>();
             updates.forEach(update -> {
                 switch (update) {
-                    case IndexDocument u -> prepareWrite(u.getObject(), u.getCollection());
-                    case IndexDocumentIfNotExists u -> prepareWrite(u.getObject(), u.getCollection());
+                    case IndexDocument u -> targets.add(writeTarget(
+                            u.getObject(), determineCollection(u.getCollection())));
+                    case IndexDocumentIfNotExists u -> targets.add(writeTarget(
+                            u.getObject(), determineCollection(u.getCollection())));
                     default -> { }
                 }
             });
-            return updates.isEmpty() ? CompletableFuture.completedFuture(null) : AsyncCompletionScope.register(getSearchClient()
-                    .bulkUpdate(updates.stream().map(this::serializeAction)
-                                        .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()),
-                                                       identity(), (a, b) -> b)).values(),
-                                resolveGuarantee(guarantee)));
+            var actions = updates.stream().map(this::serializeAction)
+                    .collect(toMap(a -> format("%s_%s", a.getCollection(), a.getId()), identity(), (a, b) -> b))
+                    .values();
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    targets, () -> getSearchClient().bulkUpdate(actions, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException("Could not apply batch of search actions", e);
         }
@@ -452,10 +457,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public CompletableFuture<Void> moveDocument(Object id, Object collection, Object targetCollection,
                                                 Guarantee guarantee) {
         try {
-            prepareCollection(determineCollection(targetCollection), null);
-            return AsyncCompletionScope.register(getSearchClient().move(id.toString(), determineCollection(collection),
-                                          determineCollection(targetCollection),
-                                          resolveGuarantee(guarantee)));
+            String source = determineCollection(collection), target = determineCollection(targetCollection);
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    Set.of(new CollectionSettings.Target(target, null)),
+                    () -> getSearchClient().move(id.toString(), source, target, resolveGuarantee(guarantee))));
         } catch (Exception e) {
             throw new DocumentStoreException(format(
                     "Could not move document %s from collection %s to collection %s", id, collection, targetCollection),
@@ -468,11 +473,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         try {
             String name = determineCollection(collection);
             return AsyncCompletionScope.register(getSearchClient().deleteCollection(name, defaultGuarantee)
-                    // deletion also removes the settings, so apply the declared ones again on the next write
-                    .thenRun(() -> {
-                        preparedCollections.remove(name);
-                        configuredRetentions.remove(name, RetentionSource.DECLARED);
-                    }));
+                                                         .thenRun(() -> getCollectionSettings().reset(name)));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not delete collection %s", collection), e);
         }
@@ -482,16 +483,9 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public CompletableFuture<Void> createAuditTrail(Object collection, Duration retentionTime) {
         try {
             String name = determineCollection(collection);
-            CompletableFuture<Void> result = getSearchClient().createAuditTrail(
-                    new CreateAuditTrail(name, Optional.ofNullable(
-                            retentionTime).map(Duration::getSeconds).orElse(null), defaultGuarantee));
-            CompletableFuture<Void> prepared = CompletableFuture.completedFuture(null);
-            preparedCollections.put(name, prepared);
-            return AsyncCompletionScope.register(result.whenComplete((ignored, error) -> {
-                if (error != null) {
-                    preparedCollections.remove(name, prepared);
-                }
-            }));
+            CreateAuditTrail request = new CreateAuditTrail(
+                    name, retentionTime == null ? null : retentionTime.getSeconds(), defaultGuarantee);
+            return AsyncCompletionScope.register(getCollectionSettings().createAuditTrail(request));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not create audit trail %s", collection), e);
         }
@@ -502,225 +496,39 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         if (retentionTime != null && retentionTime.getSeconds() < 1) {
             throw new IllegalArgumentException("Retention time should be at least one second: " + retentionTime);
         }
-        String name = determineCollection(collection);
-        SetCollectionRetention request = createRetentionRequest(
-                name, retentionTime, ReflectionUtils.ifClass(collection));
+        var target = new CollectionSettings.Target(determineCollection(collection), ReflectionUtils.ifClass(collection));
+        SetCollectionRetention request = getCollectionSettings().createRetentionRequest(target, retentionTime);
         try {
-            synchronized (configuredRetentions) { // a declared value is never sent after this, also if this call fails
-                configuredRetentions.put(name, RetentionSource.EXPLICIT);
-            }
-            prepareStorage(name, ReflectionUtils.ifClass(collection), () -> retentionTime);
-            return AsyncCompletionScope.register(getSearchClient().setCollectionRetention(request));
+            return AsyncCompletionScope.register(getCollectionSettings().setRetentionTime(target, request));
         } catch (Exception e) {
             throw new DocumentStoreException(format("Could not set retention time of collection %s", collection), e);
         }
     }
 
-    private void prepareWrites(Collection<?> objects, Object collection) {
-        if (!objects.isEmpty()) {
-            String name = determineCollection(collection);
-            objects.forEach(object -> prepareWrite(object, name));
-        }
-    }
-
-    private void prepareWrite(Object object, Object collection) {
-        if (object != null) {
-            prepareCollection(determineCollection(collection),
-                              object instanceof Entity<?> e ? e.type() : object.getClass());
-        }
-    }
-
-    /**
-     * Applies the declared storage type and retention time before documents are written or moved to a collection.
-     *
-     * @param type the type of the documents, or {@code null} if it is not known
-     */
-    private void prepareCollection(String collection, Class<?> type) {
-        prepareStorage(collection, type, () -> configuredRetentions.containsKey(collection) ? null
-                : getDeclaredRetention(type, collection).map(DeclaredRetention::time).orElse(null));
-        sendDeclaredRetention(type, collection);
-    }
-
-    /**
-     * Creates the collection as an audit trail before its first document is written, if a property says so. That is not
-     * possible afterwards, so writes wait for this and fail if it fails. The next write then tries it again.
-     */
-    private void prepareStorage(String collection, Class<?> type, Supplier<Duration> retentionTime) {
-        CompletableFuture<Void> prepared = preparedCollections.get(collection);
-        if (prepared == null) {
-            CompletableFuture<Void> result = new CompletableFuture<>();
-            prepared = preparedCollections.putIfAbsent(collection, result);
-            if (prepared == null) {
-                try {
-                    if (!isInternal(collection) && ApplicationProperties.collectionStorage(propertySource, collection)
-                                                   == SearchCollectionType.auditTrail) {
-                        createAuditTrailIfAbsent(collection, type, retentionTime.get());
-                    }
-                    result.complete(null);
-                    return;
-                } catch (Throwable e) {
-                    preparedCollections.remove(collection, result);
-                    result.completeExceptionally(e);
-                    throw e;
-                }
-            }
-        }
-        prepared.join();
-    }
-
-    private void createAuditTrailIfAbsent(String collection, Class<?> type, Duration retentionTime) {
-        Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream())
-                .filter(candidate -> isStateful(candidate) || EntityMetadata.of(candidate).rootConfiguration().isPresent()
-                                                              && isStoredIn(collection, candidate))
-                .findFirst().ifPresent(candidate -> {
-                    throw new IllegalArgumentException(
-                            "Collection %s cannot be an audit trail: its documents of %s have to be updated"
-                                    .formatted(collection, candidate.getName()));
-                });
-        // The retention time also determines the size of the partitions, so it is not left to a later request.
-        getSearchClient().getSearchCollections().stream()
-                .filter(existing -> existing.getName().equals(collection)).findFirst().ifPresentOrElse(existing -> {
-                    if (existing.getType() == SearchCollectionType.regular) {
-                        log.warn("Collection {} is configured as an audit trail, but it already is a regular "
-                                 + "collection and remains so.", collection);
-                    }
-                }, () -> getSearchClient().createAuditTrail(new CreateAuditTrail(
-                        collection, retentionTime == null ? null : retentionTime.getSeconds(),
-                        Guarantee.STORED)).join());
-    }
-
-    private static boolean isStateful(Class<?> type) {
-        return ReflectionUtils.getTypeAnnotation(type, Stateful.class) != null;
-    }
-
-    /** An environment variable for a collection named snapshots would otherwise apply to this one too. */
-    private static boolean isInternal(String collection) {
-        return DefaultSnapshotStore.SNAPSHOT_COLLECTION.equals(collection);
-    }
-
-    /**
-     * Sends the retention time that is declared for a collection once, when a document is written to it. The write does
-     * not wait for the result and never fails because of it: a failure is only logged. Called separately for Models that
-     * are committed or reindexed, because their documents are not written through this store.
-     */
+    /** Sends the declared retention time for Models, because their documents are not written through this store. */
     public void sendDeclaredRetention(Class<?> type, String collection) {
-        if (configuredRetentions.containsKey(collection)) {
-            return;
-        }
-        DeclaredRetention retention = getDeclaredRetention(type, collection).orElse(null);
-        if (retention == null) {
-            return;
-        }
-        AsyncCompletionScope.takeOwnership(() -> {
-            try {
-                synchronized (configuredRetentions) { // never sent after an explicit value
-                    return configuredRetentions.putIfAbsent(collection, RetentionSource.DECLARED) != null
-                            ? CompletableFuture.completedFuture(null)
-                            : getSearchClient().setCollectionRetention(
-                                    createRetentionRequest(collection, retention.time(), type));
-                }
-            } catch (Exception e) {
-                return CompletableFuture.failedFuture(e);
-            }
-        }).exceptionally(e -> {
-            log.error("Could not set the declared retention time of collection {}. Its current retention remains.",
-                      collection, e);
-            return null;
+        getCollectionSettings().sendDeclaredRetention(new CollectionSettings.Target(collection, type));
+    }
+
+    private static Set<CollectionSettings.Target> writeTargets(Collection<?> objects, String collection) {
+        return objects.stream().map(object -> writeTarget(object, collection)).collect(toSet());
+    }
+
+    private static CollectionSettings.Target writeTarget(Object object, String collection) {
+        return new CollectionSettings.Target(collection, switch (object) {
+            case null -> null;
+            case Entity<?> entity -> entity.type();
+            case SerializedDocument document -> ReflectionUtils.classForName(document.getDocument().getType(), null);
+            default -> object.getClass();
         });
     }
 
-    /**
-     * Returns the property for the collection, or otherwise the annotation on the type if this is its annotated
-     * collection. An invalid property is not replaced by the annotation.
-     */
-    private Optional<DeclaredRetention> getDeclaredRetention(Class<?> type, String collection) {
-        Optional<DeclaredRetention> property =
-                retentionProperties.computeIfAbsent(collection, this::getRetentionProperty);
-        return (property.isPresent() || type == null ? property
-                : annotatedRetentions.computeIfAbsent(type, this::getAnnotatedRetention)
-                        .filter(retention -> retention.collection().equals(collection)))
-                .filter(DeclaredRetention::valid);
+    List<Class<?>> getModelTypes() {
+        return modelTypesSupplier.get();
     }
 
-    private Optional<DeclaredRetention> getRetentionProperty(String collection) {
-        try {
-            return isInternal(collection) ? Optional.empty()
-                    : Optional.ofNullable(ApplicationProperties.collectionRetention(propertySource, collection))
-                            .map(value -> new DeclaredRetention(
-                                    collection, EntityMetadata.parseRetention(value), true));
-        } catch (Exception e) {
-            log.error("Ignored the invalid retention property of collection {}. Its current retention remains.",
-                      collection, e);
-            return Optional.of(new DeclaredRetention(collection, null, false));
-        }
-    }
-
-    /**
-     * Documents of event-sourced Models may be removed, since their events remain. A collection that is known to hold
-     * the state of other Models or Aggregates is rejected. The Runtime always confirms the request, so that a failure is
-     * noticed.
-     */
-    private SetCollectionRetention createRetentionRequest(
-            String collection, Duration retentionTime, Class<?> type) {
-        if (retentionTime == null) {
-            return new SetCollectionRetention(collection, null, List.of(), Guarantee.STORED);
-        }
-        Set<String> modelTypes = new TreeSet<>();
-        for (Class<?> candidate : Stream.concat(Stream.ofNullable(type), modelTypesSupplier.get().stream()).toList()) {
-            EntityMetadata metadata = EntityMetadata.of(candidate);
-            var configuration = metadata.rootConfiguration().orElse(null);
-            if (configuration == null || !isStoredIn(collection, candidate)) {
-                continue;
-            }
-            if (!configuration.eventSourced()) {
-                throw new IllegalArgumentException(
-                        "Cannot set a retention time for collection %s: its documents hold the state of %s"
-                                .formatted(collection, candidate.getName()));
-            }
-            if (metadata.isModel()) {
-                modelTypes.add(ModelNames.name(candidate, modelNamePrefix));
-            }
-        }
-        return new SetCollectionRetention(collection, retentionTime.getSeconds(), List.copyOf(modelTypes),
-                                          Guarantee.STORED);
-    }
-
-    private boolean isStoredIn(String collection, Class<?> modelType) {
-        try {
-            return collection.equals(determineCollection(modelType));
-        } catch (Exception e) {
-            // This application cannot store the Model, for example because a property is missing. If its documents are
-            // in this collection nevertheless, the Runtime keeps them.
-            return false;
-        }
-    }
-
-    private enum RetentionSource { DECLARED, EXPLICIT }
-
-    private record DeclaredRetention(String collection, Duration time, boolean valid) {
-    }
-
-    private Optional<DeclaredRetention> getAnnotatedRetention(Class<?> type) {
-        try {
-            String value = propertySource.substituteProperties(getAnnotationValue(type));
-            // Removing the document of a stateful handler removes the handler, so an annotation never implies that.
-            return value.isBlank() || isStateful(type)
-                    ? Optional.empty()
-                    : Optional.of(new DeclaredRetention(
-                            determineCollection(type), EntityMetadata.parseRetention(value), true));
-        } catch (Exception e) {
-            log.error("Ignored the invalid retention time of {}. The current retention of its collection remains.",
-                      type, e);
-            return Optional.empty();
-        }
-    }
-
-    private static String getAnnotationValue(Class<?> type) {
-        return EntityMetadata.of(type).rootConfiguration()
-                .filter(configuration -> configuration.kind() == EntityMetadata.RootKind.MODEL)
-                .map(EntityMetadata.RootConfiguration::retention)
-                .or(() -> ReflectionUtils.getAnnotationAs(type, Searchable.class, Map.class)
-                        .map(attributes -> (String) attributes.get("retention"))).orElse("");
+    String getModelName(Class<?> modelType) {
+        return ModelNames.name(modelType, modelNamePrefix);
     }
 
     @Override
@@ -1124,8 +932,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         public CompletableFuture<Void> move(Object targetCollection) {
             requireOrdinarySearch("bulk move");
             String target = determineCollection(targetCollection);
-            prepareCollection(target, null);
-            return AsyncCompletionScope.register(getSearchClient().move(buildQuery(), target, defaultGuarantee));
+            SearchQuery query = buildQuery();
+            return AsyncCompletionScope.register(getCollectionSettings().write(
+                    Set.of(new CollectionSettings.Target(target, null)),
+                    () -> getSearchClient().move(query, target, defaultGuarantee)));
         }
 
         private SearchDocuments searchRequest(

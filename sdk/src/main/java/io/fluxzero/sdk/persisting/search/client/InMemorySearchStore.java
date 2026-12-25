@@ -198,6 +198,11 @@ public class InMemorySearchStore implements SearchClient {
     }
 
     @Override
+    public CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return CompletableFuture.completedFuture(getSearchCollections());
+    }
+
+    @Override
     public CompletableFuture<Void> index(List<SerializedDocument> documents, Guarantee guarantee, boolean ifNotExists) {
         Map<String, SerializedDocument> updates = documents.stream()
                 .map(d -> d.getCollectionSortKeys().isEmpty() ? d : d.toBuilder().collectionSortKeys(null).build())

@@ -113,6 +113,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.common.MessageType.CUSTOM;
@@ -1081,6 +1082,23 @@ class TestServerWebsocketContractTest {
             assertFalse(search.getSearchCollections().contains(new SearchCollection(movedCollection, regular)));
         } finally {
             client.shutDown();
+        }
+    }
+
+    @Test
+    void auditTrailFromPropertyDoesNotOccupyResultCallbacks() throws Exception {
+        try (var app = DefaultFluxzero.builder().disableShutdownHook()
+                .replacePropertySource(existing -> name -> name.equals("fluxzero.search.storage.logins")
+                        ? "auditTrail" : existing.get(name)).build(client("audit-trail-callbacks"))) {
+            var store = app.documentStore();
+            // more callbacks than can run at the same time, which all do the first write to the audit trail
+            var writes = IntStream.range(0, 40).mapToObj(
+                    i -> store.index("first", "first-" + i, "ordinary").thenCompose(
+                            ignored -> store.index("login", "login-" + i, "logins"))).toList();
+            await(CompletableFuture.allOf(writes.toArray(CompletableFuture<?>[]::new)));
+            assertEquals(40, store.search("logins").count());
+            assertTrue(store.getSearchCollections().contains(
+                    new SearchCollection("logins", SearchCollectionType.auditTrail)));
         }
     }
 

@@ -68,6 +68,11 @@ class DocumentTrackingSearchClient implements SearchClient {
     }
 
     @Override
+    public CompletableFuture<List<SearchCollection>> getSearchCollectionsAsync() {
+        return delegate.getSearchCollectionsAsync();
+    }
+
+    @Override
     public CompletableFuture<Void> index(List<SerializedDocument> documents, Guarantee guarantee,
                                          boolean ifNotExists) {
         List<SerializedDocument> expectedUpdates = updatedDocuments(documents, ifNotExists);
