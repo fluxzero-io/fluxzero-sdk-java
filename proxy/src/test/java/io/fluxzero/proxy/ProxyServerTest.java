@@ -1863,6 +1863,20 @@ class ProxyServerTest {
 
         @Test
         @ResourceLock(JWKS_URL_PROPERTY)
+        void signedNamespaceHeaderIsNotRejectedWithoutKeys() {
+            String jwt = TestJwtUtil.create("test", "unfetched_kid").getKey();
+            withJwksServer("{\"keys\": []}", url -> testFixture.whenApplying(fc -> {
+                var request = newRequest().GET().header(FLUXZERO_NAMESPACE_HEADER, jwt).build();
+                assertEquals(500, httpClient.send(request, BodyHandlers.ofString()).statusCode());
+                return httpClient.send(request, BodyHandlers.ofString()); // may not fetch again yet
+            }).verifyResult(response -> {
+                assertEquals(503, response.statusCode());
+                assertEquals("The namespace token cannot be verified at the moment", response.body());
+            }));
+        }
+
+        @Test
+        @ResourceLock(JWKS_URL_PROPERTY)
         void signedNamespaceHeaderIsRevalidatedForRepeatedValues() {
             Instant expiresAt = Instant.parse("2026-01-01T12:00:00Z");
             jwtClock.setDelegate(Clock.fixed(expiresAt, ZoneOffset.UTC));

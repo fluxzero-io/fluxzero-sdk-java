@@ -16,6 +16,7 @@ package io.fluxzero.proxy;
 
 import com.sun.net.httpserver.HttpServer;
 import io.fluxzero.common.DelegatingClock;
+import io.fluxzero.proxy.JwtVerifier.KeysUnavailableException;
 import io.fluxzero.sdk.Fluxzero;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -118,6 +119,37 @@ class JwtVerifierTest {
         assertEquals(1, endpoint.requests());
     }
 
+    @Test
+    void runningFirstFetchSaysNothingAboutTheKey() throws Exception {
+        JwtVerifier verifier = verifier(endpoint.url(), NO_FETCH_TIMEOUT);
+        endpoint.stall();
+        FutureTask<PublicKey> refresher = resolveAsync(verifier, "k");
+        endpoint.awaitStalledRequest();
+
+        // does not wait, as any request can carry a token with an unknown key
+        assertThrows(KeysUnavailableException.class, () -> resolve(verifier, "k"));
+        assertFalse(refresher.isDone());
+
+        endpoint.resume();
+        assertEquals(refresher.get(), resolve(verifier, "k"));
+        assertEquals(1, endpoint.requests());
+    }
+
+    @Test
+    void failedFirstFetchSaysNothingAboutTheKey() throws Exception {
+        JwtVerifier verifier = verifier(endpoint.url(), NO_FETCH_TIMEOUT);
+        endpoint.respond(503, "unavailable");
+        assertThrows(IOException.class, () -> resolve(verifier, "k"));
+        assertThrows(KeysUnavailableException.class, () -> resolve(verifier, "k"));
+        assertEquals(1, endpoint.requests());
+
+        endpoint.respond(200, jwks("k"));
+        setTime(Duration.ofMinutes(1));
+        assertNotNull(resolve(verifier, "k"));
+        assertEquals("Unknown kid", assertThrows(SecurityException.class, () -> resolve(verifier, "other")).getMessage());
+        assertEquals(2, endpoint.requests());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"})
     void fetchIsAbortedWhenEndpointDoesNotCompleteItsResponse(String partialResponse) throws Exception {
@@ -185,7 +217,7 @@ class JwtVerifierTest {
 
         // still rate limited, but the keys are now too old
         setTime(Duration.ofHours(24));
-        assertThrows(SecurityException.class, () -> resolve(verifier, "k"));
+        assertThrows(KeysUnavailableException.class, () -> resolve(verifier, "k"));
         assertEquals(2, endpoint.requests());
 
         setTime(Duration.ofHours(24).plusMinutes(2));
