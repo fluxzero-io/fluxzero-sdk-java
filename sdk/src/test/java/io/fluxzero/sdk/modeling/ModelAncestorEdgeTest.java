@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
@@ -397,6 +398,10 @@ class ModelAncestorEdgeTest {
     class Replay {
         private final Observations reads = client.peer;
 
+        /** Only an event without an outcome makes a rebuild read other Models. */
+        @BeforeEach
+        void storeNoOutcomes() { client.outcomes = false; }
+
         @Test
         void replayObservesTheParentAsEachEventObservedIt() throws Exception {
             for (int i = 0; i < 5; i++) {
@@ -670,6 +675,8 @@ class ModelAncestorEdgeTest {
         final Observations peer = new Observations();
         /** Answers as a store that does not know relationship periods: with the relationships at the boundary. */
         volatile boolean ignoreRelationshipPeriods;
+        /** Whether events keep the outcome of their applies, unlike those of an older SDK or Runtime. */
+        volatile boolean outcomes = true;
         final AtomicInteger commits = new AtomicInteger();
         /** Runs once, after the next commit was prepared and before it reaches the store. */
         final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
@@ -745,6 +752,7 @@ class ModelAncestorEdgeTest {
                         }
                         if (method.getName().equals("commitModels")) {
                             commits.incrementAndGet();
+                            if (!outcomes) { arguments[0] = ((CommitModels) arguments[0]).withoutOutcomes(); }
                             Runnable intervening = beforeNextCommit.getAndSet(null);
                             if (intervening != null) {
                                 intervening.run();

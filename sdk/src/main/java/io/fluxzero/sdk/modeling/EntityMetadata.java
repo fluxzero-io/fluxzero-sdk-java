@@ -145,6 +145,15 @@ public final class EntityMetadata {
         return !unmatchedDomainParameter;
     }
 
+    /** Returns the given concrete Model type and each of its supertypes that is a Model type as well. */
+    static List<Class<?>> modelTypes(Class<?> type) {
+        LinkedHashSet<Class<?>> types = new LinkedHashSet<>();
+        types.add(type);
+        for (Class<?> parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) { types.add(parent); }
+        types.addAll(ReflectionUtils.getAllInterfaces(type));
+        return types.stream().filter(candidate -> candidate == type || of(candidate).isModel()).toList();
+    }
+
     /** Returns whether two declared model types can describe the same runtime value. */
     public static boolean compatibleTypes(Class<?> left, Class<?> right) {
         return left.isAssignableFrom(right) || right.isAssignableFrom(left);

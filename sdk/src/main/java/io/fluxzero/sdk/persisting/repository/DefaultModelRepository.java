@@ -17,6 +17,7 @@
 package io.fluxzero.sdk.persisting.repository;
 
 import io.fluxzero.common.ConsistentHashing;
+import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.internal.BinaryWire;
@@ -37,6 +38,7 @@ import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionConfiguration;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionStatus;
 import io.fluxzero.common.api.modeling.ModelHeadState;
+import io.fluxzero.common.api.modeling.ModelOutcome;
 import io.fluxzero.common.api.modeling.ModelCommitStep;
 import io.fluxzero.common.api.modeling.ModelCommitTarget;
 import io.fluxzero.common.api.modeling.ModelCommitTargetResult;
@@ -93,6 +95,7 @@ import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor;
 import io.fluxzero.sdk.publishing.routing.MessageRoutingInterceptor;
 import io.fluxzero.sdk.tracking.Tracker;
 import lombok.NonNull;
+import lombok.extern.slf4j.Slf4j;
 
 import io.fluxzero.sdk.scheduling.DeadlineMetadata;
 import java.time.Duration;
@@ -136,9 +139,13 @@ import static io.fluxzero.common.api.tracking.SegmentRange.MAX_SEGMENT;
  * Standalone current alias reads may reuse an exact cached event-sourced revision after validating the original
  * lookup's head in storage. Alias hints do not replace storage validation or establish new cache-tracker coverage.
  */
+@Slf4j
 public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         implements ModelRepository, ModelAncestorResolver, ModelTypeResolver, ModelGraphResolver {
     private static final int COMMITTED_CACHE_UPDATE_BATCH_SIZE = 128;
+    private static final String OUTCOME_NOT_STORED =
+            "The event is stored without this outcome, so rebuilding the Model repeats its @Apply methods and can give "
+            + "another value if they read other Models. Make the Model serializable to store the outcome.";
     private static final java.util.concurrent.Executor MIGRATION_EXECUTOR =
             io.fluxzero.common.ObjectUtils.newWorkerExecutor("fluxzero-model-migration-");
     private static final CompletableFuture<Void> COMPLETED_VOID =
@@ -3301,7 +3308,33 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     snapshot,
                     relationships.update(),
                     relationships.relationships(),
-                    aliases);
+                    aliases,
+                    transition.storeOutcome() && transition.storeEvent() ? outcome(transition) : null);
+        }
+
+        /**
+         * Returns the value that a rebuild takes instead of repeating the applies of this event. A Model that is only
+         * rebuilt from its events did not have to be serializable before. Such a value is left out with a warning
+         * instead of failing its commit, and so is one that cannot be read back.
+         */
+        private ModelOutcome outcome(Change change) {
+            Object value = change.after();
+            if (value == null) { return new ModelOutcome(null); }
+            try {
+                Data<byte[]> data = serializer.serialize(value);
+                Object restored = serializer.deserializeUnchanged(data);
+                if (value.getClass().isInstance(restored)
+                    && EntityMetadata.of(value.getClass()).identifies(change.modelId(), restored)
+                    && RestoredValue.same(value, restored)) {
+                    return new ModelOutcome(data);
+                }
+                log.warn("Model {} of type {} is not the same after it is serialized and read back. {}",
+                         change.modelId(), value.getClass().getName(), OUTCOME_NOT_STORED);
+            } catch (Exception failure) {
+                log.warn("Model {} of type {} cannot be serialized and read back. {}",
+                         change.modelId(), value.getClass().getName(), OUTCOME_NOT_STORED, failure);
+            }
+            return null;
         }
 
         private SerializedMessage serialize(

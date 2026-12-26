@@ -47,6 +47,7 @@ import io.fluxzero.common.api.modeling.ModelGraphEdge;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionConfiguration;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionStatus;
 import io.fluxzero.common.api.modeling.ModelHeadState;
+import io.fluxzero.common.api.modeling.ModelOutcome;
 import io.fluxzero.common.api.modeling.ModelRelationship;
 import io.fluxzero.common.api.modeling.ModelRelationshipRead;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
@@ -586,7 +587,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                         head.sequenceNumber(), stateIndex,
                                         replayBoundary,
                                         commit.getCommitId(), substepNumber,
-                                        storedEvent));
+                                        storedEvent, target.getOutcome()));
                     }
                 }
                 ModelCommitAssignment.RelationshipStep relationshipStep =
@@ -1971,18 +1972,24 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         }
 
         TreeMap<Long, SerializedMessage> candidatePayloads = new TreeMap<>();
+        Map<Long, Long> outcomeBytes = new HashMap<>();
         LinkedHashMap<String, List<ModelEventMembership>> candidateMemberships = new LinkedHashMap<>();
         long stateIndexCutoff = firstExcludedStateIndex;
         streamCandidates.forEach((modelId, candidates) -> candidateMemberships.put(
                 modelId, candidates.stream()
                         .filter(entry -> entry.stateIndex() < stateIndexCutoff)
-                        .peek(entry -> candidatePayloads.putIfAbsent(entry.stateIndex(), entry.event()))
+                        .peek(entry -> {
+                            candidatePayloads.putIfAbsent(entry.stateIndex(), entry.event());
+                            if (entry.outcome() != null) {
+                                outcomeBytes.merge(entry.stateIndex(), entry.outcome().getBytes(), Long::sum);
+                            }
+                        })
                         .map(entry -> new ModelEventMembership(
                                 entry.sequenceNumber(), entry.stateIndex(), entry.readStateIndex(),
-                                entry.commitId(), entry.substep()))
+                                entry.commitId(), entry.substep(), entry.outcome()))
                         .toList()));
         LinkedHashMap<Long, SerializedMessage> payloads =
-                selectPayloads(candidatePayloads, request.getMaxBytes());
+                selectPayloads(candidatePayloads, outcomeBytes, request.getMaxBytes());
         Set<Long> selectedStateIndices = payloads.keySet();
         List<ModelEventStream> streams = new ArrayList<>(request.getRequests().size());
         for (var streamRequest : request.getRequests()) {
@@ -2222,11 +2229,11 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     }
 
     private static LinkedHashMap<Long, SerializedMessage> selectPayloads(
-            TreeMap<Long, SerializedMessage> candidates, long maxBytes) {
+            TreeMap<Long, SerializedMessage> candidates, Map<Long, Long> outcomeBytes, long maxBytes) {
         LinkedHashMap<Long, SerializedMessage> result = new LinkedHashMap<>();
         long selectedBytes = 0L;
         for (Map.Entry<Long, SerializedMessage> entry : candidates.entrySet()) {
-            long eventBytes = entry.getValue().getBytes();
+            long eventBytes = entry.getValue().getBytes() + outcomeBytes.getOrDefault(entry.getKey(), 0L);
             if (!result.isEmpty() && maxBytes > 0L && eventBytes > maxBytes - selectedBytes) {
                 break;
             }
@@ -2311,7 +2318,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             long readStateIndex,
             String commitId,
             int substep,
-            SerializedMessage event) {
+            SerializedMessage event,
+            ModelOutcome outcome) {
     }
 
     private record ModelGraphProjectionSignal(

@@ -409,6 +409,8 @@ final class ModelPipeline {
      */
     public CompletableFuture<Void> assertLegal(Message update, Graph<?> target) {
         if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
+        // An @Apply can catch a refusal, but the check does not run again when the Model is rebuilt.
+        ApplyReads.noteOther();
         try {
             assertValid(Objects.requireNonNull(update, "update"));
             DeserializingMessage message =

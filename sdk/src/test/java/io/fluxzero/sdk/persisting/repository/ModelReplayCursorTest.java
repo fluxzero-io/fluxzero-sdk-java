@@ -557,7 +557,7 @@ class ModelReplayCursorTest {
                 payloads.add(new ModelEventPayload(i, new Message(new CachedCreated(id)).serialize(serializer)));
                 streams.add(new ModelEventStream(id, new ModelHeadState(id,
                         CachedReplayModel.class.getSimpleName(), 0L, i, true, false),
-                        List.of(new ModelEventMembership(0L, i, i - 1L, "create-" + i, 0))));
+                        List.of(new ModelEventMembership(0L, i, i - 1L, "create-" + i, 0, null))));
             }
             return new GetModelEventsResult(request.getRequestId(), 128L, payloads, streams);
         });
@@ -683,7 +683,7 @@ class ModelReplayCursorTest {
                     // Stored histories supplied by an EventStoreClient may require an earlier view even for
                     // direct applies. Different commits deliberately do not qualify for same-commit reuse.
                     memberships.add(new ModelEventMembership(
-                            revision, stateIndex, -1L, "replace-" + stateIndex, 0));
+                            revision, stateIndex, -1L, "replace-" + stateIndex, 0, null));
                 }
                 streams.add(new ModelEventStream(id,
                                                  new ModelHeadState(id, HistoricalModel.class.getSimpleName(),
@@ -1513,7 +1513,7 @@ class ModelReplayCursorTest {
                                     sequenceNumber == 0L
                                             ? -1L
                                             : sequenceNumber - 1L,
-                                    "commit-" + stateIndex, 0)))));
+                                    "commit-" + stateIndex, 0, null)))));
         });
         ModelReplayCursor loader = new ModelReplayCursor(
                 client, new ModelReplayCursor.Settings(4, 1, 1, 16L));
@@ -1671,11 +1671,11 @@ class ModelReplayCursorTest {
                             ? List.of(
                                     new ModelEventStream(
                                             "a", aHead, List.of(new ModelEventMembership(
-                                                    0L, 0L, -1L, "commit-a", 0))),
+                                                    0L, 0L, -1L, "commit-a", 0, null))),
                                     new ModelEventStream("b", bHead, List.of()))
                             : List.of(new ModelEventStream(
                                     "b", bHead, List.of(new ModelEventMembership(
-                                            0L, 1L, 0L, "commit-b", 0)))));
+                                            0L, 1L, 0L, "commit-b", 0, null)))));
         });
         ModelReplayCursor loader = new ModelReplayCursor(
                 client, new ModelReplayCursor.Settings(4, 8, 8, 1L));
@@ -1695,7 +1695,7 @@ class ModelReplayCursorTest {
                     request.getRequestId(), 0L, List.of(),
                     List.of(new ModelEventStream(
                             "a", new ModelHeadState("a", "example.A", 0L, 0L, true, false),
-                            List.of(new ModelEventMembership(0L, 0L, -1L, "commit", 0)))));
+                            List.of(new ModelEventMembership(0L, 0L, -1L, "commit", 0, null)))));
         });
         EventStoreClient incompleteClient = mock(EventStoreClient.class);
         when(incompleteClient.getModelEvents(any())).thenAnswer(invocation -> {
@@ -1747,7 +1747,7 @@ class ModelReplayCursorTest {
                     List.of(new ModelEventPayload(1L, event("event"))),
                     List.of(new ModelEventStream(
                             "a", new ModelHeadState("a", "example.A", 0L, 0L, true, false),
-                            List.of(new ModelEventMembership(0L, 1L, 0L, "commit", 0)))));
+                            List.of(new ModelEventMembership(0L, 1L, 0L, "commit", 0, null)))));
         });
 
         assertThrows(
@@ -1778,7 +1778,7 @@ class ModelReplayCursorTest {
                         List.of(new ModelEventMembership(
                                 sequenceNumber, sequenceNumber,
                                 sequenceNumber == 0L ? -1L : sequenceNumber - 1L,
-                                "commit-" + sequenceNumber, 0)))));
+                                "commit-" + sequenceNumber, 0, null)))));
     }
 
     private static long requestCursor(GetModelEvents request) {

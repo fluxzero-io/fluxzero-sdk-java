@@ -21,6 +21,7 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
 import lombok.NonNull;
 
@@ -98,6 +99,7 @@ public class SenderIdParameterResolver implements HandlerInputResolver<Object> {
             if (current != null) {
                 Optional<RefreshableUser> refreshableUser = current.getContext(RefreshableUser.class);
                 if (refreshableUser.isPresent()) {
+                    ApplyReads.noteOther();
                     return convert(refreshableUser.get().user(), converter);
                 }
             }
@@ -106,7 +108,8 @@ public class SenderIdParameterResolver implements HandlerInputResolver<Object> {
             if (id != null) {
                 return converter.apply(id);
             }
-            return applies && UserParameterResolver.isReplayed(input) ? null : convert(User.getCurrent(), converter);
+            return applies && UserParameterResolver.isReplayed(input) ? null
+                    : convert(UserParameterResolver.activeUser(), converter);
         };
     }
 

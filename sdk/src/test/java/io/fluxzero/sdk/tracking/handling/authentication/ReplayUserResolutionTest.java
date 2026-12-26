@@ -26,10 +26,12 @@ import io.fluxzero.sdk.modeling.ImmutableAggregateRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.Model;
+import io.fluxzero.sdk.modeling.WithoutOutcomesClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
@@ -67,7 +69,13 @@ class ReplayUserResolutionTest {
     private volatile Sender systemUser;
 
     private TestFixture fixture(boolean async, boolean idMetadata, String property, Boolean value) {
-        var builder = DefaultFluxzero.builder()
+        var builder = builder(property, value);
+        return (async ? TestFixture.createAsync(builder) : TestFixture.create(builder))
+                .withProperty(USE_USER_ID_METADATA_PROPERTY, idMetadata);
+    }
+
+    private FluxzeroBuilder builder(String property, Boolean value) {
+        return DefaultFluxzero.builder()
                 .addPropertySource(name -> value != null && name.equals(property) ? value.toString() : null)
                 .registerUserProvider(new AbstractUserProvider(Sender.class) {
                     @Override
@@ -80,8 +88,6 @@ class ReplayUserResolutionTest {
                     public User getSystemUser() { return systemUser; }
 
                 });
-        return (async ? TestFixture.createAsync(builder) : TestFixture.create(builder))
-                .withProperty(USE_USER_ID_METADATA_PROPERTY, idMetadata);
     }
 
     @ParameterizedTest
@@ -91,6 +97,22 @@ class ReplayUserResolutionTest {
                 .whenApplying(fc -> bob.apply(() -> Fluxzero.loadModel(draftId).get()))
                 .expectResult(new Draft(draftId, "alice"));
     }
+
+    /** As in a web handler: the update that it commits does not carry the user of the request. */
+    @ParameterizedTest
+    @CsvSource({"false,PARAMETER", "false,ID", "false,STATIC", "true,PARAMETER", "true,ID", "true,STATIC"})
+    void aModelKeepsAnActiveUserThatItsEventDoesNotIdentify(boolean async, UserSource source) {
+        fixture(async, true, null, null)
+                .given(fc -> alice.run(() -> Fluxzero.assertAndApply(switch (source) {
+                    case PARAMETER -> new CreateDraft(draftId);
+                    case ID -> new CreateDraftById(draftId);
+                    case STATIC -> new CreateDraftStatically(draftId);
+                })))
+                .whenApplying(fc -> bob.apply(() -> Fluxzero.loadModel(draftId).get()))
+                .expectResult(new Draft(draftId, "alice"));
+    }
+
+    enum UserSource { PARAMETER, ID, STATIC }
 
     @ParameterizedTest
     @CsvSource({"false,,no sender", "true,,no sender", "false,false,no sender", "true,false,no sender",
@@ -102,10 +124,13 @@ class ReplayUserResolutionTest {
                 .expectResult(new Draft(draftId, expected));
     }
 
+    /** The commit of an event with only the ID of its user also stores the result, but older versions did not. */
     @ParameterizedTest
-    @CsvSource({"false,,no sender", "true,,no sender", "false,true,bob", "true,true,bob"})
-    void modelReplayOfUnresolvableUserFollowsTheSameRule(boolean async, Boolean property, String expected) {
-        fixture(async, true, ApplicationProperties.MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY, property)
+    @CsvSource({",no sender", "true,bob"})
+    void modelReplayOfUnresolvableUserFollowsTheSameRule(Boolean property, String expected) {
+        TestFixture.createAsync(builder(ApplicationProperties.MODEL_REPLAY_ACTIVE_USER_FALLBACK_PROPERTY, property),
+                                new WithoutOutcomesClient())
+                .withProperty(USE_USER_ID_METADATA_PROPERTY, true)
                 .givenCommandsByUser(alice, new CreateDraft(draftId))
                 .whenApplying(fc -> {
                     unresolvable.add("alice");
@@ -194,6 +219,16 @@ class ReplayUserResolutionTest {
         Draft apply(@Nullable Sender sender) {
             return new Draft(draftId, sender == null ? "no sender" : sender.id());
         }
+    }
+
+    public record CreateDraftById(DraftId draftId) {
+        @Apply
+        Draft apply(@Nullable @SenderId String sender) { return new Draft(draftId, sender); }
+    }
+
+    public record CreateDraftStatically(DraftId draftId) {
+        @Apply
+        Draft apply() { return new Draft(draftId, User.getCurrent().id()); }
     }
 
     public record CreateProbe(DraftId draftId) {

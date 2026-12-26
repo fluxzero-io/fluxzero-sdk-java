@@ -61,7 +61,7 @@ class ModelMembershipV8Test {
                     .map(ModelEventMembership::getSubstep).toList());
             assertEquals(List.of(0L, 1L, 2L, 3L), expanded.getStreams().getFirst().getMemberships().stream()
                     .map(ModelEventMembership::getSequenceNumber).toList());
-            assertEquals(List.of(new ModelEventMembership(1, 3, -1, "first", 2)),
+            assertEquals(List.of(new ModelEventMembership(1, 3, -1, "first", 2, null)),
                          expanded.getStreams().getLast().getMemberships());
             assertEquals(payloads, expanded.getPayloads());
         }

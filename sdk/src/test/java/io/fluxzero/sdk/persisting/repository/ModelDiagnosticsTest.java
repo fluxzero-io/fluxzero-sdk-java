@@ -165,7 +165,7 @@ class ModelDiagnosticsTest {
 
     private static ModelEventStream stream(String id, String type, long headSequence, long eventState) {
         return new ModelEventStream(id, new ModelHeadState(id, type, headSequence, 42, true, false),
-                                    List.of(new ModelEventMembership(0, eventState, -1, "commit", 0)));
+                                    List.of(new ModelEventMembership(0, eventState, -1, "commit", 0, null)));
     }
 
     @Model(searchable = false)

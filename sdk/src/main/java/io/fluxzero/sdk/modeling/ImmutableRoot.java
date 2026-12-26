@@ -30,8 +30,6 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Optional;
 
-import static io.fluxzero.sdk.Fluxzero.currentTime;
-
 /**
  * Shared immutable revision state of persisted Aggregate and Model roots.
  * <p>
@@ -112,7 +110,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
     @JsonProperty
     @Builder.Default
     @EqualsAndHashCode.Include
-    private final Instant timestamp = currentTime();
+    private final Instant timestamp = ApplyReads.now();
     @JsonProperty
     @Builder.Default
     @EqualsAndHashCode.Include

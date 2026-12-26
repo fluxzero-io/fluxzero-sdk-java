@@ -26,7 +26,6 @@ import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
-import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.ModelReadException;
@@ -60,7 +59,7 @@ class AliasSelectionReplayTest {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
                 .replacePropertySource(ignored -> new SimplePropertySource(
                         Map.of("fluxzero.model.aliasTargets", String.valueOf(aliasTargets))))
-                .build(LocalClient.newInstance());
+                .build(new WithoutOutcomesClient());
     }
 
     @AfterEach

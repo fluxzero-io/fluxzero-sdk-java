@@ -134,4 +134,11 @@ public class ModelCommitTarget {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonSetter(nulls = Nulls.SET)
     List<String> aliases;
+
+    /**
+     * State after this transition, stored with the event membership when reconstruction could not derive it from the
+     * event and the previous state of this model alone. Older stores ignore it.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    ModelOutcome outcome;
 }

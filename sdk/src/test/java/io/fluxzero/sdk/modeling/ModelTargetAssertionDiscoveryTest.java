@@ -159,9 +159,9 @@ class ModelTargetAssertionDiscoveryTest {
         assertEquals(11, Fluxzero.loadModel("m", Memo.class).get().edits());
         fixture.getFluxzero().cache().clear();
         calls.clear();
-        // A cold read replays the event and must reconstruct the state that live handling produced.
+        // Two applies changed the Model, so a cold read takes the state that live handling produced from the event.
         assertEquals(11, Fluxzero.loadModel("m", Memo.class).get().edits());
-        assertEquals(List.of("memoApply:1"), calls);
+        assertEquals(List.of(), calls);
     }
 
     @ParameterizedTest @MethodSource("modes")

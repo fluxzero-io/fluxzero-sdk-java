@@ -16,6 +16,7 @@
 
 package io.fluxzero.common.api.modeling;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Value;
 
 /**
@@ -36,4 +37,11 @@ public class ModelEventMembership {
     long readStateIndex;
     String commitId;
     int substep;
+
+    /**
+     * State that the event gave this model, or {@code null} if it follows from applying the event to the model's
+     * previous state. Only sent to clients that support it.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    ModelOutcome outcome;
 }

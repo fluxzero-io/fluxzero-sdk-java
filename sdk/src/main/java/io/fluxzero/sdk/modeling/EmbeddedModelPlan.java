@@ -31,6 +31,13 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
     }
     static boolean hasMembers(Class<?> root) { return !structure(root).types().isEmpty(); }
 
+    /** The declared type of the root and of each of its members. */
+    static List<Class<?>> entityTypes(Class<?> root) {
+        List<Class<?>> result = new ArrayList<>(structure(root).types());
+        result.add(root);
+        return result;
+    }
+
     boolean dynamic() { return open(rootType); }
 
     private static boolean open(Class<?> root) {

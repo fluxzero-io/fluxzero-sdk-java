@@ -42,6 +42,7 @@ import io.fluxzero.common.api.search.bulkupdate.IndexDocumentIfNotExists;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.search.ModelGraphDocumentManifest;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.configuration.client.Client;
@@ -308,11 +309,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     @Override
     public <T> Search<T> search(SearchQuery.Builder searchBuilder) {
+        ApplyReads.noteOther();
         return new DefaultSearch<>(searchBuilder);
     }
 
     @Override
     public <T> Search<T> search(@NonNull Class<T> collection) {
+        ApplyReads.noteOther();
         EntityMetadata.RootConfiguration model = EntityMetadata.of(collection).rootConfiguration()
                 .filter(configuration -> configuration.kind() == EntityMetadata.RootKind.MODEL)
                 .orElse(null);
@@ -330,6 +333,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     public <T> Search<Graph<T>> searchGraph(
             Class<T> rootModelType,
             boolean forceAdHoc) {
+        ApplyReads.noteOther();
         EntityMetadata metadata = EntityMetadata.validate(rootModelType);
         EntityMetadata.RootConfiguration root =
                 metadata.rootConfiguration()
@@ -397,11 +401,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     @Override
     public boolean hasDocument(Object id, Object collection) {
+        ApplyReads.noteOther();
         return getSearchClient().documentExists(new HasDocument(id.toString(), determineCollection(collection)));
     }
 
     @Override
     public <T> Optional<T> fetchDocument(Object id, Object collection) {
+        ApplyReads.noteOther();
         try {
             return getSearchClient().fetch(new GetDocument(id.toString(), determineCollection(collection)))
                     .map(serializer::fromDocument);
@@ -412,6 +418,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     @Override
     public <T> Optional<T> fetchDocument(Object id, Object collection, Class<T> type) {
+        ApplyReads.noteOther();
         try {
             return getSearchClient().fetch(new GetDocument(id.toString(), determineCollection(collection)))
                     .map(d -> serializer.fromDocument(d, type));
@@ -422,6 +429,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     @Override
     public <T> Collection<T> fetchDocuments(Collection<?> ids, Object collection) {
+        ApplyReads.noteOther();
         try {
             return getSearchClient().fetch(
                             new GetDocuments(ids.stream().map(Object::toString).collect(Collectors.toSet()),
@@ -435,6 +443,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
 
     @Override
     public <T> Collection<T> fetchDocuments(Collection<?> ids, Object collection, Class<T> type) {
+        ApplyReads.noteOther();
         try {
             return getSearchClient().fetch(
                             new GetDocuments(ids.stream().map(Object::toString).collect(Collectors.toSet()),

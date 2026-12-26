@@ -20,6 +20,7 @@ import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import lombok.Getter;
 
@@ -93,6 +94,7 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
 
     @Override
     public CompletableFuture<Boolean> storeIfAbsent(String key, Object value) {
+        ApplyReads.noteOther();
         try {
             return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> getKeyValueClient().putValueIfAbsent(key, serializer.serialize(value)))
                     .exceptionally(failure -> {
@@ -105,6 +107,7 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
 
     @Override
     public <R> R get(String key) {
+        ApplyReads.noteOther();
         try {
             Data<byte[]> value = getKeyValueClient().getValue(key);
             return value == null ? null : serializer.deserialize(value);

@@ -59,6 +59,8 @@ public final class CommitAttempt {
     private Map<String, String> aliasSelections = Map.of();
     private CommitAttempt graphReadOwner;
     private ModelReducer.SubstepResolver readResolver;
+    /** What the {@code @Apply} methods that run for this attempt read, also when a joined scan reads for them. */
+    volatile ApplyReads activeApplyReads;
     private ModelRepository replayRepository;
     private ModelReadBoundary replayBoundary;
     private ModelEventMembership replayMembership;
@@ -518,6 +520,8 @@ public final class CommitAttempt {
         }
     }
 
+    CommitAttempt graphReadOwner() { return graphReadOwner; }
+
     void bindGraphReads(CommitAttempt owner) {
         graphReadOwner = owner;
         for (var observation : identityObservations) {
@@ -624,6 +628,7 @@ public final class CommitAttempt {
     static void graphValueRead(GraphView<?> graph) {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) {
+            ApplyReads.noteOther();
             return;
         }
         if (graph.node().data().type() == null) {
@@ -776,6 +781,7 @@ public final class CommitAttempt {
 
     private static void recordGraphValue(CommitAttempt context, String id, Class<?> type) {
         CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteModel(owner, id);
         synchronized (owner) {
             if (owner.graphReadTypes == null) {
                 owner.graphReadTypes = new LinkedHashMap<>();
@@ -797,6 +803,7 @@ public final class CommitAttempt {
                                      ModelRelationshipRead.Direction direction, String path) {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) {
+            ApplyReads.noteOther();
             return;
         }
         replayGraphReads(graph, graph.context().readProof());
@@ -852,6 +859,7 @@ public final class CommitAttempt {
 
     private static void recordGraphAlias(CommitAttempt context, String alias, String resolvedId) {
         CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteOther(owner);
         synchronized (owner) {
             if (owner.graphAliases == null) {
                 owner.graphAliases = new LinkedHashSet<>();
@@ -877,6 +885,7 @@ public final class CommitAttempt {
 
     private static void recordGraphRelationship(CommitAttempt context, ModelRelationshipRead read) {
         CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteOther(owner);
         synchronized (owner) {
             if (owner.graphRelationships == null) {
                 owner.graphRelationships = new LinkedHashSet<>();
@@ -1319,6 +1328,7 @@ public final class CommitAttempt {
     }
 
     private Entity<?> recordRead(Entity<?> entity) {
+        ApplyReads.noteModel(entity);
         if (readCollector != null && entity != null) {
             readCollector.add(entity.id().toString());
         }
@@ -1421,8 +1431,20 @@ public final class CommitAttempt {
         result.aliasSelections = aliasSelections;
         result.identitySelections = identitySelections;
         result.identityObservations = identityObservations;
+        result.changedModels = new LinkedHashSet<>(changedModels);
+        result.changedModels.addAll(values.keySet());
         result.overlayAliasSelections(values);
         return result;
+    }
+
+    /** Models that an earlier part of the same evaluation changed. */
+    private Set<String> changedModels = Set.of();
+
+    /** Whether the value of this Model is that of a change that is not stored yet, so its revision is not final. */
+    boolean pendingRevision(String modelId) {
+        Entity<?> entity = entities.get(modelId);
+        return changedModels.contains(modelId)
+               || entity instanceof ModelRoot<?> root && root.isPresent() && root.stateIndex() < 0L;
     }
 
     private Map<String, Entity<?>> localValues = Map.of();

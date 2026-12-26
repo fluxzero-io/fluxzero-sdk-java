@@ -131,6 +131,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 @Execution(ExecutionMode.CONCURRENT)
 class TestServerWebsocketContractTest {
@@ -299,7 +303,18 @@ class TestServerWebsocketContractTest {
                     }
                     return message;
                 }, METRICS);
-        try (var app = builder.build(WebSocketClient.newInstance(config))) {
+        // Only an event without an outcome repeats its apply, as those of older SDKs do.
+        var client = new WebSocketClient(config, null) {
+            @Override
+            protected EventStoreClient createEventStoreClient() {
+                EventStoreClient storage = super.createEventStoreClient();
+                EventStoreClient result = mock(EventStoreClient.class, delegatesTo(storage));
+                doAnswer(call -> storage.commitModels(call.<CommitModels>getArgument(0).withoutOutcomes()))
+                        .when(result).commitModels(any());
+                return result;
+            }
+        };
+        try (var app = builder.build(client)) {
             var update = new Message(new CreateReading("counter"), Metadata.of("$traceId", "write-trace"));
             app.apply(fc -> fc.executeModelCommit(update).join());
             var read = new DeserializingMessage(new Message("read", Metadata.of("$traceId", "read-trace")),

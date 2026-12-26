@@ -144,7 +144,7 @@ class WebSocketTransportCodecsTest {
         var events = new GetModelEventsResult(2L, 32L, List.of(new ModelEventPayload(32L, new SerializedMessage(
                 new Data<>(new byte[]{4}, "Updated", 0, "application/json"), Metadata.empty(), "event", 1001L))),
                 List.of(new ModelEventStream("canonical", new ModelHeadState("canonical", "Root", 25L, 32L, true, false),
-                        List.of(new ModelEventMembership(25L, 32L, 31L, "commit", 0)))));
+                        List.of(new ModelEventMembership(25L, 32L, 31L, "commit", 0, null)))));
         var result = new io.fluxzero.common.api.modeling.GetModelReconstructionResult(1L, snapshot, events);
         for (var codec : List.of(jsonCodec, cborCodec, binaryCodec)) {
             assertEquals(request, roundTrip(codec, request));
@@ -165,7 +165,7 @@ class WebSocketTransportCodecsTest {
                             new Data<>(new byte[]{1, 2}, "event", 0, "application/json"), Metadata.empty(),
                             "event-id", 1234L))),
                     List.of(new ModelEventStream("alias", result.getStreams().getFirst().getHead(),
-                            List.of(new ModelEventMembership(0, 2, 1, "commit", 0)))));
+                            List.of(new ModelEventMembership(0, 2, 1, "commit", 0, null)))));
             assertEquals(replay, roundTrip(codec, replay));
             assertEquals(new ResultBatch(List.of(result, replay)),
                          roundTrip(codec, new ResultBatch(List.of(result, replay))));
@@ -789,7 +789,7 @@ class WebSocketTransportCodecsTest {
                                 "order-1",
                                 new ModelHeadState("order-1", "example.Order", 7L, 80L, true, false),
                                 List.of(new ModelEventMembership(
-                                        7L, 80L, 70L, "commit-1", 2))),
+                                        7L, 80L, 70L, "commit-1", 2, null))),
                         new ModelEventStream(
                                 "inventory-1",
                                 new ModelHeadState("inventory-1", "example.Inventory", 4L, 79L, false, true),
@@ -843,7 +843,7 @@ class WebSocketTransportCodecsTest {
                                         "order-1", "example.Order",
                                         7L, 80L, true, false),
                                 List.of(new ModelEventMembership(
-                                        7L, 80L, 70L, "commit-1", 2)))),
+                                        7L, 80L, 70L, "commit-1", 2, null)))),
                         new long[]{81L},
                         List.of(new ModelEventPayloadBlock(
                                 100L, 1, false, new byte[]{1, 2, 3})),

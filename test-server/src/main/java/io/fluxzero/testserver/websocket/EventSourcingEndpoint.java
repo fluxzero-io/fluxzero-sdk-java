@@ -15,6 +15,7 @@
 
 package io.fluxzero.testserver.websocket;
 
+import io.fluxzero.common.api.RequestResult;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.eventsourcing.AppendEvents;
 import io.fluxzero.common.api.eventsourcing.DeleteEvents;
@@ -34,6 +35,7 @@ import io.fluxzero.common.api.modeling.GetModelEventsResult;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.GetModelGraphProjectionStatus;
 import io.fluxzero.common.api.modeling.GetModelGraphResult;
+import io.fluxzero.common.api.modeling.GetModelReconstructionResult;
 import io.fluxzero.common.api.modeling.GetRelationships;
 import io.fluxzero.common.api.modeling.GetRelationshipsResult;
 import io.fluxzero.common.api.modeling.ModelDeletionPlan;
@@ -46,6 +48,7 @@ import io.fluxzero.common.api.modeling.RegisterModelGraphProjection;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
 import io.fluxzero.common.api.modeling.UpdateRelationships;
+import io.fluxzero.common.websocket.WebSocketCapabilities;
 import io.fluxzero.sdk.persisting.eventsourcing.AggregateEventStream;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import lombok.AllArgsConstructor;
@@ -143,6 +146,21 @@ public class EventSourcingEndpoint extends WebsocketEndpoint {
         return new GetRelationshipsResult(request.getRequestId(), eventStore.getRelationships(request));
     }
 
+    @Override
+    protected RequestResult prepareResult(ServerWebsocketSession session, RequestResult result) {
+        return switch (result) {
+            case GetModelEventsResult events when !supportsOutcomes(session) -> events.withoutOutcomes();
+            case GetModelReconstructionResult value when !supportsOutcomes(session) -> value.withoutOutcomes();
+            case GetModelGraphResult graph when !supportsOutcomes(session) ->
+                    graph.withEvents(graph.getEvents().withoutOutcomes());
+            case null, default -> result;
+        };
+    }
+
+    private boolean supportsOutcomes(ServerWebsocketSession session) {
+        return WebSocketCapabilities.supportsModelOutcomes(getRequestHeaders(session));
+    }
+
     @Handle
     CompletableFuture<CommitModelsResult> handle(
             CommitModels request) {
@@ -151,7 +169,7 @@ public class EventSourcingEndpoint extends WebsocketEndpoint {
     }
 
     @Handle
-    io.fluxzero.common.api.modeling.GetModelReconstructionResult handle(
+    GetModelReconstructionResult handle(
             io.fluxzero.common.api.modeling.GetModelReconstruction request) {
         return eventStore.getModelReconstruction(request);
     }

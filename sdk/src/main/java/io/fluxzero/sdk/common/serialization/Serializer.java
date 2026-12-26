@@ -151,6 +151,15 @@ public interface Serializer extends ContentFilter {
     }
 
     /**
+     * Upcasts and deserializes like {@link #deserialize(SerializedObject)}, but without the lenient conversions that
+     * suit input from outside, such as blank text that becomes {@code null}. This restores a value that this
+     * application serialized itself. The default is the ordinary deserialization.
+     */
+    default <T> T deserializeUnchanged(SerializedObject<byte[]> data) {
+        return deserialize(data);
+    }
+
+    /**
      * Upcasts and deserializes the given {@link Data} object to an object of type T. If the input data cannot be
      * deserialized to a single result (due to upcasting) a {@link DeserializationException} is thrown.
      *

@@ -2172,6 +2172,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                         new ArrayList<>(List.of("true")));
             headers.put(WebSocketCapabilities.SUPPORTED_MODEL_MEMBERSHIP_VERSIONS_HEADER,
                         new ArrayList<>(List.of("8,7")));
+            headers.put(WebSocketCapabilities.MODEL_OUTCOME_VERSION_HEADER, new ArrayList<>(List.of("1")));
             WebSocketCapabilities.asTransportHeaders(clientConfig.getSupportedTransportFormats()).forEach(
                     (name, values) -> headers.put(name, new ArrayList<>(values)));
         }

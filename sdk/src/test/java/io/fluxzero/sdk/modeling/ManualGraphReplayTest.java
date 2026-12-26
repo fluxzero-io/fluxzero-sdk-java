@@ -113,7 +113,7 @@ class ManualGraphReplayTest {
     @ParameterizedTest
     @ValueSource(strings = {"first-step", "model", "untyped-model", "batch-model"})
     void replayUsesRecordedInputForAnEventOriginallyAppliedWithAnUntrackedRead(String route) throws Exception {
-        var client = LocalClient.newInstance();
+        var client = new WithoutOutcomesClient();
         try (Fluxzero writer = appBuilder().build(client)) {
             writer.apply(fc -> fc.executeModelCommit(new Message(new CreateCounter("legacy-source"))).join());
             var enteringApply = new CompletableFuture<Void>();

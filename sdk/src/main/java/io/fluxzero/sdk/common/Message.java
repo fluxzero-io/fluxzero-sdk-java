@@ -22,6 +22,7 @@ import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
 import io.fluxzero.sdk.common.serialization.Serializer;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.tracking.handling.authentication.UserProvider;
@@ -41,7 +42,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Optional;
 
-import static io.fluxzero.sdk.Fluxzero.currentIdentityProvider;
 
 /**
  * Represents a unit of communication within the Fluxzero Runtime, wrapping a payload and its metadata.
@@ -156,9 +156,9 @@ public class Message implements HasMessage {
     public Message(Object payload, Metadata metadata, String messageId, Instant timestamp) {
         this.payload = payload;
         this.metadata = metadata == null ? Metadata.empty() : metadata;
-        this.messageId = messageId == null ? currentIdentityProvider().nextTechnicalId() : messageId;
+        this.messageId = messageId == null ? ApplyReads.technicalId() : messageId;
         this.timestamp = timestamp == null
-                ? Fluxzero.currentTime().truncatedTo(ChronoUnit.MILLIS) : timestamp;
+                ? ApplyReads.now().truncatedTo(ChronoUnit.MILLIS) : timestamp;
     }
 
     /**

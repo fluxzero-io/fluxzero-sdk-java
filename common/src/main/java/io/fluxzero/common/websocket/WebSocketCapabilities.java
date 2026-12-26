@@ -158,6 +158,17 @@ public final class WebSocketCapabilities {
                 .filter(e -> e.getValue() != null).flatMap(e -> e.getValue().stream()).anyMatch("1"::equals);
     }
 
+    /** Peer support for storing and returning the state that an event gave a Model. */
+    public static final String MODEL_OUTCOME_VERSION_HEADER = "Fluxzero-Model-Outcome-Version";
+
+    /** Missing or unknown versions never exchange outcomes: events are then stored and read without them. */
+    public static boolean supportsModelOutcomes(Map<String, List<String>> headers) {
+        return headers != null && headers.entrySet().stream()
+                .filter(entry -> MODEL_OUTCOME_VERSION_HEADER.equalsIgnoreCase(entry.getKey()))
+                .filter(entry -> entry.getValue() != null)
+                .flatMap(entry -> entry.getValue().stream()).anyMatch("1"::equals);
+    }
+
     private WebSocketCapabilities() {
     }
 

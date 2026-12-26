@@ -2622,11 +2622,13 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public long stateIndex() {
+        ApplyReads.noteRevision();
         return state.resolvedStateIndex();
     }
 
     @Override
     public long revisionStateIndex() {
+        ApplyReads.noteRevision();
         CommitAttempt.graphValueRead(this);
         ModelGraphResolver.HeadValue revision = node.data().headValue();
         if (revision != null) {
@@ -2640,6 +2642,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public String lastEventId() {
+        ApplyReads.noteRevision();
         CommitAttempt.graphValueRead(this);
         Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().lastEventId() : entity.lastEventId();
@@ -2647,6 +2650,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Long lastEventIndex() {
+        ApplyReads.noteRevision();
         CommitAttempt.graphValueRead(this);
         Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().lastEventIndex() : entity.lastEventIndex();
@@ -2654,6 +2658,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public long sequenceNumber() {
+        ApplyReads.noteRevision();
         CommitAttempt.graphValueRead(this);
         ModelGraphResolver.HeadValue revision = node.data().headValue();
         if (revision != null) {
@@ -2676,6 +2681,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Instant timestamp() {
+        ApplyReads.noteRevision();
         CommitAttempt.graphValueRead(this);
         Entity<?> entity = node.data().entity(node);
         return entity == null ? node.data().durable().timestamp() : entity.timestamp();
@@ -3151,6 +3157,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Graph<T> previous() {
+        ApplyReads.noteOther();
         if (!context.documentFallbackEnabled()) { return previousUncached(); }
         synchronized (this) {
             if (!previousResolved) {

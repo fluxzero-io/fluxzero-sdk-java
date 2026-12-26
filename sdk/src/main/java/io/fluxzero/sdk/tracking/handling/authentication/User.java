@@ -17,6 +17,7 @@ package io.fluxzero.sdk.tracking.handling.authentication;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.fluxzero.common.ThrowingRunnable;
 import io.fluxzero.sdk.common.ThreadLocalContext;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import lombok.SneakyThrows;
 
 import java.security.Principal;
@@ -50,6 +51,7 @@ public interface User extends Principal {
      */
     @SuppressWarnings("unchecked")
     static <U extends User> U getCurrent() {
+        ApplyReads.noteOther();
         return (U) current.get();
     }
 

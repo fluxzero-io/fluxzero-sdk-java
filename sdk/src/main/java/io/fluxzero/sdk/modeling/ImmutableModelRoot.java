@@ -28,8 +28,6 @@ import lombok.extern.jackson.Jacksonized;
 
 import java.time.Instant;
 
-import static io.fluxzero.sdk.Fluxzero.currentTime;
-
 /**
  * Immutable entity wrapper for one independently stored model revision.
  * <p>
@@ -100,7 +98,7 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
             io.fluxzero.sdk.common.serialization.Serializer serializer) {
         return revision(
                 id, type, idProperty, value, entityHelper, serializer,
-                null, null, currentTime(), -1L, -1L, null);
+                null, null, ApplyReads.now(), -1L, -1L, null);
     }
 
     /** Creates a lightweight new or staged model root without runtime collaborators. */
@@ -114,7 +112,7 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
             Object id, Class<T> type, String idProperty, T value, long sequenceNumber) {
         return revision(
                 id, type, idProperty, value, null, null,
-                null, null, currentTime(), sequenceNumber, -1L, null);
+                null, null, ApplyReads.now(), sequenceNumber, -1L, null);
     }
 
     /** Creates a model root from one authoritative stored revision. */
@@ -142,6 +140,12 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
         return new ImmutableModelRoot<>(
                 this, lastEventId(), lastEventIndex(),
                 sequenceNumber, previous());
+    }
+
+    @Override
+    public Entity<T> previous() {
+        ApplyReads.noteOther();
+        return super.previous();
     }
 
     /**

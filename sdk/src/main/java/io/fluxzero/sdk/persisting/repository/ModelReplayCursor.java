@@ -49,10 +49,12 @@ import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Graphs;
 import io.fluxzero.sdk.modeling.ImmutableModelRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.modeling.ModelReducer;
 import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.ModelNames;
 import io.fluxzero.sdk.modeling.ModelRoot;
 import io.fluxzero.sdk.modeling.MutationPlan;
 import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
@@ -477,6 +479,7 @@ final class ModelReplayCursor {
     private LoadResult loadHeads(List<String> modelIds, ModelReadBoundary boundary,
                                  boolean requireCompleteHistory, HeadProbe probe,
                                  BiPredicate<String, ModelHeadState> absentAlias) {
+        ApplyReads.noteOther();
         Objects.requireNonNull(boundary, "boundary");
         List<String> ids = validateIds(modelIds);
         LinkedHashMap<String, Long> cursors = new LinkedHashMap<>();
@@ -1027,6 +1030,7 @@ final class ModelReplayCursor {
 
     CommitAttempt contextWithHeadProbe(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
                                        ModelCacheTracker cacheTracker, boolean requireBoundary, HeadProbe probe) {
+        ApplyReads.noteOther();
         boolean storedTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
@@ -1050,6 +1054,7 @@ final class ModelReplayCursor {
                                              Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker,
                                              boolean requireBoundary, boolean migration, boolean forceStorageBoundary,
                                              HeadProbe probe) {
+        ApplyReads.noteOther();
         boolean storedWriteTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
@@ -1738,6 +1743,7 @@ final class ModelReplayCursor {
 
     CommitAttempt coveredReplayContext(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
                                        ModelCacheTracker cacheTracker, LongSupplier storageFence) {
+        ApplyReads.noteOther();
         if (cacheTracker == null || resolution.hasAncestorDependencies() || resolution.models().isEmpty()) {
             return null;
         }
@@ -1757,6 +1763,7 @@ final class ModelReplayCursor {
 
     Map<String, ModelGraphResolver.Identity> boundGraphIdentities(
             Map<String, Class<?>> modelTypes, ModelReadBoundary boundary, ModelCacheTracker cacheTracker) {
+        ApplyReads.noteOther();
         if (modelTypes.isEmpty()) { return Map.of(); }
         LoadResult heads = loadHeads(List.copyOf(modelTypes.keySet()), boundary);
         ModelReadBoundary pinned = boundary.resolved(heads.stateIndex());
@@ -1773,6 +1780,7 @@ final class ModelReplayCursor {
 
     ModelGraphResolver.Identity graphIdentity(String requestedId, Class<?> type, ModelReadBoundary boundary,
                                                boolean historical, ModelCacheTracker cacheTracker, boolean exact) {
+        ApplyReads.noteOther();
         return graphIdentity(requestedId, type, boundary, historical, cacheTracker, exact, false);
     }
 
@@ -1784,6 +1792,7 @@ final class ModelReplayCursor {
 
     ModelGraphResolver.Identity graphFallbackIdentity(String requestedId, Class<?> type, ModelReadBoundary boundary,
                                                        boolean historical, ModelCacheTracker cacheTracker, HeadProbe probe) {
+        ApplyReads.noteOther();
         return graphIdentity(requestedId, type, boundary, historical, cacheTracker, false, true,
                              probe == null || !probe.id.equals(requestedId) ? null : probe.result);
     }
@@ -1934,6 +1943,7 @@ final class ModelReplayCursor {
 
     ModelGraphResolver.Value graphFallbackValue(ModelGraphResolver.Identity identity,
                                                  ModelCacheTracker cacheTracker, boolean historical) {
+        ApplyReads.noteOther();
         var source = (ModelGraphResolver.HeadValue) identity.entity();
         if (identity.boundary().before() || applyPrefix(identity.boundary(), historical) != null
             || !EntityMetadata.validate(source.type()).rootConfiguration().orElseThrow().eventSourced()) {
@@ -1954,6 +1964,7 @@ final class ModelReplayCursor {
 
     ModelGraphResolver.Value graphValue(String id, Class<?> type, ModelReadBoundary boundary,
                                         ModelCacheTracker cacheTracker, boolean historical, HeadProbe probe) {
+        ApplyReads.noteOther();
         Entity<?> cached = cachedGraphValue(id, type, boundary, historical, cacheTracker);
         if (cached != null) {
             return new ModelGraphResolver.Value(cached, boundary, false);
@@ -2047,6 +2058,7 @@ final class ModelReplayCursor {
     }
 
     Map<String, ModelGraphResolver.Revision> graphRevisions(Map<String, Class<?>> types, ModelReadBoundary boundary) {
+        ApplyReads.noteOther();
         LoadResult loaded = loadHeads(List.copyOf(types.keySet()), boundary);
         if (!Objects.equals(boundary.stateIndex(), loaded.stateIndex())) {
             throw new GraphBoundaryMovedException("Graph revisions changed their pinned state boundary");
@@ -2070,6 +2082,7 @@ final class ModelReplayCursor {
 
     Map<String, Entity<?>> graphValues(Map<String, Class<?>> types, ModelReadBoundary boundary,
                                       Map<String, Entity<?>> staged, boolean historical, ModelCacheTracker cacheTracker) {
+        ApplyReads.noteOther();
         Map<String, Entity<?>> result = new LinkedHashMap<>();
         List<MutationPlan.ResolvedModel> targets = types.entrySet().stream()
                 .filter(entry -> !staged.containsKey(entry.getKey()))
@@ -2133,6 +2146,7 @@ final class ModelReplayCursor {
     ModelGraphResolver.Relations graphRelations(
             List<String> modelIds, ModelRelationshipRead.Direction direction,
             ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical, boolean recursive) {
+        ApplyReads.noteOther();
         return graphRelations(modelIds, direction, boundary, staged, historical, recursive, null, false);
     }
 
@@ -2597,6 +2611,7 @@ final class ModelReplayCursor {
             ModelReadBoundary boundary,
             String namespace,
             Map<String, Entity<?>> staged) {
+        ApplyReads.noteOther();
         Objects.requireNonNull(rootId, "rootId");
         Objects.requireNonNull(rootType, "rootType");
         Objects.requireNonNull(options, "options");
@@ -2636,6 +2651,7 @@ final class ModelReplayCursor {
     <T> Graph<T> graphAtBoundary(
             String rootId, Class<T> rootType, Graph.Options options, ModelReadBoundary boundary,
             String namespace, Map<String, Entity<?>> staged, boolean historicalBoundary, Entity<?> resolvedRoot) {
+        ApplyReads.noteOther();
         GetModelGraph request = new GetModelGraph(
                 rootId, boundary, options.maxDepth(), options.maxModels(), 0, 0L, false).withDocumentVersionTypes(documentVersionTypes());
         GetModelGraphResult response = getModelGraph(request);
@@ -3024,6 +3040,7 @@ final class ModelReplayCursor {
             boolean allowMultipleAncestors,
             int maxDepth,
             int maxModels) {
+        ApplyReads.noteOther();
         if (resolution.models().isEmpty()) {
             throw new IllegalStateException(
                     "Ancestor injection requires at least one direct model target from which to traverse");
@@ -3671,8 +3688,13 @@ final class ModelReplayCursor {
                 }
                 if (expectedHeads != null && (!resolvedTarget.modelId().equals(entity.id().toString())
                         || !resolvedTarget.modelType().equals(entity.type()))) {
-                    throw new EventSourcingException("Resolved Model identity changed during reconstruction of "
-                            + target.modelId());
+                    EventSourcingException changed = new EventSourcingException(
+                            "Resolved Model identity changed during reconstruction of " + target.modelId());
+                    if (retryStoredTypes && resolvedTarget.modelId().equals(entity.id().toString())
+                        && storedSubtype(resolvedTarget, head) == entity.type()) {
+                        throw new StoredSubtypeException(changed, null);
+                    }
+                    throw changed;
                 }
                 boolean cacheable = !window.prefix()
                                     && cacheAtBoundary && head != null && head.isHistoryComplete()
@@ -3808,7 +3830,11 @@ final class ModelReplayCursor {
                     && (maxStateIndex == null
                         || stateIndex(cached)
                            <= maxStateIndex)) {
-                    if (!target.modelType()
+                    if (cached.type() != null && cached.type() != target.modelType()
+                        && cached.type().isAssignableFrom(target.modelType())) {
+                        // Cached for a supertype, while the caller already resolved the stored type: rebuild it for that.
+                        modelCache.remove(target.modelId());
+                    } else if (!target.modelType()
                             .equals(cached.type())) {
                         EventSourcingException mismatch = new EventSourcingException(
                                 "Cached model '%s' has type %s instead of %s"
@@ -3835,8 +3861,9 @@ final class ModelReplayCursor {
                             throw primaryOfOtherModel(target, cached.type(), mismatch);
                         }
                         throw mismatch;
+                    } else {
+                        return cached;
                     }
-                    return cached;
                 }
             }
             Entity<?> result = null;
@@ -3861,6 +3888,54 @@ final class ModelReplayCursor {
                 }
             }
             return result;
+        }
+
+        private Object outcomeValue(MutationPlan.ResolvedModel target, ModelEventMembership membership) {
+            Data<byte[]> data = membership.getOutcome().getValue();
+            if (data == null) { return null; }
+            Object value;
+            try {
+                value = readOutcome(target.modelType(), data);
+            } catch (RuntimeException failure) {
+                throw unreadableOutcome(target, membership, data, failure);
+            }
+            // An earlier value can have another type than the Model has now, as when an event replaces its type.
+            if (value == null || !EntityMetadata.of(value.getClass()).isModel()) {
+                throw unreadableOutcome(target, membership, data, new EventSourcingException(
+                        "The stored value is %s instead of a Model".formatted(
+                                value == null ? "null" : value.getClass().getName())));
+            }
+            validateValueId(target.modelId(), EntityMetadata.of(value.getClass()), value);
+            return value;
+        }
+
+        /** The logical name identifies a Model, so its class can have been moved or renamed since the value was stored. */
+        private Object readOutcome(Class<?> type, Data<byte[]> data) {
+            Object value = null;
+            RuntimeException failure = null;
+            try {
+                value = serializer.deserializeUnchanged(data);
+            } catch (RuntimeException e) {
+                failure = e;
+            }
+            boolean otherClass = !type.getName().equals(data.getType()) && !Modifier.isAbstract(type.getModifiers());
+            if (otherClass && (value == null || !type.isInstance(value)
+                                                && ModelNames.name(type, "").equals(ModelNames.name(value.getClass(), "")))) {
+                try {
+                    return serializer.deserializeUnchanged(data.withType(type.getName()));
+                } catch (RuntimeException e) {
+                    if (failure == null) { failure = e; }
+                }
+            }
+            if (failure != null) { throw failure; }
+            return value;
+        }
+
+        private RuntimeException unreadableOutcome(MutationPlan.ResolvedModel target, ModelEventMembership membership,
+                                                   Data<byte[]> data, RuntimeException failure) {
+            return ModelReadException.failure(
+                    ModelReadException.Kind.DECODING_FAILURE, ModelReadException.Operation.READ_EVENT, target.modelId(),
+                    null, target.modelType(), data, serializer, failure, membership.getStateIndex());
         }
 
         @SuppressWarnings("unchecked")
@@ -3948,6 +4023,10 @@ final class ModelReplayCursor {
                 ImmutableRoot.replay(
                         state, window.memberships(stream),
                         (current, membership) -> {
+                            if (membership.getOutcome() != null) {
+                                current.applyOutcome(membership, payloads.getRequired(membership.getStateIndex()));
+                                return current;
+                            }
                             StoredEvent storedEvent = new StoredEvent(
                                     membership,
                                     payloads.getRequired(membership.getStateIndex()));
@@ -4020,6 +4099,10 @@ final class ModelReplayCursor {
             Iterator<ModelEventMembership> memberships = window.memberships(stream);
             while (memberships.hasNext()) {
                 ModelEventMembership membership = memberships.next();
+                if (membership.getOutcome() != null) {
+                    previous = membership;
+                    continue;
+                }
                 // Historical fallback reuses the session's ordered view caches and may reconstruct dependencies.
                 // Keep that path sequential even when its immediate apply method qualifies for direct invocation.
                 if (!state.followsCurrent(membership, previous)
@@ -4288,6 +4371,20 @@ final class ModelReplayCursor {
                 current = Session.this.apply(
                         target, begin, storedEvent,
                         prepared == null ? prepareReplay(target, membership, storedEvent) : prepared, this);
+                previous = membership;
+                rememberCheckpoint(target, current);
+            }
+
+            /**
+             * Takes the value that this event gave the Model from the event itself, without running an apply or reading
+             * another Model.
+             */
+            private void applyOutcome(ModelEventMembership membership, SerializedMessage event) {
+                if (recorder != null) {
+                    recorder.before(membership.getStateIndex(), current);
+                }
+                current = withMembership(updateValue(current, outcomeValue(target, membership)),
+                                         membership.getSequenceNumber(), membership.getStateIndex(), event, current);
                 previous = membership;
                 rememberCheckpoint(target, current);
             }

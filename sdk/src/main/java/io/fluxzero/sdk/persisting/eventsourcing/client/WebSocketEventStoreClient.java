@@ -264,6 +264,10 @@ public class WebSocketEventStoreClient extends AbstractWebsocketClient
             throw new UnsupportedOperationException(
                     "This Runtime does not support live Model migration documents; upgrade the Runtime before starting replay");
         }
+        if (request instanceof CommitModels commit && !WebSocketCapabilities.supportsModelOutcomes(
+                session.getHandshakeResponseHeaders())) {
+            return commit.withoutOutcomes();
+        }
         return request;
     }
 

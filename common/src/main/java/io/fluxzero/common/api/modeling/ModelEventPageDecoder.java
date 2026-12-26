@@ -188,7 +188,7 @@ public final class ModelEventPageDecoder {
                         memberships.get(ordinal).add(
                                 new ModelEventMembership(
                                         entry.sequenceNumber(), entry.stateIndex(),
-                                        entry.readStateIndex(), entry.commitId(), entry.substep()));
+                                        entry.readStateIndex(), entry.commitId(), entry.substep(), null));
                     }
                 }
             }

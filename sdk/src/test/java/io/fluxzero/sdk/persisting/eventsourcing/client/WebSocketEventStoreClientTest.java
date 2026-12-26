@@ -34,6 +34,7 @@ import io.fluxzero.common.api.modeling.ModelEventPayload;
 import io.fluxzero.common.api.modeling.ModelEventStream;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
 import io.fluxzero.common.api.modeling.ModelHeadState;
+import io.fluxzero.common.api.modeling.ModelOutcome;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelCommitWireCodec;
@@ -57,6 +58,7 @@ import java.util.function.Function;
 import static io.fluxzero.common.Guarantee.STORED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -97,6 +99,29 @@ class WebSocketEventStoreClientTest {
             assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(commit, session));
             assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(plan, session));
             assertThrows(UnsupportedOperationException.class, () -> client.adaptRequestForSession(delete, session));
+        } finally { client.close(); }
+    }
+
+    @Test
+    void outcomesAreOnlySentToAStoreThatKeepsThem() {
+        var client = new RecordingEventStoreClient();
+        var session = mock(io.fluxzero.sdk.common.websocket.WebsocketSession.class);
+        try {
+            var ordinary = commit("outcome");
+            var target = io.fluxzero.common.api.modeling.ModelCommitTarget.builder().modelId("model").storeEvent(true)
+                    .updateState(true).relationships(List.of())
+                    .outcome(new ModelOutcome(new Data<>(new byte[]{1}, "order", 0))).build();
+            var commit = new CommitModels(ordinary.getCommitId(), 0L, List.of("model"),
+                    List.of(io.fluxzero.common.api.modeling.ModelCommitStep.builder().targets(List.of(target)).build()),
+                    ordinary.getConflictPolicy(), ordinary.getGuarantee(), false);
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of(
+                    io.fluxzero.common.websocket.WebSocketCapabilities.MODEL_OUTCOME_VERSION_HEADER, List.of("1")));
+            assertSame(commit, client.adaptRequestForSession(commit, session));
+            org.mockito.Mockito.when(session.getHandshakeResponseHeaders()).thenReturn(java.util.Map.of());
+            var sent = (CommitModels) client.adaptRequestForSession(commit, session);
+            assertFalse(sent.hasOutcomes());
+            assertEquals(commit.getRequestId(), sent.getRequestId());
+            assertSame(ordinary, client.adaptRequestForSession(ordinary, session));
         } finally { client.close(); }
     }
 

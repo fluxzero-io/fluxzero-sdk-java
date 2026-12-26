@@ -177,6 +177,10 @@ public final class ModelReducer {
                && !afterAssertions;
     }
 
+    List<EntityMetadata.HandlerMethod> handlerMethods() { return handlers.methods(); }
+
+    List<EmbeddedModelPlan> embedded() { return embedded; }
+
     boolean requiresMemberDependencies() { return memberDependencies; }
 
     boolean direct() {
@@ -400,11 +404,13 @@ public final class ModelReducer {
                 return List.of();
             }
             Set<String> previousReads = beginState.collectReads(applyReads);
+            ApplyReads reads = newReads();
             Object result;
             try {
                 result = message.apply(ignored -> CommitAttempt.withGraphReads(beginState,
-                        () -> ModelApplyPublicationGuard.run(handler.executable(),
-                                () -> directApply.invoker().invoke(receiver, (Object) message.getPayload()))));
+                        () -> ApplyReads.note(reads, beginState.graphReadOwner(),
+                                () -> ModelApplyPublicationGuard.run(handler.executable(),
+                                        () -> directApply.invoker().invoke(receiver, (Object) message.getPayload())))));
             } finally {
                 beginState.collectReads(previousReads);
             }
@@ -415,8 +421,8 @@ public final class ModelReducer {
             }
             return finishApply(
                     message, beginState,
-                    List.of(directTransition(
-                            compiledHandler, result, 0, beginState)),
+                    List.of(withOutcome(directTransition(
+                            compiledHandler, result, 0, beginState), reads, message, beginState)),
                     assertions && !currentAsserted, assertionLoader, rules);
         }
         beginState.attachTo(message);
@@ -506,9 +512,10 @@ public final class ModelReducer {
             finalValues = composed;
         }
         List<Change> transitions = finalValues.values().stream()
-                .map(value -> transition(value, value.handler() == null
+                .map(value -> withOutcome(transition(value, value.handler() == null
                         ? beginState.entity(value.modelId())
-                        : resultTarget(value.handler().method(), beginState, value.modelId())))
+                        : resultTarget(value.handler().method(), beginState, value.modelId())),
+                        value.reads(), message, beginState))
                 .toList();
         return finishApply(message, beginState, transitions, assertions && !currentAsserted, assertionLoader, rules,
                            assertions ? elements : Map.of());
@@ -590,7 +597,7 @@ public final class ModelReducer {
                 }
                 // The originating apply stays the write's handler: it decides how the target was resolved.
                 result.put(modelId, new AppliedValue(modelId, current.modelType(), value, current.handler(),
-                                                     current.effect().then(handler.effect())));
+                                                     current.effect().then(handler.effect()), null));
             }
         });
         return result;
@@ -649,8 +656,9 @@ public final class ModelReducer {
                         continue;
                     }
                     List<HandlerInvoker> invoked = new ArrayList<>();
+                    ApplyReads reads = newReads();
                     boolean automatic = plan.dynamic() && message.getContext(ModelPipeline.AutomaticExecution.class).isPresent();
-                    ImmutableEntity<?> after = !plan.lateDependencies()
+                    ImmutableEntity<?> after = ApplyReads.note(reads, context.graphReadOwner(), () -> !plan.lateDependencies()
                             ? ((ImmutableEntity<?>) root).applyMembers(message, invoked::add)
                             : ((ImmutableEntity<?>) root).applyMembers(message, invoker -> {
                         if (automatic && io.fluxzero.common.reflection.ReflectionUtils
@@ -671,14 +679,17 @@ public final class ModelReducer {
                                     loaded.collectReads(prior);
                                     context.attachTo(message);
                                 }
-                            });
+                            }));
                     if (invoked.isEmpty()) { continue; }
                     MutationPlan.EffectOverrides effects = MutationPlan.EffectOverrides.of(null);
+                    boolean repeatable = true;
                     for (HandlerInvoker invoker : invoked) {
                         effects = effects.then(MutationPlan.EffectOverrides.of(invoker.getMethod()));
+                        repeatable &= compiler.repeatableMember(
+                                invoker.getMethod(), message.getPayloadClass(), plan.rootType());
                     }
                     result.put(root.id().toString(), new AppliedValue(root.id().toString(), root.type(),
-                            after.get(), null, effects));
+                            after.get(), null, effects, repeatable ? reads : null));
                 }
                 return result.isEmpty() ? null : result;
             });
@@ -698,6 +709,7 @@ public final class ModelReducer {
             if (loader == null) {
                 throw new IllegalStateException("No dependency loader for embedded handler " + method.executable());
             }
+            ApplyReads.noteOther();
             result = loader.load(message, scope, EntityMetadata.modelParameters(method.executable()), result)
                     .withAliasSelections(context);
         }
@@ -751,7 +763,9 @@ public final class ModelReducer {
                 if (mismatch != null) { mismatches.add(mismatch); }
                 continue;
             }
-            Object result = ModelApplyPublicationGuard.run(invoker.getMethod(), invoker::invoke);
+            ApplyReads reads = newReads();
+            Object result = ApplyReads.note(reads, context.graphReadOwner(),
+                    () -> ModelApplyPublicationGuard.run(invoker.getMethod(), invoker::invoke));
             IncompatibleApply mismatch = factoryConflict(compiledHandler, context, result);
             if (mismatch != null) {
                 mismatches.add(mismatch);
@@ -767,13 +781,13 @@ public final class ModelReducer {
                     }
                     for (GraphMutation change : MutationPlan.applyResults(handler, graph, resultIndex)) {
                         if (graphChanges.add(change)) {
-                            results = addApplyResult(results, graphResult(compiledHandler, change, context));
+                            results = addApplyResult(results, graphResult(compiledHandler, change, context, reads));
                         }
                     }
                     continue;
                 }
                 results = addApplyResult(
-                        results, applyResult(compiledHandler, values.get(resultIndex), resultIndex, context));
+                        results, applyResult(compiledHandler, values.get(resultIndex), resultIndex, context, reads));
             }
         }
         return results;
@@ -1254,7 +1268,8 @@ public final class ModelReducer {
 
     /** Resolves one change of a returned Graph to the state it produces, against the revision that was read. */
     private static AppliedValue graphResult(
-            MutationPlan.CompiledHandler compiledHandler, GraphMutation change, CommitAttempt beginState) {
+            MutationPlan.CompiledHandler compiledHandler, GraphMutation change, CommitAttempt beginState,
+            ApplyReads reads) {
         EntityMetadata.HandlerMethod handler = compiledHandler.method();
         String modelId = change.modelId();
         Entity<?> target = resultTarget(handler, beginState, modelId);
@@ -1276,14 +1291,15 @@ public final class ModelReducer {
             }
         }
         return new AppliedValue(modelId, target == null ? change.modelType() : target.type(), change.preview(),
-                                compiledHandler, compiledHandler.effect());
+                                compiledHandler, compiledHandler.effect(), reads);
     }
 
     private static AppliedValue applyResult(
             MutationPlan.CompiledHandler compiledHandler,
             Object value,
             int resultIndex,
-            CommitAttempt beginState) {
+            CommitAttempt beginState,
+            ApplyReads reads) {
         EntityMetadata.HandlerMethod handler = compiledHandler.method();
         String targetId = validatedTargetId(
                 compiledHandler, value, resultIndex, beginState);
@@ -1292,7 +1308,7 @@ public final class ModelReducer {
                 ? value.getClass() : target.type();
         return new AppliedValue(
                 targetId, resolvedTargetType, value,
-                compiledHandler, compiledHandler.effect());
+                compiledHandler, compiledHandler.effect(), reads);
     }
 
     private static Change directTransition(
@@ -1385,12 +1401,43 @@ public final class ModelReducer {
                 effect);
     }
 
+    private static ApplyReads newReads() {
+        return Entity.isLoading() ? null : new ApplyReads();
+    }
+
+    /**
+     * Stores the resulting value with the event unless a rebuild is certain to produce it again: one apply wrote this
+     * Model, it read nothing but the message and the previous value of this Model, and replaying the event selects that
+     * same apply for that same Model. Whatever cannot be proven here is stored.
+     */
+    private Change withOutcome(Change change, ApplyReads reads, DeserializingMessage message, CommitAttempt beginState) {
+        if (Entity.isLoading() || !change.active() || !change.storeEvent()) { return change; }
+        return reads != null && reads.only(change.modelId()) && compiler != null
+               && repeatedByReplay(change, reads, message, beginState, change.after())
+               && (change.before() == null || change.after() != null
+                       && change.before().getClass() == change.after().getClass()
+                   || repeatedByReplay(change, reads, message, beginState, change.before()))
+                ? change : change.withStoredOutcome();
+    }
+
+    private boolean repeatedByReplay(Change change, ApplyReads reads, DeserializingMessage message,
+                                     CommitAttempt beginState, Object value) {
+        if (value == null) { return true; }
+        MutationPlan.ReplayProof proof = compiler.replayProof(message.getPayloadClass(), value.getClass());
+        return proof.repeats(change.handler())
+               && !((proof.revisionVisible() || reads.revision()) && beginState.pendingRevision(change.modelId()))
+               && (proof.bound() || message.getContext(ModelPipeline.ExplicitModelTarget.class).isEmpty()
+                                    && proof.selectsOnly(message, change.modelId()));
+    }
+
+    /** One result of the applies; {@code reads} is null if their combined effect must be stored as an outcome. */
     private record AppliedValue(
             String modelId,
             Class<?> modelType,
             Object value,
             MutationPlan.CompiledHandler handler,
-            MutationPlan.EffectOverrides effect) {
+            MutationPlan.EffectOverrides effect,
+            ApplyReads reads) {
 
         private AppliedValue then(AppliedValue addition) {
             if (!EntityMetadata.compatibleTypes(modelType, addition.modelType)) {
@@ -1403,7 +1450,7 @@ public final class ModelReducer {
                     modelType.isAssignableFrom(addition.modelType)
                             ? addition.modelType : modelType,
                     addition.value, addition.handler,
-                    effect.then(addition.effect));
+                    effect.then(addition.effect), null);
         }
     }
 

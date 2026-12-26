@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerMatcher;
@@ -25,14 +26,24 @@ import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.tracking.handling.TimestampParameterResolver;
+import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
+import io.fluxzero.sdk.tracking.handling.authentication.SenderIdParameterResolver;
+import io.fluxzero.sdk.tracking.handling.authentication.User;
+import io.fluxzero.sdk.tracking.handling.authentication.UserParameterResolver;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -124,6 +135,8 @@ public final class MutationPlan {
     public static final class Compiler {
         private final List<ParameterResolver<? super DeserializingMessage>> parameterResolvers;
         private final ConcurrentHashMap<ReplayKey, MutationPlan> replayPlans = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ReplayKey, ReplayProof> replayProofs = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<MemberKey, Boolean> repeatableMembers = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Class<?>, AssertionPlan> assertionPlans = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<ElementKey, ElementPlan> elementPlans = new ConcurrentHashMap<>();
         // Matchers capture this application's parameter resolvers, unlike central class metadata.
@@ -391,9 +404,129 @@ public final class MutationPlan {
         private record ReplayKey(Class<?> payloadType, Class<?> modelType) {
         }
 
+        /** Returns what replaying the payload on a Model of this concrete type is certain to repeat. */
+        ReplayProof replayProof(Class<?> payloadType, Class<?> modelType) {
+            return replayProofs.computeIfAbsent(new ReplayKey(payloadType, modelType), this::compileReplayProof);
+        }
+
+        private ReplayProof compileReplayProof(ReplayKey key) {
+            Executable apply = null;
+            boolean members = false, bound = true, revisionVisible = false;
+            Map<Class<?>, MutationPlan> replays = new LinkedHashMap<>();
+            // A Model can also be loaded, and then replayed, as one of its supertypes.
+            for (Class<?> type : EntityMetadata.modelTypes(key.modelType())) {
+                MutationPlan replay = compileReplay(key.payloadType(), type);
+                List<EntityMetadata.HandlerMethod> handlers = replay.reducer.handlerMethods();
+                List<EmbeddedModelPlan> embedded = replay.reducer.embedded();
+                boolean memberApplies = embedded.stream().flatMap(plan -> plan.methods().stream())
+                        .anyMatch(method -> method.kind() == EntityMetadata.HandlerKind.APPLY);
+                if (handlers.isEmpty() ? embedded.size() != 1 : handlers.size() != 1 || memberApplies
+                        || !repeatable(handlers.getFirst(), key.payloadType())) {
+                    return ReplayProof.NONE;
+                }
+                Executable selected = handlers.isEmpty() ? null : handlers.getFirst().executable();
+                if (!replays.isEmpty() && !Objects.equals(apply, selected)) { return ReplayProof.NONE; }
+                apply = selected;
+                members = selected == null;
+                revisionVisible |= members ? embedded.getFirst().methods().stream()
+                                .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY)
+                                .flatMap(method -> Arrays.stream(method.executable().getParameterTypes()))
+                                .anyMatch(input -> Entity.class.isAssignableFrom(input) || Graph.class.isAssignableFrom(input))
+                        : handlers.getFirst().modelParameters().stream()
+                                .anyMatch(parameter -> parameter.entityWrapped() || parameter.graphWrapped());
+                bound &= replay.direct() || replay.targets.replaysOnly(type);
+                replays.put(type, replay);
+            }
+            return replays.isEmpty() ? ReplayProof.NONE
+                    : new ReplayProof(apply, members, bound, revisionVisible, Collections.unmodifiableMap(replays));
+        }
+
+        private boolean repeatable(EntityMetadata.HandlerMethod handler, Class<?> payloadType) {
+            Set<Parameter> models = EntityMetadata.modelParameters(handler.executable()).parameters().keySet();
+            return Arrays.stream(handler.executable().getParameters()).allMatch(
+                    parameter -> models.contains(parameter) || fromMessage(parameter, payloadType));
+        }
+
+        /**
+         * Whether replay takes the parameter from the stored event as well. The metadata, also of a complete message,
+         * has more entries by then, and what an application's own resolver supplies is unknown. A user that does not
+         * come from the message is noted when it is supplied.
+         */
+        private boolean fromMessage(Parameter parameter, Class<?> payloadType) {
+            Class<?> type = parameter.getType();
+            return type.isAssignableFrom(payloadType) && type != Object.class && !HasMessage.class.isAssignableFrom(type)
+                   || (type == Instant.class || type == Clock.class || User.class.isAssignableFrom(type))
+                      && suppliedBySdk(parameter)
+                   || parameterResolvers.stream().anyMatch(resolver -> resolver instanceof SenderIdParameterResolver
+                                                                       && resolver.isContextParameter(parameter));
+        }
+
+        /** Whether no resolver of the application, which come before those of the SDK, supplies this parameter. */
+        private boolean suppliedBySdk(Parameter parameter) {
+            Annotation apply = parameter.getDeclaringExecutable().getAnnotation(Apply.class);
+            for (ParameterResolver<? super DeserializingMessage> resolver : parameterResolvers) {
+                Class<?> type = resolver.getClass();
+                if (type == UserParameterResolver.class || type == TriggerParameterResolver.class
+                    || type == TimestampParameterResolver.class) { return true; }
+                if (type != EntityParameterResolver.class
+                    && resolver.mayApply(parameter, apply, parameter.getDeclaringExecutable().getDeclaringClass())
+                    && resolver.resolve(parameter, apply) != null) { return false; }
+            }
+            return true;
+        }
+
+        /** Whether replay supplies the same parameters to an apply of a {@code @Member} of the given Model type. */
+        boolean repeatableMember(Executable executable, Class<?> payloadType, Class<?> rootType) {
+            return repeatableMembers.computeIfAbsent(new MemberKey(executable, payloadType, rootType), key ->
+                    Arrays.stream(executable.getParameters()).allMatch(parameter -> fromMessage(parameter, payloadType)
+                            || Entity.class.isAssignableFrom(parameter.getType())
+                            || EmbeddedModelPlan.entityTypes(rootType).stream().anyMatch(
+                                    type -> EntityMetadata.compatibleTypes(type, parameter.getType()))));
+        }
+
+        private record MemberKey(Executable executable, Class<?> payloadType, Class<?> rootType) {
+        }
+
     }
 
     public record DirectSingleTargetApply(MemberInvoker invoker, boolean receiver) {
+    }
+
+    /**
+     * What replaying one payload type on one concrete Model type is certain to repeat.
+     *
+     * @param apply           the only apply that replay runs, or null if replay runs none or only member applies
+     * @param members         whether replay only runs the applies of the Model's members
+     * @param bound           whether every value that replay injects is the replayed Model, whatever the payload holds
+     * @param revisionVisible whether the apply can see the revision of its Model and not only its value
+     * @param replays         the replay plan for each type that the Model can be loaded as
+     */
+    record ReplayProof(Executable apply, boolean members, boolean bound, boolean revisionVisible,
+                       Map<Class<?>, MutationPlan> replays) {
+        private static final ReplayProof NONE = new ReplayProof(null, false, false, false, Map.of());
+
+        /** Whether replay runs exactly this apply; null stands for the applies of the Model's members. */
+        boolean repeats(Executable apply) {
+            return apply == null ? members : apply.equals(this.apply);
+        }
+
+        /** Whether replay of this message selects no other Model than the given one. */
+        boolean selectsOnly(DeserializingMessage message, String modelId) {
+            try {
+                for (Map.Entry<Class<?>, MutationPlan> replay : replays.entrySet()) {
+                    Resolution resolution = replay.getValue().targets.resolveReplay(
+                            message, new ResolvedModel(modelId, replay.getKey(), Access.READ_WRITE, List.of()));
+                    if (resolution.models().size() != 1 || !resolution.models().getFirst().modelId().equals(modelId)
+                        || resolution.hasAncestorDependencies() || !resolution.aliasTargets().isEmpty()) {
+                        return false;
+                    }
+                }
+                return true;
+            } catch (RuntimeException unresolvable) {
+                // Replay would fail in the same way, so it needs the outcome.
+                return false;
+            }
+        }
     }
 
 
@@ -1725,6 +1858,15 @@ public final class MutationPlan {
                     List.copyOf(result.values()), unresolved,
                     unresolvedAncestors,
                     references, aliasTargets, false);
+        }
+
+        /** Whether replay binds everything it injects to the replayed Model, without reading the payload. */
+        private boolean replaysOnly(Class<?> modelType) {
+            if (!deferred.isEmpty() || !ancestors.isEmpty()) { return false; }
+            Property binding = computeReplayBinding(modelType);
+            return slots.stream().allMatch(slot -> slot.property.aliases().isEmpty()
+                    && slot.requestedType.isAssignableFrom(modelType)
+                    && (slot.property.missing() ? slot.receiver : slot.property.equals(binding)));
         }
 
         private Property replayBinding(ResolvedModel target) {

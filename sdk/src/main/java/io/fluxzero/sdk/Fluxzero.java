@@ -189,6 +189,7 @@ public interface Fluxzero extends AutoCloseable {
      * instance the system's UTC clock is returned.
      */
     static Clock currentClock() {
+        io.fluxzero.sdk.modeling.ApplyReads.noteOther();
         Fluxzero result = instance.get();
         if (result == null) {
             result = applicationInstance.get();
@@ -352,7 +353,7 @@ public interface Fluxzero extends AutoCloseable {
      * @return a unique, traceable identifier string
      */
     static String idForName(String name) {
-        return currentIdentityProvider().idForName(name);
+        return getOptionally().map(Fluxzero::identityProvider).orElseGet(UuidFactory::new).idForName(name);
     }
 
     /**
@@ -362,6 +363,7 @@ public interface Fluxzero extends AutoCloseable {
      * If there is no current Fluxzero instance, a new UUID factory is generated.
      */
     static IdentityProvider currentIdentityProvider() {
+        io.fluxzero.sdk.modeling.ApplyReads.noteOther();
         return getOptionally().map(Fluxzero::identityProvider).orElseGet(UuidFactory::new);
     }
 

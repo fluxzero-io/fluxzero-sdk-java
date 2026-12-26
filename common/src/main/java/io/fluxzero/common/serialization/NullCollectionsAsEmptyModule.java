@@ -47,19 +47,18 @@ import static com.fasterxml.jackson.annotation.JsonSetter.Value.empty;
  * This module is enabled by default in {@link JsonUtils} and hence in {@code JacksonSerializer}.
  */
 public class NullCollectionsAsEmptyModule extends SimpleModule {
+    /** The types of which a null value becomes empty. */
+    public static final List<Class<?>> TYPES = List.of(
+            Collection.class, SequencedCollection.class, List.class, Set.class, SortedSet.class, SequencedSet.class,
+            Map.class, SortedMap.class, SequencedMap.class);
+
     @Override
     public void setupModule(SetupContext context) {
         super.setupModule(context);
         JsonSetter.Value nullAsEmpty = empty().withValueNulls(Nulls.AS_EMPTY);
         JsonInclude.Value includeNull = JsonInclude.Value.empty().withValueInclusion(JsonInclude.Include.ALWAYS);
-        context.configOverride(Collection.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(SequencedCollection.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(List.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(Set.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(SortedSet.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(SequencedSet.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(Map.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(SortedMap.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
-        context.configOverride(SequencedMap.class).setSetterInfo(nullAsEmpty).setInclude(includeNull);
+        for (Class<?> type : TYPES) {
+            context.configOverride(type).setSetterInfo(nullAsEmpty).setInclude(includeNull);
+        }
     }
 }
