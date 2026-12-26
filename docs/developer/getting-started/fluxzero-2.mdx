@@ -2650,7 +2650,7 @@ That is the old shape for a Task stored as an Aggregate root. With the Model ver
 
 #### Discovery and application ownership
 
-With the Fluxzero Spring configuration, component scanning discovers `@Model` classes, self-applying command classes with Model-returning `@Apply` methods, and `@InterceptApply` payloads within the application's scan packages. They become tracked prototypes: sending a command from the same Spring application does not make it a local call. A reachable Model apply is required for automatic command handling. An annotation-processor discovery index makes Model types findable for loading; it does **not** register their command handlers in every application.
+With the Fluxzero Spring configuration, component scanning discovers `@Model` classes, self-applying command classes whose `@Apply` methods return a Model or its member, and `@InterceptApply` payloads within the application's scan packages. They become tracked prototypes: sending a command from the same Spring application does not make it a local call. A reachable Model apply is required for automatic command handling. An annotation-processor discovery index makes Model types findable for loading; it does **not** register their command handlers in every application.
 
 Outside Spring, register the owning types explicitly, for example:
 
@@ -3197,12 +3197,13 @@ provides the common entry points. `Id<T>` carries identity plus the referenced M
 | Shape a response | `selectPaths(...)`, `filterNodes(...)`, `filterBranches(...)`, `withContext(...)` / `context(...)` |
 | Inspect time and change | `stateIndex()`, `revisionStateIndex()`, `sequenceNumber()`, `timestamp()`, `previous()`, `revisions()`, `hasChanged(...)`, `previousValue(...)` |
 | Choose a different view | `current()`, `atStateIndex(...)`, `playBackToEvent(...)`, `playBackToCondition(...)` |
-| Stage a change | `apply(...)`, `update(...)`, `delete()`, then the appropriate commit path |
-| Validate and execute | `assertLegal(...)`, `assertAndApply(...)`, `commit()` |
+| Validate and store a change | `assertLegal(...)`, `assertAndApply(...)` |
+| Store a change without its rules | `apply(...)`, `update(...)`, `delete()` |
+| Collect changes and store them together | `stageChanges()`, then any of the methods above and `commit()` |
 | Perform an independent revision-checked update | `compareAndSet(...)`, `updateAndGet(...)`, `getAndUpdate(...)` |
 
-The distinction between **staging**, **executing an asserted domain operation** and **direct atomic replacement**
-matters: `update(...)` is not an automatic business assertion, and the CAS helpers do not run a command's
+On a loaded Graph each change is stored when the call returns; only after `stageChanges()` do changes wait for
+`commit()`. `apply(...)` and `update(...)` do not check business rules, and the CAS helpers do not run a command's
 apply pipeline. Likewise, `current()` gives a current view without mutating the historical Graph you held.
 During a Model mutation, Graph reads use its shared attempt boundary rather than mixing unrelated snapshots.
 Historical values require retained event-sourced history; caching does not give DOCUMENT-only Models a history.

@@ -44,6 +44,51 @@ Each applied update is stored in this account's model stream. Loading reconstruc
 needs exact `previous()` values or other historical Graph reads. `DOCUMENT` alone keeps current state; caches and snapshots do not
 replace retained event history.
 
+### Updates that use other Models
+
+An `@Apply` can use another Model, such as the price of a product. Fluxzero then stores the resulting value together
+with the event:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+record PlaceOrder(OrderId orderId, ProductId productId, int count) {
+    @Apply
+    Order apply(Product product) {
+        return new Order(orderId, product.price().multiply(BigDecimal.valueOf(count)));
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+data class PlaceOrder(val orderId: OrderId, val productId: ProductId, val count: Int) {
+    @Apply
+    fun apply(product: Product) = Order(orderId, product.price.multiply(count.toBigDecimal()))
+}
+```
+
+</TabItem>
+</Tabs>
+
+Reconstruction uses the stored value and does not run this `@Apply` again. The order keeps its price, whatever happens to
+the product or to this method later. An `@Apply` that uses only the update and its own Model does run again.
+If you change such a method, existing Models change with it.
+
+The Model must be serializable, as it must be for snapshots and `DOCUMENT` persistence. If you later change its fields
+incompatibly, add an upcaster for the Model type. You can move or rename the class if its logical `name` stays the same.
+Loading a stored value that cannot be read
+fails with a `ModelReadException`; it does not fall back to running the `@Apply`. The stored value can contain data
+from the other Model. It is removed when you [erase](../../data-control-and-serialization/protecting-sensitive-data#erase-protected-values-with-a-model) the Model that holds it.
+
+SDK and Runtime can be upgraded in either order. With a Runtime that does not store these values yet, and for events
+that were stored without one, reconstruction runs the `@Apply` again with the other Models as they were at that event.
+
+### Historical views
+
 Historical Graph views normally use current DOCUMENT-only values when a historical revision is unavailable.
 Use `graph.strict(true)` or `fluxzero.model.graph.strict=true` for exact history; see
 [Temporal Graphs](../temporal-graphs) for fallback behavior.
@@ -290,7 +335,9 @@ projections may continue asynchronously unless `AWAIT` was selected.
 `commitPolicy` controls when the automatic atomic commit starts and when handler or batch completion awaits it. The
 default starts after Model apply handlers and awaits all started commits at batch completion. Keep `DEFAULT` unless an
 application has a measured ordering, latency or concurrency reason to choose another `ModelCommitPolicy`; the policy
-does not split one multi-Model action into separate commits.
+does not split one multi-Model action into separate commits. It applies to automatic handling only. A change from your own
+code, for example with `Fluxzero.assertAndApply` or on a [loaded Model](../updating-entities#change-a-loaded-model), is
+committed at the call, so a conflict or storage failure is thrown there.
 
 ## Searchable Model documents
 

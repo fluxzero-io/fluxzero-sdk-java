@@ -260,7 +260,8 @@ data class Order(@EntityId val orderId: OrderId, val status: OrderStatus)
 </Tabs>
 
 Fluxzero first checks the model cache, then an applicable snapshot or checkpoint, and finally reads only the required
-suffix of that model's stream. Events are replayed through their `@Apply` methods.
+suffix of that model's stream. Events are replayed through their `@Apply` methods, except where an update
+[used other Models](../model-persistence#updates-that-use-other-models): its result was stored with the event.
 
 ```mermaid
 flowchart LR

@@ -119,6 +119,10 @@ concurrency but never replaces read-dependency validation.
 
 ## Graph reads during reconstruction
 
+A Model that was changed on the basis of another Model is rebuilt from the value that was stored with the event, without
+running that `@Apply` again. The rest of this section applies to events without such a value: those stored before, or by
+a Runtime that does not support it.
+
 During event-sourced reconstruction, synchronous Graph reads made by `@Apply` use that step's input context,
 just like injected Models/Graphs. Earlier substeps in the same commit and payload-to-Model phase updates remain
 visible; later changes, the current step's completed output and unrelated pending message-batch values do not.

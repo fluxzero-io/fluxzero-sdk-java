@@ -100,7 +100,7 @@ TestFixture.create().registerCasters(CreateProjectUpcaster())
     .whenExecuting {
         val model = Fluxzero.loadModel("project-1", Project::class.java)
         assertEquals("Renamed", model.get().details.name)
-        assertEquals("Legacy name", model.previous().get().details.name)
+        assertEquals("Legacy name", model.previous()!!.get().details.name)
     }.expectNoEvents().expectNoErrors()
 ```
 

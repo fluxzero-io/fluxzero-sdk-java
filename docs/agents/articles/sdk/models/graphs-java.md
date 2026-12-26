@@ -190,6 +190,9 @@ relationship reads join its conflict dependencies, including empty collections. 
 snapshot mid-mutation. Outside mutations, ordinary event-handler reads remain event-bound; explicit current reads
 open a fresh view for deliberate reconciliation, such as scheduling against current intent.
 
+A Model that was changed on the basis of another Model is rebuilt from the value that was stored with the event, without
+running that `@Apply` again. The next paragraph applies to events without such a value: those stored before, or by
+a Runtime that does not support it.
 
 During event-sourced reconstruction, synchronous Graph reads made by `@Apply` use that step's input context,
 just like injected Models/Graphs. Earlier substeps in the same commit and payload-to-Model phase updates remain
@@ -219,7 +222,7 @@ writes. A cached snapshot can also precede the commit of another Model that a ru
 `loadGraph`. If the evaluation then fails, the SDK asks storage once what was committed since that snapshot and evaluates
 the complete attempt once more if that can concern a Model it read. Otherwise the failure stands. This also applies to
 nested `assertLegal` checks, whatever they read, and regardless of the conflict policy. It does not apply to an attempt
-that starts from a Graph's own snapshot, such as `graph.update(...).commit()`. An evaluation that succeeds on a cached
+that starts from a Graph's own snapshot, such as the first attempt of `graph.stageChanges()`. An evaluation that succeeds on a cached
 snapshot is only checked at commit, so a standalone `assertLegal` can still accept on it.
 The ordinary plain-value cache path remains unchanged and relationships stay lazy. Pending state belongs to the
 owning repository family and namespace, never another application's cache or batch.
@@ -244,8 +247,21 @@ affixes and parent scope. A moved node gets the parents at that selected boundar
 mapped values, uncommitted edits on the source Graph and response context are not copied. Reapply presentation filters.
 Unknown nodes and custom repositories without the required current-read capability fail explicitly.
 
-Use `graph.delete()` to stage logical deletion of a selected node; return or explicitly commit that resulting graph
-according to the surrounding handler contract.
+Writes on a loaded Graph are stored when the call returns: `graph.assertAndApply(update)`, `graph.apply(update)` (skips
+constraints and rules), `graph.update(...)` and `graph.delete()` are each a Model commit of their own and need no
+`commit()`. They return the Graph as stored; the original Graph keeps showing its own state. Use
+`graph.stageChanges()` to collect several changes, also in other Models of the Graph, look at the result and store them
+with one atomic `commit()`. If a Model changed in the meantime, the commit repeats all staged changes in order on the
+current state. A staged creation of a Model that exists by then is refused. A staged Graph that is not committed stores
+nothing, so it also serves as a preview.
+
+Inside `@Apply`, `@AssertLegal` and `@InterceptApply`, and on a historical Graph, `apply`, `update` and `delete` only
+change the Graph in memory, also in a handler that such a method calls on its own thread. An apply or interceptor
+returns the changed Graph to make it part of the running commit. `assertAndApply` always stores: inside `@Apply` as part
+of the running commit, elsewhere as a commit of its own.
+
+A `Message` is stored once: applying the same one to a second Model is refused. Give each Model the payload instead.
+An update that an interceptor adds changes the Model of the Graph, unless it carries the ID of another Model.
 
 Use `optional()`, `map(...)`, `mapIfPresent(...)` or `filterPresent()` for wrapper/value handling that must not load
 relationships. `stream()` walks every placement lazily in deterministic order; `find(idOrAlias)` and

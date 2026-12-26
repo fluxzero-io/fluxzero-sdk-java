@@ -164,6 +164,76 @@ Fluxzero.assertAndApply(command, Metadata.of("source", "admin"))
 </TabItem>
 </Tabs>
 
+### Change a loaded Model
+
+`Fluxzero.loadModel` returns the Model with its relationships as a Graph. Every change you make on it is stored before
+the call returns:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+Graph<Product> product = Fluxzero.loadModel(productId);
+product.assertAndApply(new RenameProduct(productId, "Chair")); // checks the rules, then stores the change
+product.apply(new RenameProduct(productId, "Table"));          // stores the change without checking the rules
+product.update(value -> value.withDetails(details));           // stores the new value
+product.delete();                                              // deletes the Product
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+val product = Fluxzero.loadModel(productId)
+product.assertAndApply(RenameProduct(productId, "Chair")) // checks the rules, then stores the change
+product.apply(RenameProduct(productId, "Table"))          // stores the change without checking the rules
+product.update { it.copy(details = details) }             // stores the new value
+product.delete()                                          // deletes the Product
+```
+
+</TabItem>
+</Tabs>
+
+Each call returns the Graph as stored. The Graph you called it on keeps showing the state it was loaded with. A handler
+that fails later does not undo a change that was already stored.
+
+Use `stageChanges()` to look at the result first, or to store several changes together:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+Graph<Product> staged = Fluxzero.loadModel(productId).stageChanges()
+        .assertAndApply(new RenameProduct(productId, "Chair"))
+        .assertAndApply(new ChangePrice(productId, price)); // nothing is stored yet
+
+Product preview = staged.get(); // shows both changes
+staged.commit();                // stores both changes at once
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+val staged = Fluxzero.loadModel(productId).stageChanges()
+    .assertAndApply(RenameProduct(productId, "Chair"))
+    .assertAndApply(ChangePrice(productId, price)) // nothing is stored yet
+
+val preview = staged.get() // shows both changes
+staged.commit()            // stores both changes at once
+```
+
+</TabItem>
+</Tabs>
+
+Changes to children and other Models that you reach through the staged Graph belong to the same commit. If one of the
+Models changed in the meantime, the commit repeats all staged changes in order on the current state, including the rules
+of `assertAndApply`. A condition in your own code on the preview is not repeated. Put it in an `@AssertLegal` rule if it must
+hold when the changes are stored. Without `commit()` nothing is stored.
+
+Inside an `@Apply`, `@AssertLegal` or `@InterceptApply` method, `apply`, `update` and `delete` only change the Graph in
+memory, while `assertAndApply` still stores; see [Dynamic write targets](#dynamic-write-targets) and [Apply interceptors](#apply-interceptors).
+
 ## Creating and deleting
 
 An apply without a current value can create a model:
@@ -754,10 +824,9 @@ Return a Graph changed with `graph.update(...)` to store a new value. A Graph th
 Declare `List<Graph<?>>` (Kotlin: `List<Graph<*>>`) to change several Model types, or `List<Object>` (`List<Any>`) to
 mix Models and Graphs.
 
-Rebuilding one of these Models runs the apply again, which reads the other Models too. For hundreds of Models at once,
-return the changed Graphs from an `@InterceptApply` method instead: the new values are then stored directly, so that
-rebuilding does not run the update again. Every application that rebuilds the Models needs an SDK version that supports
-Graph results from `@Apply`.
+Each changed Model stores its [resulting value](../model-persistence#updates-that-use-other-models), so rebuilding one of them does not run
+the apply again. With a Runtime that does not support stored results it does, and then every application that rebuilds the
+Models needs an SDK version that supports Graph results from `@Apply`.
 
 ### Split an update into several
 
@@ -803,6 +872,6 @@ future. Repeated calls observe the same completion. The normal automatic boundar
 changes twice.
 
 When the current handling context has not produced Model changes, the returned future is already complete and no
-Runtime request is sent. Use `Fluxzero.assertAndApply(...)`, `Graph.assertAndApply(...)` or `Graph.commit()` to produce
+Runtime request is sent. Use `Fluxzero.assertAndApply(...)` or [change a loaded Model](#change-a-loaded-model) to produce
 an explicit change; `Fluxzero.commit()` is only an early durability boundary for changes that already exist. Never
 block on it from inside `@Apply`: applies must remain pure and have not returned their change yet.

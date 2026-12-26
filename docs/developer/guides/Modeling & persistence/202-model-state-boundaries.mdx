@@ -128,8 +128,9 @@ freshness request or retry is made merely to see whether newer state might permi
 | Search / `loadCurrentModelState` | Search/document read contract, not a commit dependency or an event-bound Graph |
 | Historical `previous()` / `at...` | Historical view, not a current invariant dependency |
 
-Replay uses the recorded input of each Apply, including earlier steps in the same commit and the current
-phase's staged values. This also applies to previously stored events. If an older Apply read an unrelated
+A change that used another Model is stored with its resulting value, and a rebuild takes that value instead of
+running the Apply again. Without such a value, as for events stored before, replay uses the recorded input of each
+Apply, including earlier steps in the same commit and the current phase's staged values. If an older Apply read an unrelated
 Model after a concurrent write that fell outside its recorded input, reconstructing that event now reads the
 recorded value. Use canonical Model IDs for dynamic lookups that must survive replay after an alias is moved.
 Storage resolves dynamic aliases through the current alias owner. Explicit `loadCurrent` and `loadCurrentState`
@@ -244,6 +245,10 @@ See [Model persistence](../model-persistence), [migration and retained-state tes
 and [sensitive message data](../../data-control-and-serialization/protecting-sensitive-data) for the owning APIs.
 
 ## Graph reads during reconstruction
+
+A Model that was changed on the basis of another Model is rebuilt from the value that was stored with the event, without
+running that `@Apply` again. The rest of this section applies to events without such a value: those stored before, or by
+a Runtime that does not support it.
 
 During event-sourced reconstruction, synchronous Graph reads made by `@Apply` use that step's input context,
 just like injected Models/Graphs. Earlier substeps in the same commit and payload-to-Model phase updates remain

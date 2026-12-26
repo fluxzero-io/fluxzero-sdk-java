@@ -460,10 +460,15 @@ All returned changes commit atomically under one event, the update itself, and a
 Return a Graph changed with `graph.update(...)` to store a new value. A Graph that was not changed contributes nothing.
 Declare `List<Graph<?>>` to change several Model types, or `List<Object>` to mix Models and Graphs.
 
-Rebuilding one of these Models runs the apply again, which reads the other Models too. For hundreds of Models at once,
-return the changed Graphs from an `@InterceptApply` method instead: the new values are then stored directly, so that
-rebuilding does not run the update again. Every application that rebuilds the Models needs an SDK version that supports
-Graph results from `@Apply`.
+Each changed Model stores its resulting value, so rebuilding one of them does not run
+the apply again. With a Runtime that does not support stored results it does, and then every application that rebuilds the
+Models needs an SDK version that supports Graph results from `@Apply`.
+
+When an `@Apply` uses more than the update and its own Model, the commit also stores the resulting value with the event.
+Examples are an injected or loaded other Model, a Graph, the message metadata, an active user that the message does not
+carry, or anything the SDK cannot recognize as repeatable. Rebuilding then takes that value and does not run the `@Apply` again. Changing such an `@Apply` later therefore
+does not change what it already stored. An `@Apply` that only uses the update and its own Model does run again. This needs a Runtime that announces support in the WebSocket handshake; with an older one, and for events stored
+before, the SDK runs the `@Apply` again on the recorded input.
 
 To run an update’s own handlers, return the payload from an `@InterceptApply` method. Returning the result of
 `graph.apply(payload)` is unsupported. Use an ordered collection of ordinary command payloads when each child operation
@@ -520,8 +525,9 @@ event-boundary injection and a real runtime integration flow.
 
 ## Discovery and command ownership
 
-Spring discovers Models, Model-returning applies and interceptors within the application's component-scan scope and
-registers tracked prototypes. Keep one application responsible for each command; scanning the same write behavior in
+Spring discovers Models, applies that return a Model or its member, and interceptors within the application's
+component-scan scope and registers tracked prototypes. A member-returning command with an untyped owner ID is left out
+when a scanned `@Aggregate` holds that member too. Keep one application responsible for each command; scanning the same write behavior in
 two applications with distinct consumers can execute it twice. Read-only applications should narrow registration or
 set `fluxzero.model.automaticHandling=DISABLED` (`FLUXZERO_MODEL_AUTOMATIC_HANDLING`), accounting for explicit Model/apply
 overrides. The Model type index enables state discovery, not automatic command ownership in every reader.
