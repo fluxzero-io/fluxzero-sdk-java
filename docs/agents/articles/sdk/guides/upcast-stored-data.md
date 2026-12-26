@@ -135,16 +135,25 @@ Stream<Data<JsonNode>> split(Data<JsonNode> old) {
 }
 ```
 
-`whenUpcasting` and the `given` methods do not take a file that gives two results. Call the method in the test and
-give its results:
+Test it with a file that has the old event. `whenUpcasting` gives a list, so `rename-and-status.json` is an array with
+both events:
 
 ```java
-var old = (Data<JsonNode>) JsonUtils.fromFile("/catalog/change-product-revision-0.json");
+final TestFixture fixture = TestFixture.create(new ChangeProductUpcaster());
 
-fixture.givenModelEvents(new ProductId("p1"),
-                "/catalog/add-product.json", new ChangeProductUpcaster().split(old).toList())
-        .whenQuery(new GetProduct(new ProductId("p1")))
-        .expectResult("/catalog/changed-product.json");
+@Test
+void anOldChangeBecomesTwoEvents() {
+    fixture.whenUpcasting("/catalog/change-product-revision-0.json")
+            .expectResult("/catalog/rename-and-status.json");
+}
+
+@Test
+void aProductIsBuiltFromTheOldChange() {
+    fixture.givenModelEvents(new ProductId("p1"),
+                    "/catalog/add-product.json", "/catalog/change-product-revision-0.json")
+            .whenQuery(new GetProduct(new ProductId("p1")))
+            .expectResult("/catalog/changed-product.json");
+}
 ```
 
 ### An event is no longer needed
