@@ -148,6 +148,12 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
         return super.previous();
     }
 
+    /** Returns the revision that an earlier change of a commit that is not stored yet replaced by this one, if any. */
+    Entity<T> replaced() {
+        return super.previous() instanceof ModelRoot<T> preceding && preceding.stateIndex() == stateIndex
+                ? super.previous() : null;
+    }
+
     /**
      * Returns this revision with the supplied in-memory predecessor.
      */

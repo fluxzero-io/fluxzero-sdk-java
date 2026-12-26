@@ -909,7 +909,8 @@ public final class ModelReducer {
             Map<String, Object> values = new LinkedHashMap<>(transitions.size());
             transitions.forEach(transition -> values.put(
                     transition.modelId(), transition.after()));
-            CommitAttempt resultingState = beginState.withValues(values);
+            beginState.replace(beginState, transitions);
+            CommitAttempt resultingState = beginState.withValues(values, beginState.replaced());
             if (planned) {
                 assertAfterHandler(message, resultingState, assertionLoader, null);
             }
@@ -1698,11 +1699,15 @@ public final class ModelReducer {
             }
 
             Map<String, Object> stagedValues = new LinkedHashMap<>();
-            if (parent != null) { parent.graphEntities().forEach((id, entity) -> stagedValues.put(id, entity.get())); }
+            if (parent != null) {
+                parent.graphEntities().forEach((id, entity) -> stagedValues.put(id, entity.get()));
+                attempt.replaced(parent.graphEntities());
+            }
             if (mode == Mode.ASSERT) {
                 Map<String, Entity<?>> local = initialMessage.getContext(ModelPipeline.LocalValues.class)
                         .map(ModelPipeline.LocalValues::values).orElse(Map.of());
                 local.forEach((id, entity) -> stagedValues.put(id, entity.get()));
+                attempt.replaced(local);
                 if (parent != null && !local.isEmpty()) { attempt.nestedCheck().overlay(local.keySet()); }
                 attempt.localValues(local, parent);
             }
@@ -1780,7 +1785,7 @@ public final class ModelReducer {
                 }
                 if (parent == null) { resolved.context().bindGraphReads(attempt); }
                 else { resolved.context().joinReads(parent); }
-                CommitAttempt context = resolved.context().withValues(stagedValues)
+                CommitAttempt context = resolved.context().withValues(stagedValues, attempt.replaced())
                         .withLocalValues(attempt, stagedValues);
                 resolved.context().targets().forEach(target -> {
                     readModelIds.add(target.modelId());
@@ -1802,13 +1807,15 @@ public final class ModelReducer {
                     applyReadModelIds.add(change.modelId());
                     if (parent == null) { context.retainDeadlineOrigins(List.of(change)); }
                     else { attempt.nestedCheck().stage(context, List.of(change)); }
+                    boolean merged = false;
                     if (mode.assertions && resolver.compiler() != null
                         && !resolver.compiler().cascadePlan(change.modelType()).empty()) {
                         // Each guarded Graph mutation retains its own logical before-state and assertion identity.
                         steps.add(new CommitAttempt.Step(current.message(), List.of(change)));
                     } else {
-                        mergeDirectMutation(steps, current.message(), change);
+                        merged = mergeDirectMutation(steps, current.message(), change);
                     }
+                    if (!merged) { attempt.replace(context, List.of(change)); }
                     if (!pending.isEmpty() || !nested.isEmpty()) { context.retainWriteOrigins(List.of(change)); }
                     continue;
                 }
@@ -1898,6 +1905,7 @@ public final class ModelReducer {
                 else { attempt.nestedCheck().stage(context, transitions); }
                 readStateIndex = context.readStateIndex();
                 if (!pending.isEmpty() || !nested.isEmpty()) { context.retainWriteOrigins(transitions); }
+                attempt.replace(context, transitions);
                 for (Change transition : transitions) {
                     stagedValues.put(transition.modelId(), transition.after());
                     applyReadModelIds.add(transition.modelId());
@@ -1965,7 +1973,8 @@ public final class ModelReducer {
                 ? root.stateIndex() : fallback;
     }
 
-    private static void mergeDirectMutation(
+    /** Returns whether the change became part of an earlier change of the same Model. */
+    private static boolean mergeDirectMutation(
             List<CommitAttempt.Step> steps,
             DeserializingMessage message,
             Change addition) {
@@ -1984,12 +1993,14 @@ public final class ModelReducer {
             step.changes().forEach(
                     transition -> transitions.merge(
                             transition.modelId(), transition, Change::then));
+            boolean merged = transitions.containsKey(addition.modelId());
             transitions.merge(addition.modelId(), addition, Change::then);
             steps.set(i, new CommitAttempt.Step(
                     existing, List.copyOf(transitions.values()), step.cascadeCause(), step.aliasBindings()));
-            return;
+            return merged;
         }
         steps.add(new CommitAttempt.Step(message, List.of(addition)));
+        return false;
     }
 
     private static DeserializingMessage emittedMessage(
@@ -2245,7 +2256,7 @@ public final class ModelReducer {
             CommitAttempt resolved = resolver.resolve(message, attempt.readStateIndex(), finalValues).context();
             // Bind first: a deleted Model that the message does not identify is only known from its Graph read.
             attempt.bindCascadeReads(resolved);
-            CommitAttempt context = resolved.withValues(finalValues);
+            CommitAttempt context = resolved.withValues(finalValues, attempt.replaced());
             context.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
             DependencyLoader loader = (source, scope, parameters, current) -> {
                 CommitAttempt loaded = resolver.resolveAssertion(source, scope, parameters, current, finalValues);

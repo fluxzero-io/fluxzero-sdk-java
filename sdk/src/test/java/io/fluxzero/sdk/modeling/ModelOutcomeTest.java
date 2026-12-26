@@ -33,6 +33,7 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
@@ -58,6 +59,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -89,7 +91,7 @@ class ModelOutcomeTest {
     static Stream<Object> updatesThatUseMore() {
         return Stream.of(new AddRate("a", "eur"), new LoadRate("a"), new LoadRateGraph("a"), new TryMissing("a"), new TryUpdate("a"),
                          new SearchRates("a"), new CompareWithPrevious("a"), new CompareWithPreviousEntity("a"),
-                         new DescribeMessage("a"), new UseResolver("a"), new AddParent("a"), new CountSiblings("a"),
+                         new DescribeMessage("a"), new ReadMetadata("a"), new UseResolver("a"), new AddParent("a"), new CountSiblings("a"),
                          new RenameTwice("a"), new RenameLineByRate("a", "l1"), new UseOwnInstant("a"),
                          new Read("a", Source.TIME), new Read("a", Source.CLOCK), new Read("a", Source.ID),
                          new Read("a", Source.TECHNICAL_ID), new Read("a", Source.SCHEDULE),
@@ -113,6 +115,14 @@ class ModelOutcomeTest {
             assertRebuilt(fixture, "a");
             assertEquals(live, load(fixture, "a", Price.class));
         }
+    }
+
+    @Test
+    void onlyAMemberUpdateThatSeesTheRevisionKeepsItsOutcomeAfterAnotherUpdateInItsCommit() {
+        TestFixture fixture = fixture(false).givenCommands(new AddLines("a", 3, false), new AddLines("a", 2, true));
+        assertEquals(List.of(false, false, false, false, false, true),
+                     memberships(fixture, "a").stream().map(membership -> membership.getOutcome() != null).toList());
+        assertRebuilt(fixture, "a");
     }
 
     @Test
@@ -218,6 +228,37 @@ class ModelOutcomeTest {
         assertEquals(3, load(fixture, "o", Opaque.class).rate().get());
     }
 
+    @ParameterizedTest
+    @ValueSource(classes = {Counter.class, CounterDocument.class})
+    void thePreviousRevisionInACommitIsTheOneBeforeTheLastChange(Class<?> type) {
+        for (boolean async : List.of(false, true)) {
+            TestFixture fixture = (async ? TestFixture.createAsync() : TestFixture.create())
+                    .registerHandlers(Counter.class, CounterDocument.class);
+            boolean document = type == CounterDocument.class;
+            fixture.givenCommands(new CountTo("c", 0, 0, document), new CountTo("c", 1, 3, document))
+                    .whenCommand(new CountTo("c", 4, 5, document)).expectSuccessfulResult();
+            Object live = load(fixture, "c", type);
+            // An apply receives the Model as it was before the update. Only the last document of a commit is kept.
+            assertEquals(document ? new CounterDocument("c", 5, List.of(-1, -1, 0, 1, -1, 3))
+                                 : new Counter("c", 5, List.of(-1, -1, 0, 1, 2, 3)), live);
+            fixture.getFluxzero().cache().clear();
+            assertEquals(live, load(fixture, "c", type));
+        }
+    }
+
+    /** The update before it reached the Model through the Graph of its parent, not by its own ID. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void thePreviousRevisionInACommitCanBeChangedThroughAParent(boolean async) {
+        TestFixture fixture = fixture(async);
+        fixture.givenCommands(new RaiseGroup("g", "a"));
+        Price live = load(fixture, "a", Price.class);
+        assertEquals("previous 1", live.note());
+        assertEquals(3, live.amount());
+        fixture.getFluxzero().cache().clear();
+        assertEquals(live, load(fixture, "a", Price.class));
+    }
+
     private static TestFixture fixture(boolean async) {
         var builder = DefaultFluxzero.builder().addParameterResolver((parameter, annotation) ->
                 parameter.getType() == Resolved.class ? message -> new Resolved("resolved")
@@ -228,9 +269,13 @@ class ModelOutcomeTest {
     }
 
     private static ModelEventMembership last(TestFixture fixture, String modelId) {
+        return memberships(fixture, modelId).getLast();
+    }
+
+    private static List<ModelEventMembership> memberships(TestFixture fixture, String modelId) {
         return fixture.getFluxzero().client().getEventStoreClient().getModelEvents(new GetModelEvents(
                 List.of(new ModelEventStreamRequest(modelId, -1L, 100)), ModelReadBoundary.current(), 0L))
-                .getStreams().getFirst().getMemberships().getLast();
+                .getStreams().getFirst().getMemberships();
     }
 
     private static void assertRebuilt(TestFixture fixture, String id) {
@@ -348,6 +393,22 @@ class ModelOutcomeTest {
         }
     }
 
+    record RaiseGroup(String groupId, String priceId) {
+        @InterceptApply List<?> intercept() { return List.of(new RaisePrices(groupId), new KeepPrevious(priceId)); }
+    }
+
+    record RaisePrices(String groupId) {
+        @Apply List<Price> apply(Graph<Group> group) {
+            return group.childModels(Price.class).stream().map(price -> price.with(3, "raised")).toList();
+        }
+    }
+
+    record KeepPrevious(String priceId) {
+        @Apply Price apply(Graph<Price> price) {
+            return price.get().with(3, "previous " + price.previousValue(Price::amount));
+        }
+    }
+
     record CompareWithPreviousEntity(String priceId) {
         @Apply Price apply(Entity<Price> price) {
             return price.get().with(1, String.valueOf(price.previous().get().note()));
@@ -356,6 +417,26 @@ class ModelOutcomeTest {
 
     record DescribeMessage(String priceId) {
         @Apply Price apply(Price price, Message message) { return price.with(1, message.getMessageId()); }
+    }
+
+    /** The stored event has more metadata than the update had. */
+    record ReadMetadata(String priceId) {
+        @Apply Price apply(Price price, Metadata metadata) {
+            return price.with(1, String.valueOf(metadata.get("$modelCommitId")));
+        }
+    }
+
+    record AddLines(String priceId, int number, boolean seeRevision) {
+        @InterceptApply List<Object> intercept() {
+            return IntStream.range(0, number).<Object>mapToObj(i -> seeRevision
+                    ? new AddNumberedLine(priceId, "n" + i) : new AddLine(priceId, "l" + number + i)).toList();
+        }
+    }
+
+    record AddLine(String priceId, String lineId) { @Apply Line apply() { return new Line(lineId, "added"); } }
+
+    record AddNumberedLine(String priceId, String lineId) {
+        @Apply Line apply(Entity<Price> price) { return new Line(lineId, "after " + price.sequenceNumber()); }
     }
 
     record UseResolver(String priceId) {
@@ -416,6 +497,65 @@ class ModelOutcomeTest {
         @Apply Price apply(Price price) {
             return Fluxzero.loadModel("eur", Rate.class).get().value() > 0 ? null : price;
         }
+    }
+
+    @Model(searchable = false)
+    record Counter(@EntityId String counterId, int count, List<Integer> previous) {
+        @AssertLegal(afterHandler = true)
+        static void check(Count update, Graph<Counter> counter) {
+            checkPrevious(update.to(), counter.get().count(), counter.previousValue(Counter::count));
+        }
+    }
+
+    @Model(persistence = ModelPersistence.DOCUMENT)
+    record CounterDocument(@EntityId String counterId, int count, List<Integer> previous) {
+        @AssertLegal(afterHandler = true)
+        static void check(CountDocument update, Graph<CounterDocument> counter) {
+            Integer previous = counter.previousValue(CounterDocument::count);
+            checkPrevious(update.to(), counter.get().count(), previous);
+        }
+    }
+
+    /** Every change of the commit is checked against its final state. */
+    static void checkPrevious(int to, int count, @Nullable Integer previous) {
+        if (count < to || previous == null ? count > 0 : previous != count - 1) {
+            throw new IllegalCommandException("Count " + count + " after " + previous);
+        }
+    }
+
+    record CountTo(String counterId, int from, int to, boolean document) {
+        @InterceptApply
+        List<Object> intercept() {
+            // An update that changes nothing makes no revision.
+            return IntStream.rangeClosed(from, to).boxed().<Object>flatMap(i -> document
+                    ? Stream.of(new CountDocument(counterId, i), new KeepCountDocument(counterId))
+                    : Stream.of(new Count(counterId, i), new KeepCount(counterId))).toList();
+        }
+    }
+
+    record KeepCount(String counterId) { @Apply Counter apply(Counter counter) { return counter; } }
+
+    record KeepCountDocument(String counterId) {
+        @Apply CounterDocument apply(CounterDocument counter) { return counter; }
+    }
+
+    record Count(String counterId, int to) {
+        @Apply Counter apply(@Nullable Graph<Counter> counter) {
+            return new Counter(counterId, to, with(counter.get() == null ? List.of() : counter.get().previous(),
+                                                   counter.previousValue(Counter::count)));
+        }
+    }
+
+    record CountDocument(String counterId, int to) {
+        @Apply CounterDocument apply(@Nullable Graph<CounterDocument> counter) {
+            return new CounterDocument(counterId, to, with(
+                    counter.get() == null ? List.of() : counter.get().previous(),
+                    counter.previousValue(CounterDocument::count)));
+        }
+    }
+
+    static List<Integer> with(List<Integer> counts, @Nullable Integer previous) {
+        return Stream.concat(counts.stream(), Stream.of(previous == null ? -1 : previous)).toList();
     }
 
     @Model(searchable = false)

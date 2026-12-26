@@ -718,6 +718,38 @@ public final class CommitAttempt {
         }
     }
 
+    private Map<String, Entity<?>> replaced = Map.of();
+
+    /** The revision of each changed Model just before its last change in this evaluation. */
+    Map<String, Entity<?>> replaced() { return replaced; }
+
+    /** Takes over the revisions that these entities, which an enclosing evaluation changed, replaced. */
+    void replaced(Map<String, Entity<?>> changed) {
+        changed.forEach((id, entity) -> {
+            if (entity instanceof ImmutableModelRoot<?> root && root.replaced() != null) {
+                if (replaced.isEmpty()) { replaced = new LinkedHashMap<>(); }
+                replaced.put(id, root.replaced());
+            }
+        });
+    }
+
+    /** Notes the revisions that these changes replace; {@code context} still has them. */
+    void replace(CommitAttempt context, List<Change> changes) {
+        if (changes.isEmpty()) { return; }
+        if (replaced.isEmpty()) { replaced = new LinkedHashMap<>(); }
+        for (Change change : changes) {
+            // As a commit of its own, it would not make a revision either.
+            if (!change.storeEvent() && !change.updateState()) { continue; }
+            Entity<?> before = context.entities.get(change.modelId());
+            if (before == null && context.graphOverlayEntities != null) {
+                before = context.graphOverlayEntities.get(change.modelId());
+            }
+            if (before == null) { before = context.graphReadEntity(change.modelId()); }
+            if (before == null) { replaced.remove(change.modelId()); }
+            else { replaced.put(change.modelId(), before); }
+        }
+    }
+
     private volatile NestedUpdates nestedUpdates;
 
     /** Replaces how updates that an apply of this evaluation starts are treated; returns the previous treatment. */
@@ -1513,17 +1545,23 @@ public final class CommitAttempt {
         return false;
     }
 
-    CommitAttempt withValues(Map<String, Object> values) { return withValues(values, Map.of()); }
+    CommitAttempt withValues(Map<String, Object> values) { return withValues(values, Map.of(), Map.of()); }
+
+    /** Like {@link #withValues}, but with the revisions that these values replaced as their previous revisions. */
+    CommitAttempt withValues(Map<String, Object> values, Map<String, Entity<?>> replaced) {
+        return withValues(values, Map.of(), replaced);
+    }
 
     /** Like {@link #withValues}, but also keeps the revisions of these entities for Models that were not loaded. */
     CommitAttempt withEntities(Map<String, Entity<?>> replacements) {
         Map<String, Object> values = new LinkedHashMap<>();
         replacements.forEach((id, entity) -> values.put(id, entity.get()));
-        return withValues(values, replacements);
+        return withValues(values, replacements, Map.of());
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private CommitAttempt withValues(Map<String, Object> values, Map<String, Entity<?>> known) {
+    private CommitAttempt withValues(Map<String, Object> values, Map<String, Entity<?>> known,
+                                     Map<String, Entity<?>> replaced) {
         if (values.isEmpty()) {
             return this;
         }
@@ -1546,11 +1584,11 @@ public final class CommitAttempt {
                             EntityMetadata.of(modelType).entityIdName(), null);
                 }
                 if (graphUpdated == null) { graphUpdated = new LinkedHashMap<>(); }
-                graphUpdated.put(modelId, withValue(current, modelType, value));
+                graphUpdated.put(modelId, withValue(current, modelType, value, replaced.get(modelId)));
                 continue;
             }
             Class modelType = value == null ? target.modelType() : value.getClass();
-            updated.put(modelId, withValue(current, modelType, value));
+            updated.put(modelId, withValue(current, modelType, value, replaced.get(modelId)));
         }
         CommitAttempt result = new CommitAttempt();
         result.readStateIndex = readStateIndex;
@@ -1685,7 +1723,11 @@ public final class CommitAttempt {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static Entity<?> withValue(Entity<?> current, Class modelType, Object value) {
+    private static Entity<?> withValue(Entity<?> current, Class modelType, Object value, Entity<?> replaced) {
+        if (replaced != null && current instanceof ImmutableModelRoot root) {
+            // The stored position stays that of the loaded revision, which is what the commit expects.
+            return root.withPrevious(replaced).toBuilder().type(modelType).value(value).build();
+        }
         return current instanceof ImmutableEntity<?> immutable
                 ? immutable.toBuilder().type(modelType).value(value).build()
                 : ImmutableEntity.builder().id(current.id()).type(modelType).value(value)

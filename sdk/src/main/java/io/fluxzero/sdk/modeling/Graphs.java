@@ -2021,6 +2021,11 @@ final class GraphState {
             return resolver.entity(this, placement);
         }
 
+        /** Returns the value if this node already holds it, without reading it. */
+        synchronized Entity<?> resolvedEntity() {
+            return entityResolved ? entity : null;
+        }
+
         /** Returns optional pinned head evidence without adding metadata-only state to ordinary value nodes. */
         synchronized ModelGraphResolver.HeadValue headValue() {
             if (type == null || entityResolved || hasDurableProjection()) {
@@ -3208,7 +3213,10 @@ final class GraphView<T> implements Graph<T> {
             return explicit == null ? null : CommitAttempt.historicalGraph(
                     Graphs.withDocumentFallback(Graphs.cast(explicit), context.documentFallbackEnabled()));
         }
-        if (context.documentFallbackEnabled() && Graphs.documentOnly(node.data().type())
+        // A value that a commit replaced is always present: do not read the document to find out.
+        boolean replacedInCommit = node.data().resolvedEntity() instanceof ImmutableModelRoot<?> root
+                                   && root.replaced() != null;
+        if (!replacedInCommit && context.documentFallbackEnabled() && Graphs.documentOnly(node.data().type())
             && state.repository() instanceof ModelGraphResolver resolver) {
             long revision = revisionStateIndex();
             if (revision < 0) { return null; }
@@ -3261,7 +3269,7 @@ final class GraphView<T> implements Graph<T> {
             return null;
         }
         if (previous instanceof ModelRoot<?> root && root.stateIndex() < 0 && root.sequenceNumber() < 0
-                && root.isEmpty()) {
+                && root.isEmpty() && root.previous() == null) {
             // The retained empty pre-creation entity is not a Graph revision. Keep Entity history unchanged.
             return null;
         }
