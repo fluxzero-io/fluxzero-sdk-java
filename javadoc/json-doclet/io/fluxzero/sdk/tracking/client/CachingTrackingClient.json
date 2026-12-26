@@ -5,7 +5,7 @@
   "kind" : "class",
   "modifiers" : [ "public" ],
   "annotations" : [ ],
-  "documentation" : " A {@link TrackingClient} implementation that wraps another client (typically a {@link WebsocketTrackingClient})\n and caches recent messages in memory to reduce redundant round trips to the Fluxzero Runtime.\n <p>\n This client is particularly useful in environments where multiple consumers or trackers are processing the\n same stream of messages. Rather than each tracker reading from the backend individually, a shared in-memory cache\n serves recent messages directly when possible.\n\n <h2>Behavior</h2>\n <ul>\n   <li>Internally starts a special tracker that continuously appends new messages to a bounded in-memory cache.</li>\n   <li>Trackers that read from this client are first served from the local cache when possible.</li>\n   <li>Falls back to the delegate {@link TrackingClient} for uncached or missed messages.</li>\n   <li>Falls back to the delegate when the cache has no immediately available messages.</li>\n   <li>Cache size is limited via {@code maxCacheSize}; old messages are evicted in insertion order.</li>\n </ul>\n\n <h2>Use Cases</h2>\n <ul>\n   <li>Optimizing performance when many trackers are polling the same stream concurrently</li>\n   <li>Reducing network latency and load on the Fluxzero Runtime for high-volume message types</li>\n   <li>Minimizing end-to-end processing delay in horizontally scaled applications</li>\n </ul>\n\n <h2>Tracking Mechanics</h2>\n <ul>\n   <li>Uses a background tracker configured with {@code ignoreSegment = true} and {@code clientControlledIndex = true}\n       to stream all new messages into the cache.</li>\n   <li>Trackers calling {@link #read} are served from the cache if their {@code lastIndex} is already present and\n       the next batch is available in memory.</li>\n   <li>If not, the delegate is queried directly to maintain completeness and runtime-side lifecycle behavior.</li>\n </ul>\n\n <h2>Thread Safety</h2>\n <ul>\n   <li>The cache is backed by a {@link ConcurrentSkipListMap} for safe concurrent access.</li>\n   <li>Eviction is synchronized to prevent race conditions.</li>\n </ul>\n\n @see TrackingClient\n @see WebsocketTrackingClient\n @see Fluxzero\n",
+  "documentation" : " A {@link TrackingClient} implementation that wraps another client (typically a {@link WebsocketTrackingClient})\n and caches recent messages in memory to reduce redundant round trips to the Fluxzero Runtime.\n <p>\n This client is particularly useful in environments where multiple consumers or trackers are processing the\n same stream of messages. Rather than each tracker reading from the backend individually, a shared in-memory cache\n serves recent messages directly when possible.\n\n <h2>Behavior</h2>\n <ul>\n   <li>Internally starts a special tracker that continuously appends new messages to a bounded in-memory cache.</li>\n   <li>Trackers that read from this client are first served from the local cache when possible.</li>\n   <li>Falls back to the delegate {@link TrackingClient} for uncached or missed messages.</li>\n   <li>Waits locally for new messages while the cache still covers the claimed position.</li>\n   <li>Cache size is limited via {@code maxCacheSize}; old messages are evicted in insertion order.</li>\n </ul>\n\n <h2>Use Cases</h2>\n <ul>\n   <li>Optimizing performance when many trackers are polling the same stream concurrently</li>\n   <li>Reducing network latency and load on the Fluxzero Runtime for high-volume message types</li>\n   <li>Minimizing end-to-end processing delay in horizontally scaled applications</li>\n </ul>\n\n <h2>Tracking Mechanics</h2>\n <ul>\n   <li>Uses a background tracker configured with {@code ignoreSegment = true} and {@code clientControlledIndex = true}\n       to stream all new messages into the cache.</li>\n   <li>A cached {@code lastIndex} allows a segment claim. Each local scan checks that the cache still covers\n       the starting position of the claimed segment range.</li>\n   <li>If reassignment or eviction puts that position outside the cache, an ordinary delegate read obtains\n       the current assignment and the missing messages.</li>\n </ul>\n\n <h2>Thread Safety</h2>\n <ul>\n   <li>The cache is backed by a {@link ConcurrentSkipListMap} for safe concurrent access.</li>\n   <li>Eviction is synchronized to prevent race conditions.</li>\n </ul>\n\n @see TrackingClient\n @see WebsocketTrackingClient\n @see Fluxzero\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.tracking.client.TrackingClient" ],
@@ -407,7 +407,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : "A missing cursor yields an empty batch with no progress and caughtUp=false, requiring a delegate read. "
   }, {
     "name" : "getMessageType",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#getMessageType",
@@ -459,7 +459,7 @@
     "name" : "isReady",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#isReady",
     "returnType" : "boolean",
-    "modifiers" : [ "private", "static" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ {
@@ -468,8 +468,34 @@
       "varArgs" : false,
       "annotations" : [ ]
     }, {
+      "name" : "minIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
       "name" : "messageBatch",
       "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "lostCursor",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#lostCursor",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "batch",
+      "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "minIndex",
+      "type" : "long",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -807,6 +833,27 @@
     }, {
       "name" : "messageBatch",
       "type" : "io.fluxzero.common.api.tracking.MessageBatch",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "withRemainingWait",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#withRemainingWait",
+    "returnType" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "config",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "deadline",
+      "type" : "java.time.Instant",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
