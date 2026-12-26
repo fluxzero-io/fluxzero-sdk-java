@@ -1421,6 +1421,14 @@ public final class CommitAttempt {
         String entityIdProperty = Objects.requireNonNull(
                 EntityMetadata.of(modelType).entityIdName(),
                 () -> modelType.getName() + " has no @EntityId");
+        if (sourceProperty == null) {
+            for (MutationPlan.ResolvedModel target : resolution.models()) {
+                if (target.sourceProperties().contains(MutationPlan.GRAPH_TARGET)
+                    && EntityMetadata.compatibleTypes(modelType, target.modelType())) {
+                    return recordRead(entities.get(target.modelId()));
+                }
+            }
+        }
         Entity<?> candidate = null;
         Entity<?> secondCandidate = null;
         Entity<?> exact = null;

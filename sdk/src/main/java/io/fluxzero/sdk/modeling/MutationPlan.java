@@ -65,6 +65,7 @@ import static io.fluxzero.common.handling.HandlerInspector.inspect;
 import static io.fluxzero.common.reflection.ReflectionUtils.getGenericPropertyType;
 import static io.fluxzero.common.reflection.ReflectionUtils.getPropertyName;
 import static io.fluxzero.common.reflection.ReflectionUtils.getPropertyType;
+import static java.util.stream.Collectors.toSet;
 
 /**
  * Registered and compiled knowledge for one reachable model mutation payload.
@@ -1573,6 +1574,12 @@ public final class MutationPlan {
         return List.copyOf(result.values());
     }
 
+    /**
+     * The source of the Model that a Graph selects explicitly. It is the Model for receivers and for parameters without
+     * an association, whatever the names of the associations to other Models are. It cannot be the name of a property.
+     */
+    static final String GRAPH_TARGET = "<graph>";
+
     /** Merges access to one identity and rejects incompatible global-ID claims. */
     public static void merge(Map<String, ResolvedModel> targets, ResolvedModel addition) {
         targets.merge(addition.modelId(), addition, ResolvedModel::merge);
@@ -1683,13 +1690,16 @@ public final class MutationPlan {
             // Apply ancestors can have been selected through a root injected only by an assertion.
             // Rebase must reload those selection roots without executing the assertion again.
             boolean applyOnlyTargets = appliesOnly && ancestors.stream().noneMatch(PlannedAncestor::apply);
-            validate(explicitType, applyOnlyTargets, replayTarget);
+            Set<Property> explicitProperties = explicitProperties(explicitType);
+            validate(explicitType, explicitProperties, applyOnlyTargets, replayTarget);
             Object payload = checkedPayload(input);
             Map<String, ResolvedModel> result = new LinkedHashMap<>();
             List<AliasTarget> aliasTargets = List.of();
             Map<EntityMetadata.ModelParameter, DirectReferences> references = new LinkedHashMap<>();
             Map<Slot, List<String>> slotIds = deferred.isEmpty() ? Map.of() : new IdentityHashMap<>();
             Property replayBinding = replayTarget == null ? null : replayBinding(replayTarget);
+            // The Models of the explicit type that the applies change by the IDs in the update.
+            Set<String> changedByUpdate = explicitId == null ? null : new LinkedHashSet<>();
             for (Slot slot : slots) {
                 if (replayTarget != null && slot.receiver && slot.property.missing()
                     && slot.requestedType.isAssignableFrom(replayTarget.modelType())) {
@@ -1699,8 +1709,14 @@ public final class MutationPlan {
                 if (!acceptsExplicitTarget(slot.handler, explicitType)
                     || slot.handler == null && explicitType != null && !compatibleExplicit(slot.modelType, explicitType)
                     || slot.handler == null && !slot.apply && slot.property.missing()
-                    || applyOnlyTargets && !slot.apply
-                    || compatibleExplicit(slot.modelType, explicitType)) {
+                    || applyOnlyTargets && !slot.apply) {
+                    continue;
+                }
+                if (followsExplicitTarget(slot, explicitType, explicitProperties)) {
+                    // Also if the update has no ID for it.
+                    if (explicitId != null && slot.parameter != null) {
+                        references.put(slot.parameter, DirectReferences.scalar(explicitId));
+                    }
                     continue;
                 }
                 if (!slot.property.aliases().isEmpty() && replayTarget != null
@@ -1764,6 +1780,10 @@ public final class MutationPlan {
                 if (!deferred.isEmpty()) {
                     slotIds.put(slot, ids);
                 }
+                if (changedByUpdate != null && slot.apply && slot.access.writes()
+                    && compatibleExplicit(slot.modelType, explicitType)) {
+                    changedByUpdate.addAll(ids);
+                }
                 ids.forEach(id -> merge(result, new ResolvedModel(
                         id, replayTarget != null && id.equals(replayTarget.modelId())
                             && slot.requestedType.isAssignableFrom(replayTarget.modelType())
@@ -1772,12 +1792,21 @@ public final class MutationPlan {
             }
             List<DeferredWriteTarget> unresolved = new ArrayList<>();
             for (Deferred target : deferred) {
-                if (!acceptsExplicitTarget(target.handler, explicitType)
-                    || compatibleExplicit(target.modelType, explicitType)) {
+                if (!acceptsExplicitTarget(target.handler, explicitType)) {
+                    continue;
+                }
+                boolean explicit = compatibleExplicit(target.modelType, explicitType);
+                if (explicit && target.candidates.stream().anyMatch(
+                        slot -> followsExplicitTarget(slot, explicitType, explicitProperties))) {
                     continue;
                 }
                 Set<String> candidates = new LinkedHashSet<>();
                 target.candidates.forEach(slot -> candidates.addAll(slotIds.get(slot)));
+                if (explicit) {
+                    if (changedByUpdate != null) { changedByUpdate.addAll(candidates); }
+                    // The Graph selects the only result.
+                    if (!target.handler.collectionApplyResult()) { continue; }
+                }
                 if (candidates.size() == 1) {
                     merge(result, new ResolvedModel(
                             candidates.iterator().next(), target.modelType, Access.WRITE_ONLY, List.of()));
@@ -1786,23 +1815,35 @@ public final class MutationPlan {
                             target.modelType, List.copyOf(candidates), target.writeKey));
                 }
             }
-            if (explicitId != null && (handlerMethods.stream()
+            if (explicitId != null) {
+                requireExplicitTarget(explicitId, explicitType, explicitProperties, changedByUpdate);
+            }
+            boolean bindsExplicit = explicitId != null && (handlerMethods.stream()
                     .anyMatch(handler -> bindsExplicitTarget(handler, explicitType))
                                       || slots.stream().anyMatch(slot ->
                     (!appliesOnly || slot.apply) &&
-                    slot.handler == null && compatibleExplicit(slot.modelType, explicitType)))) {
+                    slot.handler == null && compatibleExplicit(slot.modelType, explicitType)));
+            if (bindsExplicit) {
+                // An association that selects its own Model keeps its name.
+                Set<String> otherSources = slots.stream()
+                        .filter(slot -> slot.associated() && compatibleExplicit(slot.modelType, explicitType)
+                                && !followsExplicitTarget(slot, explicitType, explicitProperties))
+                        .map(slot -> slot.property.name()).collect(toSet());
                 List<String> sources = slots.stream()
                         .filter(slot -> acceptsExplicitTarget(slot.handler, explicitType)
                                 && !slot.receiver
-                                && compatibleExplicit(slot.modelType, explicitType))
-                        .map(slot -> slot.property.name()).filter(Objects::nonNull).distinct().toList();
+                                && followsExplicitTarget(slot, explicitType, explicitProperties))
+                        .map(slot -> slot.property.name()).filter(Objects::nonNull)
+                        .filter(name -> !otherSources.contains(name)).distinct().toList();
                 merge(result, new ResolvedModel(
                         explicitId, explicitType, Access.READ_WRITE, sources));
             }
             List<AncestorDependency> unresolvedAncestors = ancestors.isEmpty() ? List.of() : ancestors.stream()
                     .filter(ancestor -> !appliesOnly || ancestor.apply())
                     .filter(ancestor -> acceptsExplicitTarget(ancestor.handler, explicitType))
-                    .filter(ancestor -> !compatibleExplicit(ancestor.dependency.modelType(), explicitType))
+                    .filter(ancestor -> !compatibleExplicit(ancestor.dependency.modelType(), explicitType)
+                                        || ancestor.dependency.association() != null
+                                           && !ancestor.dependency.access().writes())
                     .filter(ancestor -> !bindMetadataReference(input, ancestor, result, references))
                     .map(PlannedAncestor::dependency).toList();
             if (sharedAncestorDependencies && unresolvedAncestors.size() > 1) {
@@ -1838,7 +1879,10 @@ public final class MutationPlan {
                 }
             }
             if (!ancestors.isEmpty()) {
-                addProspectiveParents(payload, result);
+                addProspectiveParents(payload, result, explicitType);
+            }
+            if (bindsExplicit) {
+                merge(result, new ResolvedModel(explicitId, explicitType, Access.READ_WRITE, List.of(GRAPH_TARGET)));
             }
             if (replayTarget != null && (handlerMethods.stream()
                     .anyMatch(handler -> handler.dynamicApplyResult() || handler.collectionApplyResult())
@@ -1867,6 +1911,50 @@ public final class MutationPlan {
             return slots.stream().allMatch(slot -> slot.property.aliases().isEmpty()
                     && slot.requestedType.isAssignableFrom(modelType)
                     && (slot.property.missing() ? slot.receiver : slot.property.equals(binding)));
+        }
+
+        /**
+         * The payload properties that refer to the Model that a Graph selects explicitly, so that the Graph replaces
+         * their IDs. An association to a property without the name of that ID selects its own Model, also if that has
+         * the same type. But if the only Model that the applies change is selected by an association, the Graph selects
+         * that one.
+         */
+        private Set<Property> explicitProperties(Class<?> explicitType) {
+            if (explicitType == null) { return Set.of(); }
+            Set<Property> own = new LinkedHashSet<>();
+            Set<Property> changed = new LinkedHashSet<>();
+            boolean changesOwn = false;
+            for (Slot slot : slots) {
+                if (slot.collection || !compatibleExplicit(slot.modelType, explicitType)) { continue; }
+                if (!slot.associated()) {
+                    // The own ID may have been inferred from an association that is meant for another Model.
+                    if (Objects.equals(slot.property.name(), EntityMetadata.of(slot.modelType).entityIdName())) {
+                        own.add(slot.property);
+                    }
+                    changesOwn |= slot.access.writes();
+                } else if (slot.access.writes()) {
+                    changed.add(slot.property);
+                }
+            }
+            return changesOwn ? own : changed.size() == 1 ? changed : Set.of();
+        }
+
+        private static boolean followsExplicitTarget(Slot slot, Class<?> explicitType, Set<Property> properties) {
+            return !slot.collection && compatibleExplicit(slot.modelType, explicitType)
+                   && (!slot.associated() || properties.contains(slot.property));
+        }
+
+        /** Refuses an update that only changes other Models of the type of the Graph than the Model that it selects. */
+        private void requireExplicitTarget(String explicitId, Class<?> explicitType, Set<Property> explicitProperties,
+                                           Set<String> changedByUpdate) {
+            if (changedByUpdate.isEmpty() || changedByUpdate.contains(explicitId)
+                || slots.stream().anyMatch(slot -> slot.apply && slot.access.writes()
+                        && acceptsExplicitTarget(slot.handler, explicitType)
+                        && followsExplicitTarget(slot, explicitType, explicitProperties))) {
+                return;
+            }
+            throw new IllegalArgumentException("%s cannot be applied to %s '%s': it changes %s instead".formatted(
+                    payloadType.getName(), explicitType.getSimpleName(), explicitId, changedByUpdate));
         }
 
         private Property replayBinding(ResolvedModel target) {
@@ -1926,9 +2014,10 @@ public final class MutationPlan {
             return false;
         }
 
+        /** Adds the parents that the payload names. The ID name of the Graph's type keeps selecting the Graph's Model. */
         private void addProspectiveParents(
                 Object payload,
-                Map<String, ResolvedModel> result) {
+                Map<String, ResolvedModel> result, Class<?> explicitType) {
             Payload payloadMetadata = Payload.of(payloadType);
             List<ResolvedModel> writeTargets = result.values().stream()
                     .filter(target -> target.access().writes()).toList();
@@ -1947,7 +2036,9 @@ public final class MutationPlan {
                         }
                         LinkedHashSet<String> sources = new LinkedHashSet<>();
                         sources.add(payloadProperty.name());
-                        sources.add(EntityMetadata.of(parentType).entityIdName());
+                        if (!compatibleExplicit(parentType, explicitType)) {
+                            sources.add(EntityMetadata.of(parentType).entityIdName());
+                        }
                         if (!parent.pathInParent().isEmpty()) {
                             sources.add(parent.pathInParent());
                         }
@@ -1994,17 +2085,18 @@ public final class MutationPlan {
         }
 
         private TargetPlan validate(Class<?> explicitType, boolean appliesOnly) {
-            return validate(explicitType, appliesOnly, null);
+            return validate(explicitType, explicitProperties(explicitType), appliesOnly, null);
         }
 
-        private TargetPlan validate(Class<?> explicitType, boolean appliesOnly, ResolvedModel replayTarget) {
+        private TargetPlan validate(Class<?> explicitType, Set<Property> explicitProperties, boolean appliesOnly,
+                                    ResolvedModel replayTarget) {
             slots.stream().filter(slot -> !appliesOnly || slot.apply)
                     .filter(slot -> replayTarget == null || !slot.receiver
                             || !slot.requestedType.isAssignableFrom(replayTarget.modelType()))
                     // Field-only targets without an ID are optional until an explicit Graph target binds them.
                     .filter(slot -> slot.handler != null || slot.apply)
                     .filter(slot -> acceptsExplicitTarget(slot.handler, explicitType))
-                    .filter(slot -> !compatibleExplicit(slot.modelType, explicitType))
+                    .filter(slot -> !followsExplicitTarget(slot, explicitType, explicitProperties))
                     .map(slot -> slot.property).filter(Property::missing).findFirst().ifPresent(property -> {
                         throw new IllegalStateException(property.error);
                     });
@@ -2234,6 +2326,8 @@ public final class MutationPlan {
             this.apply = apply;
             this.parameter = parameter;
         }
+
+        private boolean associated() { return parameter != null && parameter.associationProperty() != null; }
 
         private void write() {
             access = access == Access.READ_ONLY ? Access.READ_WRITE : access;

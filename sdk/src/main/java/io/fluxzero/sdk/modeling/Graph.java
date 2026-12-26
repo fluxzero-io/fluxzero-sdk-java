@@ -871,11 +871,12 @@ public interface Graph<T> {
      * <p>
      * For an independent {@link Model} this throws the error that {@link #assertAndApply(Object)} on this graph would
      * throw, except from rules marked with {@link AssertLegal#afterHandler()}; see {@link Fluxzero#assertLegal(Object)}
-     * for what a check covers. The graph selects the Model, also if the update carries another ID. Like
-     * {@code assertAndApply}, the check uses the current state, not an older state that this graph shows. Unlike
-     * {@code assertAndApply}, it includes changes made in this graph with {@link #apply(Object)},
-     * {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored ones. As with
-     * {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the commit.
+     * for what a check covers. The graph selects the Model, also if the update carries another ID, as described for
+     * {@code assertAndApply}. Like {@code assertAndApply}, the check uses the current state, not an older state that
+     * this graph shows. Unlike {@code assertAndApply}, it includes changes made in this graph with
+     * {@link #apply(Object)}, {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored
+     * ones. As with {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the
+     * commit.
      * <p>
      * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the
      * update against its own value only. Rules with a Model parameter do not run in that case.
@@ -890,7 +891,11 @@ public interface Graph<T> {
      * Assertions on the update payload run, including assertions that read other Models; their reads participate
      * in the configured conflict policy.
      * Returns after the selected model commit is durable; payload IDs do not replace this graph's explicit
-     * identity. Interceptor payload transformations retain that identity, while returning an explicit
+     * identity. A parameter of this graph's type without an {@link io.fluxzero.sdk.tracking.handling.Association} always
+     * receives this graph's model. A parameter with an association receives the model that it selects, unless the
+     * only model that the update changes is selected by that association. An update that only changes other models of
+     * this type is refused with an {@link IllegalArgumentException}.
+     * Interceptor payload transformations retain this graph's identity, while returning an explicit
      * {@link io.fluxzero.sdk.common.Message} starts a separately routed update. Aggregate-backed graphs retain their
      * surrounding aggregate lifecycle.
      */

@@ -700,8 +700,9 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Runs and commits an update against the explicitly selected model graph, independently of any model ID carried by
-     * the update payload. Applies remain scoped to that Model type; Model-owned handlers retain their target filtering.
+     * Runs and commits an update against the explicitly selected model graph, also if the update payload carries another
+     * model ID; see {@link Graph#assertAndApply(Object)} for updates that refer to several models of its type. Applies
+     * remain scoped to that Model type; Model-owned handlers retain their target filtering.
      * Assertions on the effective update payload also run when they read other Model types, with those dependencies participating
      * in conflict handling. Event publication and commit guarantees otherwise match {@link #assertAndApply(Object)}.
      * <p>
