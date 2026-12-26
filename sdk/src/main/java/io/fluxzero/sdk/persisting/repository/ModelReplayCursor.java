@@ -68,6 +68,8 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -104,8 +106,9 @@ import static io.fluxzero.common.ObjectUtils.runInParallel;
 /**
  * Owns bounded model-stream reads and the reconstruction sessions that consume them.
  * <p>
- * Transport pages are released synchronously while a session retains only reusable model views, checkpoints and
- * compiled replay definitions. This keeps paging, boundary pinning and replay state under one lifecycle owner.
+ * Transport pages are released synchronously while a session retains only reusable model views, checkpoints,
+ * compiled replay definitions and a few lists of event positions, but no payloads. This keeps paging, boundary
+ * pinning and replay state under one lifecycle owner.
  */
 final class ModelReplayCursor {
 
@@ -3196,7 +3199,7 @@ final class ModelReplayCursor {
                 resolution.withResolvedModels(List.copyOf(selected.values())),
                 new ModelAncestorResolver.AncestorReads(stateIndex,
                         java.util.stream.Stream.concat(roots.stream(), reachable.stream().map(Graphs.AncestorPlacement::id))
-                                .collect(java.util.stream.Collectors.toSet()), knownTypes), null);
+                                .collect(java.util.stream.Collectors.toSet()), knownTypes, roots, edges), null);
     }
 
     /**
@@ -3274,7 +3277,8 @@ final class ModelReplayCursor {
         }
         return CommitAttempt.create(validThrough, selection.resolution(), loaded).atCachedBoundary().withAncestorReads(
                 new ModelAncestorResolver.AncestorReads(
-                        validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
+                        validThrough, selection.reads().parentCollections(), selection.reads().modelTypes(),
+                        selection.reads().roots(), selection.reads().edges()));
     }
 
     private boolean addPendingAncestorValues(
@@ -3391,10 +3395,36 @@ final class ModelReplayCursor {
                         return size() > 256;
                     }
                 };
+        /** The latest read of a dependency through several boundaries. */
+        private final Map<ModelKey, ViewRecorder> dependencyReads =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<ModelKey, ViewRecorder> eldest) {
+                        return size() > 256;
+                    }
+                };
+        /** A recent page of events by Model, which tells what a read of a dependency that is still going on does not. */
+        private final Map<String, ModelEventStream> replayedPages =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, ModelEventStream> eldest) {
+                        return size() > 256;
+                    }
+                };
+        /** Heads of the Models that an event may have changed, by its state index. Several applies can receive them. */
+        private final Map<Long, Map<String, ModelHeadState>> changedHeads =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<Long, Map<String, ModelHeadState>> eldest) {
+                        return size() > 1_024;
+                    }
+                };
         /** Replay dependencies whose read through later boundaries failed; each boundary is read on its own. */
         private final Set<ModelKey> unbatchedDependencies = new java.util.HashSet<>();
         /** Ancestor relationships of replayed targets over a period of read boundaries, by traversal roots. */
         private final Map<Set<String>, AncestryPeriod> ancestryPeriods = new HashMap<>();
+        /** Stored types of retained ancestors, by the type that their parameter declares. */
+        private final Map<ModelKey, Class<?>> retainedAncestorTypes = new HashMap<>();
         private final ConcurrentMap<PayloadKey, List<DeserializingMessage>>
                 deserializedEvents = new ConcurrentHashMap<>();
         private final Map<ReplayAncestorKey, MutationPlan.Resolution>
@@ -4003,11 +4033,37 @@ final class ModelReplayCursor {
                     }
                 }));
             } else {
-                streams.forEach(replayStream);
+                streams.forEach(stream -> {
+                    rememberPage(stream);
+                    replayStream.accept(stream);
+                });
             }
             if (deserializedEvents.size() > 1_024) {
                 deserializedEvents.clear();
             }
+        }
+
+        /** Models that receive each other replay parts of a page again. The larger page then remains. */
+        private void rememberPage(ModelEventStream page) {
+            if (page.getHead() == null || page.getMemberships().isEmpty()) { return; }
+            replayedPages.merge(page.getHead().getModelId(), page, (known, next) ->
+                    known.getMemberships().size() > next.getMemberships().size()
+                    && known.getMemberships().getLast().getStateIndex() >= next.getMemberships().getFirst().getStateIndex()
+                            ? known : next);
+        }
+
+        /** Whether the given event changed the Model, or null if that takes a request. */
+        private Boolean changed(MutationPlan.ResolvedModel model, ModelEventMembership event) {
+            ViewRecorder read = dependencyReads.get(new ModelKey(model.modelId(), model.modelType()));
+            Boolean changed = read == null ? null : read.contains(event.getStateIndex());
+            if (changed != null) { return changed; }
+            ModelEventStream page = replayedPages.get(model.modelId());
+            if (page == null || event.getStateIndex() < page.getMemberships().getFirst().getStateIndex()
+                || event.getStateIndex() > page.getMemberships().getLast().getStateIndex()) {
+                return null;
+            }
+            return Collections.binarySearch(page.getMemberships(), event,
+                                            Comparator.comparingLong(ModelEventMembership::getStateIndex)) >= 0;
         }
 
         private boolean canReplayIndependently(
@@ -4138,6 +4194,7 @@ final class ModelReplayCursor {
                 return null;
             }
             known.putAll(recorder.finish(loaded.entities().get(target.modelId())));
+            dependencyReads.put(key, recorder);
             while (known.size() > 1_024) {
                 known.pollFirstEntry();
             }
@@ -4389,14 +4446,19 @@ final class ModelReplayCursor {
                     continue;
                 }
                 Map<String, String> aliases = new LinkedHashMap<>();
-                MutationPlan.Resolution resolution = selectRetainedAliases(
-                        preparedReplay.resolution(), CommitAttempt.retainedAliasSelections(event), aliases);
+                Map<String, String> retained = CommitAttempt.retainedAliasSelections(event);
+                MutationPlan.Resolution resolution = selectRetainedAncestors(
+                        preparedReplay.resolution(), retained, target, membership);
+                long relationshipBoundary = membership.getReadStateIndex();
+                // Without earlier state there is no ancestor to find next to an alias that selected nothing.
+                boolean firstState = relationshipBoundary < 0L && membership.getSubstep() == 0;
+                if (firstState) {
+                    resolution = selectRetainedAliases(resolution, retained, aliases);
+                }
                 if (resolution.hasAncestorDependencies()) {
-                    long relationshipBoundary =
-                            membership.getReadStateIndex();
                     // Later substeps can use ancestors created within this first commit, even when its
                     // original read boundary precedes all model state. They resolve at commit(substep - 1).
-                    if (relationshipBoundary < 0L && membership.getSubstep() == 0) {
+                    if (firstState) {
                         throw new EventSourcingException(
                                 "Model event at state %d requires an ancestor before any model state was observed"
                                         .formatted(
@@ -4413,8 +4475,8 @@ final class ModelReplayCursor {
                             resolution;
                     boolean firstSubstep =
                             membership.getSubstep() == 0;
-                    resolution =
-                            replayAncestorResolutions.computeIfAbsent(
+                    try {
+                        resolution = replayAncestorResolutions.computeIfAbsent(
                                     key, ignored -> {
                                         MutationPlan.Resolution known = !firstSubstep || owner == null ? null
                                                 : ancestorsDuringReplay(directResolution, relationshipBoundary, owner);
@@ -4463,7 +4525,15 @@ final class ModelReplayCursor {
                                         }
                                         return ancestors.resolution();
                                     });
+                    } catch (RuntimeException failure) {
+                        Map<String, String> selected = new HashMap<>();
+                        selectRetainedAliases(directResolution, retained, selected);
+                        if (selected.isEmpty() || failedRead(failure)) { throw failure; }
+                        // Older SDK versions retained the alias without the ancestor. Replay did not search for one then.
+                        resolution = directResolution.withResolvedModels(directResolution.models());
+                    }
                 }
+                if (!firstState) { resolution = selectRetainedAliases(resolution, retained, aliases); }
                 List<MutationPlan.ResolvedModel> dependencies =
                         resolution.models().stream()
                                 .filter(dependency -> !dependency.modelId()
@@ -4497,12 +4567,100 @@ final class ModelReplayCursor {
                 }
                 CommitAttempt context = replayContext(
                         membership.getReadStateIndex(), resolution, loaded, aliases);
+                if (!dependencies.isEmpty()) {
+                    context.withReplayedResults(replayedResults(
+                            target, begin, definition, storedEvent, event, dependencies, dependencyViews, owner));
+                }
                 result = updateValue(
                         result, replayValue(
                                 target, membership,
                                 event, context, definition));
             }
             return withMembership(result, storedEvent, begin);
+        }
+
+        /** What earlier applies of the update made of the other Models that members and the Model itself receive. */
+        private Map<MutationPlan.ReplayPhase, Map<String, Object>> replayedResults(
+                MutationPlan.ResolvedModel receiverModel, Entity<?> receiverBegin,
+                MutationPlan definition, StoredEvent storedEvent, DeserializingMessage event,
+                List<MutationPlan.ResolvedModel> dependencies, Map<String, Entity<?>> views,
+                MutableReconstruction owner) {
+            ModelEventMembership membership = storedEvent.membership();
+            Map<MutationPlan.ReplayPhase, Map<String, Object>> result = Map.of();
+            for (MutationPlan.ReplayPhase receiver : RECEIVING_PHASES) {
+                MutationPlan.ReplayPhase earlier = MutationPlan.ReplayPhase.values()[receiver.ordinal() - 1];
+                for (MutationPlan.ResolvedModel target : changedModels(
+                        dependencies.stream().filter(dependency -> definition.receives(receiver, dependency.modelType()))
+                                .toList(), views, membership, event, earlier)) {
+                    // The other Model may in turn receive this one, which need not be read for that.
+                    reconstructed.putIfAbsent(new ViewKey(
+                            receiverModel.modelId(), receiverModel.modelType(), membership.getReadStateIndex(),
+                            membership.getCommitId(), membership.getSubstep(), membership.getStateIndex()), receiverBegin);
+                    Entity<?> begin = views.get(target.modelId());
+                    MutationPlan plan = modelDefinitionCompiler.compileReplay(
+                            event.getPayloadClass(), target.modelType(), earlier);
+                    Object value;
+                    try {
+                        value = apply(target, begin.isEmpty() ? empty(target) : begin, storedEvent,
+                                      List.of(new PreparedReplay(
+                                              event, plan, plan.targets().resolveReplay(event, target))), owner).get();
+                    } catch (RuntimeException failure) {
+                        // For instance if the event retained no ancestor for it. That makes the other Model unreadable, but
+                        // not this one, which then receives the other Model as it was before the update.
+                        if (failedRead(failure)) { throw failure; }
+                        continue;
+                    }
+                    if (result.isEmpty()) { result = new EnumMap<>(MutationPlan.ReplayPhase.class); }
+                    result.computeIfAbsent(receiver, ignored -> new HashMap<>()).put(target.modelId(), value);
+                }
+            }
+            return result;
+        }
+
+        /** Whether a request to the store failed, so that another attempt may succeed. */
+        private static boolean failedRead(Throwable failure) {
+            return Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(32).anyMatch(
+                    cause -> cause instanceof ExecutionException || cause instanceof InterruptedException);
+        }
+
+        /** The Models, with their stored type, that the applies up to the given phase changed. */
+        private List<MutationPlan.ResolvedModel> changedModels(
+                List<MutationPlan.ResolvedModel> models, Map<String, Entity<?>> views, ModelEventMembership membership,
+                DeserializingMessage event, MutationPlan.ReplayPhase phase) {
+            List<MutationPlan.ResolvedModel> result = new ArrayList<>(), unknown = new ArrayList<>();
+            for (MutationPlan.ResolvedModel model : models) {
+                Entity<?> begin = views.get(model.modelId());
+                Class<?> type = begin.isEmpty() ? model.modelType() : begin.type();
+                MutationPlan plan = modelDefinitionCompiler.compileReplay(event.getPayloadClass(), type, phase);
+                if (plan.empty() || !plan.targets().mayChange(event, model)) { continue; }
+                // The payload may name a Model that its applies skipped, as an explicit Graph target selected another.
+                Boolean changed = changed(model, membership);
+                MutationPlan.ResolvedModel target = new MutationPlan.ResolvedModel(
+                        model.modelId(), type, MutationPlan.Access.READ_WRITE, model.sourceProperties());
+                if (changed == null || changed && Modifier.isAbstract(type.getModifiers())) {
+                    unknown.add(target);
+                } else if (changed) {
+                    result.add(target);
+                }
+            }
+            if (unknown.isEmpty()) { return result; }
+            Map<String, ModelHeadState> heads = changedHeads.computeIfAbsent(
+                    membership.getStateIndex(), ignored -> new HashMap<>());
+            List<String> unread = unknown.stream().map(MutationPlan.ResolvedModel::modelId)
+                    .filter(id -> !heads.containsKey(id)).toList();
+            if (!unread.isEmpty()) {
+                Map<String, ModelHeadState> read = loadHeads(
+                        unread, ModelReadBoundary.commit(membership.getCommitId(), membership.getSubstep())).heads();
+                unread.forEach(id -> heads.put(id, read.get(id)));
+            }
+            for (MutationPlan.ResolvedModel target : unknown) {
+                ModelHeadState head = heads.get(target.modelId());
+                if (head == null || head.getStateIndex() != membership.getStateIndex()) { continue; }
+                Class<?> storedType = storedSubtype(target, head);
+                result.add(storedType == null ? target : new MutationPlan.ResolvedModel(
+                        target.modelId(), storedType, target.access(), target.sourceProperties()));
+            }
+            return result;
         }
 
         /**
@@ -4640,6 +4798,41 @@ final class ModelReplayCursor {
                 MutationPlan.merge(targets, target);
             }
             return aliases.isEmpty() ? resolution : resolution.withResolvedModels(List.copyOf(targets.values()));
+        }
+
+        /** Adds the ancestors that the event retained, which leaves only the others to search for. */
+        private MutationPlan.Resolution selectRetainedAncestors(
+                MutationPlan.Resolution resolution, Map<String, String> retained,
+                MutationPlan.ResolvedModel replayTarget, ModelEventMembership membership) {
+            if (retained.isEmpty() || !resolution.hasAncestorDependencies()) { return resolution; }
+            Map<String, MutationPlan.ResolvedModel> targets = new LinkedHashMap<>();
+            resolution.models().forEach(target -> targets.put(target.modelId(), target));
+            List<MutationPlan.AncestorDependency> remaining = new ArrayList<>(resolution.ancestorDependencies());
+            boolean changed = false;
+            for (MutationPlan.AncestorDependency dependency : resolution.ancestorDependencies()) {
+                String selected = CommitAttempt.ancestorSelection(retained, replayTarget.modelType(), dependency);
+                if (selected == null) { continue; }
+                remaining.remove(dependency);
+                changed = true;
+                if (selected.isEmpty()) { continue; }
+                Class<?> type = retainedAncestorType(selected, dependency.modelType(), membership);
+                MutationPlan.merge(targets, new MutationPlan.ResolvedModel(
+                        selected, type, dependency.access(), List.of(dependency.association() == null
+                                ? EntityMetadata.validate(type).entityId().orElseThrow().name()
+                                : dependency.association())));
+            }
+            return !changed ? resolution : new MutationPlan.Resolution(
+                    List.copyOf(targets.values()), resolution.deferredWrites(), remaining,
+                    resolution.references(), resolution.aliasTargets(), resolution.primaryOnly());
+        }
+
+        /** The stored type of an ancestor whose parameter may declare a supertype. */
+        private Class<?> retainedAncestorType(String modelId, Class<?> declared, ModelEventMembership membership) {
+            if (Modifier.isFinal(declared.getModifiers())) { return declared; }
+            return retainedAncestorTypes.computeIfAbsent(new ModelKey(modelId, declared), ignored ->
+                    withStoredTypes(new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
+                            modelId, declared, MutationPlan.Access.READ_ONLY, List.of())), List.of()),
+                            ModelReadBoundary.at(membership.getStateIndex())).models().getFirst().modelType());
         }
 
         /**
@@ -4853,6 +5046,7 @@ final class ModelReplayCursor {
     private static final class ViewRecorder {
         private final long[] boundaries;
         private final Map<Long, Entity<?>> views = new HashMap<>();
+        private final Set<Long> events = new HashSet<>();
         private int next;
 
         private ViewRecorder(long[] boundaries) {
@@ -4861,9 +5055,16 @@ final class ModelReplayCursor {
 
         /** Called before an event is applied: {@code current} is the view at every boundary before that event. */
         private void before(long eventStateIndex, Entity<?> current) {
+            events.add(eventStateIndex);
             while (next < boundaries.length && boundaries[next] < eventStateIndex) {
                 views.put(boundaries[next++], current);
             }
+        }
+
+        /** Whether the Model has an event at the given state, or null if that lies outside the boundaries. */
+        private Boolean contains(long eventStateIndex) {
+            return eventStateIndex <= boundaries[0] || eventStateIndex > boundaries[boundaries.length - 1]
+                    ? null : events.contains(eventStateIndex);
         }
 
         private Map<Long, Entity<?>> finish(Entity<?> last) {
@@ -4945,6 +5146,9 @@ final class ModelReplayCursor {
 
     private record PayloadKey(long stateIndex, boolean ignoreUnknown) {
     }
+
+    private static final List<MutationPlan.ReplayPhase> RECEIVING_PHASES =
+            List.of(MutationPlan.ReplayPhase.MEMBERS, MutationPlan.ReplayPhase.MODEL);
 
     private record PreparedReplay(
             DeserializingMessage event,

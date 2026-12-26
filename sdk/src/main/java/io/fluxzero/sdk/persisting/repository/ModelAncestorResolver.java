@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.persisting.repository;
 
+import io.fluxzero.common.api.modeling.ModelGraphEdge;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.sdk.modeling.Graph;
 
@@ -53,11 +54,17 @@ public interface ModelAncestorResolver {
         return loadAncestorGraph(modelId, modelType, ancestorType, boundary);
     }
 
-    /** The pinned relationship collections and Model types examined without materializing intermediate values. */
-    record AncestorReads(long stateIndex, Set<String> parentCollections, Map<String, Class<?>> modelTypes) {
+    /**
+     * The pinned relationship collections and Model types examined without materializing intermediate values, and the
+     * relationships that led from the {@code roots} to the selected ancestors.
+     */
+    record AncestorReads(long stateIndex, Set<String> parentCollections, Map<String, Class<?>> modelTypes,
+                         Set<String> roots, List<ModelGraphEdge> edges) {
         public AncestorReads {
             parentCollections = Set.copyOf(parentCollections);
             modelTypes = Map.copyOf(modelTypes);
+            roots = Set.copyOf(roots);
+            edges = List.copyOf(edges);
         }
     }
 

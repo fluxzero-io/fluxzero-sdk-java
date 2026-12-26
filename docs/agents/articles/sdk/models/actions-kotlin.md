@@ -124,6 +124,10 @@ relation. A directly supplied write-target ID keeps precedence; when none exists
 write identity without duplicating its ID in the command. Merely injecting an ancestor does not update it. Selection
 uses the pinned state before applying the changes, so a command may delete a child and update its parent atomically.
 Ambiguous ancestors must be qualified with `@Association("parentPath")`; replay retains the corresponding dependencies.
+An `@Apply` may also receive an ancestor of another Model in the update, such as the customer of an `Order` that only
+an assertion checks. The event then retains the ID of that ancestor, because replay searches from the Models that the
+`@Apply` itself uses. SDK versions before this behavior stored no such ID; for their events, inject the `Order` into
+the `@Apply` as well.
 
 A nullable read-only Model parameter also accepts a null identifying property, such as an optional enclosing
 folder ID. Both a missing Model at a non-null ID and a null reference inject null there. A write target still needs
