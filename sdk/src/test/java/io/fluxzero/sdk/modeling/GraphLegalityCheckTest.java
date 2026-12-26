@@ -32,6 +32,7 @@ import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.RemoveShelf;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Rename;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.SetClosed;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Shelf;
+import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.ShelfChange;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Tear;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
@@ -99,6 +100,24 @@ class GraphLegalityCheckTest {
         assertRefusedLikeCommitting("note", Note.class, new AddNote("note", "missing"));
         assertRefusedLikeCommitting("open", Shelf.class, new RemoveShelf("open"));
     }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void checksCascadeRulesWhenOnlyTheGraphSelectsTheModel(boolean async) {
+        fixture(async, Shelf.class);
+        fixture.whenExecuting(fc -> {
+            var check = new CheckShelf();
+            var shelf = Fluxzero.loadCurrentGraph("open", Shelf.class);
+            shelf.assertLegal(check);
+            Fluxzero.assertAndApply(new SetClosed("open", true));
+
+            var current = shelf.current();
+            assertEquals(new Shelf("open", true), current.get());
+            assertSame(ModelLegalityCheckTest.CLOSED,
+                       assertThrows(IllegalCommandException.class, () -> current.assertLegal(check)));
+        }).expectSuccessfulResult();
+    }
+
+    record CheckShelf() implements ShelfChange {}
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void runsRulesThatReadModels(boolean async) {
