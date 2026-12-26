@@ -1616,6 +1616,8 @@ final class ModelReplayCursor {
 
     static final class IncompleteDocumentBoundaryException
             extends EventSourcingException {
+        final String modelId;
+        final long requestedStateIndex;
         private final long stateIndex;
 
         private IncompleteDocumentBoundaryException(
@@ -1629,6 +1631,8 @@ final class ModelReplayCursor {
                           .formatted(
                                   modelId, historicalHead,
                                   requestedStateIndex, documentHead));
+            this.modelId = modelId;
+            this.requestedStateIndex = requestedStateIndex;
             this.stateIndex = stateIndex;
             CommitAttempt.noteMovedRead();
         }
@@ -2867,7 +2871,7 @@ final class ModelReplayCursor {
         if (!matchesDocumentHead(expected, document.head())) {
             throw new GraphBoundaryMovedException(
                     "Document model '%s' moved while reconstructing graph boundary"
-                            .formatted(target.modelId()), target.modelId());
+                            .formatted(target.modelId()), target.modelId(), stateIndex);
         }
         return document.entity();
     }
@@ -2914,14 +2918,16 @@ final class ModelReplayCursor {
 
     static final class GraphBoundaryMovedException extends EventSourcingException {
         final String documentModelId;
+        final long stateIndex;
 
         private GraphBoundaryMovedException(String message) {
-            this(message, null);
+            this(message, null, -1L);
         }
 
-        private GraphBoundaryMovedException(String message, String documentModelId) {
+        private GraphBoundaryMovedException(String message, String documentModelId, long stateIndex) {
             super(message);
             this.documentModelId = documentModelId;
+            this.stateIndex = stateIndex;
             CommitAttempt.noteMovedRead();
         }
     }

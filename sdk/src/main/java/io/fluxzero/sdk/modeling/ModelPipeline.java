@@ -537,7 +537,7 @@ final class ModelPipeline {
             evaluated = true;
         } catch (Throwable failure) {
             if (!entry.hasDependencies() || !ModelBatchScope.canReevaluate(failure)) {
-                entry.fail(failure);
+                entry.fail(preparationFailure(request, attempt, failure));
                 return attempt.completion();
             }
             // Validation against a pending predecessor is provisional too. Never stage partial
@@ -570,7 +570,8 @@ final class ModelPipeline {
                             batch == null ? request.transportSlot() : entry.slot,
                             request.mode() == Mode.MIGRATE,
                             request.mode() == Mode.REPLAY || request.mode() == Mode.MIGRATE);
-                }));
+                })).exceptionallyCompose(failure -> CompletableFuture.failedFuture(
+                        preparationFailure(request, attempt, failure)));
             });
             // An interceptor can cancel Fluxzero.commit() or the deferred handler result mid-retry.
             // Neither cancels the actual execution, which can still submit and reuse the input.
@@ -579,6 +580,14 @@ final class ModelPipeline {
             entry.fail(failure);
         }
         return attempt.completion();
+    }
+
+    /** Reports the loss of a document that this update read as a conflict, once it is certain that it is final. */
+    private Throwable preparationFailure(ExecutionRequest request, CommitAttempt attempt, Throwable failure) {
+        if (!(failure instanceof Exception exception) || !repository.readMoved(failure)) { return failure; }
+        CommitAttempt initial = attempt.readResolver() instanceof CommitLoader loader ? loader.first : null;
+        return repository.preparationFailure(request.message().getMessageId(),
+                                             initial == null ? -1L : initial.readStateIndex(), exception);
     }
 
     private CommitAttempt evaluateInitial(ExecutionRequest request, CommitAttempt attempt, boolean batched) {
@@ -1503,6 +1512,8 @@ final class ModelPipeline {
         private boolean requiresStorageBoundary;
         /** The boundary of this evaluation when it can precede commits that had already completed. */
         private Long provisionalBoundary;
+        /** What this loader read first, at the boundary of all its further reads. */
+        private CommitAttempt first;
         /** Whether the cache supplied the provisional boundary, instead of an earlier conflict. */
         private boolean cachedBoundary;
         /** The first context at the provisional boundary. */
@@ -1957,6 +1968,7 @@ final class ModelPipeline {
                                     resolution, boundary, stagedValues, true, true)
                             : repository.loadContext(
                                     resolution, boundary, stagedValues, !durableOnly);
+            if (first == null) { first = loaded; }
             if (durableOnly) { loaded.durableReadsOnly(); }
             if (deferred) { deferredContext = loaded; }
             if (boundary == null && loaded.cachedBoundary()) { provisional(loaded); }

@@ -1570,8 +1570,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         }
         String unavailableModelId = null;
         if (cause instanceof ModelReplayCursor.GraphBoundaryMovedException moved
-            && moved.documentModelId != null) {
+            && moved.documentModelId != null && moved.stateIndex == readStateIndex) {
             unavailableModelId = moved.documentModelId;
+        } else if (cause instanceof ModelReplayCursor.IncompleteDocumentBoundaryException incomplete) {
+            // Only the state of a mutation is read this way, also before the mutation knows its boundary.
+            return new ModelCommitConflictException(new ModelCommitConflictException.ReadConflict(
+                    commitId, incomplete.modelId, incomplete.requestedStateIndex), cause);
         } else if (cause instanceof io.fluxzero.sdk.common.exception.ServiceException service
                    && service.getModelHistoryUnavailable() != null
                    && service.getModelHistoryUnavailable().readStateIndex() == readStateIndex) {
