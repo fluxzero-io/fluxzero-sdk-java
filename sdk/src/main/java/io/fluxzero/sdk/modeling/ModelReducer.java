@@ -1393,7 +1393,10 @@ public final class ModelReducer {
                            && (target == null || target.isEmpty());
         boolean graphWrite = (handler.collectionApplyResult() || handler.dynamicApplyResult())
                              && target != null && target == beginState.graphReadEntity(targetId);
-        if (!creation && !graphWrite && (target == null || !beginState.mayWrite(
+        // Reconstruction accepts what was committed: only the rebuilt Model is a target, while the apply returns all.
+        boolean replayed = Entity.isLoading() && target != null
+                           && (handler.collectionApplyResult() || handler.dynamicApplyResult());
+        if (!creation && !graphWrite && !replayed && (target == null || !beginState.mayWrite(
                 targetId, targetType, handler))) {
             throw new IllegalStateException(
                     "Apply %s returned model '%s', which is not a resolved write target"
