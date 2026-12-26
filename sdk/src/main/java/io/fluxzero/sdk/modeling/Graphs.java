@@ -317,7 +317,12 @@ public final class Graphs {
         GraphView<?> view = (GraphView<?>) graph;
         Entity<?> entity = view.node().data().entity(view.node());
         CommitAttempt.graphValueRead(view);
-        return castEntity(entity);
+        return castEntity(usable(entity, repository));
+    }
+
+    /** A value that another part of the active operation staged has to get the means to apply updates. */
+    static <T> Entity<T> usable(Entity<T> entity, ModelRepository repository) {
+        return repository instanceof DefaultModelRepository standard ? standard.usable(entity) : entity;
     }
 
     @SuppressWarnings("unchecked")
@@ -352,7 +357,7 @@ public final class Graphs {
             Entity<T> entity = castEntity(values.get(id));
             GraphView<?> graph = (GraphView<?>) lazy(entity, context, repository);
             CommitAttempt.graphValueRead(graph);
-            return entity;
+            return usable(entity, repository);
         }).toList();
     }
 
@@ -3051,8 +3056,9 @@ final class GraphView<T> implements Graph<T> {
                     graphOperation.apply((Graph<T>) node.data().durable()))), aliasProof);
         }
         if (staged) { CommitAttempt.graphChangeRead(this); }
-        Entity<T> current = (Entity<T>) raw;
-        Entity<T> next = entityOperation.apply(current);
+        Entity<T> current = Graphs.usable((Entity<T>) raw, state.repository());
+        Entity<T> next = staged ? entityOperation.apply(current)
+                : inThisGraph(current, () -> entityOperation.apply(current));
         Graph<T> result = staged
                 ? state.replace(next, current.isEmpty(), entity -> entityOperation.apply((Entity<T>) entity))
                 : state.replaceUnstaged(next, true);
@@ -3091,6 +3097,11 @@ final class GraphView<T> implements Graph<T> {
             entity.assertLegal(update);
         }
         return this;
+    }
+
+    private <R> R inThisGraph(Entity<?> entity, Supplier<R> operation) {
+        return entity.root() instanceof ModelRoot
+                ? ModelPreview.withGraph(state.repository(), state.localValues(), operation) : operation.get();
     }
 
     /** Whether this is a Model of the current application, in the namespace to which that application commits. */

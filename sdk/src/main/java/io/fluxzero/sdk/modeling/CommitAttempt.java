@@ -284,6 +284,7 @@ public final class CommitAttempt {
         insideCheck = true;
         selectionOwner = parent.selectionOwner;
         readCollector = parent.readCollector;
+        deadlineReads = parent.deadlineReads;
         // Applies that a nested check runs only inform that check. They are apply reads of the active mutation only
         // when the check itself was started by one of its applies.
         checkReadsOnly = parent.readCollector == null || parent.checkReadsOnly;
@@ -594,6 +595,12 @@ public final class CommitAttempt {
         } finally {
             readCollector = previous;
         }
+    }
+
+    /** Whether an {@code @Apply} method of an active evaluation is running, or a check that one started. */
+    static boolean insideApply() {
+        CommitAttempt context = graphInvocation.get();
+        return context != null && context.readCollector != null && context.readCollector != context.deadlineReads;
     }
 
     static <R> R withGraphReads(CommitAttempt context, Supplier<R> action) {
@@ -1019,6 +1026,8 @@ public final class CommitAttempt {
     private List<String> readModelIds = List.of();
     private List<String> applyReadModelIds = List.of();
     private Set<String> readCollector;
+    /** The collector of a context for deadline methods, which record their reads but are no applies. */
+    private Set<String> deadlineReads;
     private boolean checkReadsOnly;
     private Map<String, Class<?>> readModelTypes = Map.of();
     private List<Step> steps = List.of();
@@ -1059,7 +1068,7 @@ public final class CommitAttempt {
             result.graphOverlayEntities = visible;
         }
         result.graphReadOwner = this;
-        result.readCollector = new LinkedHashSet<>();
+        result.readCollector = result.deadlineReads = new LinkedHashSet<>();
         return result;
     }
 
@@ -1366,8 +1375,17 @@ public final class CommitAttempt {
         return false;
     }
 
+    CommitAttempt withValues(Map<String, Object> values) { return withValues(values, Map.of()); }
+
+    /** Like {@link #withValues}, but also keeps the revisions of these entities for Models that were not loaded. */
+    CommitAttempt withEntities(Map<String, Entity<?>> replacements) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        replacements.forEach((id, entity) -> values.put(id, entity.get()));
+        return withValues(values, replacements);
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
-    CommitAttempt withValues(Map<String, Object> values) {
+    private CommitAttempt withValues(Map<String, Object> values, Map<String, Entity<?>> known) {
         if (values.isEmpty()) {
             return this;
         }
@@ -1380,7 +1398,7 @@ public final class CommitAttempt {
             Entity<?> current = updated.get(modelId);
             MutationPlan.ResolvedModel target = target(modelId);
             if (current == null || target == null) {
-                current = graphReadEntity(modelId);
+                current = known.containsKey(modelId) ? known.get(modelId) : graphReadEntity(modelId);
                 if (current == null && value == null) {
                     continue;
                 }
@@ -1409,6 +1427,7 @@ public final class CommitAttempt {
         result.replayStorageFence = replayStorageFence;
         result.graphReadOwner = graphReadOwner;
         result.readCollector = readCollector;
+        result.deadlineReads = deadlineReads;
         result.checkReadsOnly = checkReadsOnly;
         result.selectionOwner = selectionOwner;
         result.insideCheck = insideCheck;

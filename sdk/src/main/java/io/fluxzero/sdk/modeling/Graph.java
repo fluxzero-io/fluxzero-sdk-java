@@ -744,7 +744,10 @@ public interface Graph<T> {
     }
 
     /**
-     * Applies the update to this graph's current model and returns the resulting graph.
+     * Applies the update to this graph's current model and returns the resulting graph. Nothing is stored or published
+     * and no {@link AssertLegal} rules run. The {@code @Apply} methods see the changes that were made in this graph
+     * before. Do not use this inside an {@code @Apply} method: the update or earlier changes can have no effect there.
+     * Compute the new value there with ordinary methods of your model instead.
      * To compose domain updates in {@code @InterceptApply}, return the update payload itself.
      */
     Graph<T> apply(Object update);

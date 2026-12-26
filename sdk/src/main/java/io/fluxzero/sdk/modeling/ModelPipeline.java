@@ -1785,8 +1785,14 @@ final class ModelPipeline {
 
         @Override
         public CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Object> values) {
-            return resolve(new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
-                    id, type, MutationPlan.Access.READ_ONLY, List.of())), List.of()), boundary, values).withValues(values);
+            return resolveModels(new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
+                    id, type, MutationPlan.Access.READ_ONLY, List.of())), List.of()), boundary, values);
+        }
+
+        @Override
+        public CommitAttempt resolveModels(MutationPlan.Resolution resolution, long boundary,
+                                           Map<String, Object> values) {
+            return resolve(resolution, boundary, values).withValues(values);
         }
 
         @Override
