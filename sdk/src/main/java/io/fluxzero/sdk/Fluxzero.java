@@ -1128,7 +1128,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Entity<T> loadAggregate(Id<T> aggregateId) {
         if (aggregateId.getType().isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(loadModel(aggregateId), aggregateId, aggregateId.getType());
+            return legacyModelEntity(currentModelRepository().load(aggregateId), aggregateId, aggregateId.getType());
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId));
     }
@@ -1160,7 +1160,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Entity<T> loadAggregate(Object aggregateId, Class<T> aggregateType) {
         if (aggregateType.isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(loadModel(aggregateId, aggregateType), aggregateId, aggregateType);
+            return legacyModelEntity(currentModelRepository().load(aggregateId, aggregateType), aggregateId, aggregateType);
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId, aggregateType));
     }
@@ -1171,9 +1171,15 @@ public interface Fluxzero extends AutoCloseable {
      * The typed ID's repository representation is wrapped in any prefix or postfix declared by the model's
      * {@link EntityId @EntityId}. When no primary model has that identity, a current {@link Alias @Alias} value may
      * resolve the model instead.
+     * <p>
+     * The value is read right away, from the cache when possible. Relationships cost nothing until they are requested,
+     * and then belong to the same moment as the value: the Graph never combines a value with the parents or children
+     * of a later version. Load the Model again, or use {@link Graph#current()}, to see later changes.
+     * While a Model update is evaluated, the update counts what it read of this Graph and is evaluated again when that
+     * changed before its commit. A missing Model is an empty Graph, whose {@link Graph#get()} returns {@code null}.
      */
-    static <T> Entity<T> loadModel(Id<T> modelId) {
-        return currentModelRepository().load(modelId);
+    static <T> Graph<T> loadModel(Id<T> modelId) {
+        return loadModel(modelId, true);
     }
 
     /**
@@ -1182,16 +1188,16 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * A primary model ID is tried first, followed by a current {@link Alias @Alias} value.
      */
-    static <T> Entity<T> loadModel(Object modelId) {
-        return currentModelRepository().load(modelId);
+    static <T> Graph<T> loadModel(Object modelId) {
+        return loadModel(modelId, true);
     }
 
     /**
      * Untyped counterpart of {@link #loadModel(Object, Class, boolean)}. A typed ID supplies its model type;
      * an untyped ID is already literal and discovers its type from storage in either mode.
      */
-    static <T> Entity<T> loadModel(Object modelId, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, applyAffixes);
+    static <T> Graph<T> loadModel(Object modelId, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(modelId, currentModelRepository(), applyAffixes);
     }
 
     /**
@@ -1199,8 +1205,8 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * A primary model ID is tried first, followed by a current {@link Alias @Alias} value.
      */
-    static <T> Entity<T> loadModel(Object modelId, Class<T> modelType) {
-        return currentModelRepository().load(modelId, modelType);
+    static <T> Graph<T> loadModel(Object modelId, Class<T> modelType) {
+        return loadModel(modelId, modelType, true);
     }
 
     /**
@@ -1212,23 +1218,23 @@ public interface Fluxzero extends AutoCloseable {
      *
      * @param applyAffixes whether to convert a functional ID using the model's ID type and EntityId metadata
      */
-    static <T> Entity<T> loadModel(Object modelId, Class<T> modelType, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, modelType, applyAffixes);
+    static <T> Graph<T> loadModel(Object modelId, Class<T> modelType, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(modelId, modelType, currentModelRepository(), applyAffixes);
     }
 
     /** Typed-ID counterpart of {@link #loadModel(Object, Class, boolean)}. */
-    static <T> Entity<T> loadModel(Id<T> modelId, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, applyAffixes);
+    static <T> Graph<T> loadModel(Id<T> modelId, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(modelId, currentModelRepository(), applyAffixes);
     }
-
 
     /**
      * Loads a parent-scoped model by functional child ID and explicit parent type.
      */
-    static <T> Entity<T> loadModel(
+    static <T> Graph<T> loadModel(
             Object parentId, Class<?> parentType,
             Object modelId, Class<T> modelType) {
-        return currentModelRepository().load(parentId, parentType, modelId, modelType);
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(
+                parentId, parentType, modelId, modelType, currentModelRepository());
     }
 
     /**
@@ -1248,6 +1254,9 @@ public interface Fluxzero extends AutoCloseable {
 
     /**
      * Lazily loads the independently stored model identified by the typed ID as a relationship graph.
+     * <p>
+     * This is {@link #loadModel(Id)} for code that may not need the value: nothing is read until something of the
+     * Graph is requested, and that first read always goes to storage.
      * <p>
      * The source model is loaded only when its value, history or relationship contents are requested. A typed ancestor
      * lookup can normally resolve directly from stored relationship identities.
@@ -1389,17 +1398,17 @@ public interface Fluxzero extends AutoCloseable {
      *
      * <p>The native repository batches stream I/O and reconstruction while preserving input order.</p>
      */
-    static <T> List<Entity<T>> loadModels(
+    static <T> List<Graph<T>> loadModels(
             List<?> modelIds, Class<T> modelType) {
-        return currentModelRepository().loadAll(modelIds, modelType);
+        return loadModels(modelIds, modelType, true);
     }
 
     /**
      * Loads several models at one coherent boundary with optional affixes, retaining alias resolution and input order.
      * False uses each supplied string representation unchanged; the existing overload defaults to true.
      */
-    static <T> List<Entity<T>> loadModels(List<?> modelIds, Class<T> modelType, boolean applyAffixes) {
-        return currentModelRepository().loadAll(modelIds, modelType, applyAffixes);
+    static <T> List<Graph<T>> loadModels(List<?> modelIds, Class<T> modelType, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModels(modelIds, modelType, currentModelRepository(), applyAffixes);
     }
 
     private static ModelRepository currentModelRepository() {
@@ -1472,13 +1481,13 @@ public interface Fluxzero extends AutoCloseable {
                 return aggregateEntity;
             }
             try {
-                return loadModel(entityId);
+                return currentModelRepository().load(entityId);
             } catch (EventSourcingException ignored) {
                 return aggregateEntity;
             }
         } catch (EventSourcingException aggregateFailure) {
             try {
-                return loadModel(entityId);
+                return currentModelRepository().load(entityId);
             } catch (EventSourcingException modelFailure) {
                 aggregateFailure.addSuppressed(modelFailure);
                 throw aggregateFailure;
@@ -1497,7 +1506,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Entity<T> loadEntity(Id<T> entityId) {
         if (entityId.getType().isAnnotationPresent(Model.class)) {
-            return loadModel(entityId);
+            return currentModelRepository().load(entityId);
         }
         return loadEntity(entityId, entityId.getType());
     }
@@ -1511,7 +1520,7 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Entity<T> loadEntity(Object entityId, Class<T> entityType) {
         if (entityType.isAnnotationPresent(Model.class)) {
-            return loadModel(entityId, entityType);
+            return currentModelRepository().load(entityId, entityType);
         }
         String repositoryId = io.fluxzero.sdk.modeling.EntityMetadata.of(entityType).repositoryId(entityId);
         return loadAggregateFor(repositoryId).getEntity(entityId, entityType)
@@ -1531,7 +1540,7 @@ public interface Fluxzero extends AutoCloseable {
             @Override
             public Entity<T> apply(Message eventMessage) {
                 Fluxzero.get().executeStoredModelEvent(eventMessage).join();
-                delegate = Fluxzero.loadModel(modelId, modelType);
+                delegate = currentModelRepository().load(modelId, modelType);
                 return this;
             }
 

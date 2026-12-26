@@ -557,7 +557,7 @@ class PersistenceRootParityTest {
 
             @Override
             Entity<?> loadEntity(String id) {
-                return Fluxzero.loadModel(new ParityModelId(id));
+                return Fluxzero.loadEntity(new ParityModelId(id));
             }
 
             @Override

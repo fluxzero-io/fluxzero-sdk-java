@@ -20,7 +20,9 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.Alias;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Id;
+import io.fluxzero.sdk.modeling.ImmutableModelRoot;
 import io.fluxzero.sdk.modeling.Model;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -183,16 +185,17 @@ class ModelRepositoryTest {
 
     @Test
     void fluxzeroLoadModelDelegatesWithoutDecoratingId() {
-        Entity<TestModel> expected = entity();
+        TestModel expected = new TestModel("external-id");
         ModelRepository repository = mock(ModelRepository.class);
         Fluxzero fluxzero = mock(Fluxzero.class);
         when(fluxzero.modelRepository()).thenReturn(repository);
-        when(repository.load((Object) "external-id", TestModel.class)).thenReturn(expected);
+        when(repository.load((Object) "external-id", TestModel.class))
+                .thenReturn(ImmutableModelRoot.initial("external-id", TestModel.class, "id", expected));
         Fluxzero.instance.set(fluxzero);
 
-        Entity<TestModel> result = Fluxzero.loadModel("external-id", TestModel.class);
+        Graph<TestModel> result = Fluxzero.loadModel("external-id", TestModel.class);
 
-        assertSame(expected, result);
+        assertSame(expected, result.get());
     }
 
     @SuppressWarnings("unchecked")

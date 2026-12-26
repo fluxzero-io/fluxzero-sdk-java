@@ -32,7 +32,6 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.Alias;
-import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Model;
@@ -274,7 +273,7 @@ public abstract class ModelAliasCacheContract {
 
     private static Lookup read(Fluxzero reader, String key) {
         return reader.apply(fc -> {
-            Entity<Item> item = Fluxzero.loadModel(key, Item.class, false);
+            Graph<Item> item = Fluxzero.loadModel(key, Item.class, false);
             return new Lookup(item.id().toString(), item.get());
         });
     }

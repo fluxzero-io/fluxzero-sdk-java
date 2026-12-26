@@ -1085,7 +1085,7 @@ The overview illustrates a cold load of 100,000 Project events versus 10 Task ev
 Entity<Task> embedded = Fluxzero.loadEntity("task-a", Task.class);
 
 // Independent Model design: load this Model's stream.
-Entity<Task> independent = Fluxzero.loadModel(taskId);
+Graph<Task> independent = Fluxzero.loadModel(taskId);
 ```
 
 </TabItem>
@@ -1096,7 +1096,7 @@ Entity<Task> independent = Fluxzero.loadModel(taskId);
 val embedded: Entity<Task> = Fluxzero.loadEntity("task-a", Task::class.java)
 
 // Independent Model design: load this Model's stream.
-val independent: Entity<Task> = Fluxzero.loadModel(taskId)
+val independent: Graph<Task> = Fluxzero.loadModel(taskId)
 ```
 
 </TabItem>

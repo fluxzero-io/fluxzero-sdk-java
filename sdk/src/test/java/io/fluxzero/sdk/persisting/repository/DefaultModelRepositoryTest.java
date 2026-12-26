@@ -1178,10 +1178,10 @@ class DefaultModelRepositoryTest {
             ((DefaultModelRepository) fluxzero.modelRepository())
                     .invalidateModels(List.of(id.toString()));
 
-            Entity<AliasAccount> typed = fluxzero.apply(ignored ->
+            Graph<AliasAccount> typed = fluxzero.apply(ignored ->
                     Fluxzero.loadModel(
                             "first-code", AliasAccount.class));
-            Entity<Object> untyped = fluxzero.apply(ignored ->
+            Graph<Object> untyped = fluxzero.apply(ignored ->
                     Fluxzero.loadModel("first-code"));
 
             assertEquals(id.toString(), typed.id());
@@ -1200,7 +1200,7 @@ class DefaultModelRepositoryTest {
                     Fluxzero.loadModel(
                             "first-code", AliasAccount.class))
                     .isEmpty());
-            Entity<AliasAccount> renamed = fluxzero.apply(ignored ->
+            Graph<AliasAccount> renamed = fluxzero.apply(ignored ->
                     Fluxzero.loadModel(
                             "second-code", AliasAccount.class));
             assertEquals(id.toString(), renamed.id());

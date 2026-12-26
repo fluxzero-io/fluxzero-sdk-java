@@ -134,8 +134,10 @@ public interface Graph<T> {
     /**
      * Returns the current model value, or {@code null} for a missing or deleted model. An unknown metadata node fails
      * explicitly instead of masquerading as absent; inspect {@link #knownType()} before accessing its value.
+     * <p>
+     * As with {@link Entity#get()}, the possible {@code null} is not declared as an annotation, so Kotlin callers that
+     * know that the Model exists can use the value directly.
      */
-    @Nullable
     T get();
 
     /** Returns whether this graph currently contains a model value. */

@@ -18,7 +18,6 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
@@ -88,7 +87,7 @@ class ModelPreviewTest {
     }
 
     static Graph<Box> graph(String id) { return Fluxzero.loadGraph(id, Box.class); }
-    static Entity<Box> entity(String id) { return Fluxzero.loadModel(id, Box.class); }
+    static Entity<Box> entity(String id) { return Fluxzero.loadEntity(id, Box.class); }
     static Graph<Tag> tag() { return Fluxzero.loadGraph("tag", Tag.class); }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -100,7 +99,7 @@ class ModelPreviewTest {
                 .whenExecuting(fc -> {
                     assertEquals(523, Fluxzero.loadModel("third", Named.class)
                             .apply(new AppendByName("name", 2)).apply(new AppendByName("name", 3)).get().number());
-                    Entity<Named> named = Fluxzero.loadModel("named", Named.class);
+                    Entity<Named> named = Fluxzero.loadEntity("named", Named.class);
                     assertEquals(13, named.apply(new AppendNamed("named", "other")).get().number());
                     assertEquals(13, named.apply(new AppendAllNamed("named", List.of("other"))).get().number());
                     assertEquals(17, Fluxzero.loadModel("fourth", Named.class)
@@ -136,7 +135,7 @@ class ModelPreviewTest {
     void anUpdateOfAMemberSeesTheModelWithTheUpdatesBeforeIt(boolean async) {
         (async ? TestFixture.createAsync() : TestFixture.create()).givenCommands(new AddRack("rack", 10))
                 .whenExecuting(fc -> {
-                    Entity<?> shelf = Fluxzero.loadModel("rack", Rack.class).getEntity("shelf").orElseThrow();
+                    Entity<?> shelf = Fluxzero.loadEntity("rack", Rack.class).getEntity("shelf").orElseThrow();
                     Entity<?> filled = shelf.assertAndApply(new Fill("shelf", 4), new Fill("shelf", 6));
                     assertEquals(new Rack("rack", 10, List.of(new Shelf("shelf", 10), new Shelf("empty", 0))),
                                  filled.root().get());
@@ -306,7 +305,7 @@ class ModelPreviewTest {
     void cachedModelsAreNotReadAgain(boolean async) {
         fixture(async);
         fixture.spy().whenExecuting(fc -> {
-            Entity<Tag> tag = Fluxzero.loadModel("tag", Tag.class).apply(new AppendParent("tag", 2));
+            Entity<Tag> tag = Fluxzero.loadEntity("tag", Tag.class).apply(new AppendParent("tag", 2));
             EventStoreClient storage = fc.client().getEventStoreClient();
             clearInvocations(storage);
             tag.apply(new AppendParent("tag", 3)).apply(new AppendParent("tag", 4));

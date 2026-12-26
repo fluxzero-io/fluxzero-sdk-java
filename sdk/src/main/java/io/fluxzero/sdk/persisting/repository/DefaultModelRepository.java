@@ -907,6 +907,54 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return loadWithFallback(modelId, modelType, false);
     }
 
+    /**
+     * Loads a Model with the same reads and cache use as {@link #load(Object, Class, boolean)}, as a Graph that reads
+     * relationships when these are requested.
+     */
+    public <T> Graph<T> loadModelGraph(@NonNull Object modelId, @NonNull Class<T> modelType, boolean applyAffixes) {
+        ModelIdResolution resolution = applyAffixes ? ModelIdResolution.FUNCTIONAL : ModelIdResolution.LITERAL;
+        String requested = modelId.toString();
+        String primary = resolution.primaryId(modelId, modelType);
+        boolean alias = !primary.equals(requested) && EntityMetadata.of(modelType).hasAliases();
+        Graph<T> scoped = Graphs.loadModelGraphInScope(alias ? modelId : primary, modelType, this,
+                                                       alias ? resolution : ModelIdResolution.LITERAL);
+        if (scoped != null) { return scoped; }
+        PinnedBoundary handler = handlerBoundary();
+        if (handler != null && documentFallback && Graphs.documentOnly(modelType)) {
+            // The document may be newer than the handled message, which only the read of a Graph allows.
+            Graph<T> graph = Graphs.lazy(modelId, modelType, this, applyAffixes);
+            graph.get();
+            return graph;
+        }
+        return asGraph(alias ? loadWithFallback(modelId, modelType, handler) : loadVisible(primary, modelType, handler),
+                       handler);
+    }
+
+    /** Loads several Models like {@link #loadAll(List, Class, boolean)}, as Graphs that read relationships on demand. */
+    public <T> List<Graph<T>> loadModelGraphs(@NonNull List<?> modelIds, @NonNull Class<T> modelType,
+                                              boolean applyAffixes) {
+        if (modelIds.isEmpty()) { return List.of(); }
+        List<String> ids = repositoryIds(modelIds, modelType, applyAffixes);
+        List<Graph<T>> scoped = Graphs.loadModelGraphsInScope(ids, modelType, this);
+        if (scoped != null) { return scoped; }
+        PinnedBoundary handler = handlerBoundary();
+        CommitAttempt context = loadAllContext(ids, modelType);
+        return context.modelIds().stream().map(id -> asGraph(new LoadedModel<T>(
+                cast(context.entity(id)), context.readStateIndex(),
+                ModelBatchScope.currentValue(messageBatchNamespace(), id, modelDefinitionCompiler) != null), handler)).toList();
+    }
+
+    private <T> Graph<T> asGraph(LoadedModel<T> loaded, PinnedBoundary handler) {
+        ModelReadBoundary boundary = boundary(handler);
+        return boundary.stateIndex() == null
+                ? Graphs.loaded(loaded.entity(), loaded.stateIndex(), latestLocalCommit.get(),
+                                loaded.pending() ? graphStagedValues(boundary) : null, this)
+                : Graphs.loadedAt(boundary, loaded.entity(), this);
+    }
+
+    /** A value, the last state in which it was found, and whether it still has to be stored by this message batch. */
+    private record LoadedModel<T>(Entity<T> entity, long stateIndex, boolean pending) {}
+
     @Override
     public <T> Entity<T> loadCurrent(@NonNull Object modelId, @NonNull Class<T> modelType) {
         return loadWithFallback(modelId, modelType, true);
@@ -923,13 +971,19 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             Entity<T> scoped = Graphs.loadModelInScope(modelId, modelType, this, ModelIdResolution.FUNCTIONAL);
             if (scoped != null) { return scoped; }
         }
-        PinnedBoundary handler = current ? null : handlerBoundary();
+        return loadWithFallback(modelId, modelType, current ? null : handlerBoundary()).entity();
+    }
+
+    /** Loads a Model by its own ID with affixes, or else by the requested ID as an alias. */
+    private <T> LoadedModel<T> loadWithFallback(Object modelId, Class<T> modelType, PinnedBoundary handler) {
+        EntityMetadata metadata = EntityMetadata.of(modelType);
+        String requested = modelId.toString();
+        String primary = metadata.repositoryId(modelId);
         ModelReadBoundary boundary = boundary(handler);
         var probe = new ModelReplayCursor.HeadProbe(requested);
         CommitAttempt context = loadDurableContext(primary, modelType, boundary, handler, probe);
-        Entity<T> result = ModelBatchScope.overlayCurrent(messageBatchNamespace(), primary, modelType,
-                cast(context.entity(context.targets().getFirst().modelId())), modelDefinitionCompiler);
-        if (result.isPresent()) {
+        LoadedModel<T> result = overlayPending(primary, modelType, loadedModel(context));
+        if (result.entity().isPresent()) {
             return result;
         }
         ModelGraphResolver.Identity fallback = replayCursor.graphFallbackIdentity(
@@ -940,40 +994,41 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         pin(handler, fallback.boundary().stateIndex());
         // Ordinary current Model reads retain document authority. A pinned Graph boundary would instead
         // turn this into historical replay and reject document-only state without a Model head.
-        Entity<T> durable = metadata.rootConfiguration().orElseThrow().eventSourced()
-                ? cast(fallback.entity().get()) : loadDurable(requested, modelType, boundary, handler);
-        Entity<T> alias = ModelBatchScope.overlayCurrent(messageBatchNamespace(), requested, modelType,
-                durable, modelDefinitionCompiler);
-        return alias.isPresent() ? alias : result;
+        LoadedModel<T> durable = metadata.rootConfiguration().orElseThrow().eventSourced()
+                ? new LoadedModel<>(cast(fallback.entity().get()), fallback.boundary().stateIndex(), false)
+                : loadDurable(requested, modelType, boundary, handler);
+        LoadedModel<T> alias = overlayPending(requested, modelType, durable);
+        return alias.entity().isPresent() ? alias : result;
+    }
+
+    private static <T> LoadedModel<T> loadedModel(CommitAttempt context) {
+        return new LoadedModel<>(cast(context.entity(context.targets().getFirst().modelId())),
+                                 context.readStateIndex(), false);
+    }
+
+    /** Replaces a durable value by the one that an earlier message of the current batch still has to store. */
+    private <T> LoadedModel<T> overlayPending(String modelId, Class<T> modelType, LoadedModel<T> durable) {
+        Entity<T> visible = ModelBatchScope.overlayCurrent(
+                messageBatchNamespace(), modelId, modelType, durable.entity(), modelDefinitionCompiler);
+        return visible == durable.entity() ? durable : new LoadedModel<>(visible, durable.stateIndex(), true);
+    }
+
+    private <T> LoadedModel<T> loadVisible(String modelId, Class<T> modelType, PinnedBoundary handler) {
+        return overlayPending(modelId, modelType, loadDurable(modelId, modelType, boundary(handler), handler));
     }
 
     @Override
     public <T> Entity<T> load(@NonNull String modelId, @NonNull Class<T> modelType) {
         Entity<T> scoped = Graphs.loadModelInScope(modelId, modelType, this, ModelIdResolution.LITERAL);
-        if (scoped != null) { return scoped; }
-        return ModelBatchScope.overlayCurrent(
-                messageBatchNamespace(), modelId, modelType,
-                loadDurable(modelId, modelType), modelDefinitionCompiler);
+        return scoped != null ? scoped : loadVisible(modelId, modelType, handlerBoundary()).entity();
     }
 
     @Override
     public <T> Entity<T> loadCurrent(@NonNull String modelId, @NonNull Class<T> modelType) {
-        return ModelBatchScope.overlayCurrent(
-                messageBatchNamespace(), modelId, modelType,
-                loadDurable(modelId, modelType, ModelReadBoundary.current(), null), modelDefinitionCompiler);
+        return loadVisible(modelId, modelType, null).entity();
     }
 
-    private <T> Entity<T> loadDurable(
-            String modelId,
-            Class<T> modelType) {
-        PinnedBoundary handlerBoundary =
-                handlerBoundary();
-        return loadDurable(
-                modelId, modelType,
-                boundary(handlerBoundary), handlerBoundary);
-    }
-
-    private <T> Entity<T> loadDurable(
+    private <T> LoadedModel<T> loadDurable(
             String modelId,
             Class<T> modelType,
             ModelReadBoundary boundary,
@@ -982,14 +1037,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             Class<?> resolvedType = resolveStoredType(
                     modelId, boundary, handlerBoundary);
             if (resolvedType == null) {
-                return cast(emptyUntyped(modelId));
+                return new LoadedModel<>(cast(emptyUntyped(modelId)), -1L, false);
             }
-            return cast(loadDurable(
-                    modelId, resolvedType,
-                    boundary, handlerBoundary));
+            @SuppressWarnings("unchecked") Class<T> storedType = (Class<T>) resolvedType;
+            return loadDurable(modelId, storedType, boundary, handlerBoundary);
         }
-        CommitAttempt context = loadDurableContext(modelId, modelType, boundary, handlerBoundary);
-        return cast(context.entity(context.targets().getFirst().modelId()));
+        return loadedModel(loadDurableContext(modelId, modelType, boundary, handlerBoundary));
     }
 
     private CommitAttempt loadDurableContext(String modelId, Class<?> modelType, ModelReadBoundary boundary,
@@ -1034,11 +1087,21 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (modelIds.isEmpty()) {
             return List.of();
         }
+        List<String> ids = repositoryIds(modelIds, modelType, applyAffixes);
+        List<Entity<T>> scoped = Graphs.loadModelsInScope(ids, modelType, this);
+        if (scoped != null) { return scoped; }
+        CommitAttempt context = loadAllContext(ids, modelType);
+        return context.modelIds().stream()
+                .map(context::entity)
+                .map(DefaultModelRepository::<T>cast)
+                .toList();
+    }
+
+    private List<String> repositoryIds(List<?> modelIds, Class<?> modelType, boolean applyAffixes) {
         modelName(modelType);
         EntityMetadata metadata = EntityMetadata.validate(modelType);
-        String idProperty = metadata.entityId().orElseThrow().name();
         LinkedHashSet<String> uniqueIds = new LinkedHashSet<>();
-        List<String> ids = modelIds.stream()
+        return modelIds.stream()
                 .map(modelId -> Objects.requireNonNull(
                         modelId, "Model ID must not be null"))
                 .map(id -> applyAffixes ? metadata.repositoryId(id) : id.toString())
@@ -1049,20 +1112,17 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     }
                 })
                 .toList();
-        List<Entity<T>> scoped = Graphs.loadModelsInScope(ids, modelType, this);
-        if (scoped != null) { return scoped; }
-        List<MutationPlan.ResolvedModel> targets = ids.stream()
+    }
+
+    private CommitAttempt loadAllContext(List<String> ids, Class<?> modelType) {
+        String idProperty = EntityMetadata.of(modelType).entityId().orElseThrow().name();
+        return loadContext(new MutationPlan.Resolution(ids.stream()
                 .map(modelId -> new MutationPlan.ResolvedModel(
                         modelId,
                         modelType,
                         MutationPlan.Access.READ_ONLY,
                         List.of(idProperty)))
-                .toList();
-        CommitAttempt context = loadContext(new MutationPlan.Resolution(targets, List.of()));
-        return context.modelIds().stream()
-                .map(context::entity)
-                .map(DefaultModelRepository::<T>cast)
-                .toList();
+                .toList(), List.of()));
     }
 
     @Override
@@ -2235,7 +2295,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 && source.getModelHead().getStateIndex() > expected.getStateIndex()) { continue; }
             // Bypass both historical handler boundaries and uncommitted batch overlays.
             // This fails if the document is missing and the stored history is incomplete.
-            Entity<?> current = loadDurable(modelId, modelType, ModelReadBoundary.at(expected.getStateIndex()), null);
+            Entity<?> current = loadDurable(modelId, modelType, ModelReadBoundary.at(expected.getStateIndex()), null).entity();
             if (current.isEmpty() || !expected.equals(
                     replayCursor.loadHeads(List.of(modelId), ModelReadBoundary.current()).heads().get(modelId))) { continue; }
             var old = source.getDocument();

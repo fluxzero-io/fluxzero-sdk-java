@@ -114,7 +114,7 @@ class ModelStorageContractTest {
                 .expectSuccessfulResult().andThen().givenCommands(
                         new Add("counter", 1), new Add("counter", 1), new Add("counter", 1))
                 .whenExecuting(fc -> {
-                    Entity<?> current = Fluxzero.loadModel("counter", type);
+                    Entity<?> current = Fluxzero.loadEntity("counter", type);
                     for (int i = 0; i <= depth; i++) {
                         assertNotNull(current);
                         assertEquals(4 - i, ((Counter<?>) current.get()).value());

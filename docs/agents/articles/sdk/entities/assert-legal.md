@@ -50,7 +50,7 @@ reads, and of parents that an apply exempts with `ancestorValidation = DISABLED`
 execute it: on the current state, also if the Graph shows an older one. Changes made in the Graph itself count, so
 `graph.apply(first).assertLegal(second)` checks `second` after `first`.
 
-`Fluxzero.loadModel(id).assertLegal(command)` is not such a check: it only looks at that Entity and normally skips rules
+`Fluxzero.loadEntity(id).assertLegal(command)` is not such a check: it only looks at that Entity and normally skips rules
 that have a Model as parameter, without an error. Use `Fluxzero.assertLegal(command)`.
 
 Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
@@ -130,7 +130,7 @@ can have changed them.
 | --- | --- |
 | Injected `T` / `Graph<T>` | Attempt snapshot; injected values and inspected relationships are dependencies |
 | Synchronous `loadGraph`, `loadCurrentGraph`, `graph.current()` on its repository/namespace | Same attempt snapshot and staged state; inspected values/relationships join its readset, including empty collections |
-| Arbitrary `loadModel` in a helper | Authoritative load and applicable handler/cache boundary; does not itself register a new dependency: inject the Model or read its Graph |
+| Synchronous `loadModel` / `loadModels` in a helper on the same repository/namespace | Same attempt snapshot and staged state as a Graph read; the value and inspected relationships are dependencies |
 | Search / `loadCurrentModelState` | Search/document read contract, not a commit dependency or an event-bound Graph |
 | Historical `previous()` / `at...` | Historical view, not a current invariant dependency |
 

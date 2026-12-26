@@ -132,7 +132,7 @@ class ModelAliasReadCostTest {
     record ReadValue(String key) {
         @HandleQuery
         Lookup handle() {
-            Entity<Value> value = Fluxzero.loadModel(key, Value.class, false);
+            Graph<Value> value = Fluxzero.loadModel(key, Value.class, false);
             return new Lookup(value.id().toString(), value.get());
         }
     }

@@ -184,8 +184,8 @@ class LiteralModelLookupTest {
     void explicitTruePreservesTypedAndObjectRepositoryOverrides() {
         ModelRepository repository = mock(ModelRepository.class, CALLS_REAL_METHODS);
         ItemId id = new ItemId("one");
-        Entity<Item> typed = mock(Entity.class);
-        Entity<Item> untyped = mock(Entity.class);
+        Entity<Item> typed = ImmutableModelRoot.initial("typed", Item.class, "itemId", new Item(id, "typed", 1));
+        Entity<Item> untyped = ImmutableModelRoot.initial("untyped", Item.class, "itemId", new Item(id, "untyped", 1));
         doReturn(typed).when(repository).load(id);
         doReturn(untyped).when(repository).load((Object) id);
         assertSame(typed, repository.load(id, true));
@@ -195,8 +195,8 @@ class LiteralModelLookupTest {
         Fluxzero previous = Fluxzero.instance.get();
         try {
             Fluxzero.instance.set(facade);
-            assertSame(typed, Fluxzero.loadModel(id, true));
-            assertSame(untyped, Fluxzero.loadModel((Object) id, true));
+            assertSame(typed.get(), Fluxzero.loadModel(id, true).get());
+            assertSame(untyped.get(), Fluxzero.loadModel((Object) id, true).get());
         } finally { Fluxzero.instance.set(previous); }
         verify(repository, never()).load(any(Object.class), eq(Item.class), eq(true));
     }

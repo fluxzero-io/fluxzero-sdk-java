@@ -9,12 +9,13 @@ sidebar:
 import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 import Jdoclink from '~/components/jdoclink.astro';
 
-`Fluxzero.loadModel(...)` loads one Model by identity. `Fluxzero.loadGraph(...)` provides a lazy Graph for reads that
-also depend on related Models or history.
+`Fluxzero.loadModel(...)` loads one Model by identity and returns it as a `Graph<T>`: the value together with access to
+its related Models and history.
 
 ## Load one Model
 
-Loading a Model does not load its parents or children.
+Loading a Model reads only its own value, from the cache when possible. Its parents and children are read when you ask
+for them.
 
 With an `OrderId extends Id<Order>`, the ID supplies the Model type:
 
@@ -54,15 +55,15 @@ val order: Order? = Fluxzero.loadModel("order-123", Order::class.java).get()
 A typed `Id<Order>` lets Fluxzero infer the Model type.
 </Aside>
 
-## Follow relationships with a Graph
+## Follow relationships
 
-Load a `Graph<T>` when the answer also depends on related state, history or a transition:
+Use the same Graph when the answer also depends on related state, history or a transition:
 
 <Tabs>
 <TabItem label="Java">
 
 ```java
-Graph<Order> graph = Fluxzero.loadGraph(orderId);
+Graph<Order> graph = Fluxzero.loadModel(orderId);
 Order order = graph.get();
 Graph<Order> previous = graph.previous();
 List<LineItem> lines = graph.childModels("lines", LineItem.class);
@@ -72,7 +73,7 @@ List<LineItem> lines = graph.childModels("lines", LineItem.class);
 <TabItem label="Kotlin">
 
 ```kotlin
-val graph: Graph<Order> = Fluxzero.loadGraph(orderId)
+val graph: Graph<Order> = Fluxzero.loadModel(orderId)
 val order: Order? = graph.get()
 val previous: Graph<Order>? = graph.previous()
 val lines: List<LineItem> = graph.childModels("lines", LineItem::class.java)
@@ -85,8 +86,11 @@ val lines: List<LineItem> = graph.childModels("lines", LineItem::class.java)
 Exact historical values require retained event-sourced history. Use `isPresent()` when you need to distinguish an absent node
 before reading it.
 
-Graph navigation is lazy: creating a typed Graph does not load the whole tree. Once its read boundary is established,
-later navigation stays at that boundary. To open a new current view, use `current()`.
+Navigation is lazy and coherent. A value never appears with relationships of a later version: if the Order changed after
+you loaded it, its lines are those of the Order you hold. Once relationships are read, later navigation stays at that
+moment. To open a new current view, use `current()`.
+
+`Fluxzero.loadGraph(...)` returns the same Graph without reading the value first, for code that may not need it.
 The [temporal Graph guide](../temporal-graphs) explains history and navigation;
 <Jdoclink className="Graph" /> lists identity, revision, traversal and update methods.
 
@@ -503,14 +507,14 @@ boundary:
 <TabItem label="Java">
 
 ```java
-Graph<Order> graph = Fluxzero.loadGraph(orderId);
+Graph<Order> graph = Fluxzero.loadModel(orderId);
 ```
 
 </TabItem>
 <TabItem label="Kotlin">
 
 ```kotlin
-val graph: Graph<Order> = Fluxzero.loadGraph(orderId)
+val graph: Graph<Order> = Fluxzero.loadModel(orderId)
 ```
 
 </TabItem>
