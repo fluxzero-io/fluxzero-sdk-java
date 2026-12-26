@@ -38,7 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -73,15 +73,20 @@ class ModelCommittedReadTest {
         fixture = new TestFixture(DefaultFluxzero.builder().replacePropertySource(
                 source -> new SimplePropertySource(properties)), fluxzero -> List.of(), client, !async) {};
         fixture.givenCommands(new AddCard("first"));
-        assertTrue(client.polling.await(5, TimeUnit.SECONDS));
+        awaitCacheTracker();
         // The tracker only knows Models that were loaded after it started.
         assertRefused(new Refuse("first"));
+    }
+
+    /** Waits until the cache of one more instance has started, as the request that starts it is noted as well. */
+    void awaitCacheTracker() throws Exception {
+        assertTrue(client.polling.tryAcquire(5, TimeUnit.SECONDS));
     }
 
     /** Never answers the poll of the cache tracker, and notes the requests that evaluations make. */
     static class LaggingClient extends LocalClient {
         final List<String> requests = new CopyOnWriteArrayList<>();
-        final CountDownLatch polling = new CountDownLatch(1);
+        final Semaphore polling = new Semaphore(0);
         volatile Runnable beforeCommit;
         volatile boolean unavailable;
 
@@ -98,7 +103,7 @@ class ModelCommittedReadTest {
                     return unavailable ? CompletableFuture.failedFuture(new IllegalStateException("Unavailable"))
                             : storage.trackModelUpdates(request);
                 }
-                polling.countDown();
+                polling.release();
                 // The repository cancels this poll when the fixture closes.
                 return new CompletableFuture<TrackModelUpdatesResult>();
             }).when(result).trackModelUpdates(any());
@@ -319,6 +324,7 @@ class ModelCommittedReadTest {
         try (Fluxzero other = otherInstance()) {
             // The first commit of the other instance starts its own cache.
             other.apply(fc -> { Fluxzero.assertAndApply(new AddCard("other")); return null; });
+            awaitCacheTracker();
             client.beforeCommit = () -> other.apply(fc -> { Fluxzero.assertAndApply(new Link("first")); return null; });
             client.requests.clear();
             assertRefused(new LinkUnlinked("first"));
@@ -354,6 +360,7 @@ class ModelCommittedReadTest {
         assertRefused(new RaiseShelfByCheck("shelf", 2));
         try (Fluxzero other = otherInstance()) {
             other.apply(fc -> { Fluxzero.assertAndApply(new PutShelf("shelf", 5)); return null; });
+            awaitCacheTracker();
             client.requests.clear();
             fixture.whenCommand(new RaiseShelfByCheck("shelf", 5)).expectSuccessfulResult();
             assertEquals(0, Collections.frequency(client.requests, "updates"));

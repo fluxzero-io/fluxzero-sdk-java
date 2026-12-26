@@ -18,6 +18,8 @@ package io.fluxzero.sdk.test;
 
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.EventPublication;
@@ -32,16 +34,31 @@ import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.serialization.JsonUtils;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
+import io.fluxzero.sdk.common.serialization.casting.Upcast;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -214,6 +231,162 @@ class TestFixtureModelApiTest {
                 .givenAppliedEvents("model-1", FixtureModel.class, event)
                 .whenApplying(ignored -> Fluxzero.<FixtureModel>loadModel("model-1").get())
                 .expectResult(new FixtureModel("model-1"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,MESSAGE", "true,MESSAGE", "false,DATA", "true,DATA",
+                "false,FILE", "true,FILE", "false,WRAPPED_FILE", "true,WRAPPED_FILE"})
+    void givenModelEventsApplyEveryResultOfASplitUpcast(boolean async, LegacyEvent form) {
+        splitFixture(async)
+                .givenModelEvents("model-1", SplitModel.class, form.split(), form.dropped(), new Append("model-1", "d"))
+                .whenApplying(fc -> Fluxzero.loadModel("model-1", SplitModel.class).get())
+                .expectResult(new SplitModel("model-1", List.of("a", "b", "c", "d")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,MESSAGE", "true,MESSAGE", "false,DATA", "true,DATA",
+                "false,FILE", "true,FILE", "false,WRAPPED_FILE", "true,WRAPPED_FILE"})
+    void givenEventsApplyAndPublishEveryResultOfASplitUpcast(boolean async, LegacyEvent form) {
+        SplitEventHandler handler = new SplitEventHandler();
+        splitFixture(async, handler)
+                .givenEvents(form.split(), form.dropped(), new Append("model-1", "d"))
+                .whenApplying(fc -> Fluxzero.loadModel("model-1", SplitModel.class).get())
+                .expectResult(new SplitModel("model-1", List.of("a", "b", "c", "d")))
+                .expectTrue(fc -> List.of("a", "b", "c", "d").equals(handler.values))
+                .expectTrue(fc -> form != LegacyEvent.MESSAGE
+                                  || List.of("legacy", "legacy", "legacy").equals(handler.messageIds.subList(0, 3)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,MESSAGE", "true,MESSAGE", "false,DATA", "true,DATA",
+                "false,FILE", "true,FILE", "false,WRAPPED_FILE", "true,WRAPPED_FILE"})
+    void whenEventPublishesEveryResultOfASplitUpcast(boolean async, LegacyEvent form) {
+        splitFixture(async, new SplitEventReporter())
+                .whenEvent(form.split())
+                .expectOnlyCommands(new Report("a"), new Report("b"), new Report("c"))
+                .expectNoEvents().expectNoErrors();
+        assertThrows(DeserializationException.class, () -> splitFixture(async).whenEvent(form.dropped()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,x y z", "true,x y z", "false,local x y", "true,local x y",
+                "false,x local", "true,x local", "false,ON ON ON"})
+    void asynchronousFixtureAwaitsEachResultOfASplitUpcast(boolean given, String results) {
+        List<String> log = new CopyOnWriteArrayList<>();
+        TestFixture fixture = TestFixture.createAsync(
+                DefaultFluxzero.builder().addDispatchInterceptor((message, type, topic) -> {
+                    if (type == MessageType.EVENT) {
+                        log.add("publish " + ShapeEventLogger.describe(message.getPayload()));
+                    }
+                    return message;
+                }), new ShapeEventLogger(log)).registerCasters(new SplitUpcaster());
+        List<String> values = List.of(results.split(" "));
+        SerializedMessage message = LegacyEvent.message("legacy", "com.example.LegacySplit", values);
+        Object old = values.contains("ON") ? message.getData() : message;
+
+        (given ? fixture.givenEvents(List.of(old, old)).whenNothingHappens()
+                : fixture.whenEvent(old).andThen().whenEvent(old)).expectNoErrors();
+
+        assertEquals(Stream.concat(values.stream(), values.stream())
+                             .flatMap(v -> Stream.of("publish " + v, "handled " + v)).toList(), log);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void handlersReceiveEveryResultOfASplitUpcastThatIsAppliedToAnAggregate(boolean async, boolean given) {
+        SerializedMessage old = LegacyEvent.message("legacy", "com.example.LegacySplit", List.of("x", "y", "z"));
+        for (int i = 0; i < 10; i++) {
+            List<String> log = new CopyOnWriteArrayList<>();
+            TestFixture fixture = splitFixture(async, new ShapeEventLogger(log));
+
+            (given ? fixture.givenAppliedEvents("drawing", Drawing.class, old).whenNothingHappens()
+                    : fixture.whenEventsAreApplied("drawing", Drawing.class, old)).expectNoErrors();
+
+            assertEquals(List.of("handled x", "handled y", "handled z"), log);
+        }
+    }
+
+    @Test
+    void eventThatIsAppliedByItsOwnHandlerIsCapturedOnce() {
+        ShapeChanged event = new ShapeChanged(new ShapeId("shape"), "x");
+        TestFixture.create(new Object() {
+            @HandleCommand
+            void handle(Report command) {
+                Fluxzero.publishEvent(event);
+            }
+
+            @HandleEvent
+            void handle(ShapeChanged event, Message message) {
+                var drawing = Fluxzero.loadAggregate("drawing", Drawing.class);
+                if (drawing.isEmpty()) {
+                    drawing.apply(message);
+                }
+            }
+        }).whenCommand(new Report("x")).expectOnlyEvents(event);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whenEventHandlesASplitUpcastThatStartsWithoutPayload(boolean async) {
+        splitFixture(async, new SplitEventReporter())
+                .whenEvent(LegacyEvent.message("legacy", "com.example.LegacySplit", List.of("null", "b")))
+                .expectOnlyCommands(new Report("b"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whenModelEventsAreAppliedAppliesEveryResultOfASplitUpcast(boolean async) {
+        splitFixture(async)
+                .whenModelEventsAreApplied("model-1", SplitModel.class, LegacyEvent.MESSAGE.split())
+                .expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(
+                        new SplitModel("model-1", List.of("a", "b", "c")),
+                        Fluxzero.loadModel("model-1", SplitModel.class).get()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void givenModelEventsApplyASplitThroughApplyMethodsOfAnotherTypeThanTheGivenOne(boolean async) {
+        SerializedMessage old = LegacyEvent.message("legacy", "com.example.LegacySplit", List.of("x", "y", "z"));
+        ShapeId id = new ShapeId("model-1");
+        splitFixture(async, Circle.class)
+                .givenModelEvents(id, old)
+                .whenApplying(fc -> Fluxzero.loadModel(id).get())
+                .expectResult(new Circle(id, List.of("x", "y", "z")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whenModelEventsAreAppliedReportsADroppedEvent(boolean async) {
+        splitFixture(async)
+                .whenModelEventsAreApplied("model-1", SplitModel.class, LegacyEvent.MESSAGE.dropped())
+                .expectExceptionalResult(DeserializationException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRepeatedSplitEventIsAppliedOnce(boolean async) {
+        splitFixture(async)
+                .givenModelEvents("model-1", SplitModel.class, LegacyEvent.MESSAGE.split(), LegacyEvent.MESSAGE.split())
+                .givenEvents(LegacyEvent.MESSAGE.split())
+                .whenApplying(fc -> Fluxzero.loadModel("model-1", SplitModel.class).get())
+                .expectResult(new SplitModel("model-1", List.of("a", "b", "c")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void firstAppliedResultOfASplitKeepsTheMessageId(boolean async, boolean published) {
+        SerializedMessage old = LegacyEvent.message("legacy", "com.example.LegacySplit", List.of("plain", "a", "b"));
+        TestFixture fixture = splitFixture(async);
+        (published ? fixture.givenEvents(old) : fixture.givenModelEvents("model-1", SplitModel.class, old))
+                .whenApplying(fc -> fc.eventStore().getEvents("model-1")
+                        .map(event -> event.getMessageId()).toList())
+                .expectResult(List.of("legacy", "legacy$split-2"));
+    }
+
+    private static TestFixture splitFixture(boolean async, Object... handlers) {
+        return (async ? TestFixture.createAsync(handlers) : TestFixture.create(handlers))
+                .registerCasters(new SplitUpcaster());
     }
 
     @Test
@@ -533,6 +706,189 @@ class TestFixtureModelApiTest {
         void handle(ContextualCreate command) {
             Fluxzero.assertAndApply(command);
             Fluxzero.assertAndApply(new ContextualCreate("model-2"));
+        }
+    }
+
+    @Model(searchable = false)
+    private record SplitModel(@EntityId String id, List<String> values) {
+    }
+
+    private record Create(String id, String value) {
+        @Apply
+        SplitModel apply() {
+            return new SplitModel(id, List.of(value));
+        }
+    }
+
+    private record Append(String id, String value) {
+        @Apply
+        SplitModel apply(SplitModel current) {
+            return new SplitModel(id, Stream.concat(current.values().stream(), Stream.of(value)).toList());
+        }
+    }
+
+    @Model(searchable = false)
+    private sealed interface Shape permits Circle {
+        @EntityId
+        ShapeId id();
+    }
+
+    @Model(searchable = false)
+    private record Circle(ShapeId id, List<String> values) implements Shape {
+        @Apply
+        static Circle create(ShapeChanged event) {
+            return new Circle(event.id(), List.of(event.value()));
+        }
+
+        @Apply
+        Circle change(ShapeChanged event) {
+            return new Circle(id, Stream.concat(values.stream(), Stream.of(event.value())).toList());
+        }
+    }
+
+    @Aggregate
+    private record Drawing(@EntityId String id, List<String> values) {
+        @Apply
+        static Drawing create(ShapeChanged event) {
+            return new Drawing("drawing", List.of(event.value()));
+        }
+
+        @Apply
+        Drawing change(ShapeChanged event) {
+            return new Drawing(id, Stream.concat(values.stream(), Stream.of(event.value())).toList());
+        }
+    }
+
+    private static class ShapeId extends Id<Shape> {
+        private ShapeId(String id) {
+            super(id);
+        }
+    }
+
+    private record ShapeChanged(ShapeId id, String value) {
+    }
+
+    private record NotApplied(String id, String value) {
+    }
+
+    /** The ways to pass an event that was stored before the upcasters below were written. */
+    private enum LegacyEvent {
+        MESSAGE, DATA, FILE, WRAPPED_FILE;
+
+        Object split() {
+            return form("legacy", "com.example.LegacySplit", "split-event-revision-0.json");
+        }
+
+        Object dropped() {
+            return form("legacy-dropped", "com.example.LegacyDropped", "dropped-event-revision-0.json");
+        }
+
+        private Object form(String messageId, String type, String file) {
+            SerializedMessage message = message(messageId, type, List.of("a", "b", "c"));
+            return switch (this) {
+                case MESSAGE -> message;
+                case DATA -> message.getData();
+                case FILE -> file;
+                case WRAPPED_FILE -> new Message(file, Metadata.empty(), messageId, null);
+            };
+        }
+
+        static SerializedMessage message(String messageId, String type, List<String> values) {
+            return new SerializedMessage(
+                    new Data<>(JsonUtils.asBytes(Map.of("id", "model-1", "values", values)), type, 0, Data.JSON_FORMAT),
+                    Metadata.empty(), messageId, 0L);
+        }
+    }
+
+    private static class SplitUpcaster {
+        @Upcast(type = "com.example.LegacySplit", revision = 0)
+        Stream<Data<JsonNode>> split(Data<JsonNode> input) {
+            JsonNode id = input.getValue().get("id");
+            return input.getValue().get("values").valueStream().map(value -> {
+                JsonNode event = switch (value.asText()) {
+                    case "null" -> JsonUtils.valueToTree(null);
+                    case "ON" -> value;
+                    default -> JsonUtils.newObjectNode("id", id, "value", value);
+                };
+                Class<?> type = switch (value.asText()) {
+                    case "a" -> Create.class;
+                    case "plain" -> NotApplied.class;
+                    case "ON" -> Switched.class;
+                    case "local" -> HandledLocally.class;
+                    case "x", "y", "z" -> ShapeChanged.class;
+                    default -> Append.class;
+                };
+                return new Data<>(event, type.getName(), 0, input.getFormat());
+            });
+        }
+
+        @Upcast(type = "com.example.LegacyDropped", revision = 0)
+        void drop(JsonNode ignored) {
+        }
+    }
+
+    private record Report(String value) {
+    }
+
+    private enum Switched {
+        ON
+    }
+
+    private record HandledLocally(String value) {
+        @Override
+        public String toString() {
+            return value;
+        }
+    }
+
+    private static class SplitEventReporter {
+        @HandleEvent
+        void handle(Create event) {
+            Fluxzero.sendAndForgetCommand(new Report(event.value()));
+        }
+
+        @HandleEvent
+        void handle(Append event) {
+            Fluxzero.sendAndForgetCommand(new Report(event.value()));
+        }
+    }
+
+    private record ShapeEventLogger(List<String> log) {
+        static String describe(Object event) {
+            return event instanceof ShapeChanged changed ? changed.value() : event.toString();
+        }
+
+        @HandleEvent
+        void handle(ShapeChanged event) {
+            log.add("handled " + describe(event));
+        }
+
+        @LocalHandler
+        @HandleEvent
+        void handle(HandledLocally event) {
+            log.add("handled " + describe(event));
+        }
+
+        @HandleEvent
+        void handle(Switched event) {
+            log.add("handled " + describe(event));
+        }
+    }
+
+    private static class SplitEventHandler {
+        private final List<String> values = new CopyOnWriteArrayList<>();
+        private final List<String> messageIds = new CopyOnWriteArrayList<>();
+
+        @HandleEvent
+        void handle(Create event, Message message) {
+            values.add(event.value());
+            messageIds.add(message.getMessageId());
+        }
+
+        @HandleEvent
+        void handle(Append event, Message message) {
+            values.add(event.value());
+            messageIds.add(message.getMessageId());
         }
     }
 }
