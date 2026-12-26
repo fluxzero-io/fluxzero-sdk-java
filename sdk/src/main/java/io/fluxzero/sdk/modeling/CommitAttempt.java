@@ -642,13 +642,15 @@ public final class CommitAttempt {
         recordGraphValue(context, modelId, graph.node().data().type());
         // Keep the already loaded revision, not just its identity. A dynamic @Apply result may
         // promote this read to a write; treating it as a new model loses its expected sequence.
-        if (graph.node().data().entityResolved) {
+        // A value that was only changed in memory is not a revision either.
+        Entity<?> loaded = graph.node().data().entityResolved ? graph.state().loaded(graph.node().data()) : null;
+        if (loaded != null) {
             CommitAttempt owner = context.graphReadOwner;
             synchronized (owner) {
                 if (owner.graphReadEntities == null) {
                     owner.graphReadEntities = new LinkedHashMap<>();
                 }
-                owner.graphReadEntities.put(graph.node().data().id(), graph.node().data().entity());
+                owner.graphReadEntities.put(modelId, loaded);
             }
         }
     }
@@ -1451,6 +1453,13 @@ public final class CommitAttempt {
      * For this evaluation they are the stored state: they are not changes of the checked update.
      */
     Map<String, Entity<?>> localValues() { return localValues; }
+
+    private Set<String> previewed = Set.of();
+
+    /** The Models of which this context has a value that an update in memory gave them, which nobody will store. */
+    Set<String> previewed() { return previewed; }
+
+    void previewed(Set<String> modelIds) { previewed = Set.copyOf(modelIds); }
 
     void localValues(Map<String, Entity<?>> values, CommitAttempt parent) {
         if (values.isEmpty() && (parent == null || parent.localValues.isEmpty())) { return; }
