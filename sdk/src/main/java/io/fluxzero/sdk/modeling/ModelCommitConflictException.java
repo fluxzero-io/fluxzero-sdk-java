@@ -27,7 +27,9 @@ import java.util.stream.Collectors;
  * A Model mutation cannot commit because its state conflicted with another mutation.
  * A rejected storage commit exposes {@code getResult()}; loss of a pinned document during preparation instead
  * exposes {@code getReadConflict()}. The latter is terminal: preparation cannot replay missing document history
- * and must not silently rerun the mutation against a newer state.
+ * and must not silently rerun the mutation against a newer state. Only when the pinned state may have been outdated
+ * before the mutation started, because it came from the cache or from an earlier conflict, is the mutation evaluated
+ * once more at the current state before this exception is thrown.
  */
 @Getter
 public class ModelCommitConflictException extends RuntimeException {

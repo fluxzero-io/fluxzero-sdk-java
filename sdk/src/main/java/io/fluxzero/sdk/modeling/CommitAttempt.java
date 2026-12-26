@@ -284,6 +284,7 @@ public final class CommitAttempt {
         insideCheck = true;
         selectionOwner = parent.selectionOwner;
         readCollector = parent.readCollector;
+        deadlineReads = parent.deadlineReads;
         // Applies that a nested check runs only inform that check. They are apply reads of the active mutation only
         // when the check itself was started by one of its applies.
         checkReadsOnly = parent.readCollector == null || parent.checkReadsOnly;
@@ -596,6 +597,12 @@ public final class CommitAttempt {
         }
     }
 
+    /** Whether an {@code @Apply} method of an active evaluation is running, or a check that one started. */
+    static boolean insideApply() {
+        CommitAttempt context = graphInvocation.get();
+        return context != null && context.readCollector != null && context.readCollector != context.deadlineReads;
+    }
+
     static <R> R withGraphReads(CommitAttempt context, Supplier<R> action) {
         CommitAttempt previous = graphInvocation.get();
         CommitAttempt owner = context.graphReadOwner;
@@ -635,13 +642,15 @@ public final class CommitAttempt {
         recordGraphValue(context, modelId, graph.node().data().type());
         // Keep the already loaded revision, not just its identity. A dynamic @Apply result may
         // promote this read to a write; treating it as a new model loses its expected sequence.
-        if (graph.node().data().entityResolved) {
+        // A value that was only changed in memory is not a revision either.
+        Entity<?> loaded = graph.node().data().entityResolved ? graph.state().loaded(graph.node().data()) : null;
+        if (loaded != null) {
             CommitAttempt owner = context.graphReadOwner;
             synchronized (owner) {
                 if (owner.graphReadEntities == null) {
                     owner.graphReadEntities = new LinkedHashMap<>();
                 }
-                owner.graphReadEntities.put(graph.node().data().id(), graph.node().data().entity());
+                owner.graphReadEntities.put(modelId, loaded);
             }
         }
     }
@@ -1019,6 +1028,8 @@ public final class CommitAttempt {
     private List<String> readModelIds = List.of();
     private List<String> applyReadModelIds = List.of();
     private Set<String> readCollector;
+    /** The collector of a context for deadline methods, which record their reads but are no applies. */
+    private Set<String> deadlineReads;
     private boolean checkReadsOnly;
     private Map<String, Class<?>> readModelTypes = Map.of();
     private List<Step> steps = List.of();
@@ -1059,7 +1070,7 @@ public final class CommitAttempt {
             result.graphOverlayEntities = visible;
         }
         result.graphReadOwner = this;
-        result.readCollector = new LinkedHashSet<>();
+        result.readCollector = result.deadlineReads = new LinkedHashSet<>();
         return result;
     }
 
@@ -1366,8 +1377,17 @@ public final class CommitAttempt {
         return false;
     }
 
+    CommitAttempt withValues(Map<String, Object> values) { return withValues(values, Map.of()); }
+
+    /** Like {@link #withValues}, but also keeps the revisions of these entities for Models that were not loaded. */
+    CommitAttempt withEntities(Map<String, Entity<?>> replacements) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        replacements.forEach((id, entity) -> values.put(id, entity.get()));
+        return withValues(values, replacements);
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
-    CommitAttempt withValues(Map<String, Object> values) {
+    private CommitAttempt withValues(Map<String, Object> values, Map<String, Entity<?>> known) {
         if (values.isEmpty()) {
             return this;
         }
@@ -1380,7 +1400,7 @@ public final class CommitAttempt {
             Entity<?> current = updated.get(modelId);
             MutationPlan.ResolvedModel target = target(modelId);
             if (current == null || target == null) {
-                current = graphReadEntity(modelId);
+                current = known.containsKey(modelId) ? known.get(modelId) : graphReadEntity(modelId);
                 if (current == null && value == null) {
                     continue;
                 }
@@ -1409,6 +1429,7 @@ public final class CommitAttempt {
         result.replayStorageFence = replayStorageFence;
         result.graphReadOwner = graphReadOwner;
         result.readCollector = readCollector;
+        result.deadlineReads = deadlineReads;
         result.checkReadsOnly = checkReadsOnly;
         result.selectionOwner = selectionOwner;
         result.insideCheck = insideCheck;
@@ -1432,6 +1453,13 @@ public final class CommitAttempt {
      * For this evaluation they are the stored state: they are not changes of the checked update.
      */
     Map<String, Entity<?>> localValues() { return localValues; }
+
+    private Set<String> previewed = Set.of();
+
+    /** The Models of which this context has a value that an update in memory gave them, which nobody will store. */
+    Set<String> previewed() { return previewed; }
+
+    void previewed(Set<String> modelIds) { previewed = Set.copyOf(modelIds); }
 
     void localValues(Map<String, Entity<?>> values, CommitAttempt parent) {
         if (values.isEmpty() && (parent == null || parent.localValues.isEmpty())) { return; }

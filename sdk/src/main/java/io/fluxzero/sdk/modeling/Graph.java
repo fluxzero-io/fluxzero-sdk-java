@@ -744,7 +744,10 @@ public interface Graph<T> {
     }
 
     /**
-     * Applies the update to this graph's current model and returns the resulting graph.
+     * Applies the update to this graph's current model and returns the resulting graph. Nothing is stored or published
+     * and no {@link AssertLegal} rules run. The {@code @Apply} methods see the changes that were made in this graph
+     * before. Do not use this inside an {@code @Apply} method: the update or earlier changes can have no effect there.
+     * Compute the new value there with ordinary methods of your model instead.
      * To compose domain updates in {@code @InterceptApply}, return the update payload itself.
      */
     Graph<T> apply(Object update);
@@ -870,7 +873,8 @@ public interface Graph<T> {
      * for what a check covers. The graph selects the Model, also if the update carries another ID. Like
      * {@code assertAndApply}, the check uses the current state, not an older state that this graph shows. Unlike
      * {@code assertAndApply}, it includes changes made in this graph with {@link #apply(Object)},
-     * {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored ones.
+     * {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored ones. As with
+     * {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the commit.
      * <p>
      * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the
      * update against its own value only. Rules with a Model parameter do not run in that case.

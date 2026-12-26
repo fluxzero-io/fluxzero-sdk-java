@@ -33,6 +33,7 @@ import lombok.Value;
 
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
@@ -276,10 +277,19 @@ public class DefaultEntityHelper implements EntityHelper {
 
                         //@Apply methods without matching entity parameters should be ignored if the entity is present
                         return !checkCompatibility || entity.isEmpty() || Arrays.stream(m.getParameters())
-                                .anyMatch(p -> entityParameterResolver.matches(p, entity));
+                                .anyMatch(p -> entityParameterResolver.matches(p, entity)
+                                               || receivesGraph(p, m, entityType) && ModelPreview.message(hi) != null);
                     }
                     return true;
                 }).build();
+    }
+
+    /** Not for a dynamic result: that could be a Graph, which only a commit can turn into the values of its Models. */
+    private static boolean receivesGraph(Parameter parameter, Method method, Class<?> modelType) {
+        if (method.getReturnType() == Object.class) { return false; }
+        EntityMetadata.ModelParameter model = Graph.class.isAssignableFrom(parameter.getType())
+                ? EntityMetadata.modelParameters(method).parameters().get(parameter) : null;
+        return model != null && ModelPreview.selectsRoot(model, modelType);
     }
 
     private static boolean explicitlyTargetsOtherEntity(Object payload, Entity<?> entity) {

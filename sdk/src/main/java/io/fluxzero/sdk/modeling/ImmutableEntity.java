@@ -254,7 +254,8 @@ public class ImmutableEntity<T> implements Entity<T> {
 
     @Override
     public Entity<T> apply(DeserializingMessage message) {
-        return applyTracked(message, null);
+        return root() instanceof ModelRoot<?> ? ModelPreview.apply(message, preview -> applyTracked(preview, null))
+                : applyTracked(message, null);
     }
 
     @SuppressWarnings("unchecked")
@@ -315,7 +316,7 @@ public class ImmutableEntity<T> implements Entity<T> {
             ImmutableEntity<?> member = (ImmutableEntity<?>) entity;
             Entity<?> updated = invocation != null
                     ? invocation.apply(member, () -> member.applyTracked(message, invoked, invocation))
-                    : invoked == null ? member.apply(message) : member.applyTracked(message, invoked);
+                    : member.applyTracked(message, invoked);
             if (updated != member) {
                 result = result.toBuilder().value((T) member.holder().updateOwner(result.get(), entity, updated)).build();
             }
@@ -664,6 +665,7 @@ public class ImmutableEntity<T> implements Entity<T> {
                 .ifPresent(i -> {
                     Apply apply = ReflectionUtils.getAnnotation(i.getMethod(), Apply.class).orElseThrow();
                     if (!apply.disableCompatibilityCheck()) {
+                        if (entity.isPresent()) { ModelPreview.requireOtherModels(message, entity, i.getMethod()); }
                         Object targetId = expectedTargetId(message, entity);
                         if (entity.isPresent()) {
                             log.warn("@Apply method {}#{} expected {} (id = '{}') to be empty",
