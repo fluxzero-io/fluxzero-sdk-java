@@ -238,7 +238,7 @@ public class DeserializingMessage implements HasMessage {
                 completeBatch(null);
             }
             return result;
-        } catch (RuntimeException | Error e) {
+        } catch (Throwable e) {
             current.set(previous);
             if (ownsBatch) {
                 completeBatch(e);
@@ -280,7 +280,7 @@ public class DeserializingMessage implements HasMessage {
             current.set(this);
             try {
                 action.run();
-            } catch (RuntimeException | Error failure) {
+            } catch (Throwable failure) {
                 current.remove();
                 completeBatch(failure);
                 throw failure;
