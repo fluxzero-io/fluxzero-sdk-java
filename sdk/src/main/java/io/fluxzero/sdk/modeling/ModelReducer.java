@@ -17,6 +17,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.CommitModelsResult;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
@@ -80,6 +81,7 @@ public final class ModelReducer {
     private final boolean permitsDeferredBoundary;
     private final boolean createsWithoutState;
     private volatile boolean startsUpdates;
+    private MutationPlan.TargetPlan targets;
     private final List<EmbeddedModelPlan> embedded;
     private final boolean dynamicMembers;
     private final boolean memberDependencies;
@@ -187,6 +189,11 @@ public final class ModelReducer {
 
     boolean requiresStorageBoundary() {
         return requiresStorageBoundary || startsUpdates;
+    }
+
+    /** Binds the targets of the plan that this reducer belongs to, before that plan is published. */
+    void targets(MutationPlan.TargetPlan targets) {
+        this.targets = targets;
     }
 
     /** Remembers that a handler of this payload starts other updates, so that later evaluations read current state. */
@@ -1147,6 +1154,59 @@ public final class ModelReducer {
         return selected.after();
     }
 
+    /**
+     * Retains what rebuilding a changed Model cannot derive from the update: the aliases that were selected, the Model
+     * on which the update was called, and the Models that changed a Model of another type. The changed Model does not
+     * know the latter's apply methods.
+     */
+    private Map<String, String> replayBindings(DeserializingMessage message, List<Change> changes,
+                                               CommitAttempt context) {
+        Map<String, String> result = context.aliasReplayBindings();
+        Set<Class<?>> applyOwners = null;
+        for (Change change : handlers.model().applies().isEmpty() ? List.<Change>of() : changes) {
+            if (change.handler() == null) { continue; }
+            for (MutationPlan.CompiledHandler compiled : handlers.model().applies()) {
+                EntityMetadata.HandlerMethod handler = compiled.method();
+                Class<?> owner = handler.ownerModelType();
+                Class<?> changed = changedType(change);
+                if (!handler.executable().equals(change.handler()) || owner == null
+                    || owner.isAssignableFrom(changed)) {
+                    continue;
+                }
+                if (applyOwners == null) {
+                    applyOwners = new LinkedHashSet<>();
+                    result = new LinkedHashMap<>(result);
+                }
+                applyOwners.add(owner);
+                String name = EntityMetadata.of(changed).localModelName();
+                result.merge(ModelEventMetadata.APPLY_OWNER + EntityMetadata.of(owner).localModelName(), name,
+                             (known, added) -> List.of(known.split(",")).contains(added) ? known : known + "," + added);
+            }
+        }
+        ModelPipeline.ExplicitModelTarget explicit = message.getContext(ModelPipeline.ExplicitModelTarget.class).orElse(null);
+        if (explicit != null && EntityMetadata.of(explicit.modelType()).isModel()
+            && needsSelectedModel(message, explicit, changes, applyOwners == null ? Set.of() : applyOwners)) {
+            result = new LinkedHashMap<>(result);
+            result.put(ModelEventMetadata.UPDATE_TARGET + EntityMetadata.of(explicit.modelType()).localModelName(),
+                       explicit.modelId());
+        }
+        return result;
+    }
+
+    /** Whether a rebuild of a changed Model would otherwise read other Models or run applies that did not take part. */
+    private boolean needsSelectedModel(DeserializingMessage message, ModelPipeline.ExplicitModelTarget selected,
+                                       List<Change> changes, Set<Class<?>> applyOwners) {
+        boolean othersChanged = changes.stream().anyMatch(
+                change -> change.handler() != null && !change.modelId().equals(selected.modelId()));
+        return targets.needsSelectedModel(message, selected, othersChanged)
+               || compiler != null && changes.stream().map(ModelReducer::changedType).anyMatch(
+                type -> compiler.selectionSkipsApplies(message.getPayloadClass(), type, applyOwners, selected.modelType()));
+    }
+
+    private static Class<?> changedType(Change change) {
+        return change.after() == null ? change.modelType() : change.after().getClass();
+    }
+
     private static HandlerInvoker invoker(
             MutationPlan.CompiledHandler compiledHandler,
             DeserializingMessage message,
@@ -1636,7 +1696,8 @@ public final class ModelReducer {
                             prepared.context().retainDeadlineOrigins(transitions);
                             CommitAttempt.Step step = new CommitAttempt.Step(
                                     applied == null ? current.message() : applied, transitions, -1,
-                                    prepared.context().aliasReplayBindings());
+                                    prepared.reducer().replayBindings(current.message(), transitions,
+                                                                      prepared.context()));
                             if (nested.isEmpty()) {
                                 attempt.evaluated(
                                         prepared.context().readStateIndex(),
@@ -1861,7 +1922,9 @@ public final class ModelReducer {
                                 transition.modelType());
                     }
                 }
-                steps.add(new CommitAttempt.Step(applied, transitions, -1, context.aliasReplayBindings()));
+                steps.add(new CommitAttempt.Step(applied, transitions, -1,
+                                                 resolved.reducer().replayBindings(
+                                                         current.message(), transitions, context)));
             }
             if (rebasedInputs != null) {
                 for (PendingSubstep input : rebasedInputs) { input.retainedInput().publish(input.message(), steps); }

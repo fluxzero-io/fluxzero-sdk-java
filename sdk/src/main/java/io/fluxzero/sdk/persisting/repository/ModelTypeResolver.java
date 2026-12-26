@@ -34,4 +34,9 @@ public interface ModelTypeResolver {
     default Optional<Class<?>> knownModelType(String modelName, String modelId) {
         return Optional.of(modelType(modelName, modelId));
     }
+
+    /** Looks up a Model type by the part of its logical name that follows the application's prefix. */
+    default Optional<Class<?>> knownLocalModelType(String localModelName, String modelId) {
+        return knownModelType(localModelName, modelId);
+    }
 }

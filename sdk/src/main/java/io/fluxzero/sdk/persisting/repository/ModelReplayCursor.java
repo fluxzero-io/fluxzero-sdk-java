@@ -26,6 +26,7 @@ import io.fluxzero.common.api.modeling.GetModelEventsResult;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.GetModelGraphResult;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
+import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.common.api.modeling.ModelEventPayload;
 import io.fluxzero.common.api.modeling.ModelEventStream;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
@@ -36,6 +37,7 @@ import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.modeling.ModelRelationshipQueries;
+import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.ServiceException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -77,6 +79,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
@@ -4063,7 +4066,72 @@ final class ModelReplayCursor {
             }
             MutationPlan definition = modelDefinitionCompiler.compileReplay(
                     payloadType, modelType);
-            return definition.direct() ? definition : null;
+            return definition.direct() && !hasApplyOwners(event.getMetadataValue(ModelEventMetadata.ALIAS_BINDINGS))
+                    ? definition : null;
+        }
+
+        private static boolean hasApplyOwners(String bindings) {
+            return bindings != null && bindings.contains("\"" + ModelEventMetadata.APPLY_OWNER);
+        }
+
+        private static Map<String, String> bindings(DeserializingMessage event) {
+            return JsonUtils.fromJson(event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS),
+                    factory -> factory.constructMapType(LinkedHashMap.class, String.class, String.class));
+        }
+
+        /** Selects the Model on which the update was called, if the event retained it. */
+        private DeserializingMessage withUpdateTarget(DeserializingMessage event) {
+            Map.Entry<String, String> target = updateTarget(event);
+            return target == null ? event : modelTypeResolver.knownLocalModelType(target.getKey(), target.getValue())
+                    .map(type -> MutationPlan.withTarget(event, target.getValue(), type)).orElse(event);
+        }
+
+        private Map.Entry<String, String> updateTarget(DeserializingMessage event) {
+            String encoded = event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS);
+            if (modelTypeResolver == null || encoded == null
+                || !encoded.contains("\"" + ModelEventMetadata.UPDATE_TARGET)) { return null; }
+            return bindings(event).entrySet().stream()
+                    .filter(binding -> binding.getKey().startsWith(ModelEventMetadata.UPDATE_TARGET)).findFirst()
+                    .map(binding -> Map.entry(binding.getKey().substring(ModelEventMetadata.UPDATE_TARGET.length()),
+                                              binding.getValue())).orElse(null);
+        }
+
+        /** Without the Model on which the update was called, applies can read another one or run although they did not. */
+        private void requireUpdateTarget(DeserializingMessage event, MutationPlan.ResolvedModel target,
+                                         Set<Class<?>> applyOwners) {
+            if (MutationPlan.hasTarget(event)) { return; }
+            Map.Entry<String, String> selected = updateTarget(event);
+            if (selected != null && modelDefinitionCompiler.dependsOnSelection(
+                    event.getPayloadClass(), target.modelType(), applyOwners)
+                && !EntityMetadata.of(target.modelType()).rootConfiguration().orElseThrow().ignoreUnknownEvents()) {
+                throw new EventSourcingException(
+                        "%s was applied to Model '%s', but this application does not know that Model"
+                                .formatted(event.getPayloadClass().getName(), selected.getKey()));
+            }
+        }
+
+        /** The Models of other types whose apply methods took part in this event. */
+        private Set<Class<?>> applyOwners(DeserializingMessage event, MutationPlan.ResolvedModel target) {
+            if (modelTypeResolver == null
+                || !hasApplyOwners(event.getMetadata().get(ModelEventMetadata.ALIAS_BINDINGS))) { return Set.of(); }
+            Map<String, String> bindings = bindings(event);
+            EntityMetadata metadata = EntityMetadata.of(target.modelType());
+            Set<Class<?>> result = new LinkedHashSet<>();
+            bindings.forEach((key, changed) -> {
+                if (!key.startsWith(ModelEventMetadata.APPLY_OWNER)) { return; }
+                String name = key.substring(ModelEventMetadata.APPLY_OWNER.length());
+                Optional<Class<?>> owner = modelTypeResolver.knownLocalModelType(name, target.modelId());
+                if (owner.isPresent()) {
+                    result.add(owner.get());
+                } else if (List.of(changed.split(",")).contains(metadata.localModelName())
+                           && !metadata.rootConfiguration().orElseThrow().ignoreUnknownEvents()) {
+                    // Other applies may still run, so rebuilding without this one could silently lose its change.
+                    throw new EventSourcingException(
+                            "Model '%s' declares an @Apply for %s that may have changed %s, but this application does not know that Model"
+                                    .formatted(name, event.getPayloadClass().getName(), target.modelType().getName()));
+                }
+            });
+            return result;
         }
 
         private Entity<?> viewAt(
@@ -4583,8 +4651,10 @@ final class ModelReplayCursor {
                     .map(event -> {
                         Class<?> payloadType =
                                 event.getPayloadClass();
+                        Set<Class<?>> applyOwners = applyOwners(event, target);
+                        requireUpdateTarget(event, target, applyOwners);
                         MutationPlan definition = modelDefinitionCompiler.compileReplay(
-                                payloadType, target.modelType());
+                                payloadType, target.modelType(), applyOwners);
                         return new PreparedReplay(
                                 event,
                                 definition,
@@ -4610,8 +4680,8 @@ final class ModelReplayCursor {
                         membership, replayStorageFence)
                         .withAliasSelections(CommitAttempt.retainedAliasSelections(event));
                 DeserializingMessage replayEvent = definition.direct()
-                        ? event : new DeserializingMessage(
-                                event.toMessage(), EVENT, null, serializer);
+                        ? event : MutationPlan.withTargetOf(event, new DeserializingMessage(
+                                event.toMessage(), EVENT, null, serializer));
                 if (!definition.requiresReplayDependencies()) {
                     return ModelReducer.replay(definition, replayEvent, context, target.modelId());
                 }
@@ -4719,6 +4789,7 @@ final class ModelReplayCursor {
                                     Stream.of(storedEvent.event()), EVENT,
                                     ignoreUnknown ? UnknownTypeStrategy.IGNORE : UnknownTypeStrategy.FAIL)
                             .map(replayRestoration)
+                            .map(this::withUpdateTarget)
                             .toList());
         }
 

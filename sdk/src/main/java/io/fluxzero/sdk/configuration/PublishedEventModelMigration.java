@@ -62,6 +62,10 @@ import static io.fluxzero.sdk.tracking.ConsumerHandlingMode.SYNC;
  * entity and its replacement Model use the same fully qualified class name, they cannot coexist in one classloader;
  * the migration application must then be built from the new Model classes while the old application keeps running in
  * its own process.</p>
+ *
+ * <p>The original events are not changed, so they cannot retain what only the migration knows. Give a Model that changes
+ * during the migration an {@code @Apply} for the event on that Model or on the event itself: one that another Model
+ * declares is not found when the changed Model is rebuilt.</p>
  */
 @Slf4j
 public final class PublishedEventModelMigration implements AutoCloseable {
