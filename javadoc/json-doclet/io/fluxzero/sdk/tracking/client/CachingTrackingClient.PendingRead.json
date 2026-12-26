@@ -3,7 +3,7 @@
   "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient$PendingRead",
   "packageName" : "io.fluxzero.sdk.tracking.client",
   "kind" : "class",
-  "modifiers" : [ "final", "private", "static" ],
+  "modifiers" : [ "final", "private" ],
   "annotations" : [ ],
   "documentation" : null,
   "typeParameters" : [ ],
@@ -41,6 +41,14 @@
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
+  }, {
+    "name" : "waiting",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient$PendingRead.waiting",
+    "type" : "boolean",
+    "modifiers" : [ "private", "volatile" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "PendingRead",
@@ -64,6 +72,17 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "checkActive",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient$PendingRead#checkActive",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ "java.lang.InterruptedException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "terminate",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient$PendingRead#terminate",
     "returnType" : "void",

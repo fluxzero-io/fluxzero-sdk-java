@@ -63,7 +63,7 @@
   }, {
     "name" : "pendingReads",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient.pendingReads",
-    "type" : "java.util.Map<java.util.concurrent.CompletableFuture<io.fluxzero.common.api.tracking.MessageBatch>,io.fluxzero.sdk.tracking.client.CachingTrackingClient.PendingRead>",
+    "type" : "java.util.Map<java.util.concurrent.CompletableFuture<?>,io.fluxzero.sdk.tracking.client.CachingTrackingClient.PendingRead>",
     "modifiers" : [ "final", "private" ],
     "annotations" : [ ],
     "documentation" : null,
@@ -122,6 +122,22 @@
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "awaitRemote",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#awaitRemote",
+    "returnType" : "T",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "request",
+      "type" : "java.util.concurrent.CompletableFuture<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.lang.InterruptedException", "java.util.concurrent.ExecutionException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "cacheNewMessages",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#cacheNewMessages",
     "returnType" : "void",
@@ -302,6 +318,42 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "doWaitForCachedBatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#doWaitForCachedBatch",
+    "returnType" : "io.fluxzero.common.api.tracking.MessageBatch",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "config",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "minIndex",
+      "type" : "long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "claim",
+      "type" : "io.fluxzero.common.api.tracking.ClaimSegmentResult",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "deadline",
+      "type" : "java.time.Instant",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "pending",
+      "type" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient.PendingRead",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ "java.lang.InterruptedException" ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "filterMessages",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#filterMessages",
     "returnType" : "java.util.List<io.fluxzero.common.api.SerializedMessage>",
@@ -352,6 +404,22 @@
     }, {
       "name" : "config",
       "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "finishRead",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#finishRead",
+    "returnType" : "void",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "settled",
+      "type" : "java.util.concurrent.CompletableFuture<java.lang.Void>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -497,6 +565,38 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "readAndWait",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#readAndWait",
+    "returnType" : "io.fluxzero.common.api.tracking.MessageBatch",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    }, {
+      "annotationType" : "lombok.SneakyThrows",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "trackerId",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "lastIndex",
+      "type" : "java.lang.Long",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "config",
+      "type" : "io.fluxzero.sdk.tracking.ConsumerConfiguration",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " The blocking caller already owns a thread. Once the remote claim settles, use it for the local\n scan and any wait. Preserve the asynchronous extension points of subclasses.\n"
   }, {
     "name" : "readBatch",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient#readBatch",
@@ -791,7 +891,7 @@
     "name" : "PendingRead",
     "qualifiedName" : "io.fluxzero.sdk.tracking.client.CachingTrackingClient$PendingRead",
     "kind" : "class",
-    "modifiers" : [ "final", "private", "static" ],
+    "modifiers" : [ "final", "private" ],
     "annotations" : [ ]
   } ]
 }
