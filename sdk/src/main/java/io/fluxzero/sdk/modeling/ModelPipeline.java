@@ -619,7 +619,11 @@ final class ModelPipeline {
      */
     private Long missedCommit(CommitAttempt attempt, Throwable failure) {
         boolean nested = attempt.nestedCheckFailed();
-        if (!ModelBatchScope.canReevaluate(failure)) { return null; }
+        // A document has no earlier versions, so its loss is terminal if the storage gave the boundary to read at. A
+        // boundary of the cache or of an earlier conflict can be older than the update itself; this checks that below.
+        boolean lostDocument = io.fluxzero.common.ObjectUtils.unwrapException(failure) instanceof ModelCommitConflictException conflict
+                               && conflict.getReadConflict() != null;
+        if (!lostDocument && !ModelBatchScope.canReevaluate(failure)) { return null; }
         // Only the initial state can be stale here: its boundary is verified before any other Model is read.
         if (attempt.defersBoundary()) { return nested ? attempt.changedInitialState() : null; }
         if (!(attempt.readResolver() instanceof CommitLoader loader) || loader.provisionalBoundary == null) {
@@ -629,7 +633,7 @@ final class ModelPipeline {
         Set<String> reads = new LinkedHashSet<>(loader.commitEntities.keySet());
         reads.addAll(attempt.graphReadIds());
         // A Model that already moved past the boundary fails before its read is recorded.
-        boolean selected = failure instanceof CommitAttempt.ReadBoundaryConflict || attempt.readMoved()
+        boolean selected = lostDocument || failure instanceof CommitAttempt.ReadBoundaryConflict || attempt.readMoved()
                            || repository.readMoved(failure) || attempt.selectedModelsBeyond(initial);
         if (initial != null && !selected && !nested && reads.stream().allMatch(id -> initial.target(id) != null
                 || initial.ancestorReads() != null && initial.ancestorReads().modelTypes().containsKey(id))) {
