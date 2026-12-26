@@ -61,6 +61,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -1422,9 +1423,19 @@ final class ModelPipeline {
 
     private record MigrationCascade(boolean enabled) {}
 
+    private final AtomicBoolean warnedAboutMigrationCascade = new AtomicBoolean();
+
     private CommitAttempt expandMigrationDeletes(DeserializingMessage message, CommitAttempt evaluation) {
-        return message.getContext(MigrationCascade.class).orElseThrow().enabled()
-                ? expandCascadeDeletes(evaluation) : evaluation;
+        if (message.getContext(MigrationCascade.class).orElseThrow().enabled()) {
+            return expandCascadeDeletes(evaluation);
+        }
+        if (evaluation.transitions().stream().anyMatch(change -> change.after() == null)
+            && !warnedAboutMigrationCascade.getAndSet(true)) {
+            log.warn("The connected Runtime does not support cascading deletions while published events are migrated. "
+                     + "Children of a Model that is deleted by a migrated event are kept, also if their @Parent has "
+                     + "deleteOnParentDeletion = true. Upgrade the Runtime and rebuild the target to delete them.");
+        }
+        return evaluation;
     }
 
     private CommitAttempt expandCascadeDeletes(
