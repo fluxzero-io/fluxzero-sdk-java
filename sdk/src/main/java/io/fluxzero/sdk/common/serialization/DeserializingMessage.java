@@ -220,7 +220,7 @@ public class DeserializingMessage implements HasMessage {
                 completeBatch(null);
             }
             return result;
-        } catch (RuntimeException | Error e) {
+        } catch (Throwable e) {
             current.set(previous);
             if (ownsBatch) {
                 completeBatch(e);
