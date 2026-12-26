@@ -712,9 +712,11 @@ public interface Fluxzero extends AutoCloseable {
      * @param target explicitly selected model graph
      * @param update update payload or message to assert and apply
      * @return the freshly loaded graph after the durable commit
+     * @throws UnsupportedOperationException if the graph was loaded from another namespace than that of the application
      */
     static <T> Graph<T> assertAndApply(Graph<T> target, Object update) {
         Objects.requireNonNull(target, "target");
+        io.fluxzero.sdk.modeling.Graphs.requireOwnNamespace(target);
         String repositoryId = target.id().toString();
         awaitModelCommit(get().executeModelCommit(
                 modelMessage(update), repositoryId, target.type()));
@@ -730,6 +732,7 @@ public interface Fluxzero extends AutoCloseable {
     static <T> Graph<T> assertAndApply(
             Graph<T> target, Object update, Metadata metadata) {
         Objects.requireNonNull(target, "target");
+        io.fluxzero.sdk.modeling.Graphs.requireOwnNamespace(target);
         String repositoryId = target.id().toString();
         Message message = modelMessage(update);
         awaitModelCommit(get().executeModelCommit(

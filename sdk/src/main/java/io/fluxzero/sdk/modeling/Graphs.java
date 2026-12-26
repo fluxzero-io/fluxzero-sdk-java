@@ -666,8 +666,21 @@ public final class Graphs {
         return graph instanceof GraphView<?> view ? view.state().localValues() : Map.of();
     }
 
+    /** Refuses to write a Graph of another namespace: its changes would end up in that of the application. */
+    public static void requireOwnNamespace(Graph<?> graph) {
+        if (graph instanceof GraphView<?> view && view.state().repository() instanceof DefaultModelRepository repository
+            && Fluxzero.getOptionally().map(Fluxzero::modelRepository).orElse(null)
+                    instanceof DefaultModelRepository own && !repository.sharesReadContext(own)) {
+            throw new UnsupportedOperationException(
+                    "%s '%s' was loaded from another namespace than the one in which this application stores its Models"
+                            .formatted(graph.type().getSimpleName(), graph.id()));
+        }
+    }
+
     static List<GraphMutation> stagedChanges(Graph<?> graph) {
-        return graph instanceof GraphView<?> view ? List.copyOf(view.state().stagedChanges().values()) : List.of();
+        if (!(graph instanceof GraphView<?> view) || view.state().stagedChanges().isEmpty()) { return List.of(); }
+        requireOwnNamespace(graph);
+        return List.copyOf(view.state().stagedChanges().values());
     }
 
     /** Returns a lazy view whose values are transformed independently on first access. */

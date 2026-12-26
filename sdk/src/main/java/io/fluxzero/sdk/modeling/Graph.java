@@ -839,7 +839,10 @@ public interface Graph<T> {
         return update(ignored -> null);
     }
 
-    /** Explicitly commits staged changes. Normal handler processing commits automatically. */
+    /**
+     * Explicitly commits staged changes. Normal handler processing commits automatically. Changes to a graph that was
+     * loaded from another namespace than that of the application cannot be committed.
+     */
     Graph<T> commit();
 
     /**

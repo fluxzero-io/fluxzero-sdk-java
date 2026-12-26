@@ -331,7 +331,11 @@ class ModelPreviewTest {
             Graph<Tag> tag = Graphs.lazy("tag", Tag.class, red).update(value -> new Tag("tag", "box", 4));
             assertRefused(ModelErrors.notFound().getMessage(), () -> tag.apply(new AppendOther("tag", "box", 2)));
             assertNull(tag.apply(new ReplaceIfParentIsMissing("tag")).get());
-        }).expectSuccessfulResult();
+            // The application stores its Models in its own namespace.
+            assertThrows(UnsupportedOperationException.class, tag::commit);
+            assertThrows(UnsupportedOperationException.class, () -> tag.assertAndApply(new AddTag("tag", "box", 4)));
+            assertThrows(UnsupportedOperationException.class, () -> Fluxzero.assertAndApply(tag));
+        }).expectSuccessfulResult().expectNoEvents();
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
