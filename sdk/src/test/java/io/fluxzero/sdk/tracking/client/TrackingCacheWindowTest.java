@@ -43,6 +43,20 @@ class TrackingCacheWindowTest {
             .name("reader").maxWaitDuration(Duration.ZERO).build();
 
     @Test
+    void returnsTheFirstAvailablePartialBatchWithoutRescanningForMore() throws Exception {
+        try (var source = new Source(); var client = new Window(source, 4)) {
+            var anchor = message("anchor");
+            var next = message("next");
+            client.startAndAppend(anchor, next);
+            var batch = client.read("reader", anchor.getIndex(),
+                                    config.toBuilder().maxWaitDuration(Duration.ofSeconds(3)).build()).get(2, SECONDS);
+            assertEquals(List.of(next), batch.getMessages());
+            assertEquals(1, client.nonEmptyScans.get());
+            assertEquals(0, source.reads.get());
+        }
+    }
+
+    @Test
     void evictionDuringLocalWaitReadsTheWholeIntervalFromTheDelegate() throws Exception {
         try (var source = new Source(); var client = new Window(source, 2)) {
             var anchor = message("anchor");
@@ -109,6 +123,7 @@ class TrackingCacheWindowTest {
 
     private static class Window extends CachingTrackingClient {
         final Source source;
+        final AtomicInteger nonEmptyScans = new AtomicInteger();
         final CountDownLatch waiting = new CountDownLatch(1);
         final LinkedBlockingQueue<Long> filled = new LinkedBlockingQueue<>();
 
@@ -141,6 +156,8 @@ class TrackingCacheWindowTest {
             var result = super.getMessageBatch(config, minIndex, claim);
             if (result.isEmpty()) {
                 waiting.countDown();
+            } else {
+                nonEmptyScans.incrementAndGet();
             }
             // A protected override may copy the batch before returning it.
             return result.withMessages(new ArrayList<>(result.getMessages()));
