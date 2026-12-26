@@ -20,6 +20,7 @@ import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.search.GetDocument;
 import io.fluxzero.common.api.search.GetModelMigrations;
@@ -241,6 +242,42 @@ public abstract class PublishedEventModelMigrationContract {
         } finally {
             Arrays.stream(clients).distinct().forEach(Client::shutDown);
         }
+    }
+
+    @Test
+    void aMigratedModelKeepsWhatItTookFromAnotherModel() throws Exception {
+        Client[] clients = clients("migrated-outcome-" + UUID.randomUUID());
+        var serializer = new JacksonSerializer();
+        Class<?>[] models = {Rate.class, Price.class};
+        try {
+            append(clients[0], serializer, new SetRate("rate", 2));
+            long last = append(clients[0], serializer, new SetPrice("price", "rate", 10));
+            try (var migration = PublishedEventModelMigration.builder().name("migrated-outcome")
+                    .client(new BorrowedClient(clients[0])).modelTypes(models).build()) {
+                migration.replay();
+                awaitBoundary(clients[0], migration.name(), last);
+            }
+            try (var reader = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                    .build(new BorrowedClient(clients[1]))) {
+                reader.registerHandlers(models);
+                // Without its history the rate cannot be read again when the price is rebuilt.
+                reader.modelRepository().deleteModel("rate", ModelDeletionCascade.NONE).join();
+                assertEquals(20, reader.modelRepository().load("price", Price.class).get().total());
+            }
+        } finally {
+            Arrays.stream(clients).distinct().forEach(Client::shutDown);
+        }
+    }
+
+    @Model(name = "MigrationRate", searchable = false)
+    public record Rate(@EntityId String rateId, int factor) { }
+    @Model(name = "MigrationPrice", searchable = false)
+    public record Price(@EntityId String priceId, int total) { }
+    public record SetRate(String rateId, int factor) {
+        @Apply Rate apply(@Nullable Rate previous) { return new Rate(rateId, factor); }
+    }
+    public record SetPrice(String priceId, String rateId, int amount) {
+        @Apply Price apply(@Nullable Price previous, Rate rate) { return new Price(priceId, amount * rate.factor()); }
     }
 
     private static void assertHistoricalDeletion(
