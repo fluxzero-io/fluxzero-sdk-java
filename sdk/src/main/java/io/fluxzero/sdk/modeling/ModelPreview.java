@@ -174,6 +174,7 @@ final class ModelPreview {
             CommitAttempt context = complete ? create(active.readStateIndex(), resolution, changed)
                     : active.readResolver().resolveModels(resolution, active.readStateIndex(), values(visible));
             context = context.withEntities(visible);
+            context.previewed(changed.keySet());
             context.joinReads(active);
             return context;
         }

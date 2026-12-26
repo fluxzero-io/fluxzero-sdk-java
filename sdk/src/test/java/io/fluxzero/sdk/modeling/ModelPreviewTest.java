@@ -222,6 +222,23 @@ class ModelPreviewTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
+    void whatWasTriedInMemoryIsNotTakenForTheStoredValue(boolean async) {
+        List<Consumer<Graph<Box>>> previews = List.of(
+                box -> box.apply(new Append("box", 2)).get(), box -> box.update(value -> new Box("box", 12)).get(),
+                box -> box.apply(new AppendToGraph("box", 5)).apply(new AppendToGraph("box", 2)).get());
+        for (Consumer<Graph<Box>> preview : previews) {
+            for (Object command : List.of(new ReplaceAfterRule("box", 12), new ReplaceInApply("box", 12))) {
+                if (command instanceof ReplaceInApply && preview == previews.getLast()) { continue; }
+                fixture(async);
+                action = () -> preview.accept(graph("box"));
+                execute(command);
+                assertEquals(12, stored("box"));
+                fixture.getFluxzero().close();
+            }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
     void anAfterHandlerRuleCanTryAnUpdateOnAModelThatAnotherPartChanged(boolean async) {
         fixture(async);
         action = () -> {
@@ -249,6 +266,14 @@ class ModelPreviewTest {
             verify(storage, never()).getModelGraph(any());
             verify(storage, never()).getModelEvents(any());
         }).expectSuccessfulResult();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aModelThatWasReadInMemoryKeepsItsRevision(boolean async) {
+        fixture(async);
+        action = () -> tag().apply(new AppendThroughGraphAndOther("tag", "other", 2)).get();
+        execute(new AppendAndReplace("box", 7, 12));
+        assertEquals(12, stored("box"));
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -412,6 +437,21 @@ class ModelPreviewTest {
     }
     record ReplaceIfParentIsMissing(String tagId) {
         @Apply Tag apply(Graph<Tag> tag) { return tag.parent(Box.class).filter(Graph::isPresent).isPresent() ? tag.get() : null; }
+    }
+    record AppendAndReplace(String boxId, int digit, int number) {
+        @InterceptApply List<?> split() {
+            return List.of(new Append(boxId, digit), new ReplaceAfterRule(boxId, number));
+        }
+    }
+    record ReplaceAfterRule(String id, int number) {
+        @AssertLegal void check() { runAction(); }
+        @Apply List<Box> apply() { return List.of(new Box(id, number)); }
+    }
+    record ReplaceInApply(String id, int number) {
+        @Apply List<Box> apply() {
+            if (!Entity.isLoading()) { runAction(); }
+            return List.of(new Box(id, number));
+        }
     }
 
     static volatile List<Integer> deadlineNumbers;
