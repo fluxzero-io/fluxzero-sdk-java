@@ -45,10 +45,27 @@ public final class ModelEventMetadata {
      * Canonical Model references observed by this substep, encoded as a JSON string map. Property-qualified entries hold
      * the Model that an alias property selected. Entries that start with {@code $alias:} hold the Model that a lookup in
      * an {@code @Apply} method, or one of its Model parameters, selected through an alias, or an empty id if it found
-     * nothing. They end with a 16-bit hash of the lookup, never with the looked-up value. Readers ignore entries they do
+     * nothing. They end with a 16-bit hash of the lookup, never with the looked-up value. Entries that start with
+     * {@link #APPLY_OWNER} name another Model whose {@code @Apply} method changed Models in this substep, and an entry
+     * that starts with {@link #UPDATE_TARGET} the Model on which the update was called. Readers ignore entries they do
      * not know.
      */
     public static final String ALIAS_BINDINGS = "$modelAliasBindings";
+
+    /**
+     * Starts an entry of {@link #ALIAS_BINDINGS} for a Model whose {@code @Apply} method changed Models of another type.
+     * Its logical type name follows; the value lists those of the changed Models, separated by commas. These names omit
+     * the application's prefix. Rebuilding the changed Models needs the entry to find that method.
+     */
+    public static final String APPLY_OWNER = "$apply:";
+
+    /**
+     * Starts the entry of {@link #ALIAS_BINDINGS} for an update that was called on one selected Model. The logical type
+     * name of that Model follows, without the application's prefix; the value is its id. The entry is present only if
+     * rebuilding a changed Model needs it: the update does not identify the selected Model itself, or some of its
+     * {@code @Apply} methods did not take part because they do not concern that Model.
+     */
+    public static final String UPDATE_TARGET = "$target:";
 
     /**
      * Comma-separated internal cascade substeps caused by this event. Complete Graph-change handlers observe their

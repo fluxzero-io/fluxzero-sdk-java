@@ -767,8 +767,9 @@ public interface Graph<T> {
     /**
      * Updates the current value directly. When returned by an apply interceptor, the staged update joins that
      * interceptor's atomic model commit and is replayed against fresh state after an accepted conflict. The operator
-     * must therefore be deterministic and free of external side effects. Return a domain update payload from the
-     * interceptor when its apply handler should govern event publication.
+     * must therefore be deterministic and free of external side effects. If the operator starts updates with
+     * {@link Fluxzero#assertAndApply(Object)}, only its first run does so; a replay does not start them again.
+     * Return a domain update payload from the interceptor when its apply handler should govern event publication.
      */
     Graph<T> update(UnaryOperator<T> update);
 

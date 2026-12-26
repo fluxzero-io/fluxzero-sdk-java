@@ -101,6 +101,11 @@ Put checks in an `@AssertLegal` rule, not in the `@Apply` method. If an `@Apply`
 `Fluxzero.assertLegal(...)` or `graph.assertLegal(...)`, the check runs only for the live update. A rebuild skips it,
 because the update was accepted before. So do not catch its error to choose the new state: a rebuild would choose differently.
 
+An `@Apply` method can start another update with `Fluxzero.assertAndApply(...)`. That update joins the same commit: it is
+checked and applied after the method returns, and a refusal refuses both. It has its own event, so a rebuild does not
+start it again. [Returning several updates](#split-an-update-into-several) from `@InterceptApply` does the same more
+visibly. An update that a rule or interceptor starts itself is a separate commit, which stays if the first is refused.
+
 Your own interceptors and other hooks can check this scope too: `Graph.isApplying()` is `true` while a Model's
 `@Apply` method runs, and `Graph.isLoading()` while a Model that is not cached is rebuilt from its stored events.
 
@@ -714,6 +719,10 @@ A collection or dynamically typed Model result may also create an identity alrea
 Model parameter in an assertion or interceptor. That read retains its absence or deletion revision for conflict
 checking; a concurrent creation cannot be blindly overwritten. Reading an existing Model in an assertion or
 interceptor alone does not make it writable. Existing results still need a resolved write target or a tracked Graph read.
+
+An `@Apply` that a Model declares can return Models of another type too. The stored event then names the declaring Model,
+and rebuilding one of the changed Models runs that method again. An application that rebuilds them therefore needs the
+declaring Model too, and an SDK version that supports this.
 
 ### Delete several Models
 

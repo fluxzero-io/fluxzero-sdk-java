@@ -175,12 +175,41 @@ final class ModelPipeline {
         if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         requireNoAtomicCallback();
         requireReplayableGraph(update);
+        CompletableFuture<Void> joined = joinActiveEvaluation(update, null);
+        if (joined != null) { return joined; }
         // The mutation may read a newer state than a current Graph that was shared earlier in this message.
         repository.endCurrentGraphSharing();
         if (update.getPayload() instanceof AtomicGraphUpdate<?> operation) {
             return atomicGraphUpdate(operation, update);
         }
         return assertAndApply(update, null, -1);
+    }
+
+    /**
+     * Adds an update that an {@code @Apply} method starts to the evaluation that runs it. As a separate commit it would
+     * stay when the evaluated update is refused, be repeated when that is retried, conflict with what that read, and be
+     * stored by a check.
+     *
+     * @return null if the update is not started by an {@code @Apply} method, and is a commit of its own
+     */
+    private CompletableFuture<Void> joinActiveEvaluation(Message update, ExplicitModelTarget target) {
+        CommitAttempt.NestedUpdates updates = CommitAttempt.nestedUpdates(repository);
+        if (updates == null) { return null; }
+        if (updates.purpose() == CommitAttempt.NestedUpdates.Purpose.REPLAY) { return COMPLETED_VOID; }
+        try {
+            assertValid(update);
+            DeserializingMessage message = Commit.EventCause.mark(
+                    new DeserializingMessage(update, MessageType.COMMAND, serializer));
+            if (target != null) { message.putContext(ExplicitModelTarget.class, target); }
+            // An apply that a rule runs after the substeps of a check cannot add one: it is checked right away.
+            if (!updates.add(message)) {
+                ModelReducer.assertWithin(message, CommitAttempt.currentReadContext(repository));
+            }
+            return COMPLETED_VOID;
+        } catch (Throwable failure) {
+            if (!updates.refuse(failure)) { throw failure; }
+            return CompletableFuture.failedFuture(failure);
+        }
     }
 
     private void requireReplayableGraph(Message update) {
@@ -266,6 +295,8 @@ final class ModelPipeline {
         requireReplayableGraph(update);
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(modelType, "modelType");
+        CompletableFuture<Void> joined = joinActiveEvaluation(update, new ExplicitModelTarget(modelId, modelType));
+        if (joined != null) { return joined; }
         try {
             assertValid(update);
         } catch (Throwable failure) {
@@ -292,6 +323,10 @@ final class ModelPipeline {
         messages.forEach(this::requireReplayableGraph);
         if (messages.isEmpty()) {
             return COMPLETED_VOID;
+        }
+        if (CommitAttempt.ownsNestedUpdates(repository)) {
+            return CompletableFuture.allOf(messages.stream().map(update -> joinActiveEvaluation(update, null))
+                                                   .toArray(CompletableFuture[]::new));
         }
         ModelCommitBatchingClient.ModelCommitBatch transportBatch =
                 repositoryCommit.beginReadyBatch();
@@ -439,6 +474,10 @@ final class ModelPipeline {
         try {
             requireNoAtomicCallback();
             Objects.requireNonNull(event, "event");
+            CommitAttempt.NestedUpdates updates = CommitAttempt.nestedUpdates(repository);
+            if (updates != null && updates.purpose() != CommitAttempt.NestedUpdates.Purpose.COMMIT) {
+                return COMPLETED_VOID; // A check or replay stores nothing.
+            }
             DeserializingMessage message = new DeserializingMessage(event, MessageType.EVENT, serializer);
             return execute(new ExecutionRequest(message, null, -1, Mode.REPLAY), null)
                     .thenApply(ignored -> null);
@@ -479,6 +518,7 @@ final class ModelPipeline {
             ModelCommitPolicy policy,
             ModelBatchScope.CommitCoordination preparedEntry,
             ProtectedCommand protection) {
+        CommitAttempt.noteOtherCommit(repository);
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, request.message(), policy, batchLifecycle)
                 : preparedEntry;
@@ -589,7 +629,8 @@ final class ModelPipeline {
         try {
             return evaluateOnce(request, attempt, retry, batched);
         } catch (Throwable failure) {
-            if (requested == EagerReadBoundary.STORAGE || missedCommit(attempt, failure) == null) { throw failure; }
+            if (requested == EagerReadBoundary.STORAGE || !(failure instanceof CommitAttempt.StaleNestedUpdate)
+                && missedCommit(attempt, failure) == null) { throw failure; }
             // Nothing was staged or submitted: decide on the current state whether the update is really refused.
             restoreContext(message, original);
             message.putContext(EagerReadBoundary.class, EagerReadBoundary.STORAGE);
@@ -1456,6 +1497,8 @@ final class ModelPipeline {
         private boolean requiresStorageBoundary;
         /** The boundary of this evaluation when it can precede commits that had already completed. */
         private Long provisionalBoundary;
+        /** Whether the cache supplied the provisional boundary, instead of an earlier conflict. */
+        private boolean cachedBoundary;
         /** The first context at the provisional boundary. */
         private CommitAttempt initial;
         private boolean assertionsOnly;
@@ -1469,6 +1512,28 @@ final class ModelPipeline {
 
         private record AncestorPlan(List<MutationPlan.ResolvedModel> targets,
                                     ModelAncestorResolver.AncestorReads reads) {
+        }
+
+        @Override
+        public long nestedBoundary(long readStateIndex, boolean startedOtherCommits) {
+            if (deferredContext != null) {
+                deferredContext.ensureReadBoundary();
+                return deferredContext.readStateIndex();
+            }
+            if (cachedBoundary && !startedOtherCommits && mayHaveMissedCommits()) {
+                throw new CommitAttempt.StaleNestedUpdate();
+            }
+            return readStateIndex;
+        }
+
+        private boolean mayHaveMissedCommits() {
+            try {
+                TrackModelUpdatesResult missed = eventStoreClient.trackModelUpdates(
+                        new TrackModelUpdates(provisionalBoundary, 1, 0L)).join();
+                return !missed.getUpdates().isEmpty() || missed.getLastStateIndex() < missed.getCurrentStateIndex();
+            } catch (RuntimeException unavailable) {
+                return true;
+            }
         }
 
         private CommitLoader(Long pinnedStateIndex) {
@@ -1907,6 +1972,7 @@ final class ModelPipeline {
 
         private void provisional(CommitAttempt context) {
             initial = context;
+            cachedBoundary = true;
             provisionalBoundary = context.readStateIndex();
         }
 
