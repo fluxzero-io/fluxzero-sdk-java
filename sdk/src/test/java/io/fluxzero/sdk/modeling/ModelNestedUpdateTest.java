@@ -106,7 +106,7 @@ class ModelNestedUpdateTest {
             assertThrows(IllegalCommandException.class,
                          () -> account.assertLegal(new Transfer("a", "closed", 10, Start.UPDATE)));
             assertThrows(IllegalCommandException.class,
-                         () -> account.apply(new Close("a")).assertLegal(new Transfer("a", "a", 10, Start.UPDATE)));
+                         () -> account.stageChanges().apply(new Close("a")).assertLegal(new Transfer("a", "a", 10, Start.UPDATE)));
         }).expectNoErrors().expectNoEvents().expectThat(fc -> assertStored(100, 100));
     }
 
@@ -123,6 +123,17 @@ class ModelNestedUpdateTest {
         Transfer transfer = new Transfer("a", "a", 10, Start.UPDATE);
         fixture(false).whenCommand(transfer).expectOnlyEvents(transfer, new Deposit("a", 10))
                 .expectThat(fc -> assertStored(100, 100));
+    }
+
+    /** A rebuild must not read the Model that it is rebuilding. */
+    @Test
+    void aModelCanBeRebuiltAfterItsApplyUsedTheResultOfANestedUpdate() {
+        fixture(false).givenCommands(new DepositAndRead("a"))
+                .whenExecuting(fc -> {
+                    Account live = Fluxzero.loadModel("a", Account.class).get();
+                    fc.cache().clear();
+                    assertEquals(live, Fluxzero.loadModel("a", Account.class).get());
+                }).expectSuccessfulResult().expectNoErrors();
     }
 
     @Test
@@ -542,6 +553,14 @@ class ModelNestedUpdateTest {
                 }
             }
             return account.add(1);
+        }
+    }
+
+    record DepositAndRead(String accountId) {
+        @Apply
+        Account apply(Account account) {
+            return account.add(Fluxzero.loadGraph(accountId, Account.class)
+                                       .assertAndApply(new Deposit(accountId, 5)).get().balance());
         }
     }
 

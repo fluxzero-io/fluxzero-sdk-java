@@ -49,6 +49,24 @@ record GraphMutation(
                 current -> addition.replay.apply(replay.apply(current)));
     }
 
+    /** This change as one that creates the Model, which is refused when the Model exists by then. */
+    GraphMutation creating() {
+        return new GraphMutation(modelId, modelType, expectedStateIndex, readStateIndex, true, preview, current -> {
+            if (current.isPresent()) { throw ModelErrors.ALREADY_EXISTS_EXCEPTION; }
+            return replay.apply(current);
+        });
+    }
+
+    /** This change with a known result, which holds as long as the Model has the value from which it was computed. */
+    GraphMutation withResult(Object before, Object after) {
+        return new GraphMutation(modelId, modelType, expectedStateIndex, readStateIndex, initiallyAbsent, preview,
+                                 current -> Objects.equals(current.get(), before)
+                                         ? ((Entity<?>) current).update(ignored -> result(after)) : replay.apply(current));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T result(Object value) { return (T) value; }
+
     /** Reevaluate the original intent at the retry boundary without losing its absence precondition. */
     GraphMutation forRetry(CommitModelsResult conflict) {
         return new GraphMutation(modelId, modelType, null, null, initiallyAbsent, null, current -> {

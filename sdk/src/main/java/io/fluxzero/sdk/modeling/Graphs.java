@@ -286,6 +286,19 @@ public final class Graphs {
         return GraphState.identity(repositoryId, repositoryId, true, modelType, repository).root();
     }
 
+    /**
+     * Creates a Graph of a Model after a commit that the caller waited for. It is lazy, and shows that commit also in the
+     * handler of an event, where other loads show the state right after that event. An evaluation or rebuild that makes
+     * the change sees its own state instead.
+     */
+    public static <T> Graph<T> committed(String repositoryId, Class<T> modelType, ModelRepository repository) {
+        Graph<T> mutation = inMutation(repositoryId, repositoryId, true, modelType, repository);
+        if (mutation != null) { return mutation; }
+        return repository instanceof DefaultModelRepository standard && standard.readsHandledState()
+                ? GraphState.current(repositoryId, modelType, repository).root()
+                : lazyRepositoryId(repositoryId, modelType, repository);
+    }
+
     static <T> Graph<T> current(String repositoryId, Class<T> modelType, ModelRepository repository) {
         Graph<T> mutation = inMutation(repositoryId, repositoryId, true, modelType, repository);
         if (mutation != null) { return mutation; }
@@ -755,8 +768,12 @@ public final class Graphs {
         return graph instanceof GraphView<?> view ? view.state().localValues() : Map.of();
     }
 
-    /** Refuses to write a Graph of another namespace: its changes would end up in that of the application. */
+    /**
+     * Refuses to write a Graph of another namespace: its changes would end up in that of the application. Also refuses
+     * a Graph whose changes are staged: a separate commit would not include these.
+     */
     public static void requireOwnNamespace(Graph<?> graph) {
+        requireNotStaged(graph);
         if (graph instanceof GraphView<?> view && view.state().repository() instanceof DefaultModelRepository repository
             && Fluxzero.getOptionally().map(Fluxzero::modelRepository).orElse(null)
                     instanceof DefaultModelRepository own && !repository.sharesReadContext(own)) {
@@ -766,7 +783,16 @@ public final class Graphs {
         }
     }
 
+    static void requireNotStaged(Object value) {
+        if (value instanceof StagedGraph<?>) {
+            throw new IllegalStateException(
+                    "This Graph collects its changes since stageChanges(). Change it with its own methods, and store all "
+                    + "of its changes with commit().");
+        }
+    }
+
     static List<GraphMutation> stagedChanges(Graph<?> graph) {
+        requireNotStaged(graph);
         if (!(graph instanceof GraphView<?> view) || view.state().stagedChanges().isEmpty()) { return List.of(); }
         requireOwnNamespace(graph);
         return List.copyOf(view.state().stagedChanges().values());
@@ -789,6 +815,14 @@ public final class Graphs {
         GraphView<T> source = adapt(graph);
         return source.context().remapPaths(
                 path -> path == null ? null : overrides.getOrDefault(path, path), overrides).view(source.node());
+    }
+
+    /** Returns a view of an earlier state, whose changes are not stored by themselves. */
+    public static <T> Graph<T> past(Graph<T> graph) {
+        // Only a view that could store its changes needs the mark.
+        return graph instanceof GraphView<T> view && !view.context().past()
+               && view.state().repository() instanceof DefaultModelRepository
+                ? view.context().asPast().view(view.node()) : graph;
     }
 
     /** Applies a view-local historical document fallback policy. */
@@ -887,6 +921,7 @@ public final class Graphs {
     @SuppressWarnings("unchecked")
     static <T> GraphView<T> adapt(Graph<T> graph) {
         Objects.requireNonNull(graph, "graph");
+        if (graph instanceof StagedGraph<T> staged) { return staged.view(); }
         return graph instanceof GraphView<?> view
                 ? (GraphView<T>) view : GraphState.external(graph).rootView();
     }
@@ -1270,15 +1305,29 @@ final class GraphState {
         return identity(requestedId, repositoryId, resolution, modelType, repository, ModelReadBoundary.current(), Map.of());
     }
 
+    /** The current state by exact ID, also while an event is handled. */
+    static GraphState current(String repositoryId, Class<?> modelType, ModelRepository repository) {
+        return identity(repositoryId, repositoryId, ModelIdResolution.EXACT, modelType, repository,
+                        ModelReadBoundary.current(), Map.of(), true);
+    }
+
     static GraphState identity(Object requestedId, String repositoryId, ModelIdResolution resolution, Class<?> modelType,
                                 ModelRepository repository, ModelReadBoundary boundary, Map<String, Entity<?>> models) {
+        return identity(requestedId, repositoryId, resolution, modelType, repository, boundary, models,
+                        boundary.historical());
+    }
+
+    private static GraphState identity(
+            Object requestedId, String repositoryId, ModelIdResolution resolution, Class<?> modelType,
+            ModelRepository repository, ModelReadBoundary boundary, Map<String, Entity<?>> models,
+            boolean exactBoundary) {
         Identity identity = new Identity(requestedId, repositoryId, resolution.exact(), modelType, true);
         NodeData data = NodeData.identity(
                 repositoryId, modelType, requestedId, resolution,
                 !resolution.exact() && EntityMetadata.of(modelType).hasAliases());
         Node root = new Node(data, null, null, true);
         return indexed(boundary.stateIndex() == null ? -1L : boundary.stateIndex(), repository, false, false,
-                       boundary.historical(), boundary, models, List.of(), Map.of(),
+                       exactBoundary, boundary, models, List.of(), Map.of(),
                        List.of(root), Map.of(), root, identity);
     }
 
@@ -1582,6 +1631,26 @@ final class GraphState {
         GraphState result = inheritSnapshot(GraphState.entity(entity, stateIndex(), repository, updated, historical,
                                                               exactBoundary || navigation != null, boundary(), Map.of()));
         if (applied != null) { result.withLocalValue(entity, applied).applyResult = true; }
+        return result.root();
+    }
+
+    /**
+     * This Model as root, and those around it, with the values that staged changes gave to Models. Shows the state at
+     * which these changes were evaluated if that is later than the one shown so far.
+     */
+    Graph<?> withChanges(NodeData data, ChangeSet.State changes) {
+        boolean later = changes.boundary() != null && changes.boundary() > stateIndex();
+        ModelReadBoundary shown = later ? ModelReadBoundary.state(changes.boundary(), true) : boundary();
+        Map<String, Entity<?>> models = later ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(navigation == null ? knownModels : navigation.staged);
+        models.putAll(changes.values());
+        Entity<?> entity = models.getOrDefault(data.id(), later ? null : data.resolvedEntity());
+        GraphState result = inheritSnapshot(entity == null
+                ? GraphState.identity(data.id(), data.id(), true, data.type(), repository, shown, models)
+                : GraphState.entity(entity, later ? changes.boundary() : stateIndex(), repository, models, historical,
+                                    later || exactBoundary || navigation != null, shown, Map.of()));
+        result.localValues = changes.values();
+        result.loadedValues = changes.loaded();
         return result.root();
     }
 
@@ -1928,7 +1997,13 @@ final class GraphState {
                 if (!replacedSinceLoaded(relations)) { return relations; }
             }
             boundary = ModelReadBoundary.at(known);
-            return resolver.loadGraphRelations(ids, direction, boundary, staged, historicalValues);
+            relations = resolver.loadGraphRelations(ids, direction, boundary, staged, historicalValues);
+            // A missing Model can have changed several times since it was created.
+            while (stateIndex < 0L && replacedSinceLoaded(relations)) {
+                boundary = ModelReadBoundary.at(lastStateOfRoot(relations));
+                relations = resolver.loadGraphRelations(ids, direction, boundary, staged, historicalValues);
+            }
+            return relations;
         }
 
         /** The head of the root in the first relationships that are read; empty if there is no such Model. */
@@ -2126,6 +2201,9 @@ final class GraphState {
                 String id, Class<?> type, Supplier<?> value, Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> deadlines) {
             return new NodeData(id, type, new Materialized(value, deadlines), false);
         }
+
+        /** Whether the value comes from a stored projection of the Graph, as in a search result. */
+        boolean materialized() { return resolution instanceof Materialized; }
 
         Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> materializedDeadlines() {
             return resolution instanceof Materialized materialized ? materialized.deadlines() : null;
@@ -2389,6 +2467,8 @@ final class GraphState {
         private final BiFunction<Graph<?>, CommitAttempt.GraphReadContext, Graph<?>> decorator;
         private final boolean mappedValues;
         private final boolean documentFallback;
+        /** Whether this shows an earlier state on request. A change of it is not stored by itself. */
+        private final boolean past;
         private final CommitAttempt.GraphReadProof readProof;
         private final CommitAttempt.GraphReadContext readContext;
         private final Map<Node, GraphView<?>> views = new IdentityHashMap<>();
@@ -2399,7 +2479,8 @@ final class GraphState {
                 ViewContext contextFallback, Set<Node> retained, PathSelection selection,
                 boolean hideEmpty, boolean previousSpecified, Graph<?> previousRoot,
                 BiFunction<Graph<?>, CommitAttempt.GraphReadContext, Graph<?>> decorator,
-                boolean mappedValues, CommitAttempt.GraphReadProof readProof, CommitAttempt.GraphReadContext readContext, boolean documentFallback) {
+                boolean mappedValues, CommitAttempt.GraphReadProof readProof, CommitAttempt.GraphReadContext readContext, boolean documentFallback,
+                boolean past) {
             this.state = state;
             this.value = value;
             this.path = path;
@@ -2415,22 +2496,33 @@ final class GraphState {
             this.readProof = readProof;
             this.readContext = readContext;
             this.documentFallback = documentFallback;
+            this.past = past;
         }
 
         static ViewContext canonical(GraphState state) {
             return new ViewContext(state, (node, options) -> options.readValue(node), IDENTITY_PATH, List.of(), null, null, null,
                                    false, false, null, (graph, reads) -> graph, false, null, null,
                                    state.repository instanceof ModelGraphResolver resolver && resolver.documentFallbackEnabled()
-                                   && !Entity.isLoading() && CommitAttempt.currentReadContext(state.repository) == null);
+                                   && !Entity.isLoading() && CommitAttempt.currentReadContext(state.repository) == null,
+                                   false);
         }
 
         ViewContext withDocumentFallback(boolean enabled) {
             if (enabled == documentFallback) { return this; }
             return new ViewContext(state, value, path, values, contextFallback, retained, selection, hideEmpty,
-                                   previousSpecified, previousRoot, decorator, mappedValues, readProof, readContext, enabled);
+                                   previousSpecified, previousRoot, decorator, mappedValues, readProof, readContext, enabled, past);
         }
 
         boolean documentFallbackEnabled() { return documentFallback; }
+
+        ViewContext asPast() {
+            return past ? this : new ViewContext(
+                    state, value, path, values, contextFallback, retained, selection, hideEmpty, previousSpecified,
+                    previousRoot, (graph, reads) -> Graphs.past(Graphs.cast(decorator.apply(graph, reads))),
+                    mappedValues, readProof, readContext, documentFallback, true);
+        }
+
+        boolean past() { return past; }
 
         boolean mayFallback(Node node) {
             return documentFallback && state.historicalValues && Graphs.documentOnly(node.data().type())
@@ -2475,14 +2567,14 @@ final class GraphState {
             }
             return new ViewContext(state, value, path, values, contextFallback, retained, selection, hideEmpty, previousSpecified, previousRoot,
                     (graph, actualReads) -> Graphs.withReadContext(Graphs.cast(decorator.apply(graph, actualReads)), actualReads),
-                    mappedValues, readProof, reads, documentFallback);
+                    mappedValues, readProof, reads, documentFallback, past);
         }
 
         ViewContext withReadProof(CommitAttempt.GraphReadProof proof) {
             return new ViewContext(state, value, path, values, contextFallback, retained, selection, hideEmpty,
                     previousSpecified, previousRoot,
                     (graph, reads) -> Graphs.withReadProof(Graphs.cast(decorator.apply(graph, reads)), proof),
-                    mappedValues, CommitAttempt.mergeGraphReads(readProof, proof), readContext, documentFallback);
+                    mappedValues, CommitAttempt.mergeGraphReads(readProof, proof), readContext, documentFallback, past);
         }
 
         boolean mappedValues() {
@@ -2574,7 +2666,7 @@ final class GraphState {
         }
 
         Graph<?> decorateHistorical(Graph<?> graph) {
-            return Graphs.withDocumentFallback(Graphs.cast(decorator.apply(graph, null)), documentFallback);
+            return Graphs.past(Graphs.withDocumentFallback(Graphs.cast(decorator.apply(graph, null)), documentFallback));
         }
 
         ViewContext mapValues(Function<? super Graph<?>, ?> mapper) {
@@ -2583,7 +2675,7 @@ final class GraphState {
                     .withDocumentFallback(options.documentFallback).view(node)), path, values, contextFallback,
                                    retained, selection, hideEmpty, previousSpecified, previousRoot,
                                    (graph, reads) -> Graphs.mapValues(Graphs.cast(decorator.apply(graph, reads)), mapper), true, readProof,
-                                   readContext, documentFallback);
+                                   readContext, documentFallback, past);
         }
 
         ViewContext remapPaths(UnaryOperator<String> mapper, Map<String, String> overrides) {
@@ -2591,14 +2683,14 @@ final class GraphState {
             return new ViewContext(state, value, raw -> mapper.apply(previous.apply(raw)), values, contextFallback,
                                    retained, selection, hideEmpty, previousSpecified, previousRoot,
                                    (graph, reads) -> Graphs.remapPaths(Graphs.cast(decorator.apply(graph, reads)), overrides),
-                                   mappedValues, readProof, readContext, documentFallback);
+                                   mappedValues, readProof, readContext, documentFallback, past);
         }
 
         ViewContext withContext(Collection<?> added) {
             List<?> stable = List.copyOf(added);
             return new ViewContext(state, value, path, stable, this, retained, selection, hideEmpty, previousSpecified, previousRoot,
                                    (graph, reads) -> Graphs.withContext(Graphs.cast(decorator.apply(graph, reads)), stable),
-                                   mappedValues, readProof, readContext, documentFallback);
+                                   mappedValues, readProof, readContext, documentFallback, past);
         }
 
         ViewContext retain(Set<Node> retained, Predicate<? super Graph<?>> predicate, CommitAttempt.GraphReadProof proof) {
@@ -2606,14 +2698,14 @@ final class GraphState {
             return new ViewContext(state, (node, reads) -> retained.contains(node) ? source.value.apply(node, reads) : null, path, values,
                                    contextFallback, retained, selection, true, previousSpecified, previousRoot,
                                    (graph, reads) -> Graphs.filterBranches(Graphs.cast(decorator.apply(graph, reads)), predicate),
-                                   mappedValues, CommitAttempt.mergeGraphReads(readProof, proof), readContext, documentFallback);
+                                   mappedValues, CommitAttempt.mergeGraphReads(readProof, proof), readContext, documentFallback, past);
         }
 
         ViewContext select(Node root, Set<String> selected) {
             PathSelection selectedPaths = new PathSelection(root, selected, path, selection);
             return new ViewContext(state, value, path, values, contextFallback, retained, selectedPaths, hideEmpty, previousSpecified, previousRoot,
                                    (graph, reads) -> Graphs.selectPaths(Graphs.cast(decorator.apply(graph, reads)), selected),
-                                   mappedValues, readProof, readContext, documentFallback);
+                                   mappedValues, readProof, readContext, documentFallback, past);
         }
 
         /** Placement-local selection, computed without loading relationships or values. */
@@ -2659,7 +2751,8 @@ final class GraphState {
 
         ViewContext withPrevious(Graph<?> previous) {
             return new ViewContext(state, value, path, values, contextFallback, retained, selection, hideEmpty, true, previous,
-                                   (graph, reads) -> graph, mappedValues, readProof, readContext, documentFallback);
+                                   past ? (graph, reads) -> Graphs.past(graph) : (graph, reads) -> graph,
+                                   mappedValues, readProof, readContext, documentFallback, past);
         }
 
         boolean previousSpecified(Node node) {
@@ -3219,72 +3312,168 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Graph<T> apply(Object update) {
+        if (storesDirectly()) { return applyDirectly(message(update, null)); }
         return operate(entity -> entity.apply(update), graph -> graph.apply(update), false);
     }
 
     @Override
     public Graph<T> apply(Object update, Metadata metadata) {
+        if (storesDirectly()) { return applyDirectly(message(update, metadata)); }
         return operate(entity -> entity.apply(update, metadata), graph -> graph.apply(update, metadata), false);
     }
 
     @Override
     public Graph<T> apply(DeserializingMessage update) {
+        if (storesDirectly()) { return applyDirectly(update.toMessage()); }
         return operate(entity -> entity.apply(update), graph -> graph.apply(update), false);
     }
 
     @Override
     public Graph<T> apply(Message update) {
+        if (storesDirectly()) { return applyDirectly(update); }
         return operate(entity -> entity.apply(update), graph -> graph.apply(update), false);
     }
 
     @Override
     public Graph<T> apply(Object... updates) {
         Object[] stable = updates.clone();
+        if (storesDirectly()) { return applyEach(List.of(stable)); }
         return operate(entity -> entity.apply(stable), graph -> graph.apply(stable), false);
     }
 
     @Override
     public Graph<T> apply(Collection<?> updates) {
         List<?> stable = List.copyOf(updates);
+        if (storesDirectly()) { return applyEach(stable); }
         return operate(entity -> entity.apply(stable), graph -> graph.apply(stable), false);
     }
 
     @Override
     public Graph<T> update(UnaryOperator<T> update) {
         Objects.requireNonNull(update, "update");
+        if (storesDirectly()) {
+            // A value from a search result can be older than the Model that is changed.
+            if (node.data().materialized()) { return current().update(update); }
+            if (node.data().entity(node) != null) {
+                // Without the filters and mappings of this view, which could leave out the change.
+                return changed(entity -> entity.update(update), graph -> graph.update(update), true,
+                               new CommitAttempt.GraphReadProof[1]).commit();
+            }
+        }
         return operate(entity -> entity.update(update), graph -> graph.update(update), true);
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * Whether a change of this Graph is a commit of its own. It is not when it can only become part of something else:
+     * of the evaluation in which it is made, or of nothing, as with an older state or a value without repository.
+     */
+    private boolean storesDirectly() {
+        if (context.readContext() != null || past() || CommitAttempt.insideEvaluation()
+            || node.data().type() == null || !(state.repository() instanceof DefaultModelRepository)) {
+            return false;
+        }
+        if (EntityMetadata.of(node.data().type()).isModel()) { return true; }
+        if (node.data().type() == Object.class) {
+            throw new IllegalStateException(("There is no Model '%s', so its type is unknown. Load it with its type to "
+                                             + "create it.").formatted(id()));
+        }
+        return false;
+    }
+
+    /** Whether the application stores changes of this Model. Without an application, that fails. */
+    private boolean storedByApplication() {
+        return EntityMetadata.of(type()).isModel()
+               && (Fluxzero.getOptionally().isPresent() || state.repository() instanceof DefaultModelRepository);
+    }
+
+    /** Whether this Graph was asked for an older state. The values of a search result are older only by chance. */
+    private boolean past() {
+        return context.past() || state.historical() && !node.data().materialized();
+    }
+
+    /** Whether nothing is left to store, because every change of this Graph is stored by the call that makes it. */
+    boolean stored() {
+        return state.stagedChanges().isEmpty() && !state.isApplyResult() && storesDirectly();
+    }
+
+    private static Message message(Object update, Metadata metadata) {
+        Message message = ModelCommitHandlerRegistry.modelMessage(update);
+        return metadata == null ? message : message.withMetadata(message.getMetadata().with(metadata));
+    }
+
+    private Graph<T> applyDirectly(Message update) {
+        Graphs.requireOwnNamespace(this);
+        String id = id().toString();
+        ChangeSet.await(Fluxzero.get().executeModelApply(update, id, type()));
+        return stored(id, type());
+    }
+
+    private Graph<T> applyEach(List<?> updates) {
+        Graph<T> result = this;
+        for (Object update : updates) { result = result.apply(update); }
+        return result;
+    }
+
+    @Override
+    public Graph<T> stageChanges() {
+        ChangeSet.requireOutsideEvaluation();
+        if (past()) {
+            throw new IllegalStateException(
+                    "Changes of an earlier state cannot be stored. Call current() before stageChanges().");
+        }
+        if (!storesDirectly()) {
+            throw new UnsupportedOperationException("Only the changes of a stored Model can be staged");
+        }
+        Graphs.requireOwnNamespace(this);
+        if (node.data().materialized()) { return current().stageChanges(); }
+        return new StagedGraph<>(new ChangeSet(), this);
+    }
+
+    GraphView<T> withChanges(ChangeSet.State changes) {
+        return Graphs.adapt(Graphs.cast(context.decorate(state.withChanges(node.data(), changes))));
+    }
+
+    /** The state after a commit of this Model. */
+    Graph<T> stored(String id, Class<T> type) {
+        return Graphs.committed(id, type, state.repository());
+    }
+
     private Graph<T> operate(
             Function<Entity<T>, Entity<T>> entityOperation, Function<Graph<T>, Graph<T>> graphOperation,
             boolean staged) {
+        // The change can read this Graph, and its proof is that of the Graph before the change.
+        CommitAttempt.GraphReadProof[] aliasProof = new CommitAttempt.GraphReadProof[1];
+        Graph<T> result = changed(entityOperation, graphOperation, staged, aliasProof);
+        return Graphs.withReadProof(Graphs.cast(context.decorate(result)), aliasProof[0]);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Graph<T> changed(
+            Function<Entity<T>, Entity<T>> entityOperation, Function<Graph<T>, Graph<T>> graphOperation,
+            boolean staged, CommitAttempt.GraphReadProof[] aliasProof) {
         if (!staged && context.readContext() != null && context.readContext().owner().readsDurableStateOnly()) {
             throw new IllegalStateException("Atomic Graph callbacks support update() and delete(), not apply()");
         }
         Entity<?> raw = node.data().entity(node);
         CommitAttempt.graphAliasRead(this);
-        CommitAttempt.GraphReadProof aliasProof = CommitAttempt.aliasReadProof(this);
+        aliasProof[0] = CommitAttempt.aliasReadProof(this);
         if (raw == null) {
-            return Graphs.withReadProof(Graphs.cast(context.decorate(
-                    graphOperation.apply((Graph<T>) node.data().durable()))), aliasProof);
+            Graph<T> durable = (Graph<T>) node.data().durable();
+            return graphOperation.apply(context.past() ? Graphs.past(durable) : durable);
         }
         if (staged) { CommitAttempt.graphChangeRead(this); }
         Entity<T> current = Graphs.usable((Entity<T>) raw, state.repository());
         Entity<T> next = staged ? entityOperation.apply(current)
                 : inThisGraph(current, () -> entityOperation.apply(current));
-        Graph<T> result = staged
-                ? state.replace(next, current, entity -> entityOperation.apply((Entity<T>) entity))
+        return staged ? state.replace(next, current, entity -> entityOperation.apply((Entity<T>) entity))
                 : state.replaceUnstaged(next, current);
-        return Graphs.withReadProof(Graphs.cast(context.decorate(result)), aliasProof);
     }
 
     @Override
     public Graph<T> commit() {
-        if (!state.stagedChanges().isEmpty() && Fluxzero.getOptionally().isPresent()
-            && EntityMetadata.of(type()).isModel()) {
+        if (!state.stagedChanges().isEmpty() && storedByApplication()) {
             Fluxzero.assertAndApply(this);
-            return Graphs.cast(Fluxzero.loadGraph(id().toString()));
+            return stored(id().toString(), type());
         }
         Entity<?> entity = node.data().entity(node);
         Graph<T> result = entity == null ? Graphs.cast(node.data().durable().commit())
@@ -3297,11 +3486,7 @@ final class GraphView<T> implements Graph<T> {
         CompletableFuture<Void> check = checkedAsCommit()
                 ? Fluxzero.get().executeModelAssertions(ModelCommitHandlerRegistry.modelMessage(update), this) : null;
         if (check != null) {
-            try {
-                check.join();
-            } catch (CompletionException e) {
-                ObjectUtils.forceThrow(ObjectUtils.unwrapException(e));
-            }
+            ChangeSet.await(check);
             return this;
         }
         Entity<?> entity = node.data().entity(node);
@@ -3338,7 +3523,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Graph<T> assertAndApply(Object update, Metadata metadata) {
-        if (Fluxzero.getOptionally().isPresent() && EntityMetadata.of(type()).isModel()) {
+        if (storesDirectly() || storedByApplication()) {
             return metadata == null ? Fluxzero.assertAndApply(this, update)
                     : Fluxzero.assertAndApply(this, update, metadata);
         }
@@ -3390,8 +3575,8 @@ final class GraphView<T> implements Graph<T> {
     private Graph<T> previousUncached() {
         if (context.previousSpecified(node)) {
             Graph<?> explicit = context.previous(node);
-            return explicit == null ? null : CommitAttempt.historicalGraph(
-                    Graphs.withDocumentFallback(Graphs.cast(explicit), context.documentFallbackEnabled()));
+            return explicit == null ? null : CommitAttempt.historicalGraph(Graphs.past(
+                    Graphs.withDocumentFallback(Graphs.cast(explicit), context.documentFallbackEnabled())));
         }
         // A value that a commit replaced is always present: do not read the document to find out.
         boolean replacedInCommit = node.data().resolvedEntity() instanceof ImmutableModelRoot<?> root

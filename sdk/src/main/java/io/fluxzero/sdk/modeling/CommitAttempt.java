@@ -607,6 +607,15 @@ public final class CommitAttempt {
         return context != null && context.readCollector != null && context.readCollector != context.deadlineReads;
     }
 
+    /**
+     * Whether a Model or aggregate is being changed, checked or rebuilt on this thread. What that code does to another
+     * Graph or Model is part of the result that it returns, and never a commit of its own.
+     */
+    static boolean insideEvaluation() {
+        return graphInvocation.get() != null || Entity.isLoading() || Entity.isApplying()
+               || ImmutableRoot.isReplayingModel() || DefaultEntityHelper.isEvaluating();
+    }
+
     static <R> R withGraphReads(CommitAttempt context, Supplier<R> action) {
         CommitAttempt previous = graphInvocation.get();
         CommitAttempt owner = context.graphReadOwner;
@@ -748,6 +757,23 @@ public final class CommitAttempt {
             if (before == null) { replaced.remove(change.modelId()); }
             else { replaced.put(change.modelId(), before); }
         }
+    }
+
+    /** The Models with the values that this evaluation gave them, and the revisions that these values replaced. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    Map<String, Entity<?>> changedEntities() {
+        Map<String, Entity<?>> result = new LinkedHashMap<>();
+        for (Step step : steps) {
+            for (Change change : step.changes()) {
+                if (!change.updateState() || change.deadlineOnly()) { continue; }
+                Class type = change.after() == null ? change.modelType() : change.after().getClass();
+                Entity<?> before = replaced.get(change.modelId());
+                result.put(change.modelId(), before == null ? ImmutableModelRoot.initial(
+                        change.modelId(), type, EntityMetadata.of(type).entityIdName(), change.after())
+                        : withValue(before, type, change.after(), before));
+            }
+        }
+        return result;
     }
 
     private volatile NestedUpdates nestedUpdates;

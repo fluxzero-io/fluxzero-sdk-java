@@ -1082,7 +1082,11 @@ public final class MutationPlan {
         }
 
         MutationPlan get(Class<?> payloadType, Class<?> explicitType) {
-            return explicitType == null || !EmbeddedModelPlan.hasMembers(explicitType) ? get(payloadType) : explicitDefinitions.computeIfAbsent(
+            // The selected Model takes part with its own methods, also when the application did not register it.
+            return explicitType == null || !EmbeddedModelPlan.hasMembers(explicitType)
+                    && (registeredModelTypes.contains(explicitType)
+                        || EntityMetadata.of(explicitType).handlerMethods().isEmpty())
+                    ? get(payloadType) : explicitDefinitions.computeIfAbsent(
                     new ExplicitDefinition(payloadType, explicitType), key -> compileDefinition(key.payload(), key.root()));
         }
 

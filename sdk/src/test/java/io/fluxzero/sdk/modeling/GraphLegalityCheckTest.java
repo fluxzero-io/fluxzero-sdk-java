@@ -156,23 +156,26 @@ class GraphLegalityCheckTest {
         }).expectSuccessfulResult();
     }
 
+    private static <T> Graph<T> staged(String id, Class<T> type) { return Fluxzero.loadGraph(id, type).stageChanges(); }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void seesTheChangesMadeInTheGraphAndLeavesThem(boolean async) {
         fixture(async);
         fixture.whenExecuting(fc -> {
-            Graph<Book> added = Fluxzero.loadGraph("new", Book.class).apply(new AddBook("new", "open", 1));
+            Graph<Book> added = staged("new", Book.class).apply(new AddBook("new", "open", 1));
             added.assertLegal(new Rename("new", "title"));
             assertThrows(IllegalCommandException.class, () -> added.assertLegal(new AddBook("new", "open", 1)));
             assertEquals("untitled", added.get().title());
 
             Graph<Book> book = Fluxzero.loadGraph("book", Book.class);
-            Graph<Book> applied = book.apply(new Rename("book", "applied"));
+            Graph<Book> applied = staged("book", Book.class).apply(new Rename("book", "applied"));
             applied.assertLegal(new RequireTitle("book", "applied"));
-            Graph<Book> staged = book.update(value -> value.withTitle("staged"));
+            Graph<Book> staged = staged("book", Book.class).update(value -> value.withTitle("staged"));
             staged.assertLegal(new RequireTitle("book", "staged"));
             assertThrows(IllegalCommandException.class, () -> staged.assertLegal(new RequireTitle("book", "untitled")));
-            assertThrows(IllegalCommandException.class, () -> book.delete().assertLegal(new Rename("book", "title")));
-            book.delete().assertLegal(new AddBook("book", "open", 1));
+            assertThrows(IllegalCommandException.class, () -> staged("book", Book.class).delete()
+                    .assertLegal(new Rename("book", "title")));
+            staged("book", Book.class).delete().assertLegal(new AddBook("book", "open", 1));
             book.assertLegal(new RequireTitle("book", "untitled"));
         }).expectSuccessfulResult().expectNoEvents();
         assertEquals("untitled", book("book").title());
@@ -184,19 +187,19 @@ class GraphLegalityCheckTest {
         fixture(async);
         fixture.givenCommands(new AddNote("note", "book"));
         fixture.whenExecuting(fc -> {
-            Graph<Book> book = Fluxzero.loadGraph("book", Book.class).apply(new Rename("book", "local"));
+            Graph<Book> book = staged("book", Book.class).apply(new Rename("book", "local"));
             book.assertLegal(new Move("book", "open"));
             assertSame(ModelLegalityCheckTest.CLOSED, assertThrows(
                     IllegalCommandException.class, () -> book.assertLegal(new Move("book", "closed"))));
-            Graph<Shelf> shelf = Fluxzero.loadGraph("open", Shelf.class).update(value -> new Shelf("open", false));
+            Graph<Shelf> shelf = staged("open", Shelf.class).update(value -> new Shelf("open", false));
             assertEquals(ModelErrors.parentDeletionBlocked(Shelf.class, Book.class).getMessage(), assertThrows(
                     Exception.class, () -> shelf.assertLegal(new RemoveShelf("open"))).getMessage());
-            Graph<Note> note = Fluxzero.loadGraph("note", Note.class).update(value -> new Note("note", "book"));
+            Graph<Note> note = staged("note", Note.class).update(value -> new Note("note", "book"));
             note.assertLegal(new MoveNote("note", "book"));
             assertEquals(ModelErrors.parentNotFound(Book.class).getMessage(), assertThrows(
                     Exception.class, () -> note.assertLegal(new MoveNote("note", "missing"))).getMessage());
             // The children of a changed parent see that change.
-            Graph<Book> child = Fluxzero.loadGraph("open", Shelf.class).update(value -> new Shelf("open", true))
+            Graph<Book> child = staged("open", Shelf.class).update(value -> new Shelf("open", true))
                     .children(Book.class).getFirst();
             assertThrows(IllegalCommandException.class, () -> child.assertLegal(new OtherModelRule("book", "open")));
         }).expectSuccessfulResult().expectNoEvents();
@@ -209,26 +212,24 @@ class GraphLegalityCheckTest {
         fixture.givenCommands(new AddBook("noted", "open", 1), new AddNote("note", "noted"),
                               new AddShelf("empty", false));
         fixture.whenExecuting(fc -> {
-            Graph<Shelf> open = Fluxzero.loadGraph("open", Shelf.class);
-            Graph<Shelf> closed = Fluxzero.loadGraph("closed", Shelf.class);
-            for (Graph<Shelf> opened : List.of(closed.update(value -> new Shelf("closed", false)),
-                                               closed.apply(new SetClosed("closed", false)))) {
+            for (Graph<Shelf> opened : List.of(
+                    staged("closed", Shelf.class).update(value -> new Shelf("closed", false)),
+                    staged("closed", Shelf.class).apply(new SetClosed("closed", false)))) {
                 opened.assertLegal(new Restock("closed", "new"));
             }
             assertSame(ModelLegalityCheckTest.CLOSED, assertThrows(IllegalCommandException.class, () ->
-                    open.apply(new SetClosed("open", true)).assertLegal(new Restock("open", "new"))));
+                    staged("open", Shelf.class).apply(new SetClosed("open", true)).assertLegal(new Restock("open", "new"))));
 
-            Graph<Book> added = Fluxzero.loadGraph("new", Book.class).apply(new AddBook("new", "open", 1));
+            Graph<Book> added = staged("new", Book.class).apply(new AddBook("new", "open", 1));
             added.assertLegal(new Annotate("new", "other"));
             String notFound = ModelErrors.parentNotFound(Book.class).getMessage();
-            Graph<Book> book = Fluxzero.loadGraph("book", Book.class);
-            assertEquals(notFound, assertThrows(Exception.class, () -> book.delete().assertLegal(
+            assertEquals(notFound, assertThrows(Exception.class, () -> staged("book", Book.class).delete().assertLegal(
                     new Annotate("book", "other"))).getMessage());
             // The Note is stored, but its Book is only deleted in the Graph: that itself is not checked again.
-            Fluxzero.loadGraph("noted", Book.class).delete().assertLegal(new LoadMissing("noted"));
+            staged("noted", Book.class).delete().assertLegal(new LoadMissing("noted"));
 
             // A child that was moved in the Graph no longer protects its former parent, but its new parent.
-            Graph<Book> moved = book.update(value -> new Book("book", "empty", 10, "untitled"));
+            Graph<Book> moved = staged("book", Book.class).update(value -> new Book("book", "empty", 10, "untitled"));
             String blocked = ModelErrors.parentDeletionBlocked(Shelf.class, Book.class).getMessage();
             assertEquals(blocked, assertThrows(Exception.class, () -> moved.assertLegal(
                     new RemoveShelfOf("book", "empty"))).getMessage());
@@ -240,7 +241,9 @@ class GraphLegalityCheckTest {
         fixture(async);
         fixture.whenExecuting(fc -> {
             Graph<Book> book = Fluxzero.loadGraph("book", Book.class);
-            for (Graph<Book> deleted : List.of(book.delete(), book.update(value -> null), book.apply(new RemoveBook("book")))) {
+            for (Graph<Book> deleted : List.of(
+                    staged("book", Book.class).delete(), staged("book", Book.class).update(value -> null),
+                    staged("book", Book.class).apply(new RemoveBook("book")))) {
                 deleted.assertLegal(new LoadMissing("book"));
                 deleted.assertLegal(new LoadMissingInCheck("book"));
                 deleted.assertLegal(new LoadMissingInResult("book"));

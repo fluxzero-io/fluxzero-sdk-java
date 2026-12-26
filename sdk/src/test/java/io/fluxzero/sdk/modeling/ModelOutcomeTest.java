@@ -203,6 +203,29 @@ class ModelOutcomeTest {
         assertEquals("  x", load(fixture, "n", Notes.class).text());
     }
 
+    /** Only the logical name identifies a Model, so its class can move. */
+    @Test
+    void anOutcomeIsReadAfterItsClassMoved() {
+        LocalClient client = LocalClient.newInstance(null);
+        try (Fluxzero before = DefaultFluxzero.builder().disableShutdownHook().build(client);
+             Fluxzero after = DefaultFluxzero.builder().disableShutdownHook().build(client);
+             Fluxzero removed = DefaultFluxzero.builder().disableShutdownHook().replaceSerializer(new JacksonSerializer() {
+                 @Override
+                 protected boolean isKnownType(String type) {
+                     return !type.equals(Before.Label.class.getName()) && super.isKnownType(type);
+                 }
+             }).build(client)) {
+            before.execute(fc -> {
+                Fluxzero.assertAndApply(new SetRate("eur", 3));
+                Fluxzero.loadModel("label", Before.Label.class).assertAndApply(new Print("label", "eur"));
+            });
+            for (Fluxzero reader : List.of(after, removed)) {
+                assertEquals(new After.Label("label", 3), reader.<After.Label>apply(
+                        fc -> Fluxzero.loadModel("label", After.Label.class).get()));
+            }
+        }
+    }
+
     /** Taking such a value would make the Model unreadable or change it. */
     @Test
     void aModelThatIsNotTheSameAfterSerializationIsRebuiltAsBefore() {

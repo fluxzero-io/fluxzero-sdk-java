@@ -748,11 +748,47 @@ public interface Graph<T> {
     }
 
     /**
-     * Applies the update to this graph's current model and returns the resulting graph. Nothing is stored or published
-     * and no {@link AssertLegal} rules run. The {@code @Apply} methods see the changes that were made in this graph
-     * before. Do not use this inside an {@code @Apply} method: the update or earlier changes can have no effect there.
-     * Compute the new value there with ordinary methods of your model instead.
-     * To compose domain updates in {@code @InterceptApply}, return the update payload itself.
+     * Collects the changes that are made through the returned graph, instead of storing each of them right away, until
+     * {@link #commit()} stores all of them at once:
+     * <pre>{@code
+     * Graph<Order> order = Fluxzero.loadModel(orderId, Order.class).stageChanges();
+     * order.apply(new ConfirmOrder(orderId));
+     * order.children(OrderLine.class).forEach(line -> line.update(OrderLine::reserve));
+     * order.commit();
+     * }</pre>
+     * All graphs that are reached from the returned graph, such as its children, share the same changes: each of them
+     * shows the changes made so far, and each can commit them. A graph that is loaded separately does not. Changes that
+     * are never committed are lost, also when they are made in a handler.
+     * <p>
+     * Every change is first tried in memory. If it is refused, the changes before it are kept. Updates passed to
+     * {@link #assertAndApply(Object)} and {@link #assertLegal(Object)} are checked against the changes before them.
+     * {@code commit()} evaluates all changes again in the same order, and once more if a model that they read was
+     * changed in the meantime, so functions passed to {@link #update(UnaryOperator)} may not have side effects. Rules
+     * on the final result, such as {@link AssertLegal#afterHandler()} rules and constraints on parents, are checked by
+     * the commit only, which also deletes the children that are to be deleted together with their parent.
+     * <p>
+     * After {@code commit()}, continue with the graph that it returns. That one stores its changes directly again.
+     *
+     * @throws IllegalStateException when called while a model is being changed, checked or rebuilt, for example in an
+     * {@code @Apply} or {@code @InterceptApply} method, or on a graph that shows an earlier state
+     * @throws UnsupportedOperationException if this graph is not that of a stored {@link Model} of this application
+     */
+    default Graph<T> stageChanges() {
+        throw new UnsupportedOperationException("Only the changes of a stored Model can be staged");
+    }
+
+    /**
+     * Applies the update to this graph's {@link Model}, stores the result and returns the resulting graph, like
+     * {@link #assertAndApply(Object)} but without checking anything that could refuse the update: no
+     * {@link AssertLegal} rules and no constraints of the payload. Use {@link #stageChanges()} to store several changes
+     * at once.
+     * <p>
+     * On the graph of an earlier state, such as {@link #previous()}, and on a graph that is not that of a stored model,
+     * this only computes the result. The same holds inside {@code @InterceptApply} and {@link AssertLegal} methods, and
+     * in a handler that such a method calls on its own thread; to compose domain updates in {@code @InterceptApply},
+     * return the update payload itself. Do not use this inside an
+     * {@code @Apply} method: the update or earlier changes can have no effect there. Compute the new value there with
+     * ordinary methods of your model instead.
      */
     Graph<T> apply(Object update);
 
@@ -765,14 +801,16 @@ public interface Graph<T> {
     /** Applies a complete message. */
     Graph<T> apply(Message update);
 
-    /** Applies the supplied updates in order. */
+    /** Applies the supplied updates in order. Each of them is stored separately. */
     Graph<T> apply(Object... updates);
 
-    /** Applies the supplied updates in order. */
+    /** Applies the supplied updates in order. Each of them is stored separately. */
     Graph<T> apply(Collection<?> updates);
 
     /**
-     * Updates the current value directly. When returned by an apply interceptor, the staged update joins that
+     * Updates the current value directly and stores the result, in the same situations as {@link #apply(Object)}.
+     * <p>
+     * Inside an {@code @InterceptApply} method the update is only staged. When returned by an apply interceptor, the staged update joins that
      * interceptor's atomic model commit and is replayed against fresh state after an accepted conflict. The operator
      * must therefore be deterministic and free of external side effects. If the operator starts updates with
      * {@link Fluxzero#assertAndApply(Object)}, only its first run does so; a replay does not start them again.
@@ -836,16 +874,18 @@ public interface Graph<T> {
     }
 
     /**
-     * Marks this model as deleted and returns the staged resulting graph. Return it from model handling so it joins the
-     * surrounding commit, or call {@link #commit()} for an explicit graph operation.
+     * Deletes this model and stores that, in the same situations as {@link #apply(Object)}. Inside an
+     * {@code @InterceptApply} method the deletion is only staged: return the resulting graph from that method so that
+     * it joins the surrounding commit.
      */
     default Graph<T> delete() {
         return update(ignored -> null);
     }
 
     /**
-     * Explicitly commits staged changes. Normal handler processing commits automatically. Changes to a graph that was
-     * loaded from another namespace than that of the application cannot be committed.
+     * Stores the changes that were collected since {@link #stageChanges()} at once, or none of them if they are refused,
+     * and returns a graph of the stored state. The changes are committed once: another call has the same outcome.
+     * Without staged changes there is nothing left to store, as each change was stored when it was made.
      */
     Graph<T> commit();
 
@@ -880,9 +920,8 @@ public interface Graph<T> {
      * throw, except from rules marked with {@link AssertLegal#afterHandler()}; see {@link Fluxzero#assertLegal(Object)}
      * for what a check covers. The graph selects the Model, also if the update carries another ID, as described for
      * {@code assertAndApply}. Like {@code assertAndApply}, the check uses the current state, not an older state that
-     * this graph shows. Unlike {@code assertAndApply}, it includes changes made in this graph with
-     * {@link #apply(Object)}, {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored
-     * ones. As with {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the
+     * this graph shows. Unlike {@code assertAndApply}, it includes changes of this graph that are not stored, such as
+     * those made after {@link #stageChanges()}: those values replace the stored ones. As with {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the
      * commit.
      * <p>
      * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the

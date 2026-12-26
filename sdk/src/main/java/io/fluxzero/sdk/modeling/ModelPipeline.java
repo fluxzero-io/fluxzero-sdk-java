@@ -175,14 +175,44 @@ final class ModelPipeline {
         if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         requireNoAtomicCallback();
         requireReplayableGraph(update);
-        CompletableFuture<Void> joined = joinActiveEvaluation(update, null);
+        CompletableFuture<Void> joined = joinActiveEvaluation(update, null, true);
         if (joined != null) { return joined; }
+        if (isStored(update)) { return COMPLETED_VOID; }
         // The mutation may read a newer state than a current Graph that was shared earlier in this message.
         repository.endCurrentGraphSharing();
         if (update.getPayload() instanceof AtomicGraphUpdate<?> operation) {
             return atomicGraphUpdate(operation, update);
         }
+        if (update.getPayload() instanceof ChangeSet.Evaluation changes) {
+            return assertAndApply(stagedChanges(update, changes), null, -1);
+        }
         return assertAndApply(update, null, -1);
+    }
+
+    /** Whether this is a Graph of which every change was already stored when it was made. */
+    private static boolean isStored(Message update) {
+        return update.getPayload() instanceof GraphView<?> graph && graph.stored();
+    }
+
+    /** Prepares the changes that were staged in a Graph, which are checked or committed together. */
+    private DeserializingMessage stagedChanges(Message source, ChangeSet.Evaluation changes) {
+        List<DeserializingMessage> messages = new ArrayList<>(changes.actions().size());
+        for (ChangeSet.Action action : changes.actions()) {
+            DeserializingMessage message = Commit.EventCause.mark(
+                    new DeserializingMessage(action.message(), MessageType.COMMAND, serializer));
+            if (action.mutation() == null) {
+                message.putContext(ExplicitModelTarget.class,
+                                   new ExplicitModelTarget(action.modelId(), action.modelType()));
+            }
+            if (!action.rules()) {
+                message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE);
+            }
+            messages.add(message);
+        }
+        DeserializingMessage result = new DeserializingMessage(source, MessageType.COMMAND, serializer)
+                .putContext(ChangeSet.Steps.class, new ChangeSet.Steps(changes, messages, false));
+        return changes.values().isEmpty() ? result
+                : result.putContext(LocalValues.class, new LocalValues(changes.values()));
     }
 
     /**
@@ -192,15 +222,16 @@ final class ModelPipeline {
      *
      * @return null if the update is not started by an {@code @Apply} method, and is a commit of its own
      */
-    private CompletableFuture<Void> joinActiveEvaluation(Message update, ExplicitModelTarget target) {
+    private CompletableFuture<Void> joinActiveEvaluation(Message update, ExplicitModelTarget target, boolean rules) {
         CommitAttempt.NestedUpdates updates = CommitAttempt.nestedUpdates(repository);
         if (updates == null) { return null; }
         if (updates.purpose() == CommitAttempt.NestedUpdates.Purpose.REPLAY) { return COMPLETED_VOID; }
         try {
-            assertValid(update);
+            if (rules) { assertValid(update); }
             DeserializingMessage message = Commit.EventCause.mark(
                     new DeserializingMessage(update, MessageType.COMMAND, serializer));
             if (target != null) { message.putContext(ExplicitModelTarget.class, target); }
+            if (!rules) { message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE); }
             // An apply that a rule runs after the substeps of a check cannot add one: it is checked right away.
             if (!updates.add(message)) {
                 ModelReducer.assertWithin(message, CommitAttempt.currentReadContext(repository));
@@ -213,6 +244,7 @@ final class ModelPipeline {
     }
 
     private void requireReplayableGraph(Message update) {
+        Graphs.requireNotStaged(update.getPayload());
         if (update.getPayload() instanceof Graph<?> graph && Graphs.isApplyResult(graph)
             && CommitAttempt.currentReadContext(repository) != null) {
             throw new IllegalStateException(
@@ -290,22 +322,39 @@ final class ModelPipeline {
     /** Executes an update against one explicitly selected persisted model. */
     public CompletableFuture<Void> assertAndApply(
             Message update, String modelId, Class<?> modelType) {
+        return commit(update, modelId, modelType, true);
+    }
+
+    /**
+     * Executes an update against one explicitly selected persisted model without the rules that could refuse it: its
+     * assertions, those of Models, and the constraints of its payload. Everything else is as in
+     * {@link #assertAndApply(Message, String, Class)}.
+     */
+    public CompletableFuture<Void> apply(Message update, String modelId, Class<?> modelType) {
+        return commit(update, modelId, modelType, false);
+    }
+
+    private CompletableFuture<Void> commit(Message update, String modelId, Class<?> modelType, boolean rules) {
         if (ImmutableRoot.isReplayingModel()) { return COMPLETED_VOID; }
         requireNoAtomicCallback();
         requireReplayableGraph(update);
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(modelType, "modelType");
-        CompletableFuture<Void> joined = joinActiveEvaluation(update, new ExplicitModelTarget(modelId, modelType));
+        CompletableFuture<Void> joined = joinActiveEvaluation(
+                update, new ExplicitModelTarget(modelId, modelType), rules);
         if (joined != null) { return joined; }
-        try {
-            assertValid(update);
-        } catch (Throwable failure) {
-            return CompletableFuture.failedFuture(failure);
+        if (rules) {
+            try {
+                assertValid(update);
+            } catch (Throwable failure) {
+                return CompletableFuture.failedFuture(failure);
+            }
         }
         DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
                 Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer))
                 .putContext(ExplicitModelTarget.class,
                             new ExplicitModelTarget(modelId, modelType));
+        if (!rules) { message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE); }
         return assertAndApply(message, null, -1);
     }
 
@@ -319,13 +368,13 @@ final class ModelPipeline {
         Objects.requireNonNull(updates, "updates");
         List<Message> messages = updates.stream()
                 .map(update -> Objects.requireNonNull(update, "update"))
-                .toList();
+                .filter(update -> !isStored(update)).toList();
         messages.forEach(this::requireReplayableGraph);
         if (messages.isEmpty()) {
             return COMPLETED_VOID;
         }
         if (CommitAttempt.ownsNestedUpdates(repository)) {
-            return CompletableFuture.allOf(messages.stream().map(update -> joinActiveEvaluation(update, null))
+            return CompletableFuture.allOf(messages.stream().map(update -> joinActiveEvaluation(update, null, true))
                                                    .toArray(CompletableFuture[]::new));
         }
         ModelCommitBatchingClient.ModelCommitBatch transportBatch =
@@ -447,6 +496,12 @@ final class ModelPipeline {
         // An @Apply can catch a refusal, but the check does not run again when the Model is rebuilt.
         ApplyReads.noteOther();
         try {
+            if (update.getPayload() instanceof ChangeSet.Evaluation changes) {
+                changes.actions().stream().filter(action -> action.rules() && action.mutation() == null)
+                        .forEach(action -> assertValid(action.message()));
+                return execute(new ExecutionRequest(stagedChanges(update, changes), null, -1, Mode.ASSERT), null)
+                        .thenApply(ignored -> null);
+            }
             assertValid(Objects.requireNonNull(update, "update"));
             DeserializingMessage message =
                     new DeserializingMessage(update, MessageType.COMMAND, serializer);
@@ -711,6 +766,33 @@ final class ModelPipeline {
             CommitAttempt attempt,
             boolean retry,
             boolean batched) {
+        ChangeSet.Steps steps = request.message().getContext(ChangeSet.Steps.class).orElse(null);
+        if (steps != null) {
+            // Every further evaluation is needed because the state that the views show has been succeeded.
+            if (retry && !steps.current()) {
+                request.message().putContext(ChangeSet.Steps.class, steps = steps.withCurrent(true));
+            }
+            ChangeSet.Evaluation changes = steps.evaluation();
+            CommitLoader loader = new CommitLoader(steps.boundary());
+            loader.provisionalBoundary = loader.pinnedStateIndex;
+            loader.requiresStorageBoundary = true;
+            if (request.mode() != Mode.ASSERT) {
+                return validateCascadingAssertions(expandCascadeDeletes(
+                        ModelReducer.apply(attempt, List.of(request.message()), loader), request.message()));
+            }
+            loader.assertionsOnly = true;
+            if (steps.newCheck()) {
+                return ModelReducer.assertLegal(attempt, request.message(), loader,
+                                                evaluation -> {
+                    changes.preview().evaluated(evaluation, true);
+                    return expandCascadeDeletes(evaluation, request.message(), false);
+                });
+            }
+            return ModelReducer.assertLegal(attempt, request.message(), loader, evaluation -> {
+                changes.preview().evaluated(evaluation, false);
+                return evaluation;
+            });
+        }
         return switch (request.mode()) {
             case ASSERT -> {
                 CommitLoader loader = new CommitLoader(null);
@@ -735,7 +817,7 @@ final class ModelPipeline {
     private void warnEmptyExplicitApply(
             ExecutionRequest request,
             CommitAttempt evaluation) {
-        if (request.mode().warnMissingApply
+        if (request.mode().warnMissingApply && !(request.message().getPayload() instanceof ChangeSet.Evaluation)
             && !hasModelApplies(request.message().getPayloadClass())
             && evaluation.transitions().isEmpty()
             && !evaluation.steps().isEmpty()) {
@@ -1505,6 +1587,13 @@ final class ModelPipeline {
         @Override
         public DefaultModelRepository repository() { return repository; }
         @Override public MutationPlan.Compiler compiler() { return compiler; }
+
+        @Override
+        public void releaseTarget(DeserializingMessage added) {
+            added.getContext(ExplicitModelTarget.class)
+                    .filter(target -> definitionFor(added).reducer().onlyChangesOthersThan(target.modelType()))
+                    .ifPresent(target -> added.withoutContext(ExplicitModelTarget.class));
+        }
 
         @Override
         public DeserializingMessage interceptEvent(DeserializingMessage update) {

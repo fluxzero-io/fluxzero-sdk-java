@@ -122,6 +122,7 @@ class LoadModelTest {
             assertNull(missing.get());
             Fluxzero.sendCommandAndWait(parents.create("parent", "first"));
             Fluxzero.sendCommandAndWait(parents.addChild("child"));
+            Fluxzero.sendCommandAndWait(parents.create("parent", "second"));
             assertEquals(List.of(), childIds(missing));
         }).expectSuccessfulResult().expectNoErrors();
     }

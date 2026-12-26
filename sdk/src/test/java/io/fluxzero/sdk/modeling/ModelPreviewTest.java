@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -86,9 +87,15 @@ class ModelPreviewTest {
         });
     }
 
-    static Graph<Box> graph(String id) { return Fluxzero.loadGraph(id, Box.class); }
+    /** Outside a commit, a Graph only computes the changes that are staged in it. */
+    static <T> Graph<T> inMemory(Graph<T> graph) {
+        return CommitAttempt.insideEvaluation() ? graph : graph.stageChanges();
+    }
+    /** An update function or rule, but not a separate change, can apply an update of which the body does so too. */
+    static boolean outsideCommit() { return !CommitAttempt.insideEvaluation(); }
+    static Graph<Box> graph(String id) { return inMemory(Fluxzero.loadGraph(id, Box.class)); }
     static Entity<Box> entity(String id) { return Fluxzero.loadEntity(id, Box.class); }
-    static Graph<Tag> tag() { return Fluxzero.loadGraph("tag", Tag.class); }
+    static Graph<Tag> tag() { return inMemory(Fluxzero.loadGraph("tag", Tag.class)); }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void anAliasSelectsTheLoadedModelUnlessItIsTheIdOfAnotherModel(boolean async) {
@@ -97,14 +104,14 @@ class ModelPreviewTest {
                                new AddNamed("third", "name", 5), new AddNumbered("numbered", 7),
                                new AddNamed("fourth", "numbered", 1))
                 .whenExecuting(fc -> {
-                    assertEquals(523, Fluxzero.loadModel("third", Named.class)
+                    assertEquals(523, inMemory(Fluxzero.loadModel("third", Named.class))
                             .apply(new AppendByName("name", 2)).apply(new AppendByName("name", 3)).get().number());
                     Entity<Named> named = Fluxzero.loadEntity("named", Named.class);
                     assertEquals(13, named.apply(new AppendNamed("named", "other")).get().number());
                     assertEquals(13, named.apply(new AppendAllNamed("named", List.of("other"))).get().number());
-                    assertEquals(17, Fluxzero.loadModel("fourth", Named.class)
+                    assertEquals(17, inMemory(Fluxzero.loadModel("fourth", Named.class))
                             .apply(new AppendAny("fourth", "numbered")).get().number());
-                    assertThrows(RuntimeException.class, () -> Fluxzero.loadModel("third", Named.class)
+                    assertThrows(RuntimeException.class, () -> inMemory(Fluxzero.loadModel("third", Named.class))
                             .apply(new AppendAllNamed("third", List.of("name"))));
                 }).expectSuccessfulResult().expectNoErrors();
     }
@@ -114,7 +121,10 @@ class ModelPreviewTest {
         (async ? TestFixture.createAsync() : TestFixture.create())
                 .givenCommands(new AddNamed("third", "name", 5), new AddNamed("fourth", "other", 6))
                 .whenExecuting(fc -> {
-                    Graph<Named> third = Fluxzero.loadGraph("third", Named.class);
+                    Graph<Named> loaded = Fluxzero.loadGraph("third", Named.class);
+                    loaded.get();
+                    // Changes of an earlier state are never stored, so they can only be made in memory.
+                    Graph<Named> third = loaded.atStateIndex(loaded.stateIndex());
                     for (Graph<Named> changed : List.of(third.delete(), third.update(
                             named -> new Named("third", "renamed", 5)))) {
                         assertRefused(ModelErrors.notFound().getMessage(),
@@ -126,7 +136,9 @@ class ModelPreviewTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void anApplyCannotGiveAModelAValueOfAnotherType(boolean async) {
         everywhere(async, () -> {
-            assertThrows(IllegalStateException.class, () -> graph("box").apply(new ReplaceByTag("box")));
+            if (!outsideCommit()) {
+                assertThrows(IllegalStateException.class, () -> graph("box").apply(new ReplaceByTag("box")));
+            }
             assertThrows(IllegalStateException.class, () -> entity("box").apply(new ReplaceByTag("box")));
         });
     }
@@ -144,6 +156,18 @@ class ModelPreviewTest {
                                  () -> shelf.assertAndApply(new Fill("shelf", 6), new Fill("shelf", 6)));
                     assertEquals(new Rack("rack", 10, List.of(new Shelf("empty", 0))),
                                  filled.apply(new RemoveShelf("shelf")).root().get());
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateOfAMemberIsNotTakenForAnotherMemberWithTheSameId(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create()).givenCommands(new AddPair("pair"))
+                .whenExecuting(fc -> {
+                    Entity<Right> right = Fluxzero.loadEntity("pair", Pair.class)
+                            .getEntity("same", Right.class).orElseThrow();
+                    Entity<Right> changed = right.apply(new Turn("same")).apply(new Turn("same"));
+                    assertEquals(new Right("same", 2), changed.get());
+                    assertEquals(new Pair("pair", new Left("same"), new Right("same", 2)), changed.root().get());
                 }).expectSuccessfulResult().expectNoErrors();
     }
 
@@ -179,10 +203,11 @@ class ModelPreviewTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void anApplySeesThatTheModelWasDeletedOrCreatedInMemory(boolean async) {
         everywhere(async, () -> {
-            for (Graph<Box> deleted : List.of(graph("box").delete(), graph("box").apply(new RemoveBox("box")))) {
-                assertRefused(ModelErrors.notFound().getMessage(), () -> deleted.apply(new Append("box", 2)));
-                assertEquals(92, deleted.apply(new AppendNullable("box", 2)).get().number());
-                assertEquals(6, deleted.apply(new AddBox("box", 6)).get().number());
+            for (Supplier<Graph<Box>> deleted : List.<Supplier<Graph<Box>>>of(
+                    () -> graph("box").delete(), () -> graph("box").apply(new RemoveBox("box")))) {
+                assertRefused(ModelErrors.notFound().getMessage(), () -> deleted.get().apply(new Append("box", 2)));
+                assertEquals(92, deleted.get().apply(new AppendNullable("box", 2)).get().number());
+                assertEquals(6, deleted.get().apply(new AddBox("box", 6)).get().number());
             }
             assertRefused(ModelErrors.notFound().getMessage(), () -> graph("missing").apply(new Append("missing", 2)));
             assertRefused(Entity.ALREADY_EXISTS_EXCEPTION.getMessage(), () -> graph("box").apply(new AddBox("box", 2)));
@@ -199,9 +224,9 @@ class ModelPreviewTest {
             assertEquals(272, tag().update(tag -> new Tag("tag", "other", 7)).apply(new AppendParent("tag", 2))
                     .get().number());
             assertEquals(272, tag().apply(new AppendOther("tag", "other", 2)).get().number());
-            Graph<Tag> child = graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst();
             for (Object update : List.of(new AppendParent("tag", 2), new AppendThroughGraph("tag", 2),
                                          new AppendThroughGraphAndOther("tag", "other", 2))) {
+                Graph<Tag> child = graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst();
                 assertEquals(1272, child.apply(update).get().number(), update::toString);
             }
             // An association can also select the Model itself.
@@ -210,13 +235,15 @@ class ModelPreviewTest {
             assertEquals(new Box("box", 10), graph("box").update(box -> new Box("box", 5)).apply(new Merge("box", "box")).get());
             assertEquals(new Box("other", 3), graph("other").apply(new Merge("box", "box")).get());
             // What a method itself loads and changes is not part of the Graph on which the method is applied.
-            assertEquals(172, graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst()
-                    .apply(new AppendToLoaded("tag", 2)).get().number());
+            if (!outsideCommit()) {
+                assertEquals(172, graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst()
+                        .apply(new AppendToLoaded("tag", 2)).get().number());
+            }
             // The Model of the Graph is changed, whichever ID the update has, so the result must keep its ID.
             assertThrows(IllegalStateException.class, () -> graph("other").apply(new Append("box", 2)));
-            // Neither is what an update function loads and changes.
-            assertEquals(new Box("box", 172), graph("box").update(box -> new Box("box", 5)).update(box -> new Box(
-                    "box", Fluxzero.loadModel("tag", Tag.class).apply(new AppendParent("tag", 2)).get().number())).get());
+            // Neither is what an update function loads and changes, unless the changes are stored together.
+            assertEquals(new Box("box", outsideCommit() ? 572 : 172), graph("box").update(box -> new Box("box", 5)).update(box -> new Box(
+                    "box", tag().apply(new AppendParent("tag", 2)).get().number())).get());
         });
     }
 
@@ -325,16 +352,22 @@ class ModelPreviewTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void aGraphOfAnotherNamespaceReadsItsOwnParent(boolean async) {
         fixture(async);
+        Supplier<Graph<Tag>> red = () -> Graphs.lazy(
+                "tag", Tag.class, Fluxzero.get().modelRepository().forNamespace("red"));
+        action = () -> {
+            Graph<Tag> changed = red.get().update(value -> new Tag("tag", "box", 4));
+            assertRefused(ModelErrors.notFound().getMessage(), () -> changed.apply(new AppendOther("tag", "box", 2)));
+            assertNull(changed.apply(new ReplaceIfParentIsMissing("tag")).get());
+        };
+        execute(new CheckAndAppend("tag", "box", 5));
         fixture.whenExecuting(fc -> {
-            ModelRepository red = fc.modelRepository().forNamespace("red");
-            Graph<Tag> tag = Graphs.lazy("tag", Tag.class, red).update(value -> new Tag("tag", "box", 4));
-            assertRefused(ModelErrors.notFound().getMessage(), () -> tag.apply(new AppendOther("tag", "box", 2)));
-            assertNull(tag.apply(new ReplaceIfParentIsMissing("tag")).get());
+            Graph<Tag> tag = red.get();
             // The application stores its Models in its own namespace.
-            assertThrows(UnsupportedOperationException.class, tag::commit);
+            assertThrows(UnsupportedOperationException.class, tag::stageChanges);
+            assertThrows(UnsupportedOperationException.class, () -> tag.update(value -> new Tag("tag", "box", 4)));
+            assertThrows(UnsupportedOperationException.class, () -> tag.apply(new AddTag("tag", "box", 4)));
             assertThrows(UnsupportedOperationException.class, () -> tag.assertAndApply(new AddTag("tag", "box", 4)));
-            assertThrows(UnsupportedOperationException.class, () -> Fluxzero.assertAndApply(tag));
-        }).expectSuccessfulResult().expectNoEvents();
+        }).expectSuccessfulResult();
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -402,6 +435,18 @@ class ModelPreviewTest {
     }
 
     record Shelf(@EntityId String shelfId, int used) {}
+
+    @Model(searchable = false)
+    record Pair(@EntityId String pairId, @Member Left left, @Member Right right) {}
+    record Left(@EntityId String sideId) {}
+    record Right(@EntityId String sideId, int turns) {}
+    record AddPair(String pairId) {
+        @Apply Pair apply() { return new Pair(pairId, new Left("same"), new Right("same", 0)); }
+    }
+    record Turn(String sideId) {
+        @Apply Right apply(Right right) { return new Right(sideId, right.turns() + 1); }
+    }
+
     record AddRack(String rackId, int capacity) {
         @Apply Rack apply() { return new Rack(rackId, capacity, List.of(new Shelf("shelf", 0), new Shelf("empty", 0))); }
     }

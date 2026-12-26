@@ -477,8 +477,9 @@ public final class ModelReducer {
         }
         Map<String, MutationPlan.ElementPlan> elements = elementResults && payloadValues != null
                 ? elementPlans(payloadValues, message) : Map.of();
+        boolean elementRules = !elements.isEmpty() && assertions && !WithoutRules.appliesTo(message);
         if (!elements.isEmpty()) {
-            if (assertions) {
+            if (elementRules) {
                 assertElements(elements, modelId -> {
                     Entity<?> previous = beginState.entity(modelId);
                     if (previous == null) { previous = beginState.graphReadEntity(modelId); }
@@ -525,7 +526,7 @@ public final class ModelReducer {
                         value.reads(), message, beginState))
                 .toList();
         return finishApply(message, beginState, transitions, assertions && !currentAsserted, assertionLoader, rules,
-                           assertions ? elements : Map.of());
+                           elementRules ? elements : Map.of());
     }
 
     /** Selects the results whose own Model methods the plan could not bind to a payload identity. */
@@ -1179,6 +1180,32 @@ public final class ModelReducer {
                 ? null : compiledHandler.matcher().getInvokerOrNull(target, message);
     }
 
+    /** Refuses an update that was made through a Graph, but only changes Models of other types than that Graph has. */
+    private void requireChangesOfTarget(DeserializingMessage message) {
+        ModelPipeline.ExplicitModelTarget target = message.getContext(
+                ModelPipeline.ExplicitModelTarget.class).orElse(null);
+        if (target == null) { return; }
+        if (!onlyChangesOthersThan(target.modelType())) { return; }
+        String changed = applyMethods().stream().flatMap(apply -> apply.targetModelTypes().stream()).map(Class::getSimpleName)
+                .distinct().collect(java.util.stream.Collectors.joining(", "));
+        throw new IllegalArgumentException("%s cannot be applied to %s '%s': it changes %s instead".formatted(
+                message.getPayloadClass().getName(), target.modelType().getSimpleName(), target.modelId(),
+                changed.isEmpty() ? "other Models" : changed));
+    }
+
+    /** Whether the update changes Models, but none of the given type. */
+    boolean onlyChangesOthersThan(Class<?> modelType) {
+        List<EntityMetadata.HandlerMethod> applies = applyMethods();
+        return !applies.isEmpty()
+               && applies.stream().noneMatch(apply -> MutationPlan.acceptsExplicitTarget(apply, modelType))
+               && embedded.stream().noneMatch(plan -> plan.writes()
+                       && EntityMetadata.compatibleTypes(plan.rootType(), modelType));
+    }
+
+    private List<EntityMetadata.HandlerMethod> applyMethods() {
+        return handlers.methods().stream().filter(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY).toList();
+    }
+
     private static Object invocationTarget(
             EntityMetadata.HandlerMethod handler,
             DeserializingMessage message,
@@ -1474,8 +1501,37 @@ public final class ModelReducer {
         return execute(attempt, messages, resolver, Mode.APPLY);
     }
 
+    /** The changes that were staged in a Graph, in the order in which they were made. */
+    private static Deque<PendingSubstep> substeps(DeserializingMessage source, ChangeSet.Steps steps, boolean retry) {
+        var creationTime = source.getContext(DefaultModelRepository.Commit.EventCreationTime.class).orElse(null);
+        Deque<PendingSubstep> result = new ArrayDeque<>();
+        for (int i = 0; i < steps.messages().size(); i++) {
+            DeserializingMessage step = steps.messages().get(i);
+            GraphMutation mutation = steps.mutation(i, retry);
+            boolean check = steps.check(i);
+            result.add(new PendingSubstep(
+                    creationTime == null ? step : creationTime.forEvaluation(step), mutation,
+                    mutation == null && !check ? InterceptionPhase.PAYLOAD : InterceptionPhase.NONE,
+                    false, null, check));
+        }
+        return result;
+    }
+
+    /** Marks an update that is applied without the rules that could refuse it, as {@link Graph#apply(Object)} does. */
+    enum WithoutRules {
+        INSTANCE;
+
+        private static boolean appliesTo(DeserializingMessage message) {
+            return message.getContext(WithoutRules.class).isPresent();
+        }
+    }
+
     static CommitAttempt retry(CommitAttempt attempt, DeserializingMessage message, SubstepResolver resolver,
                                CommitModelsResult conflict) {
+        ChangeSet.Steps steps = message.getContext(ChangeSet.Steps.class).orElse(null);
+        if (steps != null) {
+            return evaluate(attempt, substeps(message, steps, true), resolver, message, Mode.APPLY, null);
+        }
         if (!(message.getPayload() instanceof Graph<?> graph)) {
             return apply(attempt, List.of(message), resolver);
         }
@@ -1529,6 +1585,7 @@ public final class ModelReducer {
         SubstepResolver assertions = new SubstepResolver() {
             @Override public ModelRepository repository() { return resolver.repository(); }
             @Override public MutationPlan.Compiler compiler() { return resolver.compiler(); }
+            @Override public void releaseTarget(DeserializingMessage added) { resolver.releaseTarget(added); }
             @Override public DeserializingMessage interceptEvent(DeserializingMessage update) {
                 return resolver.interceptEvent(update);
             }
@@ -1614,9 +1671,12 @@ public final class ModelReducer {
         Deque<PendingSubstep> pending = new ArrayDeque<>(messages.size());
         for (DeserializingMessage message : messages) {
             Objects.requireNonNull(message, "message");
-            if (mode.stageGraphPayloads && message.getPayload() instanceof Graph<?> graph) {
+            ChangeSet.Steps steps = message.getContext(ChangeSet.Steps.class).orElse(null);
+            if (steps != null) {
+                pending.addAll(substeps(message, steps, false));
+            } else if (mode.stageGraphPayloads && message.getPayload() instanceof Graph<?> graph) {
                 enqueueOutput(
-                        message, graph, pending, false, InterceptionPhase.NONE, false);
+                        message, graph, pending, false, InterceptionPhase.NONE, false, null);
             } else {
                 pending.add(new PendingSubstep(
                         message, null, mode.interceptionPhase));
@@ -1660,6 +1720,9 @@ public final class ModelReducer {
         ResolvedSubstep prepared = null;
         // The outcome of the direct path below, if the update turned out to start other updates.
         CommitAttempt.Step evaluated = null;
+        // A change that is staged is evaluated without a commit, but not to check it.
+        boolean changes = mode == Mode.APPLY || initialMessage != null && initialMessage.getContext(ChangeSet.Steps.class)
+                .filter(steps -> !steps.newCheck()).isPresent();
 
         try {
             if (pending.size() == 1 && initialMessage != null
@@ -1679,6 +1742,7 @@ public final class ModelReducer {
                             commitBeginContext = prepared.context();
                             prepared.context().bindGraphReads(attempt);
                             DeserializingMessage applied = resolver.interceptEvent(current.message());
+                            if (applied != null) { prepared.reducer().requireChangesOfTarget(applied); }
                             List<Change> transitions = applied == null ? List.of() : prepared.reducer().apply(
                                     applied, prepared.context(), true, true, new LinkedHashSet<>(), null);
                             prepared.context().retainDeadlineOrigins(transitions);
@@ -1743,7 +1807,8 @@ public final class ModelReducer {
                 }
                 current = pending.removeFirst();
                 DeserializingMessage currentMessage = current.message();
-                boolean currentAsserted = current.asserted();
+                boolean rulesApply = mode.assertions && !WithoutRules.appliesTo(currentMessage);
+                boolean currentAsserted = current.asserted() || !rulesApply;
                 if (current.retainedInput() != null) {
                     if (current.retainedInput().slot() >= 0) {
                         current.retainedInput().publish(current.message(), steps);
@@ -1792,8 +1857,16 @@ public final class ModelReducer {
                     readModelTypes.putIfAbsent(
                             target.modelId(), target.modelType());
                 });
+                if (current.check()) {
+                    attempt.protectAssertionReads();
+                    CommitAttempt.withGraphReads(context, () -> {
+                        assertWithin(currentMessage, context);
+                        return null;
+                    });
+                    continue;
+                }
                 if (graphMutation != null) {
-                    if (mode.assertions) {
+                    if (rulesApply) {
                         substepRules(attempt, steps.size(), current.message(), context, resolved.reducer(), resolver,
                                 stagedValues, readModelIds, readModelTypes, mode).cascades().runAll();
                     }
@@ -1808,7 +1881,7 @@ public final class ModelReducer {
                     if (parent == null) { context.retainDeadlineOrigins(List.of(change)); }
                     else { attempt.nestedCheck().stage(context, List.of(change)); }
                     boolean merged = false;
-                    if (mode.assertions && resolver.compiler() != null
+                    if (rulesApply && resolver.compiler() != null
                         && !resolver.compiler().cascadePlan(change.modelType()).empty()) {
                         // Each guarded Graph mutation retains its own logical before-state and assertion identity.
                         steps.add(new CommitAttempt.Step(current.message(), List.of(change)));
@@ -1840,7 +1913,7 @@ public final class ModelReducer {
                         current.interceptionPhase();
                 while (interceptionPhase != InterceptionPhase.NONE) {
                     ModelReducer currentReducer = resolved.reducer();
-                    Runnable checkCurrent = !mode.assertions || currentAsserted ? null : () -> {
+                    Runnable checkCurrent = currentAsserted ? null : () -> {
                         attempt.protectAssertionReads(); // Retain all assertion reads; guarded ACCEPT must fail on conflict.
                         currentReducer.apply(currentMessage, context, false, true, null, assertionLoader);
                         if (mode != Mode.ASSERT && currentReducer.afterAssertions) {
@@ -1866,7 +1939,7 @@ public final class ModelReducer {
                         Object output = emitted;
                         InterceptionPhase completedPhase = interceptionPhase;
                         CommitAttempt.withGraphReads(context, () -> {
-                            enqueueOutputs(source, output, pending, completedPhase, ((Interception) interception).asserted());
+                            enqueueOutputs(source, output, pending, completedPhase, ((Interception) interception).asserted(), resolver);
                             return null;
                         });
                         resolver.prefetch(
@@ -1890,8 +1963,11 @@ public final class ModelReducer {
                     steps.add(new CommitAttempt.Step(current.message(), List.of(), -1, context.aliasReplayBindings()));
                     continue;
                 }
+                if (changes && !current.check()) {
+                    resolved.reducer().requireChangesOfTarget(applied);
+                }
                 SubstepRules rules = null;
-                if (mode.assertions) {
+                if (rulesApply) {
                     rules = substepRules(attempt, steps.size(), applied, context, resolved.reducer(), resolver,
                             stagedValues, readModelIds, readModelTypes, mode);
                     // Rules that precede every ordinary rule run before the update itself is entered.
@@ -1899,7 +1975,7 @@ public final class ModelReducer {
                 }
                 List<Change> transitions = evaluated != null ? evaluated.changes() : resolved.reducer().apply(
                         applied, context, true, mode.assertions,
-                        applyReadModelIds, assertionLoader, current.asserted(), rules);
+                        applyReadModelIds, assertionLoader, currentAsserted, rules);
                 evaluated = null;
                 if (parent == null) { context.retainDeadlineOrigins(transitions); }
                 else { attempt.nestedCheck().stage(context, transitions); }
@@ -1963,6 +2039,10 @@ public final class ModelReducer {
         Object after = change.expectedStateIndex() == null || alreadyStaged
                 ? CommitAttempt.<Object>repeat(context, () -> change.replay().apply(target).get())
                 : change.preview();
+        if (!EntityMetadata.of(modelType).identifies(modelId, after)) {
+            throw new IllegalStateException("A change of %s '%s' cannot give it another ID: '%s'".formatted(
+                    modelType.getSimpleName(), modelId, EntityMetadata.of(modelType).functionalIdOf(after)));
+        }
         return Change.resolve(change, target, after);
     }
 
@@ -2008,8 +2088,9 @@ public final class ModelReducer {
             boolean preserveSourceIdentity) {
         if (output instanceof DeserializingMessage message) {
             preserveRestoredDataContext(source, message);
-            return message.withMetadata(
-                    source.getMetadata().with(message.getMetadata()));
+            DeserializingMessage emitted = message.withMetadata(source.getMetadata().with(message.getMetadata()));
+            return WithoutRules.appliesTo(source)
+                    ? emitted.putContext(WithoutRules.class, WithoutRules.INSTANCE) : emitted;
         }
         if (output instanceof HasMessage hasMessage) {
             Message emitted = hasMessage.toMessage();
@@ -2029,7 +2110,7 @@ public final class ModelReducer {
             DeserializingMessage source,
             Object output,
             Deque<PendingSubstep> pending,
-            InterceptionPhase completedPhase, boolean asserted) {
+            InterceptionPhase completedPhase, boolean asserted, SubstepResolver resolver) {
         List<?> outputs = asStream(output).toList();
         for (int i = outputs.size() - 1; i >= 0; i--) {
             Object value = outputs.get(i);
@@ -2037,7 +2118,7 @@ public final class ModelReducer {
                     source, value, pending,
                     i == 0 && value != null
                     && value.getClass().equals(source.getPayloadClass()),
-                    completedPhase, asserted && i == 0);
+                    completedPhase, asserted && i == 0, resolver);
         }
     }
 
@@ -2048,7 +2129,7 @@ public final class ModelReducer {
         for (DeserializingMessage update : updates.reversed()) {
             DeserializingMessage message = creationTime == null ? update : creationTime.forEvaluation(update);
             if (message.getPayload() instanceof Graph<?> graph) {
-                enqueueOutput(message, graph, pending, false, InterceptionPhase.NONE, false);
+                enqueueOutput(message, graph, pending, false, InterceptionPhase.NONE, false, null);
             } else {
                 pending.addFirst(new PendingSubstep(message, null, InterceptionPhase.PAYLOAD));
             }
@@ -2060,7 +2141,8 @@ public final class ModelReducer {
             Object output,
             Deque<PendingSubstep> pending,
             boolean preserveSourceIdentity,
-            InterceptionPhase completedPhase, boolean asserted) {
+            InterceptionPhase completedPhase, boolean asserted, SubstepResolver resolver) {
+        Graphs.requireNotStaged(output);
         if (output == null) {
             throw new IllegalStateException(
                     "@InterceptApply emitted a null element; return null directly to suppress the update");
@@ -2083,6 +2165,7 @@ public final class ModelReducer {
         if (creationTime != null) { emitted = creationTime.forEvaluation(emitted); }
         boolean changedType =
                 !emitted.getPayloadClass().equals(source.getPayloadClass());
+        if (changedType) { resolver.releaseTarget(emitted); }
         InterceptionPhase nextPhase = changedType
                 ? InterceptionPhase.PAYLOAD : completedPhase.next();
         boolean retained = asserted && (!(output instanceof HasMessage) || output == source)
@@ -2305,6 +2388,7 @@ public final class ModelReducer {
     private static CascadeChecks assertCascades(CommitAttempt attempt, MutationPlan.Compiler compiler) {
         boolean relevant = false;
         for (CommitAttempt.Step step : attempt.steps()) {
+            if (WithoutRules.appliesTo(cascadeValidationMessage(attempt, step))) { continue; }
             for (Change change : step.changes()) {
                 if (change.updateState() && !change.deadlineOnly()
                     && compiler.cascadePlan(change.modelType()).matches(cascadeValidationMessage(attempt, step),
@@ -2370,7 +2454,7 @@ public final class ModelReducer {
             }
             int stepIndex = 0;
             for (CommitAttempt.Step step : attempt.steps()) {
-                if (step.cascadeCause() >= 0) {
+                if (step.cascadeCause() >= 0 || WithoutRules.appliesTo(step.message())) {
                     step.changes().forEach(change -> values.put(change.modelId(), change.after()));
                     stepIndex++;
                     continue;
@@ -2545,6 +2629,12 @@ public final class ModelReducer {
         default MutationPlan.Compiler compiler() { return null; }
 
         /**
+         * Lets an update that an interceptor added to an update of one Model select its own Models, if it does not
+         * change a Model of that type.
+         */
+        default void releaseTarget(DeserializingMessage added) {}
+
+        /**
          * Returns the boundary at which updates that an apply started can be evaluated. Fails if other Models may have
          * changed after the current boundary, unless a rule already started commits that a repetition would store again.
          * Their reads are then checked for conflicts when the update is committed, like all others.
@@ -2628,7 +2718,7 @@ public final class ModelReducer {
     private record PendingSubstep(
             DeserializingMessage message,
             GraphMutation stagedChange,
-            InterceptionPhase interceptionPhase, boolean asserted, RetainedInput retainedInput) {
+            InterceptionPhase interceptionPhase, boolean asserted, RetainedInput retainedInput, boolean check) {
         private PendingSubstep(DeserializingMessage message, GraphMutation stagedChange, InterceptionPhase phase) {
             this(message, stagedChange, phase, false);
         }
@@ -2636,6 +2726,11 @@ public final class ModelReducer {
         private PendingSubstep(DeserializingMessage message, GraphMutation stagedChange, InterceptionPhase phase,
                                boolean asserted) {
             this(message, stagedChange, phase, asserted, null);
+        }
+
+        private PendingSubstep(DeserializingMessage message, GraphMutation stagedChange, InterceptionPhase phase,
+                               boolean asserted, RetainedInput retainedInput) {
+            this(message, stagedChange, phase, asserted, retainedInput, false);
         }
     }
 

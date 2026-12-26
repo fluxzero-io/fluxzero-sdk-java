@@ -183,6 +183,11 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
         return pipeline.assertAndApply(update, modelId, modelType);
     }
 
+    /** Executes one explicit update against the selected persisted model without the rules that could refuse it. */
+    public CompletableFuture<Void> apply(Message update, String modelId, Class<?> modelType) {
+        return pipeline.apply(update, modelId, modelType);
+    }
+
     /** Executes independent explicit updates with shared transport batching. */
     public CompletableFuture<Void> assertAndApplyAll(List<Message> updates) {
         return pipeline.assertAndApplyAll(updates);

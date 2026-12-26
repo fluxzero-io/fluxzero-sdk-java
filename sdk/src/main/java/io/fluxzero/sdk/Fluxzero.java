@@ -720,7 +720,7 @@ public interface Fluxzero extends AutoCloseable {
         String repositoryId = target.id().toString();
         awaitModelCommit(get().executeModelCommit(
                 modelMessage(update), repositoryId, target.type()));
-        return io.fluxzero.sdk.modeling.Graphs.lazyRepositoryId(
+        return io.fluxzero.sdk.modeling.Graphs.committed(
                 repositoryId, target.type(), currentModelRepository());
     }
 
@@ -738,7 +738,7 @@ public interface Fluxzero extends AutoCloseable {
         awaitModelCommit(get().executeModelCommit(
                 message.withMetadata(message.getMetadata().with(metadata)),
                 repositoryId, target.type()));
-        return io.fluxzero.sdk.modeling.Graphs.lazyRepositoryId(
+        return io.fluxzero.sdk.modeling.Graphs.committed(
                 repositoryId, target.type(), currentModelRepository());
     }
 
@@ -1390,7 +1390,7 @@ public interface Fluxzero extends AutoCloseable {
      * Reconstructs a complete historical graph at the requested durable model-state boundary.
      */
     static <T> Graph<T> loadGraphAt(Id<T> modelId, long stateIndex) {
-        return currentModelRepository().loadGraphAt(modelId, stateIndex);
+        return io.fluxzero.sdk.modeling.Graphs.past(currentModelRepository().loadGraphAt(modelId, stateIndex));
     }
 
     /**
@@ -2179,6 +2179,17 @@ public interface Fluxzero extends AutoCloseable {
             Message update, String modelId, Class<?> modelType) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException(
                 "This Fluxzero implementation does not support targeted model commits"));
+    }
+
+    /**
+     * Executes one model commit like {@link #executeModelCommit(Message, String, Class)}, but without the constraints
+     * and assertions that could refuse the update. This is the infrastructure extension used by
+     * {@link Graph#apply(Object)}; custom implementations supporting independent models may override it alongside
+     * {@link #executeModelCommit(Message, String, Class)}.
+     */
+    default CompletableFuture<Void> executeModelApply(Message update, String modelId, Class<?> modelType) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                "This Fluxzero implementation does not support targeted model applies"));
     }
 
     /**

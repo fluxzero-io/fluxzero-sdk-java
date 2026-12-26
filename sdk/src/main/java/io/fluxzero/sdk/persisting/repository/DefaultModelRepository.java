@@ -1709,6 +1709,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 modelId, Object.class, null, null, entityHelper, serializer);
     }
 
+    /** Whether loads show the state right after the event that is handled, instead of the current one. */
+    public boolean readsHandledState() { return handlerBoundary() != null; }
+
     private PinnedBoundary handlerBoundary() {
         if (CommitAttempt.currentReadContext(this) != null) { return null; }
         DeserializingMessage current =

@@ -120,6 +120,9 @@ class ModelCommitHandlerIntegrationTest {
                         assertEquals(2, UpdateAncestorReport.applies.get());
                         assertEquals("after", fluxzero.modelRepository()
                                 .load("selection-report", AncestorReport.class).get().customerName());
+                        fluxzero.cache().clear();
+                        assertEquals("after", fluxzero.modelRepository()
+                                .load("selection-report", AncestorReport.class).get().customerName());
                     });
         } finally {
             UpdateAncestorReport.beforeApply.set(null);
@@ -288,12 +291,12 @@ class ModelCommitHandlerIntegrationTest {
         TestFixture.create()
                 .givenCommands(new CreateAccount(new AccountId("unrelated"), 1))
                 .whenExecuting(ignored -> {
-                    Graph<Account> staged = Fluxzero.loadGraph(id)
+                    Graph<Account> staged = Fluxzero.loadGraph(id).stageChanges()
                             .update(value -> new Account(id, value == null ? 1 : value.balance() + 1));
                     Fluxzero.sendCommandAndWait(new CreateAccount(id, 41));
                     staged.commit();
                 })
-                .expectExceptionalResult(ModelCommitConflictException.class)
+                .expectExceptionalResult(ModelErrors.ALREADY_EXISTS_EXCEPTION)
                 .expectThat(fluxzero -> {
                     fluxzero.cache().clear();
                     assertEquals(41, Fluxzero.loadModel(id).get().balance());
@@ -316,7 +319,7 @@ class ModelCommitHandlerIntegrationTest {
         TestFixture.create()
                 .givenCommands(new CreateAccount(id, 10), new CreateAccount(new AccountId("unrelated"), 1))
                 .whenExecuting(ignored -> {
-                    Graph<Account> staged = Fluxzero.loadGraph(id)
+                    Graph<Account> staged = Fluxzero.loadModel(id).stageChanges()
                             .update(value -> new Account(id, value.balance() + 1));
                     Fluxzero.sendCommandAndWait(new ApplyTargetedCredit(id, 30));
                     staged.commit();

@@ -80,7 +80,7 @@ class ModelAssertionScopeTest {
             }
             AtomicInteger transformations = new AtomicInteger();
             Graph<Reservation> staged = app.apply(fc -> {
-                Graph<Reservation> graph = Fluxzero.loadGraph("reservation", Reservation.class);
+                Graph<Reservation> graph = Fluxzero.loadGraph("reservation", Reservation.class).stageChanges();
                 for (int i = 0; i < updates; i++) {
                     graph = graph.update(value -> {
                         transformations.incrementAndGet();
@@ -100,7 +100,7 @@ class ModelAssertionScopeTest {
                 assertEquals(2 * updates, transformations.get());
             } else {
                 RuntimeException failure = assertThrows(RuntimeException.class, () -> app.apply(fc -> staged.commit()));
-                assertInstanceOf(ModelCommitConflictException.class, rootCause(failure));
+                assertSame(ModelErrors.ALREADY_EXISTS_EXCEPTION, rootCause(failure));
                 assertEquals(updates, transformations.get(), "An absent-target update must not become an upsert on retry");
             }
             assertEquals(origin.equals("existing") ? 42 + updates : 42,
@@ -115,11 +115,10 @@ class ModelAssertionScopeTest {
         try (Fluxzero app = application(client, policy)) {
             execute(app, new SetProduct("product", true), false, null);
             execute(app, new SeedReservation("reservation", "product", 10), false, null);
-            Graph<Product> staged = app.apply(fc -> Fluxzero.loadGraph("reservation", Reservation.class)
+            Graph<Product> staged = app.apply(fc -> Fluxzero.loadGraph("reservation", Reservation.class).stageChanges()
                     .update(value -> new Reservation(value.reservationId(), value.productId(), value.value() + 1))
                     .parent(Product.class).orElseThrow()
                     .update(value -> new Product(value.productId(), value.active(), value.revision() + 1)));
-            assertEquals(2, Graphs.stagedChanges(staged).size());
             AtomicBoolean once = new AtomicBoolean();
             client.beforeCommit = request -> {
                 if (request.getReadModelIds().contains("reservation") && once.compareAndSet(false, true)) {

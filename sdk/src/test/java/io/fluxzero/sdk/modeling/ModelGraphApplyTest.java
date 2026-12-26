@@ -439,7 +439,8 @@ class ModelGraphApplyTest {
     void refusesAGraphFromOutsideTheUpdate() {
         TestFixture fixture = shipped(false);
         fixture.getFluxzero().apply(fc -> {
-            ReturnForeign.graph = Fluxzero.loadGraph(b).delete();
+            Graph<Shipment> loaded = Fluxzero.loadGraph(b);
+            ReturnForeign.graph = loaded.atStateIndex(loaded.stateIndex()).delete();
             return null;
         });
         fixture.whenCommand(new ReturnForeign(order))

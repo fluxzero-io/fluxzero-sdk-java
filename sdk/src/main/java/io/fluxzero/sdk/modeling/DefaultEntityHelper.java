@@ -37,11 +37,17 @@ import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Spliterator;
+import java.util.Spliterators;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 import static io.fluxzero.common.ObjectUtils.asStream;
 import static io.fluxzero.common.ObjectUtils.memoize;
@@ -139,6 +145,36 @@ public class DefaultEntityHelper implements EntityHelper {
     private final boolean disablePayloadValidation;
     private final boolean assertCurrentDefault;
     private final ThreadLocal<InterceptionAssertions> interceptionAssertions = new ThreadLocal<>();
+
+    /** Whether a rule or interceptor runs on this thread, which computes on a Graph instead of storing its changes. */
+    private static final ThreadLocal<Boolean> evaluating = new ThreadLocal<>();
+
+    static boolean isEvaluating() { return evaluating.get() != null; }
+
+    private static <R> R evaluate(Supplier<R> invocation) {
+        if (evaluating.get() != null) { return invocation.get(); }
+        evaluating.set(Boolean.TRUE);
+        try {
+            return invocation.get();
+        } finally {
+            evaluating.remove();
+        }
+    }
+
+    /** Also evaluates the elements of a lazy stream, one by one, but not what is done with them. */
+    private static Stream<?> evaluateEach(Supplier<?> invocation) {
+        Object result = evaluate(invocation);
+        if (!(result instanceof Stream<?> stream)) { return asStream(result); }
+        Iterator<?> elements = evaluate(stream::iterator);
+        return StreamSupport.stream(new Spliterators.AbstractSpliterator<Object>(Long.MAX_VALUE, Spliterator.ORDERED) {
+            @Override
+            public boolean tryAdvance(Consumer<? super Object> action) {
+                if (!evaluate(elements::hasNext)) { return false; }
+                action.accept(evaluate(elements::next));
+                return true;
+            }
+        }, false).onClose(stream::close);
+    }
 
     private static final class InterceptionAssertions {
         private java.util.IdentityHashMap<Object, Boolean> checked;
@@ -349,7 +385,7 @@ public class DefaultEntityHelper implements EntityHelper {
                                             && annotation.assertCurrent().enabled(assertCurrentDefault);
                     if (assertCurrent && !previouslyAsserted) { assertLegal(m, entity); }
                     boolean[] retained = assertCurrent || previouslyAsserted ? new boolean[1] : null;
-                    return asStream(i.invoke()).flatMap(v -> {
+                    return evaluateEach(i::invoke).flatMap(v -> {
                         boolean retainCurrent = retained != null && !retained[0];
                         if (retained != null) { retained[0] = true; }
                         Message message = v instanceof HasMessage hm
@@ -489,9 +525,9 @@ public class DefaultEntityHelper implements EntityHelper {
         Collection<Object> delegates = properties.isEmpty() ? null : new HashSet<>(properties);
         HandlerInvoker invoker = assertLegalMatchers.apply(targetType).getInvokerOrNull(target, message);
         if (invoker != null) {
-            Object result = invoker.invoke((first, second) -> Stream.concat(
+            Object result = evaluate(() -> invoker.invoke((first, second) -> Stream.concat(
                     first instanceof Collection<?> c ? c.stream() : Stream.of(first),
-                    second instanceof Collection<?> c ? c.stream() : Stream.of(second)).toList());
+                    second instanceof Collection<?> c ? c.stream() : Stream.of(second)).toList()));
             if (delegates == null) {
                 if (result == null) {
                     return;

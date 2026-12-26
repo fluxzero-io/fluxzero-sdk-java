@@ -27,6 +27,7 @@ import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
@@ -50,6 +51,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 import static io.fluxzero.sdk.persisting.repository.ModelCacheTestSupport.awaitCacheTracking;
 import static org.junit.jupiter.api.Assertions.*;
@@ -509,7 +511,7 @@ class GraphMetadataNavigationTest {
             assertEquals(1, graph.namedChildren("known").size());
             assertEquals(new Root("root", 1), graph.get());
             assertEquals(first, graph.stateIndex());
-            Graph<Root> updated = graph.update(root -> new Root(root.rootId(), 3));
+            Graph<Root> updated = staged(reader, graph, root -> new Root(root.rootId(), 3));
             assertEquals(first, updated.stateIndex());
             assertEquals(1, updated.namedChildren("known").size());
             assertEquals(new Root("root", 3), updated.get());
@@ -605,7 +607,7 @@ class GraphMetadataNavigationTest {
                 assertEquals(new Aliased("first", "shared", 1), graph.get());
                 assertEquals(boundary, graph.stateIndex());
                 assertEquals(List.of("first-child"), ids(graph.children()));
-                assertEquals(List.of("first-child"), ids(graph.update(value -> value).children()));
+                assertEquals(List.of("first-child"), ids(staged(reader, graph, value -> value).children()));
                 assertEquals("second", Graphs.lazy("shared", Aliased.class, reader.modelRepository()).id());
             }
         }
@@ -627,7 +629,8 @@ class GraphMetadataNavigationTest {
             assertTrue(graph.isEmpty());
             assertTrue(graph.children().isEmpty());
             assertEquals(1, graph.stream().count());
-            assertTrue(graph.update(value -> value).children().isEmpty());
+            // The ID now belongs to another Model, which this change must not reach.
+            assertThrows(EventSourcingException.class, () -> staged(reader, graph, value -> value));
             assertEquals("missing", graph.id());
             assertEquals(boundary, graph.stateIndex());
             assertEquals("existing", Graphs.lazy("missing", Aliased.class, reader.modelRepository()).id());
@@ -667,8 +670,8 @@ class GraphMetadataNavigationTest {
             assertEquals(List.of("own-child"), ids(graph.children(AliasChild.class)));
             assertTrue(graph.isEmpty());
             assertEquals(List.of("own-child"), ids(graph.children()));
-            assertEquals(List.of("own-child"), ids(graph.update(value -> value).children()));
-            assertEquals(List.of("own-child"), ids(graph.update(value -> value).children(AliasChild.class)));
+            // The ID now belongs to another Model, which this change must not reach.
+            assertThrows(EventSourcingException.class, () -> staged(reader, graph, value -> value));
             assertTrue(graph.stream().findFirst().orElseThrow().isEmpty());
         }
     }
@@ -1115,7 +1118,7 @@ class GraphMetadataNavigationTest {
             assertEquals(2, graph.children().size());
             assertEquals(2, current.children().size());
             Graph<Document> complete = reader.modelRepository().loadGraph("document", Document.class, Graph.Options.DEFAULT);
-            assertEquals(2, complete.update(value -> value).childModels(Document.class).size());
+            assertEquals(2, staged(reader, complete, value -> value).childModels(Document.class).size());
             assertEquals(0, rejected.get());
         }
     }
@@ -1336,7 +1339,7 @@ class GraphMetadataNavigationTest {
                 Graph<Root> graph = Graphs.lazy("other", Root.class, app.modelRepository());
                 assertEquals(new Root("other", 1), graph.get());
                 assertEquals(1, graph.namedChildren("foreign", false).size());
-                Graph<Root> updated = graph.update(root -> new Root(root.rootId(), 2));
+                Graph<Root> updated = graph.stageChanges().update(root -> new Root(root.rootId(), 2));
                 assertEquals("foreign", updated.children().getFirst().id());
                 assertEquals("leaf", updated.children().getFirst().children().getFirst().id());
                 assertEquals(new Root("other", 2), updated.get());
@@ -1359,9 +1362,7 @@ class GraphMetadataNavigationTest {
                     assertTrue(graph.children(AliasChild.class).isEmpty());
                     assertTrue(graph.isEmpty());
                     assertTrue(graph.children().isEmpty());
-                    assertTrue(graph.update(value -> value).children(AliasChild.class).isEmpty());
-                    assertTrue(graph.stream().findFirst().orElseThrow().update(value -> value)
-                            .children(AliasChild.class).isEmpty());
+                    assertTrue(graph.stream().findFirst().orElseThrow().children(AliasChild.class).isEmpty());
                 });
             }
         }
@@ -1609,6 +1610,11 @@ class GraphMetadataNavigationTest {
                 return super.isKnownType(type);
             }
         };
+    }
+
+    /** Changes the Graph in memory: without {@code stageChanges()} the application would store the change. */
+    private static <T> Graph<T> staged(Fluxzero reader, Graph<T> graph, UnaryOperator<T> change) {
+        return reader.apply(fc -> graph.stageChanges().update(change));
     }
 
     private static void commit(Fluxzero app, Object command) {

@@ -200,8 +200,12 @@ class ModelLegalityCheckTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void assertLegalOfAStagedGraphStoresNothing(boolean async) {
         fixture(async);
-        fixture.whenExecuting(fc -> Fluxzero.assertLegal(
-                        Fluxzero.loadGraph("book", Book.class).update(book -> book.withTitle("changed"))))
+        fixture.whenExecuting(fc -> {
+                    Graph<Book> loaded = Fluxzero.loadGraph("book", Book.class);
+                    loaded.get();
+                    Fluxzero.assertLegal(loaded.atStateIndex(loaded.stateIndex()).update(
+                            book -> book.withTitle("changed")));
+                })
                 .expectSuccessfulResult().expectNoEvents();
         assertEquals("untitled", book("book").title());
     }

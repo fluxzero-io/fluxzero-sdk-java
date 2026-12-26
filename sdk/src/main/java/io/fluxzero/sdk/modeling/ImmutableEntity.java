@@ -282,7 +282,7 @@ public class ImmutableEntity<T> implements Entity<T> {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Entity<T> inUpdatedOwner(ImmutableEntity<T> updated) {
         Entity<?> owner = parent.update((UnaryOperator) value -> holder.updateOwner(value, this, updated));
-        return (Entity<T>) owner.getEntity(updated.id())
+        return (Entity<T>) owner.getEntity(updated.id(), updated.type())
                 .orElseGet(() -> (Entity) updated.toBuilder().parent(owner).build());
     }
 
