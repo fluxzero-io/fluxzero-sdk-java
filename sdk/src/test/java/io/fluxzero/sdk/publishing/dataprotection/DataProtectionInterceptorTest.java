@@ -21,12 +21,14 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInspector;
 import io.fluxzero.common.handling.HandlerInvoker;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -35,6 +37,7 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.persisting.keyvalue.DefaultKeyValueStore;
 import io.fluxzero.sdk.persisting.keyvalue.KeyValueStore;
+import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -49,15 +52,20 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.Value;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -182,6 +190,21 @@ class DataProtectionInterceptorTest {
         Message reused = interceptor.interceptLocalDispatch(
                 new Message(new SomeEvent(null), managed), MessageType.EVENT, null, "tenant");
         assertEquals(managed.get("$protectedData"), reused.getMetadata().get("$protectedData"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void forgetsLocallyDispatchedDataIfALaterInterceptorFails(boolean checked) {
+        DataProtectionInterceptor interceptor = new DataProtectionInterceptor(
+                mock(KeyValueStore.class), new JacksonSerializer());
+        Throwable failure = checked ? new ExecutionException(new IOException("boom")) : new IllegalStateException("boom");
+        DispatchInterceptor chain = interceptor.andThen(
+                (message, type, topic) -> (Message) ObjectUtils.forceThrow(failure));
+
+        assertSame(failure, assertThrows(Throwable.class, () -> chain.interceptLocalDispatch(
+                new Message(new SomeEvent("secret")), MessageType.EVENT, null, "tenant")));
+
+        assertTrue(ReflectionUtils.<Map<?, ?>>getFieldValue("pendingValues", interceptor).orElseThrow().isEmpty());
     }
 
     @Test
