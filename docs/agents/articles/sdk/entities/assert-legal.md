@@ -55,8 +55,14 @@ without reading it is not looked up, so an existing one gives a conflict later. 
 also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it unchecked.
 
 Do not call it inside a Model `@Apply`; use an `@AssertLegal` rule. In an `@Apply` it checks only the live update: while
-a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` commits nothing.
+a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` applies nothing.
 Catching the refusal there to choose the new state gives a different state after a rebuild.
+
+`Fluxzero.assertAndApply` inside a live Model `@Apply` joins the active commit. The update runs after that apply returns,
+stores its own event, and commits or is refused together with the outer update; inside `Fluxzero.assertLegal` it is only
+checked. The apply cannot read its result or catch its refusal. Prefer returning several updates from `@InterceptApply`.
+An update that an `@AssertLegal` or `@InterceptApply` method starts this way is a separate commit, which stays when the
+outer update is refused.
 
 ## A separately addressed Model invariant
 
