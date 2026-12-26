@@ -106,6 +106,15 @@ class DefaultMessageSchedulerDeadlineTest {
                 .orElseThrow().isEmpty());
     }
 
+    @Test void failedReadAtDeliveryClearsManagedTimer() {
+        reserve("managed").accept(accepted(1));
+        var failure = new java.util.concurrent.ExecutionException(new java.io.IOException("boom"));
+        when(transport.getSchedule("public")).thenAnswer(call -> { throw failure; });
+        assertSame(failure, assertThrows(Throwable.class, () -> timers.getFirst().fire()));
+        assertTrue(io.fluxzero.common.reflection.ReflectionUtils.<Map<?, ?>>getFieldValue("deadlineSlots", subject)
+                .orElseThrow().isEmpty());
+    }
+
     @Test void storageClockAdjustmentIsLearnedOnlyAtDelivery() throws Exception {
         when(timer.clock()).thenReturn(Clock.fixed(due, java.time.ZoneOffset.UTC));
         reserve("managed").accept(accepted(1));
