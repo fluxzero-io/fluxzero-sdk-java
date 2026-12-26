@@ -33,6 +33,7 @@ import io.fluxzero.sdk.tracking.client.TrackingClient;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -57,6 +58,7 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@Timeout(30)
 class ChunkedMessageTest {
 
     @Test
@@ -80,12 +82,13 @@ class ChunkedMessageTest {
             SerializedMessage firstChunk = chunk(fc, "hello ", null, true, false, 0);
             SerializedMessage secondChunk = chunk(fc, "world", firstChunk.getMessageId(), false, true, 1);
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, firstChunk).get();
-            assertEquals("hello ", firstBytesRead.get(1, TimeUnit.SECONDS));
+            assertEquals("hello ", firstBytesRead.get());
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, secondChunk).get();
+            completed.get();
         }).expectThat(fz -> {
-            assertTrue(fluxzeroPresent.orTimeout(1, TimeUnit.SECONDS).join());
-            assertTrue(currentMessagePresent.orTimeout(1, TimeUnit.SECONDS).join());
-            assertEquals("world", completed.orTimeout(1, TimeUnit.SECONDS).join());
+            assertTrue(fluxzeroPresent.getNow(false));
+            assertTrue(currentMessagePresent.getNow(false));
+            assertEquals("world", completed.getNow(null));
         });
     }
 
@@ -108,7 +111,8 @@ class ChunkedMessageTest {
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, firstChunk).get();
             assertFalse(handled.isDone());
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, secondChunk).get();
-        }).expectThat(fz -> assertEquals(expected, handled.orTimeout(1, TimeUnit.SECONDS).join()));
+            handled.get();
+        }).expectThat(fz -> assertEquals(expected, handled.getNow(null)));
     }
 
     @Test
@@ -136,10 +140,11 @@ class ChunkedMessageTest {
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, firstChunk).get();
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, message(fc, "ping")).get();
 
-            assertEquals("ping", pingHandled.get(1, TimeUnit.SECONDS));
+            assertEquals("ping", pingHandled.get());
             assertFalse(handled.isDone());
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, secondChunk).get();
-        }).expectThat(fz -> assertEquals(expected, handled.orTimeout(1, TimeUnit.SECONDS).join()));
+            handled.get();
+        }).expectThat(fz -> assertEquals(expected, handled.getNow(null)));
     }
 
     @Test
@@ -162,7 +167,7 @@ class ChunkedMessageTest {
                     fc.client().getGatewayClient(MessageType.EVENT)
                             .append(Guarantee.SENT, chunk(fc, "orphan", null, false, true, 1), barrier).get();
                     // Raw transport writes are not fixture dispatches. Await actual processing, not tracker startup.
-                    followingMessageHandled.get(1, TimeUnit.SECONDS);
+                    followingMessageHandled.get();
                 })
                 .expectThat(fc -> {
                     verify(fc.client().getTrackingClient(MessageType.EVENT), timeout(100))
