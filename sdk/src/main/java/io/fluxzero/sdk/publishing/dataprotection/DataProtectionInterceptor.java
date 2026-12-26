@@ -1317,7 +1317,7 @@ public class DataProtectionInterceptor
             T result = ScopedValue.where(preparationScope, preparation).call(prepare::get);
             preparation.publish();
             return result;
-        } catch (RuntimeException | Error failure) {
+        } catch (Throwable failure) {
             preparation.abort();
             throw failure;
         }
