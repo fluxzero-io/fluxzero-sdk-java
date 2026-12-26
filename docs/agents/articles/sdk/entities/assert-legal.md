@@ -50,9 +50,13 @@ reads, and of parents that an apply exempts with `ancestorValidation = DISABLED`
 execute it: on the current state, also if the Graph shows an older one. Changes made in the Graph itself count, so
 `graph.apply(first).assertLegal(second)` checks `second` after `first`.
 
+`Fluxzero.loadModel(id).assertLegal(command)` is not such a check: it only looks at that Entity and normally skips rules
+that have a Model as parameter, without an error. Use `Fluxzero.assertLegal(command)`.
+
 Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
-without reading it is not looked up, so an existing one gives a conflict later. A check inside a rule or interceptor
-also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it unchecked.
+without reading it is not looked up, so an existing one gives a conflict later. An alias that already belongs to
+another Model is not detected either. A check inside a rule or interceptor also leaves parent constraints, deadlines and
+the rules of Models that a deletion would delete along with it unchecked.
 
 Do not call it inside a Model `@Apply`; use an `@AssertLegal` rule. In an `@Apply` it checks only the live update: while
 a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` commits nothing.
