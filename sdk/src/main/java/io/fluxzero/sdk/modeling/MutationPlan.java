@@ -961,6 +961,13 @@ public final class MutationPlan {
     record AssertionScope(DeserializingMessage message, AssertionScope parent) {
         DirectReferences references(EntityMetadata.ModelParameter parameter) {
             for (AssertionScope scope = this; scope != null; scope = scope.parent) {
+                if (scope.parent == null && !parameter.collectionWrapped() && parameter.associationProperty() == null) {
+                    // The update itself is applied to the Model of the Graph, whatever ID it has.
+                    var explicit = scope.message.getContext(ModelPipeline.ExplicitModelTarget.class).orElse(null);
+                    if (explicit != null && compatibleExplicit(parameter.modelType(), explicit.modelType())) {
+                        return DirectReferences.scalar(explicit.modelId());
+                    }
+                }
                 DirectReferences result = directReferences(scope.message, parameter);
                 if (result.present()) {
                     return result;

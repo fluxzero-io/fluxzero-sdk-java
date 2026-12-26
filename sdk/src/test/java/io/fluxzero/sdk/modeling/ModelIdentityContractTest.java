@@ -140,6 +140,46 @@ class ModelIdentityContractTest {
                 }).expectSuccessfulResult().expectNoErrors();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRuleThatARuleReturnsReceivesTheModelOfTheGraph(boolean async) {
+        var fixture = async ? TestFixture.createAsync() : TestFixture.create();
+        fixture.givenCommands(new CreateAccount("a", 1), new CreateAccount("b", 20))
+                .whenExecuting(fc -> {
+                    Graph<Account> graph = Fluxzero.loadGraph("a", Account.class);
+                    for (String id : java.util.Arrays.asList("b", "a", null)) {
+                        for (boolean after : List.of(false, true)) {
+                            graph.assertAndApply(new WithReturnedRules(id, 1, "b", 20, after));
+                            assertThrows(IllegalCommandException.class, () -> graph.assertAndApply(
+                                    new WithReturnedRules(id, 20, "b", 20, after)));
+                            // An ID of the returned rule itself still selects another Model.
+                            assertThrows(IllegalCommandException.class, () -> graph.assertAndApply(
+                                    new WithReturnedRules(id, 1, "b", 1, after)));
+                        }
+                    }
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    record WithReturnedRules(String accountId, int own, String otherId, int other, boolean atEnd) {
+        @AssertLegal Object before() { return atEnd ? null : rules(); }
+        @AssertLegal(afterHandler = true) Object after() { return atEnd ? rules() : null; }
+        List<Object> rules() { return List.of(new HasBalanceOf(own), new OtherHasBalanceOf(otherId, other)); }
+        @Apply Account apply(Account account) { return account; }
+    }
+    record HasBalanceOf(int balance) {
+        @AssertLegal void check(Account account) { requireBalance(account, balance); }
+        @AssertLegal(afterHandler = true) void checkAfter(Account account) { requireBalance(account, balance); }
+        static void requireBalance(Account account, int balance) {
+            if (account.balance() != balance) { throw new IllegalCommandException("Unexpected balance"); }
+        }
+    }
+    record OtherHasBalanceOf(String accountId, int balance) {
+        @AssertLegal void check(Account account) { HasBalanceOf.requireBalance(account, balance); }
+        @AssertLegal(afterHandler = true) void checkAfter(Account account) {
+            HasBalanceOf.requireBalance(account, balance);
+        }
+    }
+
     /** An association to another Model can have the name of the ID of the Graph's Model, in the update or its metadata. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
