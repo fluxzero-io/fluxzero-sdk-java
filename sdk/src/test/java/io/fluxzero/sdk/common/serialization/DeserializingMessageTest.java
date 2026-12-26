@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.common.serialization;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
@@ -30,8 +31,10 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -173,20 +176,45 @@ class DeserializingMessageTest {
         assertNull(completions.get(1));
     }
 
-    @Test
-    void applyCompletesBatchWithErrorWhenActionFails() {
+    @ParameterizedTest
+    @MethodSource("failures")
+    void applyCompletesBatchWithErrorWhenActionFails(Throwable failure) {
         DeserializingMessage message = message("payload");
         List<Throwable> completions = new ArrayList<>();
-        IllegalStateException failure = new IllegalStateException("boom");
 
-        IllegalStateException result = assertThrows(IllegalStateException.class, () -> message.apply(current -> {
+        Throwable result = assertThrows(Throwable.class, () -> message.apply(current -> {
             DeserializingMessage.whenBatchCompletes(completions::add);
-            throw failure;
+            return ObjectUtils.forceThrow(failure);
         }));
 
         assertSame(failure, result);
         assertNull(DeserializingMessage.getCurrent());
         assertEquals(List.of(failure), completions);
+    }
+
+    @ParameterizedTest
+    @MethodSource("failures")
+    void nestedApplyRestoresOuterMessageWhenActionFails(Throwable failure) {
+        DeserializingMessage outer = message("outer");
+        List<Throwable> completions = new ArrayList<>();
+
+        outer.run(current -> {
+            DeserializingMessage.whenBatchCompletes(completions::add);
+            assertThrows(Throwable.class, () -> message("inner").run(
+                    nested -> ObjectUtils.forceThrow(failure)));
+            assertSame(outer, DeserializingMessage.getCurrent());
+            assertEquals(List.of(), completions);
+        });
+
+        assertNull(DeserializingMessage.getCurrent());
+        assertEquals(1, completions.size());
+        assertNull(completions.getFirst());
+    }
+
+    /** A checked exception escapes from code that throws it sneakily, such as a storage request that failed. */
+    private static Stream<Throwable> failures() {
+        return Stream.of(new IllegalStateException("boom"), new ExecutionException(new IOException("boom")),
+                         new AssertionError("boom"));
     }
 
     @Test
