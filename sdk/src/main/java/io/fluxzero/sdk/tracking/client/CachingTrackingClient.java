@@ -28,6 +28,7 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import lombok.Getter;
+import lombok.SneakyThrows;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -37,8 +38,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -105,14 +108,15 @@ public class CachingTrackingClient implements TrackingClient {
 
     private final ConcurrentSkipListMap<Long, SerializedMessage> cache = new ConcurrentSkipListMap<>();
     private final Object cacheMonitor = new Object();
-    private final Map<CompletableFuture<MessageBatch>, PendingRead> pendingReads = new ConcurrentHashMap<>();
+    private final Map<CompletableFuture<?>, PendingRead> pendingReads = new ConcurrentHashMap<>();
 
     private final Set<CompletableFuture<Void>> pendingDisconnects = ConcurrentHashMap.newKeySet();
 
-    private static final class PendingRead {
+    private final class PendingRead {
         private final String consumer;
         private final String trackerId;
         private volatile boolean terminated;
+        private volatile boolean waiting;
         private volatile CompletableFuture<MessageBatch> cachedWait;
 
         private PendingRead(String consumer, String trackerId) {
@@ -128,8 +132,22 @@ public class CachingTrackingClient implements TrackingClient {
             return wait;
         }
 
+        private void checkActive() throws InterruptedException {
+            if (Thread.interrupted()) {
+                throw new InterruptedException();
+            }
+            if (closed || terminated) {
+                throw new CancellationException();
+            }
+        }
+
         private void terminate() {
             terminated = true;
+            if (waiting) {
+                synchronized (cacheMonitor) {
+                    cacheMonitor.notifyAll();
+                }
+            }
             var wait = cachedWait;
             if (wait != null) {
                 wait.cancel(true);
@@ -144,6 +162,74 @@ public class CachingTrackingClient implements TrackingClient {
     public CachingTrackingClient(TrackingClient delegate, int maxCacheSize) {
         this.delegate = delegate;
         this.maxCacheSize = maxCacheSize;
+    }
+
+    /**
+     * The blocking caller already owns a thread. Once the remote claim settles, use it for the local
+     * scan and any wait. Preserve the asynchronous extension points of subclasses.
+     */
+    @Override
+    @SneakyThrows
+    public MessageBatch readAndWait(String trackerId, Long lastIndex, ConsumerConfiguration config) {
+        if (getClass() != CachingTrackingClient.class || lastIndex == null || config.clientControlledIndex()
+            || config.getConsumerBlueprint() != null || !config.getMaxWaitDuration().isPositive()
+            || !canReadFromCache(lastIndex)) {
+            return TrackingClient.super.readAndWait(trackerId, lastIndex, config);
+        }
+        config.effectiveMaxFetchBytes();
+        Instant deadline = now().plus(config.getMaxWaitDuration());
+        var pending = new PendingRead(config.getName(), trackerId);
+        var settled = new CompletableFuture<Void>();
+        pendingReads.put(settled, pending);
+        CompletableFuture<?> remote = null;
+        try {
+            var claiming = delegate.claimSegment(trackerId, lastIndex, config);
+            remote = claiming;
+            ClaimSegmentResult claim = awaitRemote(claiming);
+            pending.checkActive();
+            Long minIndex = claim.getPosition().lowestIndexForSegment(claim.getSegment()).orElse(null);
+            if (minIndex != null) {
+                MessageBatch batch = doWaitForCachedBatch(config, minIndex, claim, deadline, pending);
+                pending.checkActive();
+                if (!lostCursor(batch, minIndex)) {
+                    return batch;
+                }
+                config = withRemainingWait(config, deadline);
+            }
+            // A claim can move the cursor outside the window. Eviction can also overtake a local wait.
+            pending.checkActive();
+            var fallback = delegate.read(trackerId, lastIndex, config);
+            remote = fallback;
+            return awaitRemote(fallback);
+        } catch (RuntimeException | Error failure) {
+            // Match read(...).get(): only failures after claim submission pass through thenCompose.
+            if (remote == null) {
+                throw failure;
+            }
+            throw new ExecutionException(failure instanceof CompletionException && failure.getCause() != null
+                                                 ? failure.getCause() : failure);
+        } finally {
+            // An interrupted tracker must not release ownership ahead of a late claim or fallback read.
+            if (remote != null && !remote.isDone()) {
+                remote.whenComplete((ignored, failure) -> finishRead(settled));
+            } else {
+                finishRead(settled);
+            }
+        }
+    }
+
+    private static <T> T awaitRemote(CompletableFuture<T> request) throws InterruptedException, ExecutionException {
+        try {
+            return request.get();
+        } catch (CancellationException cancelled) {
+            // get() creates a new cancellation on recent JDKs. Propagate the original, as thenCompose does.
+            throw new ExecutionException(request.handle((value, error) -> error).join());
+        }
+    }
+
+    private void finishRead(CompletableFuture<Void> settled) {
+        pendingReads.remove(settled);
+        settled.complete(null);
     }
 
     @Override
@@ -257,7 +343,16 @@ public class CachingTrackingClient implements TrackingClient {
     protected MessageBatch doWaitForCachedBatch(ConsumerConfiguration config, long minIndex,
                                                 ClaimSegmentResult claim, Instant deadline)
             throws InterruptedException {
+        return doWaitForCachedBatch(config, minIndex, claim, deadline, null);
+    }
+
+    private MessageBatch doWaitForCachedBatch(ConsumerConfiguration config, long minIndex,
+                                              ClaimSegmentResult claim, Instant deadline, PendingRead pending)
+            throws InterruptedException {
         while (true) {
+            if (pending != null) {
+                pending.checkActive();
+            }
             MessageBatch batch = getMessageBatch(config, minIndex, claim);
             if (!batch.isEmpty() || lostCursor(batch, minIndex)
                     || Duration.between(now(), deadline).toMillis() <= 0L) {
@@ -270,7 +365,17 @@ public class CachingTrackingClient implements TrackingClient {
                 if (!batch.isEmpty() || lostCursor(batch, minIndex) || remaining <= 0L) {
                     return batch;
                 }
-                cacheMonitor.wait(remaining);
+                if (pending == null) {
+                    cacheMonitor.wait(remaining);
+                } else {
+                    pending.waiting = true;
+                    try {
+                        pending.checkActive();
+                        cacheMonitor.wait(remaining);
+                    } finally {
+                        pending.waiting = false;
+                    }
+                }
             }
         }
     }
