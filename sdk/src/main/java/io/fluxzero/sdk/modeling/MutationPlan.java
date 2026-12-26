@@ -1115,7 +1115,7 @@ public final class MutationPlan {
                     && handlers.stream().noneMatch(handler -> handler.targetModelTypes().contains(root))
                     && handlers.stream().anyMatch(handler -> handler.modelParameters().stream()
                             .anyMatch(parameter -> parameter.modelType() == root)));
-            roots.addAll(registeredModelTypes);
+            registeredModelTypes.stream().filter(type -> !sharesIdentity(payloadType, type, explicitType)).forEach(roots::add);
             List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(payloadType, roots, addressedRoots, writableRoots);
             boolean writes = embedded.stream().anyMatch(EmbeddedModelPlan::writes);
             LinkedHashSet<ModelCommitPolicy> policies = new LinkedHashSet<>(traits.policies());
@@ -1153,6 +1153,15 @@ public final class MutationPlan {
 
         private List<EntityMetadata.HandlerMethod> inspectHandlers(Class<?> payloadType) {
             return inspectHandlers(payloadType, null);
+        }
+
+        /** Whether a member update has one ID for Models of both types. It then belongs to a Model of the explicit type. */
+        private boolean sharesIdentity(Class<?> payloadType, Class<?> type, Class<?> explicitType) {
+            if (explicitType == null || type == explicitType) { return false; }
+            Payload payload = Payload.of(payloadType);
+            if (compiler.aliasTargets) { payload = payload.aliasAware.get(); }
+            Property identity = payload.unambiguousIdentity(type);
+            return identity != null && identity.equals(payload.unambiguousIdentity(explicitType));
         }
 
         private List<EntityMetadata.HandlerMethod> inspectHandlers(Class<?> payloadType, Class<?> explicitType) {
@@ -1363,7 +1372,7 @@ public final class MutationPlan {
         }
         List<EntityMetadata.HandlerMethod> immutableHandlers = List.copyOf(handlers);
         return new TargetPlan(
-                payloadType, List.copyOf(slots), List.copyOf(deferred), List.copyOf(ancestors),
+                payload, List.copyOf(slots), List.copyOf(deferred), List.copyOf(ancestors),
                 List.copyOf(handlerMethods),
                 ancestors.stream().noneMatch(ancestor -> ancestor.dependency().access().writes())
                         ? null : memoize(() -> ancestorSelectionRoots(payload, immutableHandlers, slots, ancestors)));
@@ -1598,6 +1607,7 @@ public final class MutationPlan {
 
     /** Precompiled target-ID readers for one payload type. */
     public static final class TargetPlan {
+        private final Payload payload;
         private final Class<?> payloadType;
         private final List<Slot> slots;
         private final List<Deferred> deferred;
@@ -1609,13 +1619,14 @@ public final class MutationPlan {
         private volatile ReplayBinding replayBinding;
 
         private TargetPlan(
-                Class<?> payloadType,
+                Payload payload,
                 List<Slot> slots,
                 List<Deferred> deferred,
                 List<PlannedAncestor> ancestors,
                 List<EntityMetadata.HandlerMethod> handlerMethods,
                 Supplier<List<Slot>> ancestorRoots) {
-            this.payloadType = payloadType;
+            this.payload = payload;
+            this.payloadType = payload.type;
             this.slots = slots;
             this.deferred = deferred;
             this.ancestors = ancestors;
@@ -1953,6 +1964,31 @@ public final class MutationPlan {
         private static boolean followsExplicitTarget(Slot slot, Class<?> explicitType, Set<Property> properties) {
             return !slot.collection && compatibleExplicit(slot.modelType, explicitType)
                    && (!slot.associated() || properties.contains(slot.property));
+        }
+
+        /**
+         * The Models of the given type that this update names by itself, by ID or alias: those that it changes or, if
+         * it has no apply for that type, the Model whose ID it has.
+         */
+        Set<String> named(Object payload, Class<?> modelType) {
+            Set<String> result = new LinkedHashSet<>();
+            for (Slot slot : slots) {
+                if (slot.access.writes() && !slot.collection && !slot.property.missing()
+                    && compatibleExplicit(slot.modelType, modelType)) {
+                    addNamed(result, slot.property, slot.modelType, payload);
+                }
+            }
+            if (result.isEmpty()) {
+                Property identity = this.payload.unambiguousIdentity(modelType);
+                if (identity != null) { addNamed(result, identity, modelType, payload); }
+            }
+            return result;
+        }
+
+        private static void addNamed(Set<String> result, Property property, Class<?> modelType, Object payload) {
+            property.aliases().forEach(alias -> alias.values(payload).forEach(value -> result.add(value.lookup())));
+            Object id = property.aliases().isEmpty() ? property.read(payload) : null;
+            if (id != null) { result.add(repositoryId(id, modelType, property.name(), null, payload)); }
         }
 
         /** Refuses an update that only changes other Models of the type of the Graph than the Model that it selects. */
@@ -2481,6 +2517,15 @@ public final class MutationPlan {
             return associations.size() == 1 ? direct(modelType, associations.iterator().next()) : null;
         }
 
+        private Property unambiguousIdentity(Class<?> modelType) {
+            try {
+                Property result = identity(modelType);
+                return result == null || result.missing() ? null : result;
+            } catch (IllegalStateException ambiguous) {
+                return null;
+            }
+        }
+
         private Property required(Class<?> modelType, String handler) {
             Property result = identity(modelType);
             if (result != null) {
@@ -2602,7 +2647,9 @@ public final class MutationPlan {
         return handler.modelParameters().isEmpty()
                || handler.modelParameters().stream()
                        .anyMatch(parameter -> compatibleExplicit(
-                               parameter.modelType(), explicitType));
+                               parameter.modelType(), explicitType))
+               || handler.kind() == EntityMetadata.HandlerKind.APPLY
+                  && EmbeddedModelPlan.appliesToMember(handler, explicitType);
     }
 
     private static boolean bindsExplicitTarget(

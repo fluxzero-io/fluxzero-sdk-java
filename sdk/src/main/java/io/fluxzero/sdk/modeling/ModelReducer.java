@@ -1585,7 +1585,9 @@ public final class ModelReducer {
         SubstepResolver assertions = new SubstepResolver() {
             @Override public ModelRepository repository() { return resolver.repository(); }
             @Override public MutationPlan.Compiler compiler() { return resolver.compiler(); }
-            @Override public void releaseTarget(DeserializingMessage added) { resolver.releaseTarget(added); }
+            @Override public void releaseTarget(DeserializingMessage added, DeserializingMessage source) {
+                resolver.releaseTarget(added, source);
+            }
             @Override public DeserializingMessage interceptEvent(DeserializingMessage update) {
                 return resolver.interceptEvent(update);
             }
@@ -2165,7 +2167,7 @@ public final class ModelReducer {
         if (creationTime != null) { emitted = creationTime.forEvaluation(emitted); }
         boolean changedType =
                 !emitted.getPayloadClass().equals(source.getPayloadClass());
-        if (changedType) { resolver.releaseTarget(emitted); }
+        if (emitted.getPayload() != source.getPayload()) { resolver.releaseTarget(emitted, source); }
         InterceptionPhase nextPhase = changedType
                 ? InterceptionPhase.PAYLOAD : completedPhase.next();
         boolean retained = asserted && (!(output instanceof HasMessage) || output == source)
@@ -2629,10 +2631,10 @@ public final class ModelReducer {
         default MutationPlan.Compiler compiler() { return null; }
 
         /**
-         * Lets an update that an interceptor added to an update of one Model select its own Models, if it does not
-         * change a Model of that type.
+         * Lets an update that an interceptor made of the update of one Model select its own Models, if it does not
+         * change a Model of that type, or names another one than that update does.
          */
-        default void releaseTarget(DeserializingMessage added) {}
+        default void releaseTarget(DeserializingMessage added, DeserializingMessage source) {}
 
         /**
          * Returns the boundary at which updates that an apply started can be evaluated. Fails if other Models may have

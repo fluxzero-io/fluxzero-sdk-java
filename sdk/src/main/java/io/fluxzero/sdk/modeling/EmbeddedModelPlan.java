@@ -123,6 +123,13 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
                                           .anyMatch(type -> type.isAssignableFrom(executable.getReturnType()))));
     }
 
+    /** Whether the {@code @Apply} method is declared by, or returns, a member of the given Model. */
+    static boolean appliesToMember(EntityMetadata.HandlerMethod apply, Class<?> root) {
+        return apply.executable() instanceof java.lang.reflect.Method method
+               && structure(root).types().stream().anyMatch(type -> type.isAssignableFrom(method.getReturnType())
+                                                                    || type.isAssignableFrom(method.getDeclaringClass()));
+    }
+
     static List<EntityMetadata.HandlerMethod> methods(Class<?> root) {
         return structure(root).types().stream().flatMap(type -> EntityMetadata.of(type).handlerMethods().stream())
                 .distinct().toList();

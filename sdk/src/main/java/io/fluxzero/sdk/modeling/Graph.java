@@ -783,12 +783,19 @@ public interface Graph<T> {
      * {@link AssertLegal} rules and no constraints of the payload. Use {@link #stageChanges()} to store several changes
      * at once.
      * <p>
+     * A payload becomes a message of its own. A {@link io.fluxzero.sdk.common.Message} is stored once, so that handling
+     * it again repeats nothing; applying the same one to a second model is refused with an
+     * {@link IllegalStateException}. That does not hold after {@link #stageChanges()}: each {@link #commit()} of a new
+     * set of changes stores them.
+     * <p>
      * On the graph of an earlier state, such as {@link #previous()}, and on a graph that is not that of a stored model,
      * this only computes the result. The same holds inside {@code @InterceptApply} and {@link AssertLegal} methods, and
      * in a handler that such a method calls on its own thread; to compose domain updates in {@code @InterceptApply},
-     * return the update payload itself. Do not use this inside an
-     * {@code @Apply} method: the update or earlier changes can have no effect there. Compute the new value there with
-     * ordinary methods of your model instead.
+     * return the update payload itself. Such a computed result can differ from what a commit stores: if both the update
+     * and the model declare an {@code @Apply}, only one of them runs, an {@code @Apply} of a deleted model is skipped,
+     * and {@link #previous()} is that of the stored model. Outside these methods, {@link #stageChanges()} gives the exact
+     * result without storing it. Do not use this inside an {@code @Apply} method: the update or earlier changes can have
+     * no effect there. Compute the new value there with ordinary methods of your model instead.
      */
     Graph<T> apply(Object update);
 
@@ -921,8 +928,9 @@ public interface Graph<T> {
      * for what a check covers. The graph selects the Model, also if the update carries another ID, as described for
      * {@code assertAndApply}. Like {@code assertAndApply}, the check uses the current state, not an older state that
      * this graph shows. Unlike {@code assertAndApply}, it includes changes of this graph that are not stored, such as
-     * those made after {@link #stageChanges()}: those values replace the stored ones. As with {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the
-     * commit.
+     * those made after {@link #stageChanges()}: those values replace the stored ones. As with
+     * {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the commit. So is
+     * an update that does not change this graph's Model at all: its rules can be checked, but it cannot be applied.
      * <p>
      * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the
      * update against its own value only. Rules with a Model parameter do not run in that case.
@@ -939,10 +947,11 @@ public interface Graph<T> {
      * Returns after the selected model commit is durable; payload IDs do not replace this graph's explicit
      * identity. A parameter of this graph's type without an {@link io.fluxzero.sdk.tracking.handling.Association} always
      * receives this graph's model. A parameter with an association receives the model that it selects, unless the
-     * only model that the update changes is selected by that association. An update that only changes other models of
-     * this type is refused with an {@link IllegalArgumentException}.
-     * Interceptor payload transformations retain this graph's identity, while returning an explicit
-     * {@link io.fluxzero.sdk.common.Message} starts a separately routed update. Aggregate-backed graphs retain their
+     * only model that the update changes is selected by that association. An update that selects only other models of
+     * this type to change is refused with an {@link IllegalArgumentException}.
+     * An update that an interceptor returns keeps this graph's identity, unless it names another model of this
+     * type than the intercepted update does, or changes models of other types only. Such an update, or an
+     * explicit {@link io.fluxzero.sdk.common.Message}, selects its own models. Aggregate-backed graphs retain their
      * surrounding aggregate lifecycle.
      */
     Graph<T> assertAndApply(Object update);

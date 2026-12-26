@@ -261,8 +261,10 @@ change the Graph in memory, also in a handler that such a method calls on its ow
 returns the changed Graph to make it part of the running commit. `assertAndApply` always stores: inside `@Apply` as part
 of the running commit, elsewhere as a commit of its own.
 
-A `Message` is stored once: applying the same one to a second Model is refused. Give each Model the payload instead.
-An update that an interceptor adds changes the Model of the Graph, unless it carries the ID of another Model.
+A `Message` is stored once: applying the same one again to its Model repeats nothing, and to a second Model is refused.
+Give each Model the payload instead. This protection does not cover changes that are staged and committed again.
+An update that an interceptor adds changes the Model of the Graph, unless it names another Model
+than the intercepted update does.
 
 Use `optional()`, `map(...)`, `mapIfPresent(...)` or `filterPresent()` for wrapper/value handling without relationship
 loads. `stream()` walks every placement lazily in deterministic order; `find(idOrAlias)` and

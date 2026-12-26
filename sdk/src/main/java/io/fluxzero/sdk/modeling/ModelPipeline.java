@@ -169,7 +169,8 @@ final class ModelPipeline {
 
     private MutationPlan definitionFor(DeserializingMessage message) {
         return definitions.apply(message.getPayloadClass(), message.getContext(ExplicitModelTarget.class)
-                .map(ExplicitModelTarget::modelType).orElse(null));
+                .map(ExplicitModelTarget::modelType).or(() -> message.getContext(KnownModelType.class)
+                        .map(KnownModelType::type)).orElse(null));
     }
 
     public CompletableFuture<Void> assertAndApply(Message update) {
@@ -935,7 +936,8 @@ final class ModelPipeline {
                                     !localHandlingEnabled.getAsBoolean(),
                                     admissionSession,
                                     ModelBatchScope.namespace(message),
-                                    protectedCommand(message)),
+                                    protectedCommand(message))
+                                    .thenApply(result -> requireCommitOfTarget(message, evaluation, result)),
                             () -> commitAdmission.release(admissionSession)),
                     "Tracked model commit returned null");
         } catch (Throwable failure) {
@@ -944,6 +946,25 @@ final class ModelPipeline {
         }
         return committed.handle((commitResult, failure) ->
                 finishEvaluation(evaluation, effectiveConflictPolicy, failure));
+    }
+
+    /**
+     * A message is committed once, so that handling it again repeats nothing. If it was committed for another Model
+     * before, its change of the Model that a Graph selects is not stored, which may not look like a success.
+     */
+    private static Optional<CommitModelsResult> requireCommitOfTarget(
+            DeserializingMessage message, CommitAttempt evaluation, Optional<CommitModelsResult> result) {
+        if (result.isEmpty() || !result.get().isAccepted() || !result.get().isDuplicate()) { return result; }
+        ExplicitModelTarget target = message.getContext(ExplicitModelTarget.class).orElse(null);
+        if (target != null
+            && evaluation.transitions().stream().anyMatch(change -> change.modelId().equals(target.modelId()))
+            && result.get().getUpdates().stream().flatMap(update -> update.getTargets().stream())
+                    .noneMatch(stored -> stored.getModelId().equals(target.modelId()))) {
+            throw new IllegalStateException(
+                    "Message %s cannot be applied to %s '%s', because it was already applied to another Model. Apply its payload instead, or a new Message for each Model."
+                            .formatted(message.getMessageId(), target.modelType().getSimpleName(), target.modelId()));
+        }
+        return result;
     }
 
     static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -1603,7 +1624,13 @@ final class ModelPipeline {
         return evaluation;
     }
 
-    record ExplicitModelTarget(String modelId, Class<?> modelType) {
+    /** The Model that a Graph selects, instead of the Models of that type that the update itself names. */
+    record ExplicitModelTarget(String modelId, Class<?> modelType, Set<String> replaced) {
+        ExplicitModelTarget(String modelId, Class<?> modelType) { this(modelId, modelType, Set.of()); }
+    }
+
+    /** A type of Model that an update can change, also if the application did not register it. */
+    record KnownModelType(Class<?> type) {
     }
 
     /** The Models by ID that a checked Graph changed in memory. */
@@ -1618,10 +1645,25 @@ final class ModelPipeline {
         @Override public MutationPlan.Compiler compiler() { return compiler; }
 
         @Override
-        public void releaseTarget(DeserializingMessage added) {
-            added.getContext(ExplicitModelTarget.class)
-                    .filter(target -> definitionFor(added).reducer().onlyChangesOthersThan(target.modelType()))
-                    .ifPresent(target -> added.withoutContext(ExplicitModelTarget.class));
+        public void releaseTarget(DeserializingMessage added, DeserializingMessage source) {
+            ExplicitModelTarget target = added.getContext(ExplicitModelTarget.class).orElse(null);
+            if (target == null) { return; }
+            // The message that it was made of keeps its target.
+            added.withoutContext(ExplicitModelTarget.class);
+            MutationPlan definition = definitions.apply(added.getPayloadClass(), target.modelType());
+            if (definition.reducer().onlyChangesOthersThan(target.modelType())) { return; }
+            // The Graph selects its Model instead of the one that the update names, also in what is made of that update.
+            Set<String> replaced = new LinkedHashSet<>(target.replaced());
+            replaced.add(target.modelId());
+            replaced.addAll(definitions.apply(source.getPayloadClass(), target.modelType()).targets()
+                                    .named(source.getPayload(), target.modelType()));
+            if (replaced.containsAll(definition.targets().named(added.getPayload(), target.modelType()))) {
+                added.putContext(ExplicitModelTarget.class,
+                                 new ExplicitModelTarget(target.modelId(), target.modelType(), replaced));
+            } else {
+                // It selects its own Model, for which the type of the Graph counts as registered.
+                added.putContext(KnownModelType.class, new KnownModelType(target.modelType()));
+            }
         }
 
         @Override
@@ -2015,8 +2057,7 @@ final class ModelPipeline {
                 if (message.getContext(ExplicitModelTarget.class).isPresent()) {
                     continue;
                 }
-                MutationPlan.Resolution resolution = definitionFor(
-                                message.getPayloadClass())
+                MutationPlan.Resolution resolution = definitionFor(message)
                         .targets().resolve(message, null, applyOnly);
                 if (resolution.hasAncestorDependencies() || !resolution.aliasTargets().isEmpty()) {
                     continue;
