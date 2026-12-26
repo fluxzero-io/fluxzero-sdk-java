@@ -79,6 +79,21 @@ class AliasMutationTargetTest {
         }
     }
 
+    @Test void anAliasOfAnotherModelIsRefusedWithoutWriting() {
+        try (var app = app()) {
+            commit(app, new Put("first", "taken", "first-user", 1));
+            commit(app, new Put("second", "free", "second-user", 2));
+            for (Object update : new Object[]{new Put("third", "taken", "third-user", 3),
+                    new ReplaceEmail("free", "taken")}) {
+                var failure = assertThrows(java.util.concurrent.CompletionException.class, () -> commit(app, update));
+                assertInstanceOf(io.fluxzero.sdk.tracking.handling.IllegalCommandException.class, failure.getCause());
+                assertEquals("'taken' is already used by an account.", failure.getCause().getMessage());
+            }
+            assertNull(read(app, "third"));
+            assertEquals("free", read(app, "second").email());
+        }
+    }
+
     @Test void replayKeepsCanonicalTargetAfterAliasReassignment() {
         try (var app = app()) {
             commit(app, new Put("first", "shared", "first-user", 1));

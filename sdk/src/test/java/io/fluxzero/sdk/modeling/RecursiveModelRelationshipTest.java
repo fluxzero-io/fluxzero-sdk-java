@@ -16,12 +16,12 @@
 
 package io.fluxzero.sdk.modeling;
 
-import io.fluxzero.common.api.modeling.ModelRelationshipCycleValidator;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -92,7 +92,7 @@ class RecursiveModelRelationshipTest {
                         new CreateRecursiveFolder(child, root, "child"),
                         new CreateRecursiveFolder(grandchild, child, "grandchild"))
                 .whenCommand(new MoveRecursiveFolder(root, grandchild))
-                .expectExceptionalResult(ModelRelationshipCycleValidator.ValidationException.class)
+                .expectExceptionalResult(IllegalCommandException.class)
                 .expectNoEvents()
                 .expectThat(fluxzero -> {
                     assertEquals(

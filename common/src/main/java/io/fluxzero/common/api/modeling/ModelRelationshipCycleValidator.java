@@ -17,6 +17,7 @@
 package io.fluxzero.common.api.modeling;
 
 import io.fluxzero.common.modeling.ModelRelationshipTraversal;
+import lombok.Getter;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -101,8 +102,7 @@ public final class ModelRelationshipCycleValidator {
         List<String> cycle = ModelRelationshipTraversal.cycle(
                 changedChildren, child -> graph.getOrDefault(child, Set.of()));
         if (!cycle.isEmpty()) {
-            throw new ValidationException(
-                    "Model relationship cycle detected: " + String.join(" -> ", cycle));
+            throw new CycleException(cycle);
         }
     }
 
@@ -164,6 +164,18 @@ public final class ModelRelationshipCycleValidator {
     public static class ValidationException extends IllegalArgumentException {
         public ValidationException(String message) {
             super(message);
+        }
+    }
+
+    /** Signals that the proposed relationships would make a Model its own ancestor. */
+    @Getter
+    public static final class CycleException extends ValidationException {
+        /** The Models of the cycle, from a changed Model through its ancestors back to that Model. */
+        private final List<String> modelIds;
+
+        CycleException(List<String> modelIds) {
+            super("Model relationship cycle detected: " + String.join(" -> ", modelIds));
+            this.modelIds = List.copyOf(modelIds);
         }
     }
 

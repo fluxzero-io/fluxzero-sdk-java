@@ -25,6 +25,7 @@ import io.fluxzero.common.api.modeling.ModelRelationship;
 import io.fluxzero.common.api.modeling.ModelRelationshipCycleValidator;
 import io.fluxzero.common.api.modeling.ModelUpdate;
 import io.fluxzero.common.api.modeling.ModelUpdateKind;
+import lombok.Getter;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -343,10 +344,15 @@ public final class ModelCommitAssignment {
     }
 
     /** Signals that one alias would identify two different models. */
+    @Getter
     public static final class AliasCollisionException extends IllegalStateException {
+        private final String alias, existingModelId;
+
         public AliasCollisionException(String alias, String existingModelId, String requestedModelId) {
             super("Model alias '%s' belongs to '%s' and cannot also identify '%s'"
                           .formatted(alias, existingModelId, requestedModelId));
+            this.alias = alias;
+            this.existingModelId = existingModelId;
         }
     }
 

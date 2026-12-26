@@ -645,7 +645,7 @@ class EntityMetadataTest {
         EntityMetadata metadata = EntityMetadata.validate(UntypedParentModel.class);
 
         assertThrows(
-                IllegalStateException.class,
+                io.fluxzero.sdk.tracking.handling.IllegalCommandException.class,
                 () -> metadata.parentRelationships(
                         "same", new UntypedParentModel("same", "same")));
     }

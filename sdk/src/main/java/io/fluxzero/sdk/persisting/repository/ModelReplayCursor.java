@@ -287,6 +287,11 @@ final class ModelReplayCursor {
                 GetModelEventsResult::isExactBoundary);
     }
 
+    /** Returns the current relationships of these Models and all their ancestors. */
+    List<ModelGraphEdge> ancestorEdges(List<String> modelIds) {
+        return getModelGraph(GetModelGraph.ancestors(modelIds, ModelReadBoundary.current(), -1, -1, 0, 0L)).getEdges();
+    }
+
     private GetModelGraphResult getModelGraph(GetModelGraph request) {
         return readAtEventBoundary(
                 request.getBoundary(),

@@ -531,8 +531,7 @@ public final class EntityMetadata {
                         reference.repositoryId(parentId),
                         () -> "@Parent " + reference.property().name() + " returned a null ID string");
                 if (Objects.equals(modelId, repositoryId)) {
-                    throw new IllegalStateException(
-                            "Model '%s' cannot be its own parent".formatted(modelId));
+                    throw ModelErrors.ownAncestor(value.getClass());
                 }
                 Class<?> parentType = reference.parentModelType(parentId);
                 ParentRelationship relationship = new ParentRelationship(

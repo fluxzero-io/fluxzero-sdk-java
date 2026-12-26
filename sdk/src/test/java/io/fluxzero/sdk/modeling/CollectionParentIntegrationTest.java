@@ -98,17 +98,19 @@ class CollectionParentIntegrationTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void collectionCyclesAreRejectedAtomically(boolean async) {
+    void aModelCannotBePlacedBelowItself(boolean async) {
         (async ? TestFixture.createAsync() : TestFixture.create())
-                .givenCommands(new PutNode("a", List.of()), new PutNode("b", List.of("a")))
-                .whenCommand(new PutNode("a", List.of("b")))
-                .expectExceptionalResult((Throwable error) ->
-                        (async ? error instanceof io.fluxzero.sdk.common.exception.TechnicalException
-                                : error instanceof io.fluxzero.common.api.modeling.ModelRelationshipCycleValidator.ValidationException)
-                        && error.getMessage().contains("Model relationship cycle detected: a -> b -> a"),
-                        "Concrete collection cycle rejected")
+                .givenCommands(new PutNode("a", List.of()), new PutNode("b", List.of("a")),
+                               new PutNode("c", List.of("b")))
+                .whenCommand(new PutNode("a", List.of("c")))
+                .expectExceptionalResult((IllegalCommandException error) ->
+                        error.getMessage().equals("A node cannot be placed below itself."))
                 .expectNoEvents()
-                .expectThat(fc -> assertTrue(Fluxzero.loadModel("a", Node.class).get().parents().isEmpty()));
+                .expectThat(fc -> assertTrue(Fluxzero.loadModel("a", Node.class).get().parents().isEmpty()))
+                .andThen().whenCommand(new PutNode("a", List.of("a")))
+                .expectExceptionalResult((IllegalCommandException error) ->
+                        error.getMessage().equals("A node cannot be placed below itself."))
+                .expectNoEvents();
     }
     @Model(searchable = false)
     record Node(@EntityId String nodeId, @Parent(Node.class) List<String> parents) {}

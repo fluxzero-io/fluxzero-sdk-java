@@ -2558,6 +2558,44 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         public CompletableFuture<Optional<CommitModelsResult>> commitPrepared(
                 Outcome prepared, ModelCommitBatchingClient.ModelCommitBatch batch, int batchSlot,
                 SubmissionObserver observer) {
+            CompletableFuture<Optional<CommitModelsResult>> completion;
+            try {
+                completion = submitPrepared(prepared, batch, batchSlot, observer);
+            } catch (RuntimeException failure) {
+                throw prepared.existingEvent || !CommitRefusal.canExplain(failure) ? failure : explained(prepared, failure);
+            }
+            if (prepared.existingEvent || prepared.commit() == null) { return completion; }
+            var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
+            return completion.exceptionallyCompose(failure -> {
+                if (!CommitRefusal.canExplain(failure)) { return CompletableFuture.failedFuture(failure); }
+                if (completion.isDone() && !(io.fluxzero.common.ObjectUtils.unwrapException(failure)
+                        instanceof io.fluxzero.sdk.common.exception.ServiceException)) {
+                    return CompletableFuture.failedFuture(explained(prepared, failure));
+                }
+                // The answer to a remote commit arrives on a worker that may not wait for the answer to a read.
+                CompletableFuture<Optional<CommitModelsResult>> result = new CompletableFuture<>();
+                Thread.ofVirtual().name("Fluxzero-model-commit-refusal").start(context.wrap(
+                        () -> { result.completeExceptionally(explained(prepared, failure)); }));
+                return result;
+            });
+        }
+
+        private RuntimeException explained(Outcome prepared, Throwable failure) {
+            RuntimeException result = null;
+            try {
+                Map<String, Class<?>> types = new LinkedHashMap<>();
+                prepared.changes.forEach((target, change) -> types.put(target.getModelId(), change.modelType()));
+                result = CommitRefusal.explain(prepared.commit(), types, replayCursor);
+            } catch (RuntimeException e) {
+                failure.addSuppressed(e);
+            }
+            return result != null ? result : failure instanceof RuntimeException original ? original
+                    : new java.util.concurrent.CompletionException(failure);
+        }
+
+        private CompletableFuture<Optional<CommitModelsResult>> submitPrepared(
+                Outcome prepared, ModelCommitBatchingClient.ModelCommitBatch batch, int batchSlot,
+                SubmissionObserver observer) {
             if (prepared.commit() == null) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }

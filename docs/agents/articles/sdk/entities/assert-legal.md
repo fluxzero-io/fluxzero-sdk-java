@@ -55,8 +55,9 @@ that have a Model as parameter, without an error. Use `Fluxzero.assertLegal(comm
 
 Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
 without reading it is not looked up, so an existing one gives a conflict later. An alias that already belongs to
-another Model is not detected either. A check inside a rule or interceptor also leaves parent constraints, deadlines and
-the rules of Models that a deletion would delete along with it unchecked.
+another Model, and a parent that is below the Model itself, are also only refused by the commit. A check inside a rule or
+interceptor also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it
+unchecked.
 
 Do not call it inside a Model `@Apply`; use an `@AssertLegal` rule. In an `@Apply` it checks only the live update: while
 a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` applies nothing.
