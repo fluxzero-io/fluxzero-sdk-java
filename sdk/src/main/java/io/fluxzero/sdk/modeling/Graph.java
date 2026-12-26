@@ -206,6 +206,8 @@ public interface Graph<T> {
      * Historical relationships and proven absence remain pinned. Each value is retained after its first read;
      * different nodes do not form an atomic current snapshot. The choice follows parents, children and previous
      * views. Event-sourced replay errors remain errors; mutations, assertions and replay always stay strict.
+     * With true, {@link #previous()} of a Model without event history does not fail: it returns the predecessor that is
+     * still in memory, or null.
      * An older Runtime may still reject a historical read when it cannot return the required head metadata,
      * regardless of this policy. Upgrading the SDK first does not require changing this view setting.
      *
