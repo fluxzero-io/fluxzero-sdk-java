@@ -1,0 +1,470 @@
+/*
+ * Copyright (c) Fluxzero IP or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.fluxzero.sdk.modeling;
+
+import io.fluxzero.common.api.Metadata;
+import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
+import io.fluxzero.sdk.persisting.repository.ModelRepository;
+import io.fluxzero.sdk.scheduling.Deadline;
+import io.fluxzero.sdk.scheduling.Schedule;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
+import jakarta.annotation.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+/**
+ * Applies on a loaded Model that stay in memory: they see the changes that were made to it before. Every apply appends
+ * a digit, so that the number of a Box tells which applies took part and in which order.
+ */
+class ModelPreviewTest {
+    /** What the command that is handled does in memory; the test and all handlers run in one process. */
+    static volatile Runnable action;
+    static final AtomicInteger runs = new AtomicInteger();
+
+    TestFixture fixture;
+
+    void fixture(boolean async) {
+        fixture = async ? TestFixture.createAsync(DefaultFluxzero.builder()) : TestFixture.create();
+        fixture.givenCommands(new AddBox("box", 1), new AddBox("other", 2), new AddTag("tag", "box", 7));
+    }
+
+    @AfterEach void close() { if (fixture != null) { fixture.getFluxzero().close(); } }
+
+    /** Outside a commit, and in each part of a command that reads the Box only in memory. */
+    void everywhere(boolean async, Runnable preview) {
+        fixture(async);
+        fixture.whenExecuting(fc -> preview.run()).expectSuccessfulResult().expectNoEvents();
+        action = preview;
+        for (Object command : List.of(new InRule("tag"), new InInterceptor("tag"),
+                                      new InAfterHandlerRule("tag"), new InRuleOfBox("box"))) {
+            execute(command);
+        }
+        assertEquals(1, stored("box"));
+    }
+
+    int stored(String boxId) {
+        return fixture.getFluxzero().apply(fc -> {
+            fc.cache().clear();
+            return Fluxzero.loadModel(boxId, Box.class).get().number();
+        });
+    }
+
+    static Graph<Box> graph(String id) { return Fluxzero.loadGraph(id, Box.class); }
+    static Entity<Box> entity(String id) { return Fluxzero.loadModel(id, Box.class); }
+    static Graph<Tag> tag() { return Fluxzero.loadGraph("tag", Tag.class); }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anAliasSelectsTheLoadedModelUnlessItIsTheIdOfAnotherModel(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create())
+                .givenCommands(new AddNamed("other", "alias", 3), new AddNamed("named", "other", 1),
+                               new AddNamed("third", "name", 5), new AddNumbered("numbered", 7),
+                               new AddNamed("fourth", "numbered", 1))
+                .whenExecuting(fc -> {
+                    assertEquals(523, Fluxzero.loadModel("third", Named.class)
+                            .apply(new AppendByName("name", 2)).apply(new AppendByName("name", 3)).get().number());
+                    Entity<Named> named = Fluxzero.loadModel("named", Named.class);
+                    assertEquals(13, named.apply(new AppendNamed("named", "other")).get().number());
+                    assertEquals(13, named.apply(new AppendAllNamed("named", List.of("other"))).get().number());
+                    assertEquals(17, Fluxzero.loadModel("fourth", Named.class)
+                            .apply(new AppendAny("fourth", "numbered")).get().number());
+                    assertThrows(RuntimeException.class, () -> Fluxzero.loadModel("third", Named.class)
+                            .apply(new AppendAllNamed("third", List.of("name"))));
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aDeadlineSeesChangesInMemory(boolean async) {
+        deadlineNumbers = null;
+        (async ? TestFixture.createAsync() : TestFixture.create()).givenCommands(new AddBox("box", 1))
+                .whenCommand(new AddAlarm("alarm", "box", 5)).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of(512, 134), deadlineNumbers));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void everyApplySeesTheChangesBeforeIt(boolean async) {
+        List<BiFunction<String, Integer, Object>> updates = List.of(
+                Append::new, AppendNullable::new, AppendToGraph::new, AppendToEntity::new, AppendOnModel::new,
+                AppendByTarget::new);
+        everywhere(async, () -> updates.forEach(update -> {
+            Object two = update.apply("box", 2), three = update.apply("box", 3);
+            String name = two.getClass().getSimpleName();
+            assertEquals(123, graph("box").apply(two).apply(three).get().number(), name);
+            assertEquals(123, graph("box").apply(two, three).get().number(), name);
+            assertEquals(123, graph("box").apply(two, Metadata.of("a", "b")).apply(three, Metadata.of("a", "b"))
+                    .get().number(), name);
+            assertEquals(123, entity("box").apply(two).apply(three).get().number(), name);
+            assertEquals(52, graph("box").update(box -> new Box("box", 5)).apply(two).get().number(), name);
+            assertEquals(52, entity("box").update(box -> new Box("box", 5)).apply(two).get().number(), name);
+            assertEquals(172, graph("box").apply(two).update(box -> new Box("box", box.number() + 5)).apply(two)
+                    .get().number(), name);
+            assertEquals(72, graph("new").apply(new AddBox("new", 7)).apply(update.apply("new", 2)).get().number(), name);
+        }));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anApplySeesThatTheModelWasDeletedOrCreatedInMemory(boolean async) {
+        everywhere(async, () -> {
+            for (Graph<Box> deleted : List.of(graph("box").delete(), graph("box").apply(new RemoveBox("box")))) {
+                assertRefused(ModelErrors.notFound().getMessage(), () -> deleted.apply(new Append("box", 2)));
+                assertEquals(92, deleted.apply(new AppendNullable("box", 2)).get().number());
+                assertEquals(6, deleted.apply(new AddBox("box", 6)).get().number());
+            }
+            assertRefused(ModelErrors.notFound().getMessage(), () -> graph("missing").apply(new Append("missing", 2)));
+            assertRefused(Entity.ALREADY_EXISTS_EXCEPTION.getMessage(), () -> graph("box").apply(new AddBox("box", 2)));
+            assertRefused(ModelErrors.notFound().getMessage(),
+                          () -> tag().apply(new AppendOther("tag", "missing", 2)));
+            assertThrows(ValidationException.class, () -> tag().apply(new AppendOther("tag", null, 2)));
+        });
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anApplySeesOtherModelsAsTheyAreInTheGraph(boolean async) {
+        everywhere(async, () -> {
+            assertEquals(1823, tag().apply(new AppendParent("tag", 2)).apply(new AppendParent("tag", 3)).get().number());
+            assertEquals(272, tag().update(tag -> new Tag("tag", "other", 7)).apply(new AppendParent("tag", 2))
+                    .get().number());
+            assertEquals(272, tag().apply(new AppendOther("tag", "other", 2)).get().number());
+            Graph<Tag> child = graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst();
+            for (Object update : List.of(new AppendParent("tag", 2), new AppendThroughGraph("tag", 2),
+                                         new AppendThroughGraphAndOther("tag", "other", 2))) {
+                assertEquals(1272, child.apply(update).get().number(), update::toString);
+            }
+            // An association can also select the Model itself.
+            assertEquals(new Box("box", 14), graph("box").update(box -> new Box("box", 12))
+                    .apply(new Merge("box", "other")).get());
+            assertEquals(new Box("box", 10), graph("box").update(box -> new Box("box", 5)).apply(new Merge("box", "box")).get());
+            assertEquals(new Box("other", 3), graph("other").apply(new Merge("box", "box")).get());
+            // What a method itself loads and changes is not part of the Graph on which the method is applied.
+            assertEquals(172, graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst()
+                    .apply(new AppendToLoaded("tag", 2)).get().number());
+            // The Model of the Graph is changed, whichever ID the update has.
+            assertEquals(new Box("box", 22), graph("other").apply(new Append("box", 2)).get());
+            // Neither is what an update function loads and changes.
+            assertEquals(new Box("box", 172), graph("box").update(box -> new Box("box", 5)).update(box -> new Box(
+                    "box", Fluxzero.loadModel("tag", Tag.class).apply(new AppendParent("tag", 2)).get().number())).get());
+        });
+    }
+
+    /** The body of an apply does not see earlier changes in memory, but a rebuild has to end with the same state. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anApplyThatAppliesInMemoryRebuildsToTheSameState(boolean async) {
+        for (Object update : List.of(new AppendToLoaded("tag", 2), new NumberFromMemory("tag", "box", 2),
+                                     new NumberFromMerge("tag", "box", "other"))) {
+            fixture(async);
+            fixture.givenCommands(update);
+            Tag expected = fixture.getFluxzero().apply(fc -> tag().get());
+            fixture.givenCommands(new Append("box", 9), new Append("other", 9));
+            assertEquals(expected, fixture.getFluxzero().apply(fc -> {
+                fc.cache().clear();
+                return tag().get();
+            }), update::toString);
+            fixture.getFluxzero().close();
+        }
+    }
+
+    /** An aggregate is rebuilt by the same applies, so what these do with a Model in memory may not differ either. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anAggregateThatAppliesInMemoryRebuildsToTheSameState(boolean async) {
+        fixture(async);
+        fixture.whenExecuting(fc -> {
+            Object update = new CountInMemory("counter");
+            Counter live = Fluxzero.loadAggregate("counter", Counter.class).assertAndApply(update).get();
+            fc.cache().clear();
+            assertEquals(live, Fluxzero.loadAggregate("counter", Counter.class).get());
+        }).expectSuccessfulResult();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aCheckedUpdateCanChangeAModelThatWasChangedInTheGraph(boolean async) {
+        everywhere(async, () -> {
+            Graph<Tag> tag = graph("box").update(box -> new Box("box", 5)).children(Tag.class).getFirst();
+            tag.assertLegal(new AppendToParentGraph("tag", 2));
+            assertEquals(5, tag.parent(Box.class).orElseThrow().get().number());
+        });
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anAfterHandlerRuleCanTryAnUpdateOnAModelThatAnotherPartChanged(boolean async) {
+        fixture(async);
+        action = () -> {
+            assertEquals(152, graph("box").apply(new Append("box", 2)).get().number());
+            assertEquals(152, entity("box").apply(new Append("box", 2)).get().number());
+            for (Object update : List.of(new AppendParent("tag", 2), new AppendThroughGraph("tag", 2),
+                                         new AppendThroughGraphAndOther("tag", "other", 2))) {
+                assertEquals(1572, tag().apply(update).get().number(), update::toString);
+            }
+            assertEquals(152, Fluxzero.loadModels(List.of("box", "other"), Box.class).getFirst()
+                    .apply(new Append("box", 2)).get().number());
+        };
+        execute(new CheckAndAppend("tag", "box", 5));
+        assertEquals(15, stored("box"));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void cachedModelsAreNotReadAgain(boolean async) {
+        fixture(async);
+        fixture.spy().whenExecuting(fc -> {
+            Entity<Tag> tag = Fluxzero.loadModel("tag", Tag.class).apply(new AppendParent("tag", 2));
+            EventStoreClient storage = fc.client().getEventStoreClient();
+            clearInvocations(storage);
+            tag.apply(new AppendParent("tag", 3)).apply(new AppendParent("tag", 4));
+            verify(storage, never()).getModelGraph(any());
+            verify(storage, never()).getModelEvents(any());
+        }).expectSuccessfulResult();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aGraphOfAnotherNamespaceReadsItsOwnParent(boolean async) {
+        fixture(async);
+        fixture.whenExecuting(fc -> {
+            ModelRepository red = fc.modelRepository().forNamespace("red");
+            Graph<Tag> tag = Graphs.lazy("tag", Tag.class, red).update(value -> new Tag("tag", "box", 4));
+            assertRefused(ModelErrors.notFound().getMessage(), () -> tag.apply(new AppendOther("tag", "box", 2)));
+            assertNull(tag.apply(new ReplaceIfParentIsMissing("tag")).get());
+        }).expectSuccessfulResult();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void theHandledMessageCanBeAppliedInMemory(boolean async) {
+        fixture(async);
+        action = () -> {};
+        execute(new AppendHandled("box", 2));
+        assertEquals(12, stored("box"));
+    }
+
+    static void assertRefused(String message, org.junit.jupiter.api.function.Executable update) {
+        assertEquals(message, assertThrows(IllegalCommandException.class, update).getMessage());
+    }
+
+    @Model(searchable = false)
+    record Box(@EntityId String boxId, int number) {
+        @Apply Box apply(AppendOnModel update) { return append(update.digit()); }
+        Box append(int digit) { return new Box(boxId, number * 10 + digit); }
+    }
+
+    @Model(searchable = false)
+    record Tag(@EntityId String tagId, @Parent(Box.class) String boxId, int number) {
+        Tag append(Box box, int digit) { return new Tag(tagId, boxId, number * 10 + box.number() * 100 + digit); }
+    }
+
+    @Aggregate
+    record Counter(@EntityId String counterId, int number) {}
+
+    record CountInMemory(String counterId) {
+        @Apply Counter apply() {
+            entity("box").assertLegal(new RequireNumber("box", 99));
+            return new Counter(counterId, graph("box").apply(new Append("box", 2)).apply(new Append("box", 3)).get()
+                    .number());
+        }
+    }
+
+    record AddBox(String boxId, int number) { @Apply Box apply() { return new Box(boxId, number); } }
+    record AddTag(String tagId, String boxId, int number) {
+        @Apply Tag apply() { return new Tag(tagId, boxId, number); }
+    }
+    record RemoveBox(String boxId) { @Apply Box apply(Box box) { return null; } }
+
+    record Append(String boxId, int digit) {
+        @Apply Box apply(Box box) { return new Box(boxId, box.append(digit).number()); }
+    }
+    record AppendNullable(String boxId, int digit) {
+        @Apply Box apply(@Nullable Box box) { return (box == null ? new Box(boxId, 9) : box).append(digit); }
+    }
+    record AppendToGraph(String boxId, int digit) {
+        @Apply Box apply(Graph<Box> box) { return box.get().append(digit); }
+    }
+    record AppendToEntity(String boxId, int digit) {
+        @Apply Box apply(Entity<Box> box) { return box.get().append(digit); }
+    }
+    record AppendOnModel(String boxId, int digit) {}
+    record AppendByTarget(String target, int digit) {
+        @Apply Box apply(@Association("target") Box box) { return box.append(digit); }
+    }
+    record AppendHandled(String boxId, int digit) {
+        @AssertLegal void check(DeserializingMessage message) {
+            assertEquals(52, graph(boxId).update(box -> new Box(boxId, 5)).apply(message).get().number());
+            runAction();
+        }
+        @Apply Box apply(Box box) { return box.append(digit); }
+    }
+    record Merge(String boxId, String from) {
+        @Apply Box apply(Box box, @Nullable @Association("from") Box from) {
+            return new Box(box.boxId(), box.number() + from.number());
+        }
+    }
+    record AppendToLoaded(String tagId, int digit) {
+        @Apply Tag apply(Tag tag) {
+            return Fluxzero.loadModel(tagId, Tag.class).apply(new AppendParent(tagId, digit)).get();
+        }
+    }
+    record AppendParent(String tagId, int digit) {
+        @Apply Tag apply(Tag tag, Box parent) { return tag.append(parent, digit); }
+    }
+    record AppendOther(String tagId, String boxId, int digit) {
+        @Apply Tag apply(Tag tag, @Association("boxId") Box other) { return tag.append(other, digit); }
+    }
+
+    record NumberFromMemory(String tagId, String boxId, int digit) {
+        @Apply Tag apply(Tag tag) {
+            Graph<Box> box = graph(boxId).apply(new Append(boxId, digit)).apply(new Append(boxId, 4));
+            return new Tag(tagId, tag.boxId(), box.get().number());
+        }
+    }
+    record NumberFromMerge(String tagId, String boxId, String from) {
+        @Apply Tag apply(Tag tag) {
+            return new Tag(tagId, tag.boxId(), graph(boxId).apply(new Merge(boxId, from)).get().number());
+        }
+    }
+    record AppendThroughGraph(String tagId, int digit) {
+        @Apply Tag apply(Graph<Tag> tag) { return tag.get().append(tag.parent(Box.class).orElseThrow().get(), digit); }
+    }
+    record AppendToParentGraph(String tagId, int digit) {
+        @Apply Object apply(Graph<Tag> tag) {
+            Graph<Box> box = tag.parent(Box.class).orElseThrow().update(value -> value.append(digit));
+            box.get();
+            return box;
+        }
+    }
+    record AppendThroughGraphAndOther(String tagId, String other, int digit) {
+        @Apply Tag apply(Graph<Tag> tag, @Association("other") Box box) {
+            return tag.get().append(tag.parent(Box.class).orElseThrow().get(), digit);
+        }
+    }
+
+    record RequireNumber(String boxId, int number) {
+        @AssertLegal void check(Box box) { require(box.number() == number); }
+    }
+    static void runAction() {
+        action.run();
+        runs.incrementAndGet();
+    }
+
+    /** Fails if the command did not get to what it has to do in memory. */
+    void execute(Object command) {
+        runs.set(0);
+        fixture.whenCommand(command).expectSuccessfulResult();
+        assertTrue(runs.get() > 0, () -> command + " did not run the action");
+    }
+
+    static void require(boolean condition) {
+        if (!condition) { throw new IllegalCommandException("Refused"); }
+    }
+
+    record InRule(String tagId) {
+        @AssertLegal void check() { runAction(); }
+        @Apply Tag apply(Tag tag) { return tag; }
+    }
+    record InRuleOfBox(String boxId) {
+        @AssertLegal void check(Box box) { runAction(); }
+        @Apply Box apply(Box box) { return box; }
+    }
+    record InAfterHandlerRule(String tagId) {
+        @Apply Tag apply(Tag tag) { return tag; }
+        @AssertLegal(afterHandler = true) void check() { runAction(); }
+    }
+    record InInterceptor(String tagId) {
+        @InterceptApply Object intercept() {
+            runAction();
+            return this;
+        }
+        @Apply Tag apply(Tag tag) { return tag; }
+    }
+    record CheckAndAppend(String tagId, String boxId, int digit) {
+        @InterceptApply List<?> split() { return List.of(new InAfterHandlerRule(tagId), new Append(boxId, digit)); }
+    }
+    record ReplaceIfParentIsMissing(String tagId) {
+        @Apply Tag apply(Graph<Tag> tag) { return tag.parent(Box.class).filter(Graph::isPresent).isPresent() ? tag.get() : null; }
+    }
+
+    static volatile List<Integer> deadlineNumbers;
+
+    @Model(searchable = false)
+    record Alarm(@EntityId String alarmId, @Parent(Box.class) String boxId, int number) {
+        @Deadline Schedule ring(Graph<Alarm> alarm) {
+            deadlineNumbers = List.of(
+                    alarm.apply(new AppendToAlarm(alarmId, 1)).apply(new AppendToAlarm(alarmId, 2)).get().number(),
+                    graph("box").apply(new Append("box", 3)).apply(new Append("box", 4)).get().number());
+            return null;
+        }
+    }
+    record AddAlarm(String alarmId, String boxId, int number) {
+        @Apply Alarm apply() { return new Alarm(alarmId, boxId, number); }
+    }
+    record AppendToAlarm(String alarmId, int digit) {
+        @Apply Alarm apply(Alarm alarm) {
+            return new Alarm(alarmId, alarm.boxId(), alarm.number() * 10 + digit);
+        }
+    }
+
+    @Model(searchable = false)
+    record Named(@EntityId String namedId, @Alias String name, int number) implements HasNumber {}
+    @Model(searchable = false)
+    interface HasNumber { @EntityId String namedId(); int number(); }
+    @Model(searchable = false)
+    record Numbered(@EntityId String namedId, int number) implements HasNumber {}
+    record AddNumbered(String namedId, int number) {
+        @Apply Numbered apply() { return new Numbered(namedId, number); }
+    }
+    record AppendAny(String namedId, String from) {
+        @Apply Named apply(Named named, @Association("from") HasNumber from) {
+            return new Named(namedId, named.name(), named.number() * 10 + from.number());
+        }
+    }
+    record AddNamed(String namedId, String name, int number) {
+        @Apply Named apply() { return new Named(namedId, name, number); }
+    }
+    record AppendNamed(String namedId, String from) {
+        @Apply Named apply(Named named, @Association("from") Named from) {
+            return new Named(namedId, named.name(), named.number() * 10 + from.number());
+        }
+    }
+    record AppendAllNamed(String namedId, List<String> from) {
+        @Apply Named apply(Named named, @Association("from") List<Graph<Named>> from) {
+            return new Named(namedId, named.name(), named.number() * 10
+                                                    + from.stream().mapToInt(g -> g.get().number()).sum());
+        }
+    }
+    record AppendByName(String reference, int digit) {
+        @Apply Named apply(@Association("reference") Named named) {
+            return new Named(named.namedId(), named.name(), named.number() * 10 + digit);
+        }
+    }
+}
