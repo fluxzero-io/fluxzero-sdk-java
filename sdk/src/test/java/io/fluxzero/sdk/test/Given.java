@@ -139,10 +139,11 @@ public interface Given<Self extends Given<Self>> extends When {
      * Simulates one or more events that were previously applied to a specific aggregate.
      * <p>
      * Events can be {@link Message}, {@link Data} (auto-deserialized and upcasted), or plain objects.
-     * A {@link io.fluxzero.common.api.SerializedMessage} is deserialized as an event stream, so an upcaster that splits
-     * one input into multiple outputs contributes every resulting event.
-     * <p>
      * You may also pass a {@code String} ending in {@code .json} to load an event from a resource file.
+     * <p>
+     * A {@link io.fluxzero.common.api.SerializedMessage}, {@link Data} or resource file with an older event is upcast
+     * like a stored event: an upcaster that splits it contributes every resulting event in order, and an upcaster
+     * without a result ({@code void} or an empty stream) contributes none.
      */
     Self givenAppliedEvents(Id<?> aggregateId, Object... events);
 
@@ -150,8 +151,8 @@ public interface Given<Self extends Given<Self>> extends When {
      * Simulates one or more events that were previously applied to a specific aggregate.
      * <p>
      * Events can be {@link Message}, {@link Data} (auto-deserialized and upcasted), or plain objects.
-     * A {@link io.fluxzero.common.api.SerializedMessage} is deserialized as an event stream, so an upcaster that splits
-     * one input into multiple outputs contributes every resulting event.
+     *
+     * @see #givenAppliedEvents(Id, Object...) the supported input forms and upcasting
      */
     Self givenAppliedEvents(String aggregateId, Class<?> aggregateClass, Object... events);
 
@@ -161,6 +162,9 @@ public interface Given<Self extends Given<Self>> extends When {
      * This is model vocabulary for {@link io.fluxzero.sdk.modeling.Model}; it does not load a containing aggregate.
      * Inputs have the same serialized-message, JSON-resource, and upcasting support as
      * {@link #givenAppliedEvents(Id, Object...)}. Register casters before seeding.
+     * <p>
+     * Every result of a split upcast is committed separately. The first that applies keeps the message ID of the
+     * serialized message; later ones get an ID derived from it, because the ID of an event identifies its commit.
      * <p>
      * This is synthetic setup: inputs are deserialized/upcast and applied by the current Model code, producing new
      * commits, documents, and relationships. Registered observers may run during Given. It neither preserves the
@@ -183,8 +187,13 @@ public interface Given<Self extends Given<Self>> extends When {
      * Publishes one or more events that were emitted before the behavior under test.
      * <p>
      * Events may be {@link Message} or plain objects.
-     * A {@link io.fluxzero.common.api.SerializedMessage} is deserialized as an event stream, so an upcaster that splits
-     * one input into multiple outputs publishes every resulting event.
+     * <p>
+     * A {@link io.fluxzero.common.api.SerializedMessage}, {@link Data} or resource file with an older event is upcast
+     * like a stored event: an upcaster that splits it publishes every resulting event in order, and an upcaster without
+     * a result ({@code void} or an empty stream) publishes none.
+     * <p>
+     * An event with its own {@code @Apply} method for a {@link io.fluxzero.sdk.modeling.Model} is also applied to that
+     * Model.
      */
     Self givenEvents(Object... events);
 

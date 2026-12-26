@@ -1,0 +1,6 @@
+{
+  "@class": "com.example.LegacySplit",
+  "@revision": 0,
+  "id": "model-1",
+  "values": ["a", "b", "c"]
+}

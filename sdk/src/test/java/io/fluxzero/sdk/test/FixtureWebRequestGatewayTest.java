@@ -46,7 +46,8 @@ class FixtureWebRequestGatewayTest {
         TestFixture.create(endpoint)
                 .whenApplying(fluxzero -> fluxzero.webRequestGateway().send(
                         WebRequest.get(ENDPOINT).build(), retrySettings()).join())
-                .<WebResponse>expectResult(response -> response.getStatus() == 200);
+                .<WebResponse>expectResult(response -> response.getStatus() == 200)
+                .expectOnlyWebRequests(WebRequest.get(ENDPOINT).build());
 
         assertEquals(2, endpoint.attempts.get());
     }

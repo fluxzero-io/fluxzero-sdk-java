@@ -35,6 +35,8 @@ import lombok.NonNull;
 import lombok.Singular;
 import lombok.Value;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
@@ -71,6 +73,12 @@ public class GivenWhenThenUpcasterChainTest {
     }
 
     @Test
+    void givenEventsDoNotLoadADeserializedPayloadAsResource() {
+        testFixture.givenEvents(new Data<>(asBytes("report.json"), String.class.getName(), 0, JSON_FORMAT))
+                .whenQuery(new GetHandledEvents()).expectResult(List.of("report.json"));
+    }
+
+    @Test
     void upcastCommand() {
         testFixture.whenCommand("create-model-revision-0.json")
                 .expectEvents(new CreateModel("patchedContent"));
@@ -80,6 +88,34 @@ public class GivenWhenThenUpcasterChainTest {
     void whenUpcast() {
         testFixture.whenUpcasting("create-model-revision-0.json")
                 .expectResult(new CreateModel("patchedContent"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whenUpcastingReturnsEveryResultOfASplit(boolean async) {
+        TestFixture fixture = (async ? TestFixture.createAsync() : TestFixture.create())
+                .registerCasters(new JsonNodeUpcaster());
+        for (Object old : List.of("split-model-revision-0.json", splitModelMessage(), splitModelMessage().getData())) {
+            fixture.whenUpcasting(old)
+                    .expectResult(List.of(new CreateModel("created"), new UpdateModel("one", "two")))
+                    .expectResult("split-model-current.json")
+                    .andThen();
+        }
+    }
+
+    @Test
+    void givenAppliedEventsFlattenASplitFromAFile() {
+        testFixture.givenAppliedEvents(aggregateId, TestModel.class, "split-model-revision-0.json")
+                .whenQuery(new GetModel())
+                .expectResult(new TestModel(List.of(new CreateModel("created"), new UpdateModel("one", "two"))));
+    }
+
+    @Test
+    void whenEventsAreAppliedFlattensSplitUpcastResults() {
+        testFixture.whenEventsAreApplied(aggregateId, TestModel.class, splitModelMessage())
+                .expectOnlyEvents(new CreateModel("created"), new UpdateModel("one", "two"))
+                .expectTrue(fc -> fc.eventStore().getEvents(aggregateId)
+                        .allMatch(e -> "split-model-message".equals(e.getMessageId())));
     }
 
     @Test
