@@ -125,6 +125,38 @@ class ModelOutcomeTest {
         assertRebuilt(fixture, "a");
     }
 
+    /** The payload of an update is applied before the members, also if an earlier update changed the same Models. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMemberSeesWhatTheUpdateMadeOfOtherModels(boolean async) {
+        TestFixture fixture = (async ? TestFixture.createAsync() : TestFixture.create())
+                .registerHandlers(Cart.class, Stock.class).givenCommands(new OpenCart("c", "s"), new RestockTwice("c", "s", "l"));
+        assertEquals(new Cart("c", 2, List.of(new CartLine("l", 2, 20))), load(fixture, "c", Cart.class));
+        fixture.getFluxzero().cache().clear();
+        assertEquals(new Cart("c", 2, List.of(new CartLine("l", 2, 20))), load(fixture, "c", Cart.class));
+    }
+
+    @Model(searchable = false) record Cart(@EntityId String cartId, int version, @Member List<CartLine> lines) {}
+    @Model(searchable = false) record Stock(@EntityId String stockId, int count) {}
+    record CartLine(@EntityId String lineId, int version, int count) {
+        @Apply CartLine apply(Restock update, Cart cart, Stock stock) {
+            return new CartLine(lineId, cart.version(), stock.count());
+        }
+    }
+    record OpenCart(String cartId, String stockId) {
+        @Apply Cart cart() { return new Cart(cartId, 0, List.of(new CartLine("l", 0, 0))); }
+        @Apply Stock stock() { return new Stock(stockId, 0); }
+    }
+    record RestockTwice(String cartId, String stockId, String lineId) {
+        @InterceptApply List<Restock> intercept() {
+            return List.of(new Restock(cartId, stockId, lineId), new Restock(cartId, stockId, lineId));
+        }
+    }
+    record Restock(String cartId, String stockId, String lineId) {
+        @Apply Cart cart(Cart cart) { return new Cart(cartId, cart.version() + 1, cart.lines()); }
+        @Apply Stock stock(Stock stock) { return new Stock(stockId, stock.count() + 10); }
+    }
+
     @Test
     void aModelThatIsDeletedOnTheBasisOfAnotherModelStaysDeleted() {
         TestFixture fixture = fixture(false).givenCommands(new RemoveIfRated("a"));

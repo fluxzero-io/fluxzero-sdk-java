@@ -2229,6 +2229,7 @@ public final class ModelReducer {
         if (cascades == null && attempt.afterAssertions().isEmpty() && attempt.currentAssertions().isEmpty()) { return; }
         Map<String, Object> finalValues = new LinkedHashMap<>();
         attempt.steps().forEach(step -> step.changes().forEach(change -> finalValues.put(change.modelId(), change.after())));
+        Map<String, Object> placements = placements(attempt, finalValues);
         Map<String, Class<?>> reads = new LinkedHashMap<>(attempt.readModelTypes());
         // Effective outputs keep their encounter order; retained inputs retain their existing final phase.
         Map<Integer, CascadeQueue> queues = cascades == null ? Map.of() : cascades.deferred(reads);
@@ -2238,28 +2239,46 @@ public final class ModelReducer {
                 java.util.stream.Stream.concat(first.stream(), second.stream()).toList()));
         updates.forEach((step, checks) -> {
             CascadeQueue queue = queues.get(step);
-            checks.forEach(check -> assertAfter(attempt, check, finalValues, reads, queue));
+            checks.forEach(check -> assertAfter(attempt, check, finalValues, placements, reads, queue));
             if (queue != null) { queue.runAll(); }
         });
-        attempt.currentAssertions().forEach(check -> assertAfter(attempt, check, finalValues, reads, null));
+        attempt.currentAssertions().forEach(check -> assertAfter(attempt, check, finalValues, placements, reads, null));
         attempt.evaluated(attempt.readStateIndex(), reads.keySet(),
                 attempt.readModelIds(io.fluxzero.common.api.modeling.ModelConflictPolicy.ACCEPT), reads, attempt.steps());
         attempt.checkReadBoundary();
     }
 
+    /** The final values, in which a deleted Model keeps its last value: that value still tells which parents it had. */
+    private static Map<String, Object> placements(CommitAttempt attempt, Map<String, Object> finalValues) {
+        if (!finalValues.containsValue(null)) { return finalValues; }
+        Map<String, Object> result = new LinkedHashMap<>(finalValues);
+        attempt.steps().forEach(step -> step.changes().forEach(change -> {
+            // A Model that is deleted along with its parent stays unloaded: no rule reaches a parent through it.
+            if (change.updateState() && !change.cascadedDeletion() && finalValues.get(change.modelId()) == null
+                && change.existedBefore()) {
+                result.put(change.modelId(), change.before());
+            }
+        }));
+        return result;
+    }
+
     private static void assertAfter(CommitAttempt attempt, DeferredAssertion check, Map<String, Object> finalValues,
-                                    Map<String, Class<?>> reads, CascadeQueue cascades) {
+                                    Map<String, Object> placements, Map<String, Class<?>> reads,
+                                    CascadeQueue cascades) {
         SubstepResolver resolver = attempt.readResolver();
         DeserializingMessage message = check.message();
         CommitAttempt previous = message.getContext(CommitAttempt.class).orElse(null);
         try {
-            CommitAttempt resolved = resolver.resolve(message, attempt.readStateIndex(), finalValues).context();
+            CommitAttempt resolved = resolver.resolve(message, attempt.readStateIndex(), placements).context();
             // Bind first: a deleted Model that the message does not identify is only known from its Graph read.
             attempt.bindCascadeReads(resolved);
             CommitAttempt context = resolved.withValues(finalValues, attempt.replaced());
             context.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
             DependencyLoader loader = (source, scope, parameters, current) -> {
-                CommitAttempt loaded = resolver.resolveAssertion(source, scope, parameters, current, finalValues);
+                // Only the selection of a parent uses the last value of a deleted Model.
+                CommitAttempt placed = placements == finalValues ? current : current.withValues(placements);
+                CommitAttempt loaded = resolver.resolveAssertion(source, scope, parameters, placed, placements)
+                        .withValues(finalValues, attempt.replaced());
                 attempt.bindCascadeReads(loaded);
                 loaded.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
                 return loaded;

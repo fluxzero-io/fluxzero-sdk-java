@@ -83,6 +83,36 @@ class ModelAfterHandlerTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleAfterTheDeletionOfAChildSeesTheParent(boolean async) {
+        fixture(async).givenCommands(new CreateShelf("shelf", 1), new CreateBook("book", "shelf"),
+                        new CreateBook("last", "shelf"))
+                .whenCommand(new TakeBook("book")).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(0, Fluxzero.loadModel("shelf", Shelf.class).get().spare()))
+                .andThen().whenCommand(new TakeBook("last"))
+                .expectExceptionalResult((IllegalCommandException error) -> error.getMessage().equals("Shelf would be empty"))
+                .expectNoEvents();
+        assertEquals(List.of("shelf:0", "guard:0:absent", "shelf:-1"), calls);
+    }
+    @Model record Shelf(@EntityId String shelfId, int spare) {}
+    @Model record Book(@EntityId String bookId, @Parent(Shelf.class) String shelfId) {}
+    record CreateShelf(String shelfId, int spare) { @Apply Shelf apply() { return new Shelf(shelfId, spare); } }
+    record CreateBook(String bookId, String shelfId) { @Apply Book apply() { return new Book(bookId, shelfId); } }
+    record TakeBook(String bookId, @AssertLegal ShelfGuard guard) {
+        TakeBook(String bookId) { this(bookId, new ShelfGuard()); }
+        @Apply Book take(Book book) { return null; }
+        @Apply Shelf release(Shelf shelf) { return new Shelf(shelf.shelfId(), shelf.spare() - 1); }
+        @AssertLegal(afterHandler = true, priority = 1) void after(Shelf shelf) {
+            calls.add("shelf:" + shelf.spare());
+            if (shelf.spare() < 0) { throw new IllegalCommandException("Shelf would be empty"); }
+        }
+    }
+    record ShelfGuard() {
+        @AssertLegal(afterHandler = true) void after(Shelf shelf, @Nullable Book book) {
+            calls.add("guard:" + shelf.spare() + (book == null ? ":absent" : ":present"));
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
     void retainedOutputsAreNotCheckedTwiceAndSeeLaterChanges(boolean async) {
         fixture(async).whenCommand(new RetainAndRepair("counter"))
                 .expectSuccessfulResult().expectNoErrors();
