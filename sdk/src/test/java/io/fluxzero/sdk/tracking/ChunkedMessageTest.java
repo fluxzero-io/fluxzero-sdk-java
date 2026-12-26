@@ -47,10 +47,11 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -58,12 +59,13 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @Timeout(30)
 class ChunkedMessageTest {
+    /** Exceeds the class timeout, so only that timeout stops a hung test and a slow machine cannot fail a step. */
+    private static final Duration UNLIMITED = Duration.ofMinutes(1);
 
     @Test
     void startsHandlingChunkedEventOnFirstChunkAndReadsContinuationFromTrackingStream() throws Exception {
@@ -154,30 +156,31 @@ class ChunkedMessageTest {
     @Test
     void skipsChunkWhenFirstChunkWasNotObserved() {
         CompletableFuture<String> handled = new CompletableFuture<>();
-        CompletableFuture<Void> followingMessageHandled = new CompletableFuture<>();
+        CompletableFuture<Long> followingMessageIndex = new CompletableFuture<>();
+        CompletableFuture<Void> nextBatchHandled = new CompletableFuture<>();
         TestFixture.createAsync(new Object() {
             @HandleEvent
             void handle(DeserializingMessage message) throws Exception {
                 if (message.getMetadata().containsKey("testChunkBarrier")) {
-                    followingMessageHandled.complete(null);
+                    if (!followingMessageIndex.complete(message.getIndex())) {
+                        nextBatchHandled.complete(null);
+                    }
                     return;
                 }
                 InputStream stream = message.getPayloadAs(InputStream.class);
                 handled.complete(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
             }
         }).spy().whenExecuting(fc -> {
-                    SerializedMessage barrier = message(fc, "after orphan");
-                    barrier.setMetadata(barrier.getMetadata().with("testChunkBarrier", true));
-                    fc.client().getGatewayClient(MessageType.EVENT)
-                            .append(Guarantee.SENT, chunk(fc, "orphan", null, false, true, 1), barrier).get();
-                    // Raw transport writes are not fixture dispatches. Await actual processing, not tracker startup.
-                    followingMessageHandled.get();
-                })
-                .expectThat(fc -> {
-                    verify(fc.client().getTrackingClient(MessageType.EVENT), timeout(100))
-                            .storePosition(any(), any(), anyLong());
-                    assertFalse(handled.isDone());
-                });
+            var gateway = fc.client().getGatewayClient(MessageType.EVENT);
+            gateway.append(Guarantee.SENT, chunk(fc, "orphan", null, false, true, 1), barrier(fc)).get();
+            // Raw transport writes are not fixture dispatches. Await actual processing, not tracker startup.
+            long index = followingMessageIndex.get();
+            // The tracker stores the position of a batch before it fetches the next one.
+            gateway.append(Guarantee.SENT, barrier(fc)).get();
+            nextBatchHandled.get();
+            verify(fc.client().getTrackingClient(MessageType.EVENT)).storePosition(any(), any(), eq(index));
+            assertFalse(handled.isDone());
+        }).expectSuccessfulResult();
     }
 
     @Test
@@ -189,10 +192,10 @@ class ChunkedMessageTest {
             try (var reader = new TestTask(
                     () -> assertThrows(IllegalStateException.class, request::getAggregatedPayloadBytes),
                     () -> request.fail(new IllegalStateException("test cleanup")))) {
-                reader.awaitBlockedIn(ChunkedDeserializingMessage.class, "awaitCompletion", Duration.ofSeconds(5));
-                InputStream stream = copy.getPayloadAs(InputStream.class);
+                reader.awaitBlockedIn(ChunkedDeserializingMessage.class, "awaitCompletion", UNLIMITED);
+                InputStream stream = openStream(copy);
                 request.appendObservedContinuation(chunk(fc, "world", first.getMessageId(), false, true, 1));
-                reader.awaitCompletion(Duration.ofSeconds(5));
+                reader.awaitCompletion(UNLIMITED);
                 assertEquals("hello world", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
             }
         }).expectSuccessfulResult();
@@ -200,7 +203,7 @@ class ChunkedMessageTest {
 
     @Test
     void buffersOutOfSequenceObservedContinuationUntilMissingChunkArrives() {
-        TestFixture.create().whenApplying(fc -> {
+        TestFixture.create().whenExecuting(fc -> {
             SerializedMessage firstChunk = chunk(fc, "hello ", null, true, false, 0);
             firstChunk.setIndex(0L);
             SerializedMessage missing = chunk(fc, "middle ", firstChunk.getMessageId(), false, false, 1);
@@ -217,13 +220,12 @@ class ChunkedMessageTest {
             InputStream stream = message.getPayloadAs(InputStream.class);
             assertEquals("hello middle world",
                          new String(stream.readAllBytes(), StandardCharsets.UTF_8));
-            return null;
-        });
+        }).expectSuccessfulResult();
     }
 
     @Test
     void observedContinuationCompletesWithoutReadingMessageIndex() throws Exception {
-        TestFixture.create().whenApplying(fc -> {
+        TestFixture.create().whenExecuting(fc -> {
             SerializedMessage firstChunk = chunk(fc, "hello ", null, true, false, 0);
             firstChunk.setIndex(0L);
             SerializedMessage secondChunk = chunk(fc, "world", firstChunk.getMessageId(), false, true, 1);
@@ -235,13 +237,12 @@ class ChunkedMessageTest {
 
             InputStream stream = message.getPayloadAs(InputStream.class);
             assertEquals("hello world", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
-            return null;
-        });
+        }).expectSuccessfulResult();
     }
 
     @Test
     void resolvesRegisteredSimpleTypeBeforeChunkedHandlerSelection() {
-        TestFixture.create().whenApplying(fc -> {
+        TestFixture.create().whenExecuting(fc -> {
             Data<byte[]> data = fc.serializer().serialize(new LargePayload("hello", 42))
                     .withType("LargePayload");
             SerializedMessage firstChunk = chunk(fc, data, 0, data.getValue().length, null, true, true, 0);
@@ -250,14 +251,14 @@ class ChunkedMessageTest {
                     new ChunkedDeserializingMessage(firstChunk, MessageType.EVENT, null, fc.serializer());
 
             assertEquals(LargePayload.class, message.getPayloadClass());
+            assertTrue(message.completion().isDone());
             assertEquals(new LargePayload("hello", 42), message.getPayload());
-            return null;
-        });
+        }).expectSuccessfulResult();
     }
 
     @Test
     void recoversFirstChunkFromPagedEarlierRangeWhenContinuationArrivesAfterRestart() throws Exception {
-        TestFixture.create().whenApplying(fc -> {
+        TestFixture.create().whenExecuting(fc -> {
             long timestamp = 1_764_000_000_000L;
             long timestampIndex = IndexUtils.indexFromMillis(timestamp);
             SerializedMessage noise1 = message(fc, "noise-1");
@@ -299,13 +300,12 @@ class ChunkedMessageTest {
             verify(trackingClient).readRange(eq(timestampIndex + 3L), eq(finalChunk.getIndex()), eq(2));
             verify(trackingClient).readRange(eq(timestampIndex + 5L), eq(finalChunk.getIndex()), eq(2));
             verify(trackingClient, never()).readRange(eq(timestampIndex + 6L), eq(finalChunk.getIndex()), eq(2));
-            return null;
-        });
+        }).expectSuccessfulResult();
     }
 
     @Test
     void failsStreamReadWhenFinalChunkDoesNotArriveBeforeRequestTimeout() {
-        TestFixture.create().whenApplying(fc -> {
+        TestFixture.create().whenExecuting(fc -> {
             SerializedMessage firstChunk = chunk(fc, "hello ", null, true, false, 0);
             firstChunk.setIndex(0L);
             firstChunk.setMetadata(firstChunk.getMetadata().with(RequestHandler.REQUEST_TIMEOUT_METADATA_KEY, "50"));
@@ -313,11 +313,11 @@ class ChunkedMessageTest {
             ChunkedDeserializingMessage message =
                     new ChunkedDeserializingMessage(firstChunk, MessageType.EVENT, null, fc.serializer());
 
-            InputStream stream = message.getPayloadAs(InputStream.class);
-            assertEquals("hello ", new String(stream.readNBytes(6), StandardCharsets.UTF_8));
-            assertThrows(IOException.class, stream::read);
-            return null;
-        });
+            InputStream stream = openStream(message);
+            // A slow machine may reach the deadline before the first read, so do not expect the first chunk here.
+            var error = assertThrows(IOException.class, stream::readAllBytes);
+            assertInstanceOf(TimeoutException.class, error.getCause());
+        }).expectSuccessfulResult();
     }
 
     @ParameterizedTest
@@ -339,13 +339,13 @@ class ChunkedMessageTest {
         fixture.whenExecuting(fc -> {
             SerializedMessage first = chunk(fc, "hello ", null, true, false, 0);
             fc.client().getGatewayClient(MessageType.EVENT).append(Guarantee.SENT, first).get();
-            var message = started.get(5, TimeUnit.SECONDS);
+            var message = started.get();
             var tracking = fc.tracking(MessageType.EVENT);
             message.completion().whenComplete((ignored, error) -> tracking.close());
             try (var close = new TestTask(tracking::close, () -> message.fail(new IllegalStateException("test cleanup")))) {
-                close.awaitCompletion(Duration.ofSeconds(5));
+                close.awaitCompletion(UNLIMITED);
             }
-            assertTrue(failed.get(5, TimeUnit.SECONDS).getCause().getMessage().contains("Tracking closed"));
+            assertTrue(failed.get().getCause().getMessage().contains("Tracking closed"));
             assertTrue(message.completion().isCompletedExceptionally());
             tracking.close();
         }).expectSuccessfulResult();
@@ -367,9 +367,9 @@ class ChunkedMessageTest {
             try (var reader = new TestTask(
                     () -> assertThrows(CompletionException.class, incomplete::getAggregatedPayloadBytes),
                     () -> incomplete.fail(new IllegalStateException("test cleanup")))) {
-                reader.awaitBlockedIn(ChunkedDeserializingMessage.class, "awaitCompletion", Duration.ofSeconds(5));
+                reader.awaitBlockedIn(ChunkedDeserializingMessage.class, "awaitCompletion", UNLIMITED);
                 tracking.close();
-                reader.awaitCompletion(Duration.ofSeconds(5));
+                reader.awaitCompletion(UNLIMITED);
             }
             complete.fail(new IllegalStateException("late failure"));
             assertEquals("complete body", new String(complete.getAggregatedPayloadBytes(), StandardCharsets.UTF_8));
@@ -394,6 +394,12 @@ class ChunkedMessageTest {
         }).expectSuccessfulResult();
     }
 
+    /** Opens the stream on another thread: the class timeout cannot interrupt a message that waits for its last chunk. */
+    private static InputStream openStream(DeserializingMessage message) throws Exception {
+        return CompletableFuture.<InputStream>supplyAsync(
+                () -> message.getPayloadAs(InputStream.class), Thread::startVirtualThread).get();
+    }
+
     private static SerializedMessage chunk(Fluxzero fluxzero, String payload, String messageId, boolean first,
                                            boolean last, long chunkIndex) {
         return chunk(fluxzero, new Data<>(payload.getBytes(StandardCharsets.UTF_8), byte[].class.getName(), 0, null),
@@ -412,6 +418,12 @@ class ChunkedMessageTest {
                 messageId == null ? fluxzero.identityProvider().nextTechnicalId() : messageId,
                 System.currentTimeMillis());
         message.setSegment(0);
+        return message;
+    }
+
+    private static SerializedMessage barrier(Fluxzero fluxzero) {
+        SerializedMessage message = message(fluxzero, "after orphan");
+        message.setMetadata(message.getMetadata().with("testChunkBarrier", true));
         return message;
     }
 
