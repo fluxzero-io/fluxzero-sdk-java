@@ -254,8 +254,36 @@ public class ImmutableEntity<T> implements Entity<T> {
 
     @Override
     public Entity<T> apply(DeserializingMessage message) {
-        return root() instanceof ModelRoot<?> ? ModelPreview.apply(message, preview -> applyTracked(preview, null))
-                : applyTracked(message, null);
+        boolean ofModel = root() instanceof ModelRoot<?>;
+        Entity<T> result = ofModel
+                ? ModelPreview.apply(message, preview -> applyTracked(preview, null)) : applyTracked(message, null);
+        if (this instanceof ModelRoot<?> && !isModelValue(result.get())) {
+            throw new IllegalStateException("Apply of %s returned %s instead of %s".formatted(
+                    message.getPayloadClass().getName(), ((Object) result.get()).getClass().getName(),
+                    type().getName()));
+        }
+        if (this instanceof ModelRoot<?> && result.get() != null && id() != null
+            && EntityMetadata.of(result.get().getClass()).isModel()
+            && !EntityMetadata.of(result.get().getClass()).identifies(id().toString(), result.get())) {
+            throw new IllegalStateException("Apply of %s changed the ID of %s '%s'".formatted(
+                    message.getPayloadClass().getName(), type().getSimpleName(), id()));
+        }
+        // The owner in an aggregate keeps its value, as it always did.
+        return result == this || parent == null || !ofModel ? result : inUpdatedOwner((ImmutableEntity<T>) result);
+    }
+
+    /** Commits validate each result themselves; here it would become the value of this Model unnoticed. */
+    private boolean isModelValue(Object value) {
+        return value == null || type == null || type.isInstance(value)
+               || EntityMetadata.compatibleTypes(type(), value.getClass());
+    }
+
+    /** Lets a next update of this member see the owner with this one, as {@link #update} does. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Entity<T> inUpdatedOwner(ImmutableEntity<T> updated) {
+        Entity<?> owner = parent.update((UnaryOperator) value -> holder.updateOwner(value, this, updated));
+        return (Entity<T>) owner.getEntity(updated.id())
+                .orElseGet(() -> (Entity) updated.toBuilder().parent(owner).build());
     }
 
     @SuppressWarnings("unchecked")

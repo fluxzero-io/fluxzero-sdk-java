@@ -111,6 +111,44 @@ class ModelPreviewTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anAliasThatWasRemovedInMemorySelectsNothing(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create())
+                .givenCommands(new AddNamed("third", "name", 5), new AddNamed("fourth", "other", 6))
+                .whenExecuting(fc -> {
+                    Graph<Named> third = Fluxzero.loadGraph("third", Named.class);
+                    for (Graph<Named> changed : List.of(third.delete(), third.update(
+                            named -> new Named("third", "renamed", 5)))) {
+                        assertRefused(ModelErrors.notFound().getMessage(),
+                                      () -> changed.apply(new AppendByName("name", 2)));
+                    }
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anApplyCannotGiveAModelAValueOfAnotherType(boolean async) {
+        everywhere(async, () -> {
+            assertThrows(IllegalStateException.class, () -> graph("box").apply(new ReplaceByTag("box")));
+            assertThrows(IllegalStateException.class, () -> entity("box").apply(new ReplaceByTag("box")));
+        });
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateOfAMemberSeesTheModelWithTheUpdatesBeforeIt(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create()).givenCommands(new AddRack("rack", 10))
+                .whenExecuting(fc -> {
+                    Entity<?> shelf = Fluxzero.loadModel("rack", Rack.class).getEntity("shelf").orElseThrow();
+                    Entity<?> filled = shelf.assertAndApply(new Fill("shelf", 4), new Fill("shelf", 6));
+                    assertEquals(new Rack("rack", 10, List.of(new Shelf("shelf", 10), new Shelf("empty", 0))),
+                                 filled.root().get());
+                    assertThrows(IllegalCommandException.class, () -> filled.assertAndApply(new Fill("shelf", 1)));
+                    assertThrows(IllegalCommandException.class,
+                                 () -> shelf.assertAndApply(new Fill("shelf", 6), new Fill("shelf", 6)));
+                    assertEquals(new Rack("rack", 10, List.of(new Shelf("empty", 0))),
+                                 filled.apply(new RemoveShelf("shelf")).root().get());
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
     void aDeadlineSeesChangesInMemory(boolean async) {
         deadlineNumbers = null;
         (async ? TestFixture.createAsync() : TestFixture.create()).givenCommands(new AddBox("box", 1))
@@ -175,8 +213,8 @@ class ModelPreviewTest {
             // What a method itself loads and changes is not part of the Graph on which the method is applied.
             assertEquals(172, graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst()
                     .apply(new AppendToLoaded("tag", 2)).get().number());
-            // The Model of the Graph is changed, whichever ID the update has.
-            assertEquals(new Box("box", 22), graph("other").apply(new Append("box", 2)).get());
+            // The Model of the Graph is changed, whichever ID the update has, so the result must keep its ID.
+            assertThrows(IllegalStateException.class, () -> graph("other").apply(new Append("box", 2)));
             // Neither is what an update function loads and changes.
             assertEquals(new Box("box", 172), graph("box").update(box -> new Box("box", 5)).update(box -> new Box(
                     "box", Fluxzero.loadModel("tag", Tag.class).apply(new AppendParent("tag", 2)).get().number())).get());
@@ -210,6 +248,15 @@ class ModelPreviewTest {
             fc.cache().clear();
             assertEquals(live, Fluxzero.loadAggregate("counter", Counter.class).get());
         }).expectSuccessfulResult();
+    }
+
+    /** Applying to the member of an aggregate in memory only gives the new member; the aggregate may not accept it. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleCanTryAnUpdateOfAnAggregateMemberThatItsOwnerDoesNotAccept(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create()).whenExecuting(fc -> {
+            Fluxzero.loadAggregate("limited", Limited.class).assertAndApply(new CreateLimited("limited"));
+            Fluxzero.loadAggregate("limited", Limited.class).assertAndApply(new TryAmount("amount", 20));
+        }).expectSuccessfulResult().expectNoErrors();
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -313,6 +360,27 @@ class ModelPreviewTest {
     @Aggregate
     record Counter(@EntityId String counterId, int number) {}
 
+    @Aggregate
+    record Limited(@EntityId String limitedId, @Member List<Amount> amounts) {
+        Limited { require(amounts.stream().allMatch(amount -> amount.value() <= 10)); }
+    }
+
+    record Amount(@EntityId String amountId, int value) {
+        @AssertLegal void check(TryAmount update, Entity<Amount> amount) {
+            require(amount.apply(new AddAmount(amountId, update.value())).get().value() == value + update.value());
+        }
+    }
+
+    record CreateLimited(String limitedId) {
+        @Apply Limited apply() { return new Limited(limitedId, List.of(new Amount("amount", 1))); }
+    }
+
+    record AddAmount(String amountId, int value) {
+        @Apply Amount apply(Amount amount) { return new Amount(amountId, amount.value() + value); }
+    }
+
+    record TryAmount(String amountId, int value) { @Apply Amount apply(Amount amount) { return amount; } }
+
     record CountInMemory(String counterId) {
         @Apply Counter apply() {
             entity("box").assertLegal(new RequireNumber("box", 99));
@@ -320,6 +388,26 @@ class ModelPreviewTest {
                     .number());
         }
     }
+
+    @Model(searchable = false)
+    record Rack(@EntityId String rackId, int capacity, @Member List<Shelf> shelves) {
+        @AssertLegal void check(Fill update) {
+            if (shelves.stream().mapToInt(Shelf::used).sum() + update.amount() > capacity) {
+                throw new IllegalCommandException("Full");
+            }
+        }
+    }
+
+    record Shelf(@EntityId String shelfId, int used) {}
+    record AddRack(String rackId, int capacity) {
+        @Apply Rack apply() { return new Rack(rackId, capacity, List.of(new Shelf("shelf", 0), new Shelf("empty", 0))); }
+    }
+    record Fill(String shelfId, int amount) {
+        @Apply Shelf apply(Shelf shelf) { return new Shelf(shelfId, shelf.used() + amount); }
+    }
+    record RemoveShelf(String shelfId) { @Apply Shelf apply(Shelf shelf) { return null; } }
+
+    record ReplaceByTag(String boxId) { @Apply Object apply(Box box) { return new Tag("tag", boxId, 1); } }
 
     record AddBox(String boxId, int number) { @Apply Box apply() { return new Box(boxId, number); } }
     record AddTag(String tagId, String boxId, int number) {

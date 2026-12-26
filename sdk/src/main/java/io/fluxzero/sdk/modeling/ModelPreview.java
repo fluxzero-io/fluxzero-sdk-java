@@ -163,6 +163,7 @@ final class ModelPreview {
         ModelRepository repository = repository(message, graph);
         MutationPlan.Resolution resolution = resolution(message, root, parameters, target ->
                 !changed.containsKey(target.modelId()) && isAlias(target, root, repository));
+        releasedAliases(resolution, changed, repository);
         CommitAttempt active = repository == null ? null : CommitAttempt.currentReadContext(repository);
         boolean graphs = parameters.values().stream().anyMatch(EntityMetadata.ModelParameter::graphWrapped);
         boolean complete = !resolution.hasAncestorDependencies()
@@ -185,7 +186,10 @@ final class ModelPreview {
         CommitAttempt loaded = repository instanceof DefaultModelRepository standard
                                && resolution.hasAncestorDependencies()
                                && !(changed.size() == 1 && hasStoredParents(root, standard))
-                ? standard.loadContext(resolution, values(changed)) : repository.loadContext(resolution);
+                ? standard.loadContext(resolution, values(changed))
+                // The Models of a Graph can be newer than what the cache knows, as after a commit of this thread.
+                : graphs && repository instanceof DefaultModelRepository standard
+                ? standard.loadCurrentContext(resolution, Map.of(), true) : repository.loadContext(resolution);
         return loaded.withEntities(changed);
     }
 
@@ -195,6 +199,23 @@ final class ModelPreview {
         return root.aliases().stream().anyMatch(alias -> alias != null && alias.toString().equals(reference))
                && (repository == null || root.id().toString().equals(
                        String.valueOf(repository.load(reference, target.modelType()).id())));
+    }
+
+    /** An alias that a stored Model no longer has after the changes in memory does not select any Model. */
+    private static void releasedAliases(MutationPlan.Resolution resolution, Map<String, Entity<?>> changed,
+                                        ModelRepository repository) {
+        if (repository == null) { return; }
+        for (MutationPlan.ResolvedModel target : resolution.models()) {
+            String reference = target.modelId();
+            EntityMetadata metadata = EntityMetadata.of(target.modelType());
+            if (changed.containsKey(reference) || !metadata.hasAliases()) { continue; }
+            Entity<?> owner = changed.get(String.valueOf(repository.load(reference, target.modelType()).id()));
+            if (owner != null && owner.aliases().stream().noneMatch(
+                    alias -> alias != null && alias.toString().equals(reference))) {
+                changed.put(reference, ImmutableModelRoot.initial(
+                        reference, target.modelType(), metadata.entityIdName(), null));
+            }
+        }
     }
 
     private static CommitAttempt create(long stateIndex, MutationPlan.Resolution resolution,
