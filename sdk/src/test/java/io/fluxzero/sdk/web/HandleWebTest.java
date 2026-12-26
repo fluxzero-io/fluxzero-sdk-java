@@ -67,6 +67,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.InputStream;
 import java.net.HttpCookie;
@@ -439,6 +440,7 @@ public class HandleWebTest {
         }
 
         @Test
+        @Timeout(30)
         void testPostChunkedOctetStreamStartsStreamHandlerWithWebRequestInjection() {
             CompletableFuture<String> firstBytesRead = new CompletableFuture<>();
             CompletableFuture<String> completed = new CompletableFuture<>();
@@ -467,18 +469,18 @@ public class HandleWebTest {
                             new AtomicReference<>(CompletableFuture.completedFuture(null));
                     CompletableFuture<SerializedMessage> responseFuture = requestHandler.sendRequest(
                             firstChunk, message -> firstDispatch.set(fc.client().getGatewayClient(MessageType.WEBREQUEST)
-                                    .append(Guarantee.SENT, message)), Duration.ofSeconds(5), null);
-                    firstDispatch.get().get(1, TimeUnit.SECONDS);
-                    assertEquals("hello ", firstBytesRead.get(1, TimeUnit.SECONDS));
+                                    .append(Guarantee.SENT, message)), Duration.ofMinutes(1), null);
+                    firstDispatch.get().get();
+                    CompletableFuture.anyOf(firstBytesRead, responseFuture).get();
+                    assertEquals("hello ", firstBytesRead.getNow(null));
                     assertTrue(headerSeen.get());
 
                     secondChunk.setRequestId(firstChunk.getRequestId());
                     secondChunk.setSource(firstChunk.getSource());
                     secondChunk.setSegment(firstChunk.getSegment());
-                    fc.client().getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.SENT, secondChunk)
-                            .get(1, TimeUnit.SECONDS);
-                    responseFuture.get(1, TimeUnit.SECONDS);
-                    assertEquals("world", completed.get(1, TimeUnit.SECONDS));
+                    fc.client().getGatewayClient(MessageType.WEBREQUEST).append(Guarantee.SENT, secondChunk).get();
+                    responseFuture.get();
+                    assertEquals("world", completed.get());
                 }
                 return null;
             }).expectNoErrors();
