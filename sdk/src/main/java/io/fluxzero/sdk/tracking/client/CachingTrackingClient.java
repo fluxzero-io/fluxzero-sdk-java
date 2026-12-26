@@ -63,7 +63,7 @@ import static java.util.stream.Collectors.toMap;
  *   <li>Internally starts a special tracker that continuously appends new messages to a bounded in-memory cache.</li>
  *   <li>Trackers that read from this client are first served from the local cache when possible.</li>
  *   <li>Falls back to the delegate {@link TrackingClient} for uncached or missed messages.</li>
- *   <li>Waits locally for new messages while the cache still covers the claimed position.</li>
+ *   <li>Returns available matches immediately. Only an empty scan with a covered cursor can wait locally.</li>
  *   <li>Cache size is limited via {@code maxCacheSize}; old messages are evicted in insertion order.</li>
  * </ul>
  *
@@ -95,8 +95,6 @@ import static java.util.stream.Collectors.toMap;
  * @see Fluxzero
  */
 public class CachingTrackingClient implements TrackingClient {
-    private static final Duration cacheBatchCoalesceWait = Duration.ofMillis(50);
-
     @Getter
     private final TrackingClient delegate;
     private final int maxCacheSize;
@@ -259,63 +257,27 @@ public class CachingTrackingClient implements TrackingClient {
     protected MessageBatch doWaitForCachedBatch(ConsumerConfiguration config, long minIndex,
                                                 ClaimSegmentResult claim, Instant deadline)
             throws InterruptedException {
-        MessageBatch messageBatch = getMessageBatch(config, minIndex, claim);
-        Instant waitUntil = waitUntil(deadline, messageBatch);
         while (true) {
-            if (isReady(config, minIndex, messageBatch)) {
-                return messageBatch;
-            }
-            long millisToWait = Duration.between(now(), waitUntil).toMillis();
-            if (millisToWait <= 0L) {
-                return messageBatch;
+            MessageBatch batch = getMessageBatch(config, minIndex, claim);
+            if (!batch.isEmpty() || lostCursor(batch, minIndex)
+                    || Duration.between(now(), deadline).toMillis() <= 0L) {
+                return batch;
             }
             synchronized (cacheMonitor) {
-                boolean wasEmpty = messageBatch.isEmpty();
-                messageBatch = getMessageBatch(config, minIndex, claim);
-                if (wasEmpty && !messageBatch.isEmpty()) {
-                    waitUntil = waitUntil(deadline, messageBatch);
+                // Check again under the update lock so an append between the first scan and wait cannot be lost.
+                batch = getMessageBatch(config, minIndex, claim);
+                long remaining = Duration.between(now(), deadline).toMillis();
+                if (!batch.isEmpty() || lostCursor(batch, minIndex) || remaining <= 0L) {
+                    return batch;
                 }
-                if (isReady(config, minIndex, messageBatch)) {
-                    return messageBatch;
-                }
-                millisToWait = Duration.between(now(), waitUntil).toMillis();
-                if (millisToWait <= 0L) {
-                    return messageBatch;
-                }
-                cacheMonitor.wait(millisToWait);
+                cacheMonitor.wait(remaining);
             }
-            MessageBatch updatedBatch = getMessageBatch(config, minIndex, claim);
-            if (messageBatch.isEmpty() && !updatedBatch.isEmpty()) {
-                waitUntil = waitUntil(deadline, updatedBatch);
-            }
-            messageBatch = updatedBatch;
         }
     }
 
     private boolean lostCursor(MessageBatch batch, long minIndex) {
         // A filtered scan can be empty but still have advanced the cursor.
         return batch.getLastIndex() == null && !batch.isCaughtUp() && batch.isEmpty() && !canReadFromCache(minIndex);
-    }
-
-    private boolean isReady(ConsumerConfiguration config, long minIndex, MessageBatch messageBatch) {
-        if (lostCursor(messageBatch, minIndex)) {
-            return true;
-        }
-        long maxFetchBytes = config.effectiveMaxFetchBytes();
-        return !messageBatch.isEmpty() && (messageBatch.getSize() >= config.getMaxFetchSize()
-                                           || (maxFetchBytes > 0L
-                                               && messageBatch.getBytes() >= maxFetchBytes));
-    }
-
-    private static Instant waitUntil(Instant deadline, MessageBatch messageBatch) {
-        if (messageBatch.isEmpty()) {
-            return deadline;
-        }
-        return minInstant(deadline, now().plus(cacheBatchCoalesceWait));
-    }
-
-    private static Instant minInstant(Instant first, Instant second) {
-        return first.compareTo(second) <= 0 ? first : second;
     }
 
     /** A missing cursor yields an empty batch with no progress and caughtUp=false, requiring a delegate read. */
