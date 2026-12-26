@@ -75,7 +75,7 @@ final class CompositeDispatchInterceptor implements DispatchInterceptor {
             Message previous = message;
             try {
                 message = interceptor.interceptLocalDispatch(message, messageType, topic, namespace);
-            } catch (RuntimeException | Error e) {
+            } catch (Throwable e) {
                 completeLocalDispatch(previous);
                 throw e;
             }
