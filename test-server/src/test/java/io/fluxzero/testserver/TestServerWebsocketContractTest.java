@@ -213,6 +213,76 @@ class TestServerWebsocketContractTest {
     }
 
     @Test
+    void givenEventsApplyEveryResultOfASplitUpcastOverWebsocket() {
+        var old = new SerializedMessage(new io.fluxzero.common.api.Data<>(
+                "{\"id\":\"split\"}".getBytes(UTF_8), "com.example.LegacySplit", 0, io.fluxzero.common.api.Data.JSON_FORMAT),
+                Metadata.empty(), "legacy", 0L);
+        var fixture = io.fluxzero.sdk.test.TestFixture.createAsync(DefaultFluxzero.builder(), client("split-upcast"))
+                .registerCasters(new SplitUpcaster());
+        try {
+            fixture.givenEvents(old, old)
+                    .whenApplying(fc -> io.fluxzero.sdk.Fluxzero.loadModel("split", SplitModel.class).get())
+                    .expectResult(new SplitModel("split", 3)).expectNoErrors();
+        } finally {
+            fixture.getFluxzero().close();
+        }
+    }
+
+    @Test
+    void aggregateEventsOfASplitUpcastAreCapturedAndAwaitedOverWebsocket() {
+        var old = new SerializedMessage(new io.fluxzero.common.api.Data<>(
+                "{\"id\":\"split\"}".getBytes(UTF_8), "com.example.LegacySplit", 0, io.fluxzero.common.api.Data.JSON_FORMAT),
+                Metadata.empty(), "legacy", 0L);
+        var handled = new java.util.concurrent.atomic.AtomicInteger();
+        var fixture = io.fluxzero.sdk.test.TestFixture.createAsync(
+                DefaultFluxzero.builder(), client("split-aggregate"), new Object() {
+                    @io.fluxzero.sdk.tracking.handling.HandleEvent
+                    void handle(CountSplit event) {
+                        handled.incrementAndGet();
+                    }
+                }).registerCasters(new SplitUpcaster());
+        try {
+            var event = new CountSplit("split");
+            fixture.whenEventsAreApplied("split", SplitAggregate.class, old)
+                    .expectOnlyEvents(event, event, event).expectNoErrors();
+            assertEquals(3, handled.get());
+        } finally {
+            fixture.getFluxzero().close();
+        }
+    }
+
+    @io.fluxzero.sdk.modeling.Aggregate
+    record SplitAggregate(@io.fluxzero.sdk.modeling.EntityId String id, int count) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply
+        static SplitAggregate create(CountSplit event) {
+            return new SplitAggregate(event.id(), 1);
+        }
+
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply
+        SplitAggregate count(CountSplit event) {
+            return new SplitAggregate(id, count + 1);
+        }
+    }
+
+    @io.fluxzero.sdk.modeling.Model
+    record SplitModel(@io.fluxzero.sdk.modeling.EntityId String id, int count) {}
+
+    record CountSplit(String id) {
+        @io.fluxzero.sdk.persisting.eventsourcing.Apply
+        SplitModel apply(@jakarta.annotation.Nullable SplitModel current) {
+            return new SplitModel(id, current == null ? 1 : current.count() + 1);
+        }
+    }
+
+    static class SplitUpcaster {
+        @io.fluxzero.sdk.common.serialization.casting.Upcast(type = "com.example.LegacySplit", revision = 0)
+        java.util.stream.Stream<io.fluxzero.common.api.Data<com.fasterxml.jackson.databind.JsonNode>> split(
+                io.fluxzero.common.api.Data<com.fasterxml.jackson.databind.JsonNode> input) {
+            return java.util.stream.Stream.generate(() -> input.withType(CountSplit.class.getName())).limit(3);
+        }
+    }
+
+    @Test
     void graphReadMetricsKeepTheTriggerDuringModelApplyAndReplay() {
         var config = clientConfig("apply-metrics", UUID.randomUUID().toString(), null)
                 .toBuilder().disableMetrics(false).build().withGatewaySessions(METRICS, 1);

@@ -1,0 +1,11 @@
+[
+  {
+    "@class": "io.fluxzero.sdk.common.serialization.casting.GivenWhenThenUpcasterChainTest$CreateModel",
+    "content": "created"
+  },
+  {
+    "@class": "io.fluxzero.sdk.common.serialization.casting.GivenWhenThenUpcasterChainTest$UpdateModel",
+    "one": "one",
+    "two": "two"
+  }
+]

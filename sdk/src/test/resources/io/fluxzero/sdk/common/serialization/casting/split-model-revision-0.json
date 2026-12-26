@@ -1,0 +1,7 @@
+{
+  "@class": "io.fluxzero.sdk.common.serialization.casting.GivenWhenThenUpcasterChainTest$LegacyModelCreated",
+  "@revision": 0,
+  "content": "created",
+  "one": "one",
+  "two": "two"
+}
