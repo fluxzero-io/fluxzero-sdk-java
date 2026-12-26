@@ -16,6 +16,7 @@
 package io.fluxzero.testserver;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.InMemoryTaskScheduler;
 import io.fluxzero.common.MemoizingFunction;
 import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.api.Metadata;
@@ -471,8 +472,10 @@ public class TestServer {
 
         @Override
         public SchedulingClient getSchedulingClient() {
-            return new TestServerScheduleStore(
-                    ((LocalSchedulingClient) delegate.getSchedulingClient()).getMessageStore());
+            var store = ((LocalSchedulingClient) delegate.getSchedulingClient()).getMessageStore();
+            var deadlineScheduler = new InMemoryTaskScheduler();
+            delegate.beforeShutdown(deadlineScheduler::shutdown);
+            return new TestServerScheduleStore(store, deadlineScheduler);
         }
     }
 
