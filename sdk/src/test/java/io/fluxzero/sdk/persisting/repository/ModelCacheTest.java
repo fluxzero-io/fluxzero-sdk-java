@@ -109,6 +109,25 @@ class ModelCacheTest {
         }
     }
 
+    /** A value that was read before a removal may be obsolete, unlike one that the cache merely evicted. */
+    @Test
+    void removalsAreRecognizedButOtherChangesAreNot() {
+        ModelCache cache = new ModelCache(new SoftReferenceCache(1, Runnable::run, null));
+        try {
+            ModelCache.Removals before = cache.removals();
+            cache.put("a", "value");
+            cache.put("evicts a", "value");
+            assertEquals(before, cache.removals());
+            cache.remove("unknown");
+            ModelCache.Removals removed = cache.removals();
+            assertNotEquals(before, removed);
+            cache.clear();
+            assertNotEquals(removed, cache.removals());
+        } finally {
+            cache.close();
+        }
+    }
+
     @Test
     void drainedRemovalNotificationDoesNotFenceTheNextRead() {
         var notifications = new ConcurrentLinkedQueue<Runnable>();

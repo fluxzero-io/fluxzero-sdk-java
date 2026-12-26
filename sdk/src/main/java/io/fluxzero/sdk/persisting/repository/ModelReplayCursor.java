@@ -65,6 +65,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
 import io.fluxzero.sdk.scheduling.DeadlineMetadata;
 import java.lang.reflect.Modifier;
 import java.time.Instant;
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -3336,6 +3337,92 @@ final class ModelReplayCursor {
                         .formatted(modelId, left.getName(), right.getName()));
     }
 
+    /**
+     * States that the outermost rebuild on this thread has already read for its applies. An apply that reads Models which
+     * the same update changed makes each of their rebuilds read the others again, one update earlier. Without these
+     * states the number of reads would grow exponentially with the number of updates. A fixed limit would bring that back
+     * for longer histories, so the references are soft: only a shortage of memory discards states before the rebuild ends.
+     */
+    private static final ThreadLocal<Map<ReplayedKey, NavigableMap<Long, SoftReference<Entity<?>>>>> replayedStates =
+            new ThreadLocal<>();
+
+    /**
+     * The same for states within one commit: what a later update of that commit reads can include changes of its earlier
+     * updates, without those that other commits made in between. The states are ordered by the update that read them.
+     */
+    private static final ThreadLocal<Map<PrefixKey, NavigableMap<Integer, SoftReference<Entity<?>>>>> replayedPrefixes =
+            new ThreadLocal<>();
+
+    /** What each cache had removed before the outermost rebuild read its first state. */
+    private static final ThreadLocal<Map<ModelReplayCursor, ModelCache.Removals>> replayedSince = new ThreadLocal<>();
+
+    private <T> T sharingReplayedStates(ModelCache.Removals removals, Supplier<T> rebuild) {
+        if (replayedStates.get() != null) {
+            replayedSince.get().putIfAbsent(this, removals);
+            return rebuild.get();
+        }
+        replayedStates.set(new HashMap<>());
+        replayedPrefixes.set(new HashMap<>());
+        replayedSince.set(new HashMap<>());
+        replayedSince.get().put(this, removals);
+        try {
+            return rebuild.get();
+        } finally {
+            replayedStates.remove();
+            replayedPrefixes.remove();
+            replayedSince.remove();
+        }
+    }
+
+    private void rememberReplayedState(MutationPlan.ResolvedModel target, Entity<?> entity) {
+        var states = replayedStates.get();
+        if (states != null && entity.sequenceNumber() >= 0L) {
+            states.computeIfAbsent(new ReplayedKey(this, target.modelId(), target.modelType()), ignored -> new TreeMap<>())
+                    .put(stateIndex(entity), new SoftReference<>(entity));
+        }
+    }
+
+    private void rememberReplayedState(MutationPlan.ResolvedModel target, Entity<?> entity, ReplayWindow window) {
+        if (!window.prefix() || stateIndex(entity) <= window.baseStateIndex()) {
+            rememberReplayedState(target, entity);
+        } else if (replayedPrefixes.get() != null) {
+            replayedPrefixes.get().computeIfAbsent(new PrefixKey(this, target, window), ignored -> new TreeMap<>())
+                    .put(window.prefixSubstep(), new SoftReference<>(entity));
+        }
+    }
+
+    /** Returns the latest state of a Model that the surrounding rebuild has read and that the given window includes. */
+    private Entity<?> replayedState(MutationPlan.ResolvedModel target, ReplayWindow window) {
+        var states = replayedStates.get();
+        if (states == null || window.baseStateIndex() == null) { return null; }
+        if (window.prefix()) {
+            Entity<?> state = latest(replayedPrefixes.get().get(new PrefixKey(this, target, window)), window.prefixSubstep());
+            if (state != null) { return state; }
+        }
+        return latest(states.get(new ReplayedKey(this, target.modelId(), target.modelType())), window.baseStateIndex());
+    }
+
+    private static <K> Entity<?> latest(NavigableMap<K, SoftReference<Entity<?>>> known, K boundary) {
+        var entry = known == null ? null : known.floorEntry(boundary);
+        while (entry != null) {
+            Entity<?> state = entry.getValue().get();
+            if (state != null) { return state; }
+            entry = known.lowerEntry(entry.getKey());
+        }
+        return null;
+    }
+
+    /** Applications and namespaces have their own cursor. */
+    private record ReplayedKey(ModelReplayCursor cursor, String modelId, Class<?> modelType) {
+    }
+
+    private record PrefixKey(ReplayedKey model, String commitId, long readStateIndex) {
+        private PrefixKey(ModelReplayCursor cursor, MutationPlan.ResolvedModel target, ReplayWindow window) {
+            this(new ReplayedKey(cursor, target.modelId(), target.modelType()), window.prefixCommitId(),
+                 window.baseStateIndex());
+        }
+    }
+
     final class Session {
         private final Map<String, Entity<?>> deferredCacheUpdates;
         private final LongSupplier replayStorageFence = this::replayStorageFence;
@@ -3601,6 +3688,10 @@ final class ModelReplayCursor {
             try {
             LinkedHashMap<String, MutableReconstruction> states = new LinkedHashMap<>(targets.size());
             LinkedHashMap<String, Long> cursors = new LinkedHashMap<>(targets.size());
+            // A state of the surrounding rebuild was read before this read's cache fences. It is not published if anything
+            // was removed since, because that may have been its Model.
+            Set<String> outdatedBases = new HashSet<>();
+            ModelCache.Removals removals = modelCache instanceof ModelCache guarded ? guarded.removals() : null;
             boolean resolveSnapshotOwners = false;
             boolean hasWriteTargets = false;
             for (MutationPlan.ResolvedModel target : targets) {
@@ -3611,6 +3702,13 @@ final class ModelReplayCursor {
                 if (preparedBases == null || !preparedBases.containsKey(key)
                         || base != null && window.baseStateIndex() != null && stateIndex(base) > window.baseStateIndex()) {
                     base = reconstructionBase(target, window.baseStateIndex(), window.allowCurrentCache());
+                    Entity<?> replayed = replayedState(target, window);
+                    if (replayed != null && (base == null || stateIndex(base) < stateIndex(replayed))) {
+                        base = replayed;
+                        if (!Objects.equals(removals, replayedSince.get().get(ModelReplayCursor.this))) {
+                            outdatedBases.add(target.modelId());
+                        }
+                    }
                 }
                 if (base == null && expectedHeads == null && snapshotStore != null && !primaryOnly
                         && deferredCacheUpdates == null && !target.access().writes()
@@ -3635,8 +3733,11 @@ final class ModelReplayCursor {
                         new ModelKey(state.target.modelId(), state.target.modelType()), state.base));
                 return reconstructResolved(targets, pinned, cacheAtBoundary, probe, heads.heads(), readTokens, bases);
             }
+            BiPredicate<String, ModelHeadState> otherModelAlias = !primaryOnly && hasWriteTargets
+                    ? (id, head) -> aliasOfOtherModel(states.get(id).target, id, head) : null;
             ModelReplayCursor.LoadResult loaded =
-                    ModelReplayCursor.this.loadOwnedCursors(
+                    // Covers all pages: the states must outlive the page that needed them first.
+                    sharingReplayedStates(removals, () -> loadOwnedCursors(
                             cursors, window.boundary(),
                             page -> {
                                 if (expectedHeads != null) {
@@ -3656,8 +3757,7 @@ final class ModelReplayCursor {
                                     observeReplayStorageBoundary(page.response().getStateIndex());
                                 }
                                 applyPage(page, states, window);
-                            }, probe, !primaryOnly && hasWriteTargets
-                                    ? (id, head) -> aliasOfOtherModel(states.get(id).target, id, head) : null);
+                            }, probe, otherModelAlias));
             LinkedHashMap<String, Entity<?>> cacheCandidates =
                     new LinkedHashMap<>(Math.min(16, targets.size()));
             LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>(targets.size());
@@ -3681,8 +3781,13 @@ final class ModelReplayCursor {
                                     && cacheAtBoundary && head != null && head.isHistoryComplete()
                                     && EntityMetadata.of(resolvedTarget.modelType())
                                             .rootConfiguration().orElseThrow().cached();
+                if (head != null && head.isHistoryComplete() && resolvedTarget.modelId().equals(target.modelId())) {
+                    rememberReplayedState(resolvedTarget, entity, window);
+                }
                 if (cacheable) {
-                    cacheCandidates.put(resolvedTarget.modelId(), entity);
+                    if (!outdatedBases.contains(target.modelId())) {
+                        cacheCandidates.put(resolvedTarget.modelId(), entity);
+                    }
                 } else if (!window.prefix() && head == null) {
                     if (deferredCacheUpdates == null) {
                         if (modelCache instanceof ModelCache) {
@@ -4347,6 +4452,11 @@ final class ModelReplayCursor {
                 if (recorder != null) {
                     recorder.before(membership.getStateIndex(), current);
                 }
+                if (window != null && window.prefix() && membership.getStateIndex() > window.baseStateIndex()
+                    && stateIndex(current) <= window.baseStateIndex()) {
+                    // Later commits continue from this state: what this commit reads does not include all others.
+                    rememberReplayedState(target, current);
+                }
                 Entity<?> begin = followsCurrent(membership, previous)
                         ? current
                         : viewAt(
@@ -4365,6 +4475,8 @@ final class ModelReplayCursor {
                     ModelEventMembership previous) {
                 return previous == null
                         ? base == null || membership.getReadStateIndex() >= stateIndex(base)
+                          || window != null && window.prefix() && stateIndex(base) > window.baseStateIndex()
+                             && membership.getCommitId().equals(window.prefixCommitId())
                         : membership.getReadStateIndex() >= previous.getStateIndex()
                           || sameEarlierCommit(previous, membership);
             }
