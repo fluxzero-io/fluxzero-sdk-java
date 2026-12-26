@@ -107,3 +107,17 @@ Choose this only if each line has no meaningful lifecycle outside its invoice: c
 retention and deletion all belong to the root. If any of those concerns can diverge, use a separate `@Model` plus
 `@Parent`. A list-shaped field, frequent updates, or convenient whole-document storage is never sufficient reason to
 use `@Member`.
+
+A command adds, changes or removes a member by returning it from `@Apply`. It is handled automatically when it
+addresses the owner with a typed ID. With an untyped owner ID the owner Model must be registered as a handler, as
+Spring component scanning does; otherwise apply it with `Fluxzero.loadModel(ownerId).assertAndApply(command)`.
+Scanning leaves the command out when a scanned `@Aggregate` holds the same member type.
+
+```java
+public record AddInvoiceLine(InvoiceId invoiceId, LineId lineId, BigDecimal amount) {
+    @Apply
+    InvoiceLine apply() {
+        return new InvoiceLine(lineId, amount);
+    }
+}
+```
