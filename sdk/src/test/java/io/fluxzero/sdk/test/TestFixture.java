@@ -3168,7 +3168,7 @@ public class TestFixture implements Given<TestFixture>, When {
                     .filter(e -> e.getKey().getMessageType() == key.getMessageType()
                                  && Objects.equals(e.getKey().getTopic(), key.getTopic())
                                  && isOutsideBounds(e.getKey().getConfiguration(), m.getIndex()))
-                    .forEach(e -> e.getValue().removeMessage(m.getMessageId())));
+                    .forEach(e -> e.getValue().removeMessage(m.getMessageId(), m.getIndex())));
             pending.complete(batch);
         }
 
@@ -3186,7 +3186,7 @@ public class TestFixture implements Given<TestFixture>, When {
                     var blueprint = entry.getKey().getConfiguration().getConsumerBlueprint();
                     if (blueprint != null && !blueprint.mayHandle(message)) {
                         // A filtered read may stay open: no batch acknowledgement will arrive for this input.
-                        entry.getValue().removeMessage(message.getMessageId());
+                        entry.getValue().removeMessage(message.getMessageId(), message.getIndex());
                         excluded = true;
                     } else {
                         entry.getValue().recordStoredPosition(
@@ -3702,14 +3702,12 @@ public class TestFixture implements Given<TestFixture>, When {
                 return;
             }
             if (isCompleted(segment, index)) {
-                removeMessage(messageId);
+                removeMessage(messageId, index);
                 return;
             }
-            for (int i = 0; i < messages.size(); i++) {
-                PendingMessage pending = messages.get(i);
-                if (Objects.equals(messageId, pending.message().getMessageId())) {
-                    messages.set(i, new PendingMessage(pending.message(), segment, index));
-                }
+            int position = indexOf(messageId, index);
+            if (position >= 0) {
+                messages.set(position, new PendingMessage(messages.get(position).message(), segment, index));
             }
         }
 
@@ -3717,10 +3715,24 @@ public class TestFixture implements Given<TestFixture>, When {
             if (batch.getLastIndex() != null) {
                 completedPosition = completedPosition.merge(new Position(batch.getSegment(), batch.getLastIndex()));
             }
-            Set<String> messageIds = batch.getMessages().stream()
-                    .map(SerializedMessage::getMessageId).collect(toSet());
-            messages.removeIf(pending -> messageIds.contains(pending.message().getMessageId())
-                                         || isCompleted(pending.segment(), pending.index()));
+            if (messages.isEmpty()) {
+                return;
+            }
+            // Messages may share an ID, like the results of an event that is split by an upcaster. So also match by index
+            // or, if the index of a pending message is still unknown, let each handled message complete just one of them.
+            Map<String, Set<Long>> handled = new HashMap<>();
+            batch.getMessages().forEach(message -> handled.computeIfAbsent(
+                    message.getMessageId(), id -> new HashSet<>()).add(message.getIndex()));
+            messages.removeIf(pending -> {
+                Set<Long> indices = handled.get(pending.message().getMessageId());
+                return pending.index() != null && (indices != null && indices.remove(pending.index())
+                                                   || isCompleted(pending.segment(), pending.index()));
+            });
+            messages.removeIf(pending -> {
+                Set<Long> indices = handled.get(pending.message().getMessageId());
+                return pending.index() == null && indices != null && !indices.isEmpty()
+                       && indices.remove(indices.iterator().next());
+            });
         }
 
         void completeDocuments(MessageBatch batch, Set<Message> completed) {
@@ -3733,6 +3745,34 @@ public class TestFixture implements Given<TestFixture>, When {
 
         void removeMessage(String messageId) {
             messages.removeIf(pending -> Objects.equals(messageId, pending.message().getMessageId()));
+        }
+
+        /**
+         * Removes only the message that was stored at the given index, as others may have the same ID.
+         */
+        void removeMessage(String messageId, Long index) {
+            int position = indexOf(messageId, index);
+            if (position >= 0) {
+                messages.remove(position);
+            }
+        }
+
+        /**
+         * Returns the message with the given index or, if there is none, the first with the ID and an unknown index.
+         */
+        private int indexOf(String messageId, Long index) {
+            int unpositioned = -1;
+            for (int i = 0; i < messages.size(); i++) {
+                PendingMessage pending = messages.get(i);
+                if (Objects.equals(messageId, pending.message().getMessageId())) {
+                    if (pending.index() == null) {
+                        unpositioned = unpositioned < 0 ? i : unpositioned;
+                    } else if (pending.index().equals(index)) {
+                        return i;
+                    }
+                }
+            }
+            return unpositioned;
         }
 
         void removeIf(Predicate<? super Message> predicate) {

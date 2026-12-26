@@ -39,6 +39,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -156,9 +157,28 @@ class TestFixturePendingConsumerTest {
         assertTrue(pending.isEmpty());
     }
 
+    @Test
+    void retainsMessagesWithTheSameIdThatWereNotHandledYet() {
+        TestFixture.PendingConsumer pending = new TestFixture.PendingConsumer(List.of());
+        pending.add(message("split"), 64, 1L);
+        pending.add(message("split"), null, null);
+        pending.add(message("split"), null, null);
+
+        pending.complete(batch("split", new int[]{0, 128}, 1L));
+        assertEquals(2, pending.messages().count());
+
+        pending.recordStoredPosition("split", 64, 2L);
+        pending.complete(batch("split", new int[]{0, 128}, 2L));
+        assertEquals(1, pending.messages().count());
+
+        pending.complete(batch("split", new int[]{0, 128}, 3L));
+        assertTrue(pending.isEmpty());
+    }
+
     private MessageBatch batch(String messageId, int[] segment, long lastIndex) {
         SerializedMessage stored = mock(SerializedMessage.class);
         when(stored.getMessageId()).thenReturn(messageId);
+        when(stored.getIndex()).thenReturn(lastIndex);
         return new MessageBatch(segment, List.of(stored), lastIndex, Position.newPosition(), true);
     }
 
