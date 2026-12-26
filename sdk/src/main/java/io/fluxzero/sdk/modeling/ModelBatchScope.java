@@ -37,6 +37,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -532,7 +533,8 @@ public final class ModelBatchScope {
                 || exactOnly && !candidate.modelId().equals(requestedId)
                 || candidate.segment() != segment
                 || status(candidate) == Status.FAILURE
-                || consumer != null && consumer == candidate.producer()) {
+                || consumer != null && (consumer == candidate.producer()
+                                        || candidate.position() == position && consumer.precedes(candidate.producer()))) {
                 continue;
             }
             if (result == null || candidate.position() > result.position()) {
@@ -635,6 +637,8 @@ public final class ModelBatchScope {
     /** Batch-owned coordination for one commit; mutation data and attempt status stay in {@link CommitAttempt}. */
     static final class CommitCoordination implements Registration {
         private static final CompletableFuture<Void> COMPLETED = CompletableFuture.completedFuture(null);
+        private static final AtomicLong sequence = new AtomicLong();
+        private final long number = sequence.getAndIncrement();
         private final CommitAttempt attempt;
         final CompletableFuture<Void> initialized;
         private final CompletableFuture<Void> release;
@@ -689,6 +693,14 @@ public final class ModelBatchScope {
 
         CommitAttempt attempt() {
             return attempt;
+        }
+
+        /**
+         * Whether this commit started before the other one. If the same message started both, the other may wait for
+         * this one. When this is evaluated again, it can then not wait for the other.
+         */
+        private boolean precedes(CommitCoordination other) {
+            return other != null && number < other.number;
         }
 
         boolean batched() {

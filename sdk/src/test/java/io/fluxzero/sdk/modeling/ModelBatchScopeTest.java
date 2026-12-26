@@ -21,12 +21,22 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.client.LocalClient;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.Invocation;
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -1054,6 +1064,75 @@ class ModelBatchScopeTest {
                     }
                 });
     }
+
+    /**
+     * The second update waits for the first one, which has to be evaluated again because another application changes
+     * the Model just before it is stored. That evaluation must not wait for the second update in return.
+     */
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aRepeatedUpdateDoesNotWaitForALaterUpdateOfTheSameMessage() {
+        CompletableFuture<Void> bothPending = new CompletableFuture<>();
+        AtomicReference<Fluxzero> concurrentWriter = new AtomicReference<>();
+        LocalClient client = new LocalClient(null) {
+            @Override
+            protected EventStoreClient createEventStoreClient() {
+                EventStoreClient delegate = super.createEventStoreClient();
+                return (EventStoreClient) Proxy.newProxyInstance(
+                        EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
+                        (proxy, method, arguments) -> {
+                            Fluxzero writer = method.getName().equals("commitModels")
+                                    ? concurrentWriter.getAndSet(null) : null;
+                            if (writer != null) {
+                                bothPending.join();
+                                CompletableFuture.runAsync(() -> writer.execute(
+                                        fc -> Fluxzero.assertAndApply(new Add("total", 100)))).join();
+                            }
+                            try {
+                                return method.invoke(delegate, arguments);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+        };
+        TestFixture.createAsync(DefaultFluxzero.builder(), client, new Object() {
+                    @HandleCommand
+                    void handle(AddTwice command) {
+                        concurrentWriter.set(Fluxzero.get());
+                        var first = Fluxzero.assertAndApplyAsync(new Add("total", 1));
+                        awaitPending(1);
+                        var second = Fluxzero.assertAndApplyAsync(new Add("total", 10));
+                        awaitPending(11);
+                        bothPending.complete(null);
+                        CompletableFuture.allOf(first, second).join();
+                    }
+
+                    private void awaitPending(int number) {
+                        while (Fluxzero.loadModel("total", Total.class).get().number() != number) {
+                            Thread.onSpinWait();
+                        }
+                    }
+                }, Total.class)
+                .givenCommands(new Add("total", 0))
+                .whenCommand(new AddTwice())
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertEquals(111, Fluxzero.loadModel("total", Total.class).get().number());
+                });
+    }
+
+    @Model
+    record Total(@EntityId String totalId, int number) {}
+
+    record Add(String totalId, int number) {
+        @Apply Total apply(@Nullable Total total) {
+            return new Total(totalId, total == null ? number : total.number() + number);
+        }
+    }
+
+    record AddTwice() {}
 
     @Test
     void pendingReadsNeverReadTheirOwnSpeculation() {
