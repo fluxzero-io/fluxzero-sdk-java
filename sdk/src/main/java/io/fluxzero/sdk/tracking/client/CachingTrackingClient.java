@@ -63,7 +63,7 @@ import static java.util.stream.Collectors.toMap;
  *   <li>Internally starts a special tracker that continuously appends new messages to a bounded in-memory cache.</li>
  *   <li>Trackers that read from this client are first served from the local cache when possible.</li>
  *   <li>Falls back to the delegate {@link TrackingClient} for uncached or missed messages.</li>
- *   <li>Falls back to the delegate when the cache has no immediately available messages.</li>
+ *   <li>Waits locally for new messages while the cache still covers the claimed position.</li>
  *   <li>Cache size is limited via {@code maxCacheSize}; old messages are evicted in insertion order.</li>
  * </ul>
  *
@@ -78,9 +78,10 @@ import static java.util.stream.Collectors.toMap;
  * <ul>
  *   <li>Uses a background tracker configured with {@code ignoreSegment = true} and {@code clientControlledIndex = true}
  *       to stream all new messages into the cache.</li>
- *   <li>Trackers calling {@link #read} are served from the cache if their {@code lastIndex} is already present and
- *       the next batch is available in memory.</li>
- *   <li>If not, the delegate is queried directly to maintain completeness and runtime-side lifecycle behavior.</li>
+ *   <li>A cached {@code lastIndex} allows a segment claim. Each local scan checks that the cache still covers
+ *       the starting position of the claimed segment range.</li>
+ *   <li>If reassignment or eviction puts that position outside the cache, an ordinary delegate read obtains
+ *       the current assignment and the missing messages.</li>
  * </ul>
  *
  * <h2>Thread Safety</h2>
@@ -180,30 +181,46 @@ public class CachingTrackingClient implements TrackingClient {
                 registration.cancel();
             }
         }
-        boolean returnImmediately = config.getMaxWaitDuration().compareTo(Duration.ZERO) <= 0;
-        if (!config.clientControlledIndex() && lastIndex != null && canReadFromCache(lastIndex)) {
-            Instant deadline = now().plus(config.getMaxWaitDuration());
-            return delegate.claimSegment(trackerId, lastIndex, config).thenCompose(r -> {
-                // Still await a late claim before the final remote release, but do not start another read for it.
-                if (pending.terminated) {
-                    return CompletableFuture.failedFuture(new CancellationException());
-                }
-                Long minIndex = r.getPosition().lowestIndexForSegment(r.getSegment()).orElse(null);
-                if (minIndex != null) {
-                    MessageBatch messageBatch = getMessageBatch(config, minIndex, r);
-                    if (returnImmediately) {
-                        return CompletableFuture.completedFuture(messageBatch);
-                    }
-                    return pending.trackCachedWait(waitForCachedBatch(config, minIndex, r, deadline));
-                }
-                if (returnImmediately) {
+        if (config.clientControlledIndex() || lastIndex == null || !canReadFromCache(lastIndex)) {
+            return delegate.read(trackerId, lastIndex, config);
+        }
+        // Resolve lazy application-local defaults before handing the read to another thread.
+        config.effectiveMaxFetchBytes();
+        Instant deadline = now().plus(config.getMaxWaitDuration());
+        boolean immediate = !config.getMaxWaitDuration().isPositive();
+        return delegate.claimSegment(trackerId, lastIndex, config).thenCompose(claim -> {
+            if (pending.terminated || closed) {
+                return CompletableFuture.failedFuture(new CancellationException());
+            }
+            int[] segment = claim.getSegment();
+            Long minIndex = claim.getPosition().lowestIndexForSegment(segment).orElse(null);
+            if (minIndex == null) {
+                if (immediate && segment[0] == segment[1]) {
                     return CompletableFuture.completedFuture(
-                            new MessageBatch(r.getSegment(), List.of(), null, r.getPosition(), true));
+                            new MessageBatch(segment, List.of(), null, claim.getPosition(), true));
                 }
                 return delegate.read(trackerId, lastIndex, config);
+            }
+            var local = immediate
+                    ? CompletableFuture.completedFuture(getMessageBatch(config, minIndex, claim))
+                    : pending.trackCachedWait(waitForCachedBatch(config, minIndex, claim, deadline));
+            return local.thenCompose(batch -> {
+                if (!lostCursor(batch, minIndex)) {
+                    return CompletableFuture.completedFuture(batch);
+                }
+                // A new segment can start earlier, or eviction can overtake a pending claim or local wait.
+                if (pending.terminated || closed) {
+                    return CompletableFuture.failedFuture(new CancellationException());
+                }
+                return delegate.read(trackerId, lastIndex, immediate ? config : withRemainingWait(config, deadline));
             });
-        }
-        return delegate.read(trackerId, lastIndex, config);
+        });
+    }
+
+    private ConsumerConfiguration withRemainingWait(ConsumerConfiguration config, Instant deadline) {
+        Duration remaining = Duration.between(now(), deadline);
+        return config.toBuilder().maxFetchBytes(config.effectiveMaxFetchBytes())
+                .maxWaitDuration(remaining.isNegative() ? Duration.ZERO : remaining).build();
     }
 
     private boolean canReadFromCache(long lastIndex) {
@@ -240,7 +257,7 @@ public class CachingTrackingClient implements TrackingClient {
         MessageBatch messageBatch = getMessageBatch(config, minIndex, claim);
         Instant waitUntil = waitUntil(deadline, messageBatch);
         while (true) {
-            if (isReady(config, messageBatch)) {
+            if (isReady(config, minIndex, messageBatch)) {
                 return messageBatch;
             }
             long millisToWait = Duration.between(now(), waitUntil).toMillis();
@@ -249,7 +266,7 @@ public class CachingTrackingClient implements TrackingClient {
             }
             synchronized (cacheMonitor) {
                 messageBatch = getMessageBatch(config, minIndex, claim);
-                if (isReady(config, messageBatch)) {
+                if (isReady(config, minIndex, messageBatch)) {
                     return messageBatch;
                 }
                 millisToWait = Duration.between(now(), waitUntil).toMillis();
@@ -266,7 +283,15 @@ public class CachingTrackingClient implements TrackingClient {
         }
     }
 
-    private static boolean isReady(ConsumerConfiguration config, MessageBatch messageBatch) {
+    private boolean lostCursor(MessageBatch batch, long minIndex) {
+        // A filtered scan can be empty but still have advanced the cursor.
+        return batch.getLastIndex() == null && !batch.isCaughtUp() && batch.isEmpty() && !canReadFromCache(minIndex);
+    }
+
+    private boolean isReady(ConsumerConfiguration config, long minIndex, MessageBatch messageBatch) {
+        if (lostCursor(messageBatch, minIndex)) {
+            return true;
+        }
         long maxFetchBytes = config.effectiveMaxFetchBytes();
         return !messageBatch.isEmpty() && (messageBatch.getSize() >= config.getMaxFetchSize()
                                            || (maxFetchBytes > 0L
@@ -284,8 +309,12 @@ public class CachingTrackingClient implements TrackingClient {
         return first.compareTo(second) <= 0 ? first : second;
     }
 
+    /** A missing cursor yields an empty batch with no progress and caughtUp=false, requiring a delegate read. */
     protected MessageBatch getMessageBatch(ConsumerConfiguration config, long minIndex, ClaimSegmentResult claim) {
         synchronized (cacheMonitor) {
+            if (!cache.containsKey(minIndex)) {
+                return new MessageBatch(claim.getSegment(), List.of(), null, claim.getPosition(), false);
+            }
             MessageStoreBatch batch = MessageStoreBatch.scan(
                     cache.tailMap(minIndex, false).values(), config.getMaxFetchSize(), config.effectiveMaxFetchBytes(),
                     filterPredicate(claim.getSegment(), claim.getPosition(), config));
