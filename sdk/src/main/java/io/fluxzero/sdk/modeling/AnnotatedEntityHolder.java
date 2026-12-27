@@ -39,11 +39,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.call;
@@ -291,12 +293,12 @@ public class AnnotatedEntityHolder {
         return ReflectionUtils.getAllMethods(ownerType).stream()
                 .filter(method -> "copy".equals(method.getName()))
                 .filter(method -> ownerType.isAssignableFrom(method.getReturnType()))
-                .filter(method -> matchesCopyParameters(method, fields))
+                .filter(method -> method.getParameterCount() > updateIndex && matchesCopyParameters(method, fields))
                 .findFirst()
                 .map(ReflectionUtils::ensureAccessible)
                 .map(method -> (owner, holder) -> call(() -> {
-                    Object[] args = new Object[fields.size()];
-                    for (int i = 0; i < fields.size(); i++) {
+                    Object[] args = new Object[method.getParameterCount()];
+                    for (int i = 0; i < args.length; i++) {
                         args[i] = i == updateIndex ? holder : fields.get(i).get(owner);
                     }
                     return method.invoke(owner, args);
@@ -305,7 +307,7 @@ public class AnnotatedEntityHolder {
 
     private static boolean matchesCopyParameters(Method method, List<Field> fields) {
         Class<?>[] parameterTypes = method.getParameterTypes();
-        if (parameterTypes.length != fields.size()) {
+        if (parameterTypes.length != fields.size() && !copiesDataClass(method, fields)) {
             return false;
         }
         for (int i = 0; i < parameterTypes.length; i++) {
@@ -320,6 +322,18 @@ public class AnnotatedEntityHolder {
             }
         }
         return true;
+    }
+
+    /**
+     * Whether this is the generated {@code copy} of a Kotlin data class with only {@code by lazy} properties in its body.
+     * Those follow from the properties in the constructor, which are the only ones that are copied.
+     */
+    private static boolean copiesDataClass(Method method, List<Field> fields) {
+        int copied = method.getParameterCount();
+        Set<String> methods = ReflectionUtils.getAllMethods(method.getDeclaringClass()).stream().map(Method::getName)
+                .collect(Collectors.toSet());
+        return copied < fields.size() && methods.contains("component" + copied) && !methods.contains("component" + (copied + 1))
+               && fields.stream().skip(copied).allMatch(field -> field.getType().getName().equals("kotlin.Lazy"));
     }
 
     private static Optional<BiFunction<Object, Object, Object>> computeRecordWither(Class<?> ownerType,

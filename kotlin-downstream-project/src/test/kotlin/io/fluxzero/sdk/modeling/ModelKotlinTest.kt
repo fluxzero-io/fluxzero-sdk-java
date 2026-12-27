@@ -6,9 +6,9 @@ import io.fluxzero.sdk.persisting.repository.DefaultModelRepository
 import io.fluxzero.sdk.persisting.search.Search
 import io.fluxzero.sdk.persisting.search.Searchable
 import io.fluxzero.sdk.test.TestFixture
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import org.junit.jupiter.api.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertEquals
@@ -58,6 +58,20 @@ class ModelKotlinTest {
                     Fluxzero.loadModel("owner", KotlinMemberOwner::class.java).get())
                 assertEquals(2L, fc.eventStore().getEvents("owner").count())
                 assertEquals(0L, fc.eventStore().getEvents("member").count())
+            }
+    }
+
+    /** The `copy` of a data class does not keep what is in its body, and another `copy` may do anything. */
+    @Test
+    fun aMemberUpdateKeepsTheRestOfADataClass() {
+        val before = KotlinMemberNote(parts = listOf(KotlinMember("member", "before")), name = "kept")
+        before.history.add("opened")
+        TestFixture.create().given { _ -> Fluxzero.loadModel("note", KotlinMemberNote::class.java).update { before } }
+            .whenExecuting { _ ->
+                Fluxzero.loadModel("note", KotlinMemberNote::class.java).assertAndApply(RenameMember("member", "after"))
+            }.expectNoErrors().expectThat { _ ->
+                val after = Fluxzero.loadModel("note", KotlinMemberNote::class.java).get()
+                assertEquals(listOf("after", "kept", "opened"), listOf(after.parts.single().name, after.name, after.history.single()))
             }
     }
 
@@ -115,7 +129,15 @@ class ModelKotlinTest {
 }
 
 @Model(searchable = false)
-data class KotlinMemberOwner(@EntityId val id: String, @Member val parts: List<KotlinMember>)
+data class KotlinMemberOwner(@EntityId val id: String, @Member val parts: List<KotlinMember>) {
+    val names by lazy { parts.map { it.name } }
+}
+@Model(searchable = false)
+data class KotlinMemberNote(
+    @EntityId val id: String = "note", @Member val parts: List<KotlinMember> = listOf(), val name: String = "") {
+    val history = mutableListOf<String>()
+    fun copy(id: String, parts: List<KotlinMember>) = KotlinMemberNote(id, parts, "reset")
+}
 data class KotlinMember(@EntityId val memberId: String, val name: String) {
     @Apply fun rename(command: RenameMember) = copy(name = command.name)
 }
