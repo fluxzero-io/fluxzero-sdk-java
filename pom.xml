@@ -524,7 +524,7 @@
             <plugin>
                 <groupId>io.fluxzero</groupId>
                 <artifactId>lychee-maven-plugin</artifactId>
-                <version>0.2.33</version>
+                <version>0.2.35</version>
                 <inherited>false</inherited>
                 <configuration>
                     <scanDirectories>
