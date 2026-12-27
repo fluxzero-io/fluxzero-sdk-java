@@ -15,6 +15,7 @@
 package io.fluxzero.common.api;
 
 import io.fluxzero.common.api.internal.BinaryWire;
+import io.fluxzero.common.serialization.JsonUtils;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -52,6 +53,19 @@ class SerializedMessageEnvelopeTest {
         assertEquals(4, payload.length());
         assertArrayEquals(new byte[]{1, 2, 3, 4}, decoded.message().getData().getValue());
         assertEquals("München-東京", decoded.message().getMetadataValue("tenant"));
+    }
+
+    @Test
+    void onlyExistingMessagesMayLackAnId() {
+        SerializedMessage source = message();
+        assertThrows(NullPointerException.class, () -> new SerializedMessage(
+                source.getData(), source.getMetadata(), null, source.getTimestamp()));
+
+        SerializedMessage existing = JsonUtils.fromJson("""
+                {"data": {"value": "AQ==", "type": "test", "revision": 0}, "metadata": {}, "timestamp": 1}""",
+                                                        SerializedMessage.class);
+        assertNull(existing.getMessageId());
+        assertNull(existing.withSegment(1).withData(source.getData()).getMessageId());
     }
 
     @Test
