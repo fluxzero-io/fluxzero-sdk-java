@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -102,6 +103,9 @@ public class CachingTrackingClient implements TrackingClient {
     private final TrackingClient delegate;
     private final int maxCacheSize;
 
+    // A MiB is one full read for sizing purposes. Small long polls count only for the bytes they request.
+    private static final long READ_UNIT = 1L << 20;
+    private final AtomicLong pendingReadWeight = new AtomicLong();
     private final AtomicBoolean started = new AtomicBoolean();
     private volatile Registration registration;
     private volatile boolean closed;
@@ -198,7 +202,7 @@ public class CachingTrackingClient implements TrackingClient {
             }
             // A claim can move the cursor outside the window. Eviction can also overtake a local wait.
             pending.checkActive();
-            var fallback = delegate.read(trackerId, lastIndex, config);
+            var fallback = readRemotely(trackerId, lastIndex, config);
             remote = fallback;
             return awaitRemote(fallback);
         } catch (RuntimeException | Error failure) {
@@ -259,6 +263,9 @@ public class CachingTrackingClient implements TrackingClient {
             ConsumerConfiguration cacheFillerConfig = ConsumerConfiguration.builder()
                     .ignoreSegment(true)
                     .clientControlledIndex(true)
+                    // Allow two requested pages plus their starting cursor when growing the filler.
+                    // A Runtime can multiply the scan count by the number of trackers sharing its name.
+                    .maxFetchSize(Math.clamp((maxCacheSize - 1L) / 2, 1_024, 16_384))
                     .minIndex(IndexUtils.indexForCurrentTime())
                     .name(CachingTrackingClient.class.getSimpleName()).build();
             registration = Fluxzero.getOptionally()
@@ -269,8 +276,11 @@ public class CachingTrackingClient implements TrackingClient {
                 registration.cancel();
             }
         }
-        if (config.clientControlledIndex() || lastIndex == null || !canReadFromCache(lastIndex)) {
+        if (config.clientControlledIndex()) {
             return delegate.read(trackerId, lastIndex, config);
+        }
+        if (lastIndex == null || !canReadFromCache(lastIndex)) {
+            return readRemotely(trackerId, lastIndex, config);
         }
         // Resolve lazy application-local defaults before handing the read to another thread.
         config.effectiveMaxFetchBytes();
@@ -287,7 +297,7 @@ public class CachingTrackingClient implements TrackingClient {
                     return CompletableFuture.completedFuture(
                             new MessageBatch(segment, List.of(), null, claim.getPosition(), true));
                 }
-                return delegate.read(trackerId, lastIndex, config);
+                return readRemotely(trackerId, lastIndex, config);
             }
             var local = immediate
                     ? CompletableFuture.completedFuture(getMessageBatch(config, minIndex, claim))
@@ -300,9 +310,34 @@ public class CachingTrackingClient implements TrackingClient {
                 if (pending.terminated || closed) {
                     return CompletableFuture.failedFuture(new CancellationException());
                 }
-                return delegate.read(trackerId, lastIndex, immediate ? config : withRemainingWait(config, deadline));
+                return readRemotely(trackerId, lastIndex, immediate ? config : withRemainingWait(config, deadline));
             });
         });
+    }
+
+    private CompletableFuture<MessageBatch> readRemotely(String trackerId, Long lastIndex, ConsumerConfiguration config) {
+        // At startup every tracker can miss at once. Size new responses conservatively while other reads
+        // are outstanding. Earlier requests cannot be resized, and decoding also needs space.
+        long requested = config.effectiveMaxFetchBytes();
+        if (requested == 0) {
+            return delegate.read(trackerId, lastIndex, config);
+        }
+        long weight = Math.min(requested, READ_UNIT);
+        long concurrent = 1 + pendingReadWeight.getAndAdd(weight) / READ_UNIT;
+        try {
+            if (concurrent > 1) {
+                long share = Math.max(1L, Runtime.getRuntime().maxMemory() / 16 / concurrent);
+                if (requested > share) {
+                    config = config.toBuilder().maxFetchBytes(share).build();
+                }
+            }
+            var result = delegate.read(trackerId, lastIndex, config);
+            result.whenComplete((batch, failure) -> pendingReadWeight.addAndGet(-weight));
+            return result;
+        } catch (Throwable failure) {
+            pendingReadWeight.addAndGet(-weight);
+            throw failure;
+        }
     }
 
     private ConsumerConfiguration withRemainingWait(ConsumerConfiguration config, Instant deadline) {

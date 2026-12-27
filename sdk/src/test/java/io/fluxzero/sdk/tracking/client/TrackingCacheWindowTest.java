@@ -28,11 +28,13 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -50,6 +52,51 @@ class TrackingCacheWindowTest {
 
     private static final Duration timeout = Duration.ofSeconds(2);
     private static final ConsumerConfiguration blocking = config.toBuilder().maxWaitDuration(Duration.ofSeconds(30)).build();
+
+    @Test
+    void concurrentColdReadsShareSpaceUntilTheCacheCanServeThem() throws Exception {
+        var requests = new ConcurrentHashMap<String, ConsumerConfiguration>();
+        try (var source = new Source() {
+            @Override
+            public CompletableFuture<MessageBatch> read(String trackerId, Long lastIndex, ConsumerConfiguration config) {
+                if ("unavailable".equals(trackerId)) {
+                    throw lombok.Lombok.sneakyThrow(new IOException("read failed before a future was returned"));
+                }
+                requests.put(config.getName(), config);
+                return super.read(trackerId, lastIndex, config);
+            }
+        }; var client = new CachingTrackingClient(source, 16_384)) {
+            long limit = Runtime.getRuntime().maxMemory();
+            var reader = blocking.toBuilder().maxFetchSize(16_384).maxFetchBytes(limit).build();
+            var small = client.read("small", null, reader.toBuilder().name("small").maxFetchBytes(512).build());
+            var first = client.read("reader", null, reader);
+            assertTrue(source.filling.await(2, SECONDS));
+            assertFalse(first.isDone());
+            var second = client.read("second", null, reader.toBuilder().name("second").build());
+            var unlimited = client.read("unlimited", null, reader.toBuilder().name("unlimited").maxFetchBytes(0).build());
+            var anchor = message("anchor");
+            source.append(STORED, anchor).join();
+            for (var read : List.of(first, second, small, unlimited)) {
+                assertEquals(List.of(anchor), read.get(2, SECONDS).getMessages());
+            }
+            source.awaitFilled(anchor);
+            assertEquals(limit, requests.get("reader").effectiveMaxFetchBytes());
+            long shared = requests.get("second").effectiveMaxFetchBytes();
+            assertTrue(shared > 0 && shared < limit);
+            assertEquals(512, requests.get("small").effectiveMaxFetchBytes());
+            assertEquals(0, requests.get("unlimited").effectiveMaxFetchBytes());
+            var filler = requests.get(CachingTrackingClient.class.getSimpleName());
+            assertEquals(8_191, filler.getMaxFetchSize());
+            var next = message("next");
+            source.append(STORED, next).join();
+            source.awaitFilled(next);
+            assertEquals(List.of(next), client.readAndWait("reader", anchor.getIndex(), reader).getMessages());
+            assertEquals(1, source.reads.get());
+            assertThrows(IOException.class, () -> client.read("unavailable", null, reader));
+            client.read("late", null, config.toBuilder().name("late").maxFetchBytes(limit).build()).join();
+            assertEquals(limit, requests.get("late").effectiveMaxFetchBytes());
+        }
+    }
 
     @Test
     void blockingReadWaitsOnCallerAndFallsBackAfterEviction() throws Exception {
