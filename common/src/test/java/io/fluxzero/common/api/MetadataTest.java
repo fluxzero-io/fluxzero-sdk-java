@@ -16,6 +16,7 @@
 
 package io.fluxzero.common.api;
 
+import io.fluxzero.common.serialization.JsonUtils;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -161,6 +162,24 @@ class MetadataTest {
         assertEquals("ACTIVE", changed.get("state"));
         assertEquals("value", changed.get("unchanged"));
         assertEquals(changed, Metadata.fromData(changed.toData()));
+    }
+
+    @Test
+    void jsonOtherThanAnObjectIsRefused() {
+        for (String json : new String[]{"[1]", "\"abc\"", "5", "true"}) {
+            assertThrows(Exception.class, () -> JsonUtils.fromJson(json, Metadata.class), json);
+        }
+    }
+
+    /** The mapper turns other blank strings into null and trims them, but a value has to survive every transport. */
+    @Test
+    void jsonDoesNotChangeValues() {
+        Metadata metadata = Metadata.of("empty", "", "spaces", " a b ");
+
+        Metadata result = JsonUtils.fromJson(JsonUtils.asJson(metadata), Metadata.class);
+
+        assertEquals(metadata, result);
+        assertEquals(metadata, Metadata.fromData(result.toData()));
     }
 
     @Test
