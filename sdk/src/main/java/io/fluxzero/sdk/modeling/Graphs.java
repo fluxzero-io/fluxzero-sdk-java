@@ -1638,7 +1638,7 @@ final class GraphState {
      * This Model as root, and those around it, with the values that staged changes gave to Models. Shows the state at
      * which these changes were evaluated if that is later than the one shown so far.
      */
-    Graph<?> withChanges(NodeData data, ChangeSet.State changes) {
+    Graph<?> withChanges(NodeData data, ChangeSet.State changes, boolean applied) {
         boolean later = changes.boundary() != null && changes.boundary() > stateIndex();
         ModelReadBoundary shown = later ? ModelReadBoundary.state(changes.boundary(), true) : boundary();
         Map<String, Entity<?>> models = later ? new LinkedHashMap<>()
@@ -1651,6 +1651,7 @@ final class GraphState {
                                     later || exactBoundary || navigation != null, shown, Map.of()));
         result.localValues = changes.values();
         result.loadedValues = changes.loaded();
+        result.applyResult |= applied;
         return result.root();
     }
 
@@ -1680,6 +1681,9 @@ final class GraphState {
     }
 
     Map<String, Entity<?>> localValues() { return localValues; }
+
+    /** The changes that were made in this view only. */
+    ChangeSet.State changes() { return new ChangeSet.State(List.of(), localValues, loadedValues, null); }
 
     private GraphState inheritSnapshot(GraphState derived) {
         derived.applyResult = applyResult;
@@ -3313,38 +3317,42 @@ final class GraphView<T> implements Graph<T> {
     @Override
     public Graph<T> apply(Object update) {
         if (storesDirectly()) { return applyDirectly(message(update, null)); }
+        if (computesInCommit()) { return applyInCommit(message(update, null)); }
         return operate(entity -> entity.apply(update), graph -> graph.apply(update), false);
     }
 
     @Override
     public Graph<T> apply(Object update, Metadata metadata) {
         if (storesDirectly()) { return applyDirectly(message(update, metadata)); }
+        if (computesInCommit()) { return applyInCommit(message(update, metadata)); }
         return operate(entity -> entity.apply(update, metadata), graph -> graph.apply(update, metadata), false);
     }
 
     @Override
     public Graph<T> apply(DeserializingMessage update) {
         if (storesDirectly()) { return applyDirectly(update.toMessage()); }
+        if (computesInCommit()) { return applyInCommit(update.toMessage()); }
         return operate(entity -> entity.apply(update), graph -> graph.apply(update), false);
     }
 
     @Override
     public Graph<T> apply(Message update) {
         if (storesDirectly()) { return applyDirectly(update); }
+        if (computesInCommit()) { return applyInCommit(update); }
         return operate(entity -> entity.apply(update), graph -> graph.apply(update), false);
     }
 
     @Override
     public Graph<T> apply(Object... updates) {
         Object[] stable = updates.clone();
-        if (storesDirectly()) { return applyEach(List.of(stable)); }
+        if (storesDirectly() || computesInCommit()) { return applyEach(List.of(stable)); }
         return operate(entity -> entity.apply(stable), graph -> graph.apply(stable), false);
     }
 
     @Override
     public Graph<T> apply(Collection<?> updates) {
         List<?> stable = List.copyOf(updates);
-        if (storesDirectly()) { return applyEach(stable); }
+        if (storesDirectly() || computesInCommit()) { return applyEach(stable); }
         return operate(entity -> entity.apply(stable), graph -> graph.apply(stable), false);
     }
 
@@ -3408,6 +3416,28 @@ final class GraphView<T> implements Graph<T> {
         return stored(id, type());
     }
 
+    /** Whether a rule or interceptor of an active evaluation computes a change of its current Model. */
+    private boolean computesInCommit() {
+        return (context.readContext() == null || !context.readContext().owner().readsDurableStateOnly())
+               && !past() && state.repository() instanceof DefaultModelRepository
+               && !Graph.isApplying() && !Entity.isLoading() && !CommitAttempt.insideApply()
+               && node.data().type() != null && EntityMetadata.of(node.data().type()).isModel()
+               && CommitAttempt.currentReadContext(state.repository()) != null;
+    }
+
+    private Graph<T> applyInCommit(Message update) {
+        DeserializingMessage message = new DeserializingMessage(update, MessageType.COMMAND,
+                                                                Fluxzero.get().serializer());
+        message.putContext(ModelPipeline.ExplicitModelTarget.class,
+                           new ModelPipeline.ExplicitModelTarget(id().toString(), type()));
+        message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE);
+        if (!state.localValues().isEmpty()) {
+            message.putContext(ModelPipeline.LocalValues.class, new ModelPipeline.LocalValues(state.localValues()));
+        }
+        return withChanges(state.changes().with(
+                ModelReducer.applyWithin(message, CommitAttempt.currentReadContext(state.repository()))), true);
+    }
+
     private Graph<T> applyEach(List<?> updates) {
         Graph<T> result = this;
         for (Object update : updates) { result = result.apply(update); }
@@ -3429,8 +3459,10 @@ final class GraphView<T> implements Graph<T> {
         return new StagedGraph<>(new ChangeSet(), this);
     }
 
-    GraphView<T> withChanges(ChangeSet.State changes) {
-        return Graphs.adapt(Graphs.cast(context.decorate(state.withChanges(node.data(), changes))));
+    GraphView<T> withChanges(ChangeSet.State changes) { return withChanges(changes, false); }
+
+    private GraphView<T> withChanges(ChangeSet.State changes, boolean applied) {
+        return Graphs.adapt(Graphs.cast(context.decorate(state.withChanges(node.data(), changes, applied))));
     }
 
     /** The state after a commit of this Model. */

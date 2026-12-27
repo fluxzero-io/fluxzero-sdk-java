@@ -48,6 +48,15 @@ final class ChangeSet {
      */
     record State(List<Action> actions, Map<String, Entity<?>> values, Map<String, Entity<?>> loaded, Long boundary) {
         private static final State EMPTY = new State(List.of(), Map.of(), Map.of(), null);
+
+        State with(Map<String, Entity<?>> changed) {
+            Map<String, Entity<?>> values = new LinkedHashMap<>(this.values), loaded = new LinkedHashMap<>(this.loaded);
+            changed.forEach((id, entity) -> {
+                values.put(id, entity);
+                if (!loaded.containsKey(id)) { loaded.put(id, firstRevision(entity)); }
+            });
+            return new State(actions, Collections.unmodifiableMap(values), Collections.unmodifiableMap(loaded), boundary);
+        }
     }
 
     /**

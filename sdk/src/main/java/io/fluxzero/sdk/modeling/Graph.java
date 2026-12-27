@@ -788,13 +788,18 @@ public interface Graph<T> {
      * {@link IllegalStateException}. That does not hold after {@link #stageChanges()}: each {@link #commit()} of a new
      * set of changes stores them.
      * <p>
+     * Inside {@code @InterceptApply} and {@link AssertLegal} methods, and in a handler that such a method calls on its own
+     * thread, this only computes what a commit would store. The {@code @InterceptApply} methods of the update do not run
+     * then, and updates that its {@code @Apply} starts are not part of the result. To compose domain updates in
+     * {@code @InterceptApply}, return the update payload itself. Outside these methods, {@link #stageChanges()} gives the
+     * result of all of it without storing it.
+     * <p>
      * On the graph of an earlier state, such as {@link #previous()}, and on a graph that is not that of a stored model,
-     * this only computes the result. The same holds inside {@code @InterceptApply} and {@link AssertLegal} methods, and
-     * in a handler that such a method calls on its own thread; to compose domain updates in {@code @InterceptApply},
-     * return the update payload itself. Such a computed result can differ from what a commit stores: if both the update
-     * and the model declare an {@code @Apply}, only one of them runs, an {@code @Apply} of a deleted model is skipped,
-     * and {@link #previous()} is that of the stored model. Outside these methods, {@link #stageChanges()} gives the exact
-     * result without storing it. Do not use this inside an {@code @Apply} method: the update or earlier changes can have
+     * this only computes the new value of that model or aggregate. An {@code @Apply} that returns a graph or a collection
+     * has no effect there, an {@code @Apply} of a deleted model is skipped, only one runs if both the update and the model
+     * declare one, and {@link #previous()} is that of the stored model.
+     * <p>
+     * Do not use this inside an {@code @Apply} method: the update or earlier changes can have
      * no effect there. Compute the new value there with ordinary methods of your model instead.
      */
     Graph<T> apply(Object update);

@@ -1580,7 +1580,14 @@ public final class ModelReducer {
     }
 
     /** Runs an explicit read-only helper inside the active mutation, without creating a second attempt. */
-    static void assertWithin(DeserializingMessage message, CommitAttempt parent) {
+    static void assertWithin(DeserializingMessage message, CommitAttempt parent) { within(message, parent, true); }
+
+    /** Computes an update inside the active mutation without storing it, as a part of a commit would. */
+    static Map<String, Entity<?>> applyWithin(DeserializingMessage message, CommitAttempt parent) {
+        return within(message, parent, false);
+    }
+
+    private static Map<String, Entity<?>> within(DeserializingMessage message, CommitAttempt parent, boolean checkOnly) {
         SubstepResolver resolver = parent.readResolver();
         SubstepResolver assertions = new SubstepResolver() {
             @Override public ModelRepository repository() { return resolver.repository(); }
@@ -1609,7 +1616,13 @@ public final class ModelReducer {
         CommitAttempt.NestedCheck check = attempt.nestedCheck(parent);
         NestedUpdates previous = parent.nestedUpdates(new NestedUpdates(NestedUpdates.Purpose.CHECK, false));
         try {
-            finishAssertions(execute(attempt, List.of(message), assertions, Mode.ASSERT, parent), assertions);
+            if (checkOnly) {
+                finishAssertions(execute(attempt, List.of(message), assertions, Mode.ASSERT, parent), assertions);
+                return Map.of();
+            }
+            // Without interceptors, as an interceptor can compute the very update that it belongs to.
+            return evaluate(attempt, new ArrayDeque<>(List.of(new PendingSubstep(message, null, InterceptionPhase.NONE))),
+                            assertions, message, Mode.ASSERT, parent).changedEntities();
         } catch (Throwable failure) {
             parent.failNestedCheck();
             throw failure;
@@ -1723,8 +1736,8 @@ public final class ModelReducer {
         // The outcome of the direct path below, if the update turned out to start other updates.
         CommitAttempt.Step evaluated = null;
         // A change that is staged is evaluated without a commit, but not to check it.
-        boolean changes = mode == Mode.APPLY || initialMessage != null && initialMessage.getContext(ChangeSet.Steps.class)
-                .filter(steps -> !steps.newCheck()).isPresent();
+        boolean changes = mode == Mode.APPLY || initialMessage != null && (WithoutRules.appliesTo(initialMessage)
+                || initialMessage.getContext(ChangeSet.Steps.class).filter(steps -> !steps.newCheck()).isPresent());
 
         try {
             if (pending.size() == 1 && initialMessage != null

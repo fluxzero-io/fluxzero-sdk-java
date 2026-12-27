@@ -136,9 +136,8 @@ class ModelPreviewTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void anApplyCannotGiveAModelAValueOfAnotherType(boolean async) {
         everywhere(async, () -> {
-            if (!outsideCommit()) {
-                assertThrows(IllegalStateException.class, () -> graph("box").apply(new ReplaceByTag("box")));
-            }
+            // As in a commit, a dynamic result can be another Model.
+            assertEquals(1, graph("box").apply(new ReplaceByTag("box")).get().number());
             assertThrows(IllegalStateException.class, () -> entity("box").apply(new ReplaceByTag("box")));
         });
     }
@@ -235,16 +234,35 @@ class ModelPreviewTest {
             assertEquals(new Box("box", 10), graph("box").update(box -> new Box("box", 5)).apply(new Merge("box", "box")).get());
             assertEquals(new Box("other", 3), graph("other").apply(new Merge("box", "box")).get());
             // What a method itself loads and changes is not part of the Graph on which the method is applied.
-            if (!outsideCommit()) {
-                assertEquals(172, graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst()
-                        .apply(new AppendToLoaded("tag", 2)).get().number());
-            }
+            assertEquals(7, graph("box").apply(new Append("box", 2)).children(Tag.class).getFirst()
+                    .apply(new AppendToLoaded("tag", 2)).get().number());
             // The Model of the Graph is changed, whichever ID the update has, so the result must keep its ID.
             assertThrows(IllegalStateException.class, () -> graph("other").apply(new Append("box", 2)));
             // Neither is what an update function loads and changes, unless the changes are stored together.
             assertEquals(new Box("box", outsideCommit() ? 572 : 172), graph("box").update(box -> new Box("box", 5)).update(box -> new Box(
                     "box", tag().apply(new AppendParent("tag", 2)).get().number())).get());
         });
+    }
+
+    /** Rules and interceptors that try an update see what storing it would give, and nothing of it is stored. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateIsComputedAsACommitWould(boolean async) {
+        everywhere(async, () -> {
+            assertEquals(1231, graph("box").apply(new Append("box", 2)).apply(new AppendTwice("box", 3)).get().number());
+            assertEquals(123, graph("box").apply(new Append("box", 2)).apply(new AppendInList("box", 3)).get().number());
+            assertEquals(1201, graph("box").apply(new Append("box", 2)).apply(new AppendPrevious("box")).get().number());
+            assertEquals(12, graph("box").apply(new AppendAndStart("box", 2, "other")).get().number());
+            assertEquals(4, graph("box").delete().apply(new RestoreOnModel("box", 4)).get().number());
+        });
+        assertEquals(2, stored("other"));
+    }
+
+    /** An interceptor can look at the result of the update that it intercepts. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anInterceptorCanComputeItsOwnUpdate(boolean async) {
+        fixture(async);
+        fixture.whenCommand(new AppendComputed("box", 2)).expectSuccessfulResult();
+        assertEquals(1212, stored("box"));
     }
 
     /** The body of an apply does not see earlier changes in memory, but a rebuild has to end with the same state. */
@@ -385,6 +403,8 @@ class ModelPreviewTest {
     @Model(searchable = false)
     record Box(@EntityId String boxId, int number) {
         @Apply Box apply(AppendOnModel update) { return append(update.digit()); }
+        @Apply Box apply(AppendTwice update) { return append(1); }
+        @Apply static Box apply(RestoreOnModel update) { return new Box(update.boxId(), update.number()); }
         Box append(int digit) { return new Box(boxId, number * 10 + digit); }
     }
 
@@ -476,6 +496,27 @@ class ModelPreviewTest {
         @Apply Box apply(Entity<Box> box) { return box.get().append(digit); }
     }
     record AppendOnModel(String boxId, int digit) {}
+    record RestoreOnModel(String boxId, int number) {}
+    record AppendTwice(String boxId, int digit) { @Apply Box apply(Box box) { return box.append(digit); } }
+    record AppendInList(String boxId, int digit) { @Apply List<Box> apply(Box box) { return List.of(box.append(digit)); } }
+    record AppendPrevious(String boxId) {
+        @Apply Box apply(Graph<Box> box) {
+            return new Box(boxId, box.get().number() * 100 + box.previous().get().number());
+        }
+    }
+    record AppendAndStart(String boxId, int digit, String other) {
+        @Apply Box apply(Box box) {
+            Fluxzero.assertAndApply(new Append(other, digit));
+            return box.append(digit);
+        }
+    }
+    record SetNumber(String boxId, int number) { @Apply Box apply(Box box) { return new Box(boxId, number); } }
+    record AppendComputed(String boxId, int digit) {
+        @InterceptApply Object intercept() {
+            return new SetNumber(boxId, 1200 + graph(boxId).apply(this).get().number());
+        }
+        @Apply Box apply(Box box) { return box.append(digit); }
+    }
     record AppendByTarget(String target, int digit) {
         @Apply Box apply(@Association("target") Box box) { return box.append(digit); }
     }
