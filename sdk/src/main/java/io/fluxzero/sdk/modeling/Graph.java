@@ -931,6 +931,8 @@ public interface Graph<T> {
      * those made after {@link #stageChanges()}: those values replace the stored ones. As with
      * {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the commit. So is
      * an update that does not change this graph's Model at all: its rules can be checked, but it cannot be applied.
+     * The matching rules of this graph's Model always run, and so do the matching {@link AssertLegal#cascade()} rules of
+     * its parents, also if nothing in the update refers to that Model.
      * <p>
      * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the
      * update against its own value only. Rules with a Model parameter do not run in that case.

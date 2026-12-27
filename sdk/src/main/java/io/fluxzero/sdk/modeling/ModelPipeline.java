@@ -1816,6 +1816,7 @@ final class ModelPipeline {
                             explicitTarget == null ? null : explicitTarget.modelId(),
                             explicitTarget == null ? null : explicitTarget.modelType(),
                             applyOnly);
+            if (assertionsOnly) { resolution = withCheckedModel(resolution, substep, explicitTarget); }
             if (boundary == null && !applyOnly && !requiresStorageBoundary) {
                 for (MutationPlan.ResolvedModel target : resolution.models()) {
                     if ((assertionsOnly || target.access().writes())
@@ -1842,6 +1843,15 @@ final class ModelPipeline {
                     resolveIdentities(resolution, boundary, stagedValues), definition.reducer());
         }
 
+        /** A check on a Graph runs the cascading rules for its Model, also if nothing else in the update involves it. */
+        private MutationPlan.Resolution withCheckedModel(
+                MutationPlan.Resolution resolution, DeserializingMessage message, ExplicitModelTarget checked) {
+            return checked == null || resolution.models().stream().anyMatch(m -> m.modelId().equals(checked.modelId()))
+                   || !compiler.cascadePlan(checked.modelType()).matches(message, true) ? resolution
+                    : resolution.with(new MutationPlan.ResolvedModel(
+                            checked.modelId(), checked.modelType(), MutationPlan.Access.READ_ONLY, List.of()));
+        }
+
         @Override
         public ModelReducer.ResolvedSubstep resolveAssertion(
                 DeserializingMessage message, CommitAttempt context, Map<String, Object> values) {
@@ -1849,7 +1859,8 @@ final class ModelPipeline {
             if (definition.reducer().requiresStorageBoundary()) { context.ensureReadBoundary(); }
             ExplicitModelTarget explicit = message.getContext(ExplicitModelTarget.class).orElse(null);
             MutationPlan.Resolution resolution = explicit == null ? definition.targets().resolve(message, null, false)
-                    : definition.targets().resolve(message, explicit.modelId(), explicit.modelType(), false);
+                    : withCheckedModel(definition.targets().resolve(
+                            message, explicit.modelId(), explicit.modelType(), false), message, explicit);
             return new ModelReducer.ResolvedSubstep(
                     resolveIdentities(resolution, context.readStateIndex(), values), definition.reducer());
         }

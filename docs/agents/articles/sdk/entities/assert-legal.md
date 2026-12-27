@@ -48,7 +48,8 @@ reads, and of parents that an apply exempts with `ancestorValidation = DISABLED`
 
 `graph.assertLegal(command)` checks the command for the Model of that Graph, as `graph.assertAndApply(command)` would
 execute it: on the current state, also if the Graph shows an older one. Staged changes count, so
-`graph.stageChanges().apply(first).assertLegal(second)` checks `second` after `first`.
+`graph.stageChanges().apply(first).assertLegal(second)` checks `second` after `first`. The matching rules of that Model
+and the matching `cascade` rules of its parents always run, also if the command itself has no rule, `@Apply` or ID for it.
 
 `Fluxzero.loadEntity(id).assertLegal(command)` is not such a check: it only looks at that Entity and normally skips rules
 that have a Model as parameter, without an error. Use `Fluxzero.assertLegal(command)`.

@@ -2261,6 +2261,12 @@ public final class MutationPlan {
                                                        aliasTargets, true);
         }
 
+        Resolution with(ResolvedModel added) {
+            List<ResolvedModel> all = new ArrayList<>(models);
+            all.add(added);
+            return new Resolution(all, deferredWrites, ancestorDependencies, references, aliasTargets, primaryOnly);
+        }
+
         boolean canLoadContext() {
             return !models.isEmpty() || references.entrySet().stream()
                     .anyMatch(entry -> entry.getKey().collectionWrapped() && entry.getValue().present());

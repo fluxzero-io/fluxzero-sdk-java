@@ -32,6 +32,7 @@ import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.RemoveShelf;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Rename;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.SetClosed;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Shelf;
+import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.ShelfChange;
 import io.fluxzero.sdk.modeling.ModelLegalityCheckTest.Tear;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
@@ -40,7 +41,9 @@ import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -99,6 +102,49 @@ class GraphLegalityCheckTest {
         assertRefusedLikeCommitting("note", Note.class, new AddNote("note", "missing"));
         assertRefusedLikeCommitting("open", Shelf.class, new RemoveShelf("open"));
     }
+
+    /** Also if nothing in the update itself involves that Model, and for a Model that is not registered. */
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void runsTheRulesOfTheModelOfTheGraph(boolean async, boolean registered) {
+        fixture(async, registered ? new Object[]{Shelf.class, Book.class, Ruled.class} : new Object[0]);
+        fixture.whenExecuting(fc -> {
+            Graph<Shelf> shelf = Fluxzero.loadCurrentGraph("open", Shelf.class);
+            Graph<Book> book = Fluxzero.loadGraph("book", Book.class);
+            for (Object check : List.of(new CheckShelf(), new CheckShelfWithOwnRule())) {
+                shelf.assertLegal(check);
+                book.assertLegal(check);
+                assertClosed(() -> Fluxzero.loadGraph("closed", Shelf.class).assertLegal(check));
+                assertClosed(() -> shelf.stageChanges().update(value -> new Shelf("open", true)).assertLegal(check));
+            }
+            Fluxzero.assertAndApply(new CheckingInRule("book", "open", "closed"));
+            Fluxzero.assertAndApply(new SetClosed("open", true));
+            for (Object check : List.of(new CheckShelf(), new CheckShelfWithOwnRule())) {
+                assertClosed(() -> shelf.current().assertLegal(check));
+                assertClosed(() -> book.assertLegal(check)); // the rule of its parent
+            }
+            Fluxzero.assertAndApply(new AddRuled("ruled"));
+            assertSame(REFUSED, assertThrows(IllegalCommandException.class, () ->
+                    Fluxzero.loadGraph("ruled", Ruled.class).assertLegal(new CheckShelf())));
+        }).expectSuccessfulResult();
+    }
+
+    static void assertClosed(Executable check) {
+        assertSame(ModelLegalityCheckTest.CLOSED, assertThrows(IllegalCommandException.class, check));
+    }
+
+    record CheckShelf() implements ShelfChange {}
+    record CheckShelfWithOwnRule() implements ShelfChange { @AssertLegal void check() {} }
+    record CheckingInRule(String bookId, String openId, String closedId) {
+        @AssertLegal void check() {
+            Fluxzero.loadGraph(openId, Shelf.class).assertLegal(new CheckShelf());
+            assertClosed(() -> Fluxzero.loadGraph(closedId, Shelf.class).assertLegal(new CheckShelf()));
+        }
+        @Apply Book apply(Book book) { return book; }
+    }
+    @Model(searchable = false) record Ruled(@EntityId String ruledId) {
+        @AssertLegal void check(CheckShelf check) { throw REFUSED; }
+    }
+    record AddRuled(String ruledId) { @Apply Ruled apply() { return new Ruled(ruledId); } }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void runsRulesThatReadModels(boolean async) {
