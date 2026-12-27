@@ -190,7 +190,10 @@ public interface When {
     /**
      * Publishes the given event and returns expectations for its side effects.
      * <p>
-     * Event objects may be {@link Message} or plain objects.
+     * Event objects may be {@link Message} or plain objects. A serialized event, or a JSON resource containing one, is
+     * upcast first. If an upcaster splits the event, every result is published in order, with the same message ID, and
+     * the expectations cover the side effects of all of them. An upcaster without a result ({@code void} or an empty
+     * stream) gives a {@link io.fluxzero.sdk.common.serialization.DeserializationException}.
      */
     Then<?> whenEvent(Object event);
 
@@ -205,7 +208,8 @@ public interface When {
      * Applies events to a specific aggregate instance and publishes them.
      * <p>
      * Events may be {@link Message}, serialized {@link Data}, or POJOs. Data will be upcasted and deserialized before
-     * applying.
+     * applying. Every result of an upcaster that splits an event is applied; an upcaster without a result
+     * ({@code void} or an empty stream) gives a {@link io.fluxzero.sdk.common.serialization.DeserializationException}.
      */
     default Then<?> whenEventsAreApplied(Id<?> aggregateId, Object... events) {
         return whenEventsAreApplied(aggregateId.toString(), aggregateId.getType(), events);
@@ -215,7 +219,8 @@ public interface When {
      * Applies events to a specific aggregate instance and publishes them.
      * <p>
      * Events may be {@link Message}, serialized {@link Data}, or POJOs. Data will be upcasted and deserialized before
-     * applying.
+     * applying. Every result of an upcaster that splits an event is applied; an upcaster without a result
+     * ({@code void} or an empty stream) gives a {@link io.fluxzero.sdk.common.serialization.DeserializationException}.
      */
     Then<?> whenEventsAreApplied(String aggregateId, Class<?> aggregateClass, Object... events);
 
@@ -390,9 +395,13 @@ public interface When {
      * The value may be a {@link Data} instance or a {@link String} referencing a JSON resource. A JSON payload may use
      * {@code @class} and {@code @revision} to declare its serialized data type and revision without a full
      * {@code Data} wrapper.
+     * <p>
+     * If an upcaster splits the value, the result is a {@link java.util.List} with the payload of every resulting
+     * object, in order. An upcaster without a result ({@code void} or an empty stream) gives a
+     * {@link io.fluxzero.sdk.common.serialization.DeserializationException}.
      *
      * @param value the data to upcast
-     * @param <R>   the resulting type
+     * @param <R>   the resulting type; a list if an upcaster splits the value
      * @return expectation for the upcast result
      */
     <R> Then<R> whenUpcasting(Object value);
