@@ -1664,7 +1664,7 @@ public final class MutationPlan {
         boolean isDirectSingleTarget() {
             return slots.size() == 1 && slots.getFirst().property.aliases().isEmpty() && !slots.getFirst().collection
                    && !slots.getFirst().nullableReference()
-                   && (slots.getFirst().handler != null || !slots.getFirst().property.missing())
+                   && (slots.getFirst().parameter != null || !slots.getFirst().property.missing())
                    && deferred.isEmpty() && ancestors.isEmpty();
         }
 

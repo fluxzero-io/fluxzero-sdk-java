@@ -301,6 +301,32 @@ class ModelWriteTest {
                 .expectSuccessfulResult().expectNoErrors();
     }
 
+    /** A rule of the Model without parameters does not name a Model of its own. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aModelWithARuleWithoutParametersCanBeChanged(boolean async) {
+        (async ? TestFixture.createAsync(Limited.class) : TestFixture.create(Limited.class)).whenExecuting(fc -> {
+            Fluxzero.assertAndApply(new CreateLimited(ID));
+            Graph<Limited> limited = Fluxzero.loadModel(ID, Limited.class).update(value -> new Limited(ID, 2));
+            assertEquals(2, size(fc));
+            limited.stageChanges().update(value -> new Limited(ID, 3)).commit();
+            assertEquals(3, size(fc));
+            Fluxzero.loadModel(ID, Limited.class).delete();
+            assertEquals(0, size(fc));
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    private static int size(Fluxzero fc) {
+        fc.cache().clear();
+        return Fluxzero.loadModel(ID, Limited.class).mapIfPresent(limited -> limited.get().size()).orElse(0);
+    }
+
+    @Model(searchable = false)
+    record Limited(@EntityId String itemId, int size) {
+        @AssertLegal void check() { if (size > 9) { throw new IllegalCommandException("too large"); } }
+    }
+    record CreateLimited(String itemId) { @Apply Limited apply() { return new Limited(itemId, 1); } }
+
     /** Whatever the names of its properties are, and whether it changes that Model by itself or through a further update. */
     @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
