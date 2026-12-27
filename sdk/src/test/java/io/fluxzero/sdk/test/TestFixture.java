@@ -45,7 +45,10 @@ import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.Order;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.common.serialization.DeserializingObject;
+import io.fluxzero.sdk.common.serialization.UnknownTypeStrategy;
 import io.fluxzero.sdk.common.serialization.casting.Downcast;
 import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
@@ -117,6 +120,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutionException;
@@ -382,6 +386,11 @@ public class TestFixture implements Given<TestFixture>, When {
     private final Map<ActiveConsumer, List<Message>> consumers = new ConcurrentHashMap<>();
     private final Map<HandlerConsumerKey, Set<ConsumerIdentity>> handlerConsumers = new ConcurrentHashMap<>();
     private final Set<String> requestDispatches = ConcurrentHashMap.newKeySet();
+    /*
+        The IDs of events that an upcaster split, with the results that were dispatched but not reported as published.
+     */
+    private final Map<String, Deque<Message>> splitEvents = new ConcurrentHashMap<>();
+    private final Set<HandledSplitResult> handledSplitResults = ConcurrentHashMap.newKeySet();
     private final ThreadLocal<Deque<ActiveHandler>> activeHandlers = ThreadLocal.withInitial(ArrayDeque::new);
 
     private FixtureResult fixtureResult = new FixtureResult();
@@ -1053,7 +1062,7 @@ public class TestFixture implements Given<TestFixture>, When {
         Class<?> callerClass = getCallerClass();
         for (Object event : events) {
             givenModification(fixture -> fixture.asEventMessages(callerClass, event)
-                    .forEach(e -> fixture.getFluxzero().eventGateway().publish(e)));
+                    .forEach(e -> fixture.publishEvent(e, fixture.getFluxzero().eventGateway()::publish)));
         }
         return this;
     }
@@ -1335,9 +1344,16 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public Then<?> whenEvent(Object event) {
-        Message message = trace(event);
-        return message.getPayload() == null ? whenNothingHappens()
-                : executeWhen(fc -> fc.eventGateway().publish(message, Guarantee.STORED).get());
+        List<Message> results = deserializeEvent(event, getCallerClass());
+        results.forEach(this::registerAutomaticTrackSelfHandler);
+        fixtureResult.setTracedMessage(results.getFirst());
+        return results.stream().allMatch(result -> result.getPayload() == null) ? whenNothingHappens()
+                : executeWhen(fc -> {
+                    for (Message result : results) {
+                        publishEvent(result, e -> fc.eventGateway().publish(e, Guarantee.STORED).get());
+                    }
+                    return null;
+                });
     }
 
     @Override
@@ -1355,7 +1371,7 @@ public class TestFixture implements Given<TestFixture>, When {
         return executeWhenWithTrace(describeFixtureAction("applying events to", aggregateClass),
                                     fc -> {
                                         applyEvents(aggregateId, aggregateClass, fc,
-                                                    asMessages(callerClass, events).collect(toList()));
+                                                    deserializeEvents(false, callerClass, events).toList());
                                         return null;
                                     });
     }
@@ -1486,7 +1502,7 @@ public class TestFixture implements Given<TestFixture>, When {
     @Override
     public <R> Then<R> whenUpcasting(Object value) {
         Class<?> callerClass = getCallerClass();
-        return executeWhenWithTrace("upcasting", fc -> parseObject(value, callerClass));
+        return executeWhenWithTrace("upcasting", fc -> upcast(value, callerClass));
     }
 
     @Override
@@ -1976,21 +1992,147 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     protected Stream<Message> asEventMessages(Class<?> callerClass, Object... events) {
-        return Arrays.stream(events).flatMap(c -> {
-            if (c == null) {
-                return empty();
+        return deserializeEvents(true, callerClass, events);
+    }
+
+    /**
+     * Returns the messages of the given events: several for an event that an upcaster splits and none if it is dropped.
+     */
+    private Stream<Message> deserializeEvents(boolean allowDropped, Class<?> callerClass, Object... events) {
+        return Arrays.stream(events).flatMap(input -> {
+            Object event = loadJsonResource(input, callerClass);
+            if (event instanceof Collection<?> collection) {
+                return deserializeEvents(allowDropped, callerClass, collection.toArray());
             }
-            if (c instanceof Collection<?>) {
-                return ((Collection<?>) c).stream();
+            if (event instanceof Object[] array) {
+                return deserializeEvents(allowDropped, callerClass, array);
             }
-            if (c.getClass().isArray()) {
-                return Arrays.stream((Object[]) c);
+            if (event instanceof SerializedObject<?> serialized) {
+                return registerSplit(deserializeAll(serialized, allowDropped).stream().flatMap(
+                        result -> result instanceof Collection<?> collection ? parseElements(collection, callerClass)
+                                : result instanceof Object[] array ? parseElements(Arrays.asList(array), callerClass)
+                                : Stream.ofNullable(result)).map(Message::asMessage).toList()).stream();
             }
-            return Stream.of(c);
-        }).flatMap(event -> event instanceof SerializedMessage serializedMessage
-                ? fluxzero.serializer().deserializeMessages(Stream.of(serializedMessage), EVENT)
-                        .map(DeserializingMessage::toMessage)
-                : asMessages(callerClass, event));
+            if (event instanceof Message message && !(message instanceof WebRequest)
+                && loadJsonResource(message.getPayload(), callerClass) instanceof SerializedObject<?> serialized
+                && !(serialized instanceof SerializedMessage)) {
+                return registerSplit(deserializeAll(serialized, allowDropped).stream().map(message::withPayload)
+                                             .toList()).stream();
+            }
+            return event == input ? asMessages(callerClass, event) : Stream.ofNullable(event).map(Message::asMessage);
+        });
+    }
+
+    /**
+     * Returns the message of a single event, or several with the same message ID if an upcaster splits it.
+     */
+    private List<Message> deserializeEvent(Object event, Class<?> callerClass) {
+        return fluxzero.apply(fc -> {
+            Message envelope = event instanceof Message message ? message : null;
+            if (!(event instanceof WebRequest)
+                && loadJsonResource(envelope == null ? event : envelope.getPayload(), callerClass)
+                        instanceof SerializedObject<?> serialized
+                && (envelope == null || !(serialized instanceof SerializedMessage))) {
+                List<?> results = deserializeAll(serialized, false);
+                Message source = envelope == null ? asMessage(results.getFirst()) : envelope;
+                return registerSplit(results.stream().map(result -> result instanceof Message message
+                        ? message.withMessageId(source.getMessageId()) : source.withPayload(result)).toList());
+            }
+            return List.of(asMessage(parseObject(event, callerClass)));
+        });
+    }
+
+    private List<Message> registerSplit(List<Message> results) {
+        if (results.size() > 1) {
+            // A handler that is registered later would also get the earlier results, which it does not wait for.
+            results.forEach(this::registerAutomaticTrackSelfHandler);
+            results.forEach(result -> splitEvents.putIfAbsent(result.getMessageId(), new ConcurrentLinkedDeque<>()));
+        }
+        return results;
+    }
+
+    /**
+     * Returns the unpublished results of a split with the given ID, or empty if the ID is null or not of a split.
+     */
+    private Optional<Deque<Message>> unpublishedResults(String messageId) {
+        return ofNullable(messageId).map(splitEvents::get);
+    }
+
+    /**
+     * Publishes an event. Stops waiting for a result of a split that a local handler kept from being published, as no
+     * consumer will handle it.
+     */
+    @SneakyThrows
+    private void publishEvent(Message event, ThrowingConsumer<Message> publisher) {
+        publisher.accept(event);
+        unpublishedResults(event.getMessageId()).filter(unpublished -> !unpublished.isEmpty()).ifPresent(unpublished -> {
+            synchronized (consumers) {
+                consumers.values().forEach(pending -> pending.removeIf(
+                        message -> unpublished.stream().anyMatch(local -> local == message)));
+                unpublished.clear();
+                checkConsumers();
+            }
+        });
+    }
+
+    private boolean isSplitResult(String messageId) {
+        return unpublishedResults(messageId).isPresent();
+    }
+
+    /**
+     * Stops waiting for one result of a split, as the results share an ID. A consumer may receive the same result more
+     * than once, for example if it ignores segments.
+     */
+    private void removeSplitResult(ActiveConsumer consumer, List<Message> pending, SerializedMessage handled) {
+        if (handledSplitResults.add(new HandledSplitResult(consumer, handled.getIndex()))) {
+            for (int i = 0; i < pending.size(); i++) {
+                if (handled.getMessageId().equals(pending.get(i).getMessageId())) {
+                    pending.remove(i);
+                    return;
+                }
+            }
+        }
+    }
+
+    private record HandledSplitResult(ActiveConsumer consumer, Long index) {
+    }
+
+    private Stream<Object> parseElements(Collection<?> elements, Class<?> callerClass) {
+        return elements.stream().map(element -> parseObject(element, callerClass)).filter(Objects::nonNull);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T upcast(Object value, Class<?> callerClass) {
+        Object source = loadJsonResource(value, callerClass);
+        if (!(source instanceof SerializedObject<?> serialized)) {
+            return source == value ? parseObject(source, callerClass) : (T) source;
+        }
+        List<?> results = deserializeAll(serialized, false);
+        return (T) (results.size() == 1 ? results.getFirst()
+                : results.stream().map(result -> result instanceof Message m ? m.getPayload() : result).toList());
+    }
+
+    /**
+     * Upcasts and deserializes the given object to all its results: messages for a serialized message, else payloads.
+     */
+    @SuppressWarnings("unchecked")
+    private List<?> deserializeAll(SerializedObject<?> serialized, boolean allowDropped) {
+        var serializer = fluxzero.serializer();
+        List<?> results;
+        if (serialized instanceof SerializedMessage source) {
+            results = serializer.deserializeMessages(Stream.of(source), EVENT)
+                    .map(DeserializingMessage::toMessage).toList();
+        } else {
+            SerializedObject<byte[]> bytes = serialized.data().getValue() instanceof byte[]
+                    ? (SerializedObject<byte[]>) serialized : serializer.normalize(serialized);
+            results = serializer.deserialize(Stream.of(bytes), UnknownTypeStrategy.FAIL)
+                    .map(DeserializingObject::getPayload).toList();
+        }
+        if (results.isEmpty() && !allowDropped) {
+            throw new DeserializationException("An upcaster dropped the %s with revision %s".formatted(
+                    serialized.getType(), serialized.getRevision()));
+        }
+        return results;
     }
 
     @SuppressWarnings("unchecked")
@@ -2094,9 +2236,7 @@ public class TestFixture implements Given<TestFixture>, When {
         if (object instanceof Message message) {
             return (T) message.withPayload(parseObject(message.getPayload(), callerClass));
         }
-        if (object instanceof String resource && isJsonResource(resource)) {
-            object = JsonUtils.fromFileWithTypeMapper(callerClass, resource, fluxzero.serializer()::resolveTypeName);
-        }
+        object = loadJsonResource(object, callerClass);
         if (object instanceof SerializedMessage s) {
             object = fluxzero.serializer().deserializeMessage(s, EVENT).toMessage();
         } else if (object instanceof SerializedObject<?> s) {
@@ -2106,6 +2246,12 @@ public class TestFixture implements Given<TestFixture>, When {
             object = fluxzero.serializer().deserialize(eventBytes);
         }
         return (T) object;
+    }
+
+    private Object loadJsonResource(Object object, Class<?> callerClass) {
+        return object instanceof String resource && isJsonResource(resource)
+                ? JsonUtils.fromFileWithTypeMapper(callerClass, resource, fluxzero.serializer()::resolveTypeName)
+                : object;
     }
 
     private static boolean isJsonResource(String value) {
@@ -2153,6 +2299,9 @@ public class TestFixture implements Given<TestFixture>, When {
 
         protected void interceptClientDispatch(MessageType messageType, String topic,
                                                String namespace, List<SerializedMessage> messages) {
+            if (messageType == EVENT) {
+                messages.forEach(m -> testFixture.unpublishedResults(m.getMessageId()).ifPresent(Deque::pollLast));
+            }
             if (testFixture.fixtureResult.isCollectingResults()) {
                 try {
                     if (messageType == DOCUMENT) {
@@ -2191,6 +2340,10 @@ public class TestFixture implements Given<TestFixture>, When {
             testFixture.recordObservation(TestFixtureObservation.dispatch(message, messageType, topic, namespace));
             if (!localOnly) {
                 testFixture.registerAutomaticTrackSelfHandler(message);
+                if (messageType == EVENT) {
+                    testFixture.unpublishedResults(message.getMessageId())
+                            .ifPresent(unpublished -> unpublished.add(message));
+                }
             }
             if (request) {
                 testFixture.requestDispatches.add(message.getMessageId());
@@ -2289,9 +2442,11 @@ public class TestFixture implements Given<TestFixture>, When {
 
         public Consumer<MessageBatch> intercept(Consumer<MessageBatch> consumer, Tracker tracker) {
             List<Message> messages;
+            ActiveConsumer activeConsumer =
+                    new ActiveConsumer(tracker.getConfiguration(), tracker.getMessageType(), tracker.getTopic());
             synchronized (testFixture.consumers) {
                 messages = testFixture.consumers.computeIfAbsent(
-                        new ActiveConsumer(tracker.getConfiguration(), tracker.getMessageType(), tracker.getTopic()),
+                        activeConsumer,
                         c -> (c.getMessageType() == SCHEDULE
                                 ? publishedSchedules : Collections.<Message>emptyList()).stream().filter(
                                         m -> ofNullable(c.getConfiguration().getTypeFilter())
@@ -2329,8 +2484,17 @@ public class TestFixture implements Given<TestFixture>, When {
                             .filter(e -> e.getKey().getMessageType() == tracker.getMessageType()
                                          && Objects.equals(e.getKey().getTopic(), tracker.getTopic())
                                          && isOutsideBounds(e.getKey().getConfiguration(), m.getIndex()))
-                            .forEach(e -> e.getValue().removeIf(m2 -> m.getMessageId().equals(m2.getMessageId()))));
-                    messages.removeIf(m -> messageIds.contains(m.getMessageId()));
+                            .forEach(e -> {
+                                if (testFixture.isSplitResult(m.getMessageId())) {
+                                    testFixture.removeSplitResult(e.getKey(), e.getValue(), m);
+                                } else {
+                                    e.getValue().removeIf(m2 -> m.getMessageId().equals(m2.getMessageId()));
+                                }
+                            }));
+                    b.getMessages().stream().filter(m -> testFixture.isSplitResult(m.getMessageId()))
+                            .forEach(m -> testFixture.removeSplitResult(activeConsumer, messages, m));
+                    messages.removeIf(m -> messageIds.contains(m.getMessageId())
+                                           && !testFixture.isSplitResult(m.getMessageId()));
                     testFixture.checkConsumers();
                 }
             };

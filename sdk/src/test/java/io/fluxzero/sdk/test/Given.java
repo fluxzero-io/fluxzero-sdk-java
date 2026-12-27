@@ -138,10 +138,11 @@ public interface Given<Self extends Given<Self>> extends When {
      * Simulates one or more events that were previously applied to a specific aggregate.
      * <p>
      * Events can be {@link Message}, {@link Data} (auto-deserialized and upcasted), or plain objects.
-     * A {@link io.fluxzero.common.api.SerializedMessage} is deserialized as an event stream, so an upcaster that splits
-     * one input into multiple outputs contributes every resulting event.
-     * <p>
      * You may also pass a {@code String} ending in {@code .json} to load an event from a resource file.
+     * <p>
+     * A {@link io.fluxzero.common.api.SerializedMessage}, {@link Data} or resource file with an older event is upcast
+     * like a stored event: an upcaster that splits it contributes every resulting event in order, and an upcaster
+     * without a result ({@code void} or an empty stream) contributes none.
      */
     Self givenAppliedEvents(Id<?> aggregateId, Object... events);
 
@@ -149,8 +150,8 @@ public interface Given<Self extends Given<Self>> extends When {
      * Simulates one or more events that were previously applied to a specific aggregate.
      * <p>
      * Events can be {@link Message}, {@link Data} (auto-deserialized and upcasted), or plain objects.
-     * A {@link io.fluxzero.common.api.SerializedMessage} is deserialized as an event stream, so an upcaster that splits
-     * one input into multiple outputs contributes every resulting event.
+     *
+     * @see #givenAppliedEvents(Id, Object...) the supported input forms and upcasting
      */
     Self givenAppliedEvents(String aggregateId, Class<?> aggregateClass, Object... events);
 
@@ -158,8 +159,10 @@ public interface Given<Self extends Given<Self>> extends When {
      * Publishes one or more events that were emitted before the behavior under test.
      * <p>
      * Events may be {@link Message} or plain objects.
-     * A {@link io.fluxzero.common.api.SerializedMessage} is deserialized as an event stream, so an upcaster that splits
-     * one input into multiple outputs publishes every resulting event.
+     * <p>
+     * A {@link io.fluxzero.common.api.SerializedMessage}, {@link Data} or resource file with an older event is upcast
+     * like a stored event: an upcaster that splits it publishes every resulting event in order, and an upcaster without
+     * a result ({@code void} or an empty stream) publishes none.
      */
     Self givenEvents(Object... events);
 
