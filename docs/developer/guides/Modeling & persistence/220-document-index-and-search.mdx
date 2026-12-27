@@ -456,6 +456,11 @@ Each `FacetStats` object will contain:
 
 Use `facetStatsAsync()` when the surrounding handler returns a `CompletableFuture`.
 
+In a [Graph search](../model-query-guide), a facet of a child Model works like that of
+an element in a list. The name consists of the path of the relation and the name of the facet, for example
+`shipments/carrier`. An older Runtime adds the position of the child, as in `shipments/0/carrier`. A stored Graph gets the
+new name when it is stored again after the Runtime is upgraded.
+
 ---
 
 ---

@@ -229,7 +229,7 @@ class ModelGraphDocumentStitcherTest {
                         .orElseThrow().getValue());
         assertTrue(result.getFacets().contains(
                 new FacetEntry(
-                        "children/0/category",
+                        "children/category",
                         "value")));
         assertTrue(result.getSortables().contains(
                 new SortableEntry(

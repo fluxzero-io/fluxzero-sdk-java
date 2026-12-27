@@ -25,6 +25,19 @@ public record KnowledgeArticle(
 
 Facet values are strings in `FacetStats`. A scalar contributes one value. A collection contributes one facet value per element. Nested annotated values use nested paths, and map keys become path segments. Null and blank values do not contribute a facet.
 
+In a Graph search, a child Model behaves like an element of a collection: the facet name is the path of the relation and
+the facet of the child, without a position. With `@Parent(value = Order.class, pathInParent = "shipments")` and
+`@Facet String carrier` on `Shipment`, the name is `shipments/carrier`:
+
+```java
+Fluxzero.searchGraph(Order.class).matchFacet("shipments/carrier", "ups").fetchAll();
+```
+
+Older versions put the position of the child in this name, as in `shipments/0/carrier`. When the search composes the
+Graph, the version of the Runtime decides which name it gets. A stored Graph gets the new name when it is stored again
+after the Runtime is upgraded; use `modelRepository().registerGraphProjection(Order.class, true)` to do that for all
+Graphs of the type.
+
 ## Return value counts from the current search
 
 `facetStats()` applies the constraints already present on the search. This lets a browse query return facets for the filtered result set rather than for the whole collection:
