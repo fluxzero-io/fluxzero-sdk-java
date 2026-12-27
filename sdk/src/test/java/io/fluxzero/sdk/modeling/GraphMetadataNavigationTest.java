@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import static io.fluxzero.sdk.persisting.repository.ModelCacheTestSupport.awaitCacheTracking;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GraphMetadataNavigationTest {
@@ -759,6 +760,7 @@ class GraphMetadataNavigationTest {
         var client = new ObservedClient();
         try (Fluxzero writer = app(client, new JacksonSerializer());
              Fluxzero reader = app(client, new JacksonSerializer())) {
+            awaitCacheTracking(writer);
             commit(writer, new CreateRoot("root", 1));
             commit(writer, new CreateKnown("known", "root"));
             commit(writer, new CreateSummary("summary", "root"));
@@ -787,6 +789,7 @@ class GraphMetadataNavigationTest {
 
         @BeforeEach
         void createRoot() {
+            awaitCacheTracking(writer);
             commit(writer, new CreateRoot("root", 1));
         }
 
@@ -1576,6 +1579,8 @@ class GraphMetadataNavigationTest {
     }
 
     private static void seed(Fluxzero writer) {
+        // Otherwise the cache may reload the committed Models in the background while a test observes event queries.
+        awaitCacheTracking(writer);
         commit(writer, new CreateRoot("root", 1));
         commit(writer, new CreateKnown("known", "root"));
         commit(writer, new CreateForeign("foreign", "root"));

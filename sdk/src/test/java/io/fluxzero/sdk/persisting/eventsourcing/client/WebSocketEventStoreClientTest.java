@@ -449,7 +449,7 @@ class WebSocketEventStoreClientTest {
     }
 
     private static SerializedMessage event(int bytes) {
-        return new SerializedMessage(new Data<>(new byte[bytes], "event", 0), Metadata.empty(), null, 0L);
+        return new SerializedMessage(new Data<>(new byte[bytes], "event", 0), Metadata.empty(), "event", 0L);
     }
 
     private static CommitModels commit(String id) {

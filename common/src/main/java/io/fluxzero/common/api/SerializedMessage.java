@@ -20,6 +20,7 @@ import lombok.NonNull;
 import lombok.With;
 
 import java.beans.Transient;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 /**
@@ -52,11 +53,17 @@ public class SerializedMessage implements SerializedObject<byte[]>, HasMetadata 
      */
     private volatile String route;
 
+    /**
+     * Creates a new message. Its ID is required; only existing messages that are read from storage or a connection may
+     * lack one.
+     *
+     * @throws NullPointerException if the message ID is {@code null}
+     */
     public SerializedMessage(
             Data<byte[]> data, Metadata metadata,
             String messageId, Long timestamp) {
         this(data, metadata, null, null, null, null, null,
-             timestamp, messageId, null, null);
+             timestamp, Objects.requireNonNull(messageId, "messageId"), null, null);
     }
 
     /** Returns the payload revision before any upcasting. */
