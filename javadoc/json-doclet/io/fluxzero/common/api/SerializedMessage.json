@@ -142,7 +142,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : null
+    "documentation" : " Creates a new message. Its ID is required; only existing messages that are read from storage or a connection may\n lack one.\n\n @throws NullPointerException if the message ID is {@code null}\n"
   } ],
   "methods" : [ {
     "name" : "data",
