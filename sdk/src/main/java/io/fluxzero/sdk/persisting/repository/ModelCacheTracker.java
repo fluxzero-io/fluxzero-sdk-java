@@ -244,6 +244,9 @@ final class ModelCacheTracker implements AutoCloseable {
             CompletableFuture<Void> refresh =
                     entry.refresh;
             if (refresh != null) {
+                if (entry.latestUpdate > materializedCursor) {
+                    return null;
+                }
                 try {
                     refresh.join();
                 } catch (CompletionException ignored) {
@@ -919,6 +922,33 @@ final class ModelCacheTracker implements AutoCloseable {
                > previousMaterializedCursor
                && !staleModelIds.isEmpty()) {
             scheduleRefresh();
+        }
+        if (cursor > materializedCursor) {
+            updates.forEach(this::releaseReaders);
+        }
+    }
+
+    /**
+     * Lets readers that already wait for a refresh continue without the cache, as later readers do: the refresh cannot
+     * include this update before its document is stored, which the tracker may only learn from its next long poll.
+     */
+    private void releaseReaders(ModelUpdate update) {
+        for (ModelCommitTargetResult target : update.getTargets()) {
+            Entry entry = entries.get(target.getModelId());
+            if (entry == null) {
+                continue;
+            }
+            CompletableFuture<Void> current;
+            synchronized (entry) {
+                current = entry.refresh;
+                if (current == null || entry.latestUpdate <= materializedCursor) {
+                    continue;
+                }
+                // Readers that come once the document is stored can wait for its refresh again.
+                entry.refresh = null;
+                ensureRefreshWaiter(entry);
+            }
+            current.complete(null);
         }
     }
 
