@@ -19,6 +19,7 @@ import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
+import io.fluxzero.sdk.tracking.BatchProcessingException;
 import io.fluxzero.sdk.tracking.handling.Invocation;
 
 import java.util.ArrayDeque;
@@ -40,6 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
+
+import static io.fluxzero.common.ObjectUtils.unwrapException;
 
 /**
  * One message-batch-local model scope for read-your-writes, exact dependencies and commit release.
@@ -133,7 +136,7 @@ public final class ModelBatchScope {
     }
 
     static boolean canReevaluate(Throwable failure) {
-        Throwable cause = io.fluxzero.common.ObjectUtils.unwrapException(failure);
+        Throwable cause = unwrapException(failure);
         return !(cause instanceof Error || cause instanceof java.util.concurrent.CancellationException
                  || cause instanceof InterruptedException
                  || cause instanceof ModelCommitConflictException conflict && conflict.getReadConflict() != null);
@@ -653,6 +656,8 @@ public final class ModelBatchScope {
         private volatile boolean cancelled;
         private volatile boolean progressRequested;
         volatile CompletableFuture<Void> handledCompletion;
+        // Of the tracked message, also if an interceptor passed on a changed copy or if it sent the message handled here.
+        private final Long messageIndex;
         private volatile ConcurrentHashMap<CommitCoordination, Dependency> dependencies;
         private volatile AtomicInteger dependencyVersion;
         volatile Set<String> modelIds;
@@ -669,6 +674,7 @@ public final class ModelBatchScope {
             this.release = release;
             this.flushBatch = flushBatch;
             this.batch = batch;
+            messageIndex = batch == null ? null : DeserializingMessage.getMessageBatchMessage().getIndex();
         }
 
         static CommitCoordination direct() {
@@ -715,8 +721,20 @@ public final class ModelBatchScope {
         private CompletableFuture<?> batchCompletion() {
             // Async invocation can start after batch close. Ownership is installed before execution, so inspect it
             // only after the raw attempt settles. Always await durability, even if handling failed independently.
-            return attempt.completion().handle((value, failure) -> handledCompletion == null
-                    ? attempt.completionResult() : handledCompletion).thenCompose(Function.identity());
+            return attempt.completion().handle((value, failure) -> {
+                if (failure != null && batch.abortFailure != null
+                    && (handledCompletion == null || unwrapException(failure) == unwrapException(batch.abortFailure))) {
+                    return CompletableFuture.<Void>failedFuture(stopAtMessage(failure));
+                }
+                return handledCompletion == null ? attempt.completionResult() : handledCompletion;
+            }).thenCompose(Function.identity());
+        }
+
+        /** The changes of this message were not stored, and no error handler accepted that: tracking has to continue at it. */
+        private Throwable stopAtMessage(Throwable abortFailure) {
+            String message = "The batch stopped before the changes of message %s were stored".formatted(messageIndex);
+            return messageIndex == null ? new IllegalStateException(message, unwrapException(abortFailure))
+                    : new BatchProcessingException(message, unwrapException(abortFailure), messageIndex);
         }
 
         void initialize(Collection<String> ids) {
@@ -925,6 +943,8 @@ public final class ModelBatchScope {
         private <T> T unlessAborted(Supplier<T> action) {
             Throwable failure = batch == null ? null : batch.abortFailure;
             if (failure != null) {
+                // A retry by the error handler can no longer succeed, so do not wait for it.
+                if (handledCompletion != null) { handledCompletion.completeExceptionally(stopAtMessage(failure)); }
                 throw new java.util.concurrent.CompletionException(failure);
             }
             return action.get();
@@ -1167,6 +1187,10 @@ public final class ModelBatchScope {
             if (failure != null) {
                 settleTransport(failure);
                 snapshot.forEach(entry -> entry.fail(failure));
+                if (failure instanceof BatchProcessingException) {
+                    // Tracking continues at the first message of which the changes were not stored.
+                    snapshot.forEach(entry -> AsyncCompletionScope.register(entry.batchCompletion()));
+                }
                 return;
             }
             settleTransport(null);
@@ -1184,9 +1208,8 @@ public final class ModelBatchScope {
                         // the producer's own completion and therefore retain its failure.
                         .whenComplete((ignored, initializationFailure) -> release(snapshot, deferred));
             }
-            AsyncCompletionScope.register(CompletableFuture.allOf(
-                    snapshot.stream().map(CommitCoordination::batchCompletion)
-                            .toArray(CompletableFuture[]::new)));
+            // Each on its own, so that tracking sees every message that failed.
+            snapshot.forEach(entry -> AsyncCompletionScope.register(entry.batchCompletion()));
         }
 
         private void release(List<CommitCoordination> all, List<CommitCoordination> deferred) {

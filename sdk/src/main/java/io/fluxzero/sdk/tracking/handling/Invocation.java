@@ -23,6 +23,7 @@ import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.IdentityProvider;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.tracking.BatchProcessingException;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.SneakyThrows;
@@ -36,6 +37,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
+
+import static io.fluxzero.common.ObjectUtils.unwrapException;
 
 /**
  * Tracks the lifecycle and identity of a single message handler invocation.
@@ -354,7 +357,13 @@ public class Invocation {
                     if (failure == null) {
                         settle(value);
                     } else {
-                        handled.completeExceptionally(failure);
+                        // The error handler declined to continue. Stop where it says, or else at this message, without
+                        // asking it again.
+                        boolean stops = unwrapException(failure) instanceof BatchProcessingException stop
+                                        && stop.getMessageIndex() != null;
+                        handled.completeExceptionally(stops || message.getIndex() == null ? failure
+                                : new BatchProcessingException("Failed to handle a %s".formatted(message),
+                                                               unwrapException(failure), message.getIndex()));
                     }
                 });
             } else {

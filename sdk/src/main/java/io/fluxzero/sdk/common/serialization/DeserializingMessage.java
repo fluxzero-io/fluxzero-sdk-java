@@ -924,6 +924,14 @@ public class DeserializingMessage implements HasMessage {
     }
 
     /**
+     * Returns the message at the current position of the tracking batch, or {@code null} outside a batch. While that
+     * message is handled, this is also the result for messages that are handled locally as a consequence.
+     */
+    public static DeserializingMessage getMessageBatchMessage() {
+        return messageBatchMessage.get();
+    }
+
+    /**
      * Returns the zero-based position of the current message in its tracking batch, or {@code -1} outside a batch.
      */
     public static int getMessageBatchIndex() {

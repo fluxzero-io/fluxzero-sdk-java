@@ -14,11 +14,15 @@
 
 package io.fluxzero.sdk.common;
 
+import io.fluxzero.sdk.tracking.BatchProcessingException;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
+
+import static io.fluxzero.common.ObjectUtils.unwrapException;
 
 /**
  * Thread-local scope for asynchronous work started from completion callbacks.
@@ -80,6 +84,9 @@ public final class AsyncCompletionScope {
         }
         Throwable waitFailure = scope.await();
         if (beforeCommit && taskFailure != null && waitFailure != null) {
+            if (stop(taskFailure) != null && stop(waitFailure) != null) {
+                throwUnchecked(decisive(taskFailure, waitFailure));
+            }
             CompletionException failure = new CompletionException("Asynchronous batch completion failed", waitFailure);
             failure.addSuppressed(taskFailure);
             throw failure;
@@ -283,10 +290,15 @@ public final class AsyncCompletionScope {
                                                     .map(Completion::future)
                                                     .toArray(CompletableFuture[]::new)).join();
                 } catch (Throwable e) {
+                    Throwable failure = decisive(snapshot);
                     if (waitFailure == null) {
-                        waitFailure = e;
-                    } else if (waitFailure != e) {
-                        waitFailure.addSuppressed(e);
+                        waitFailure = failure;
+                    } else {
+                        Throwable earlier = waitFailure;
+                        waitFailure = decisive(earlier, failure);
+                        if (earlier != failure) {
+                            waitFailure.addSuppressed(waitFailure == earlier ? failure : earlier);
+                        }
                     }
                 }
                 // Framework workers may register publications before completing their registered invocation future.
@@ -320,6 +332,33 @@ public final class AsyncCompletionScope {
             }
             return failure;
         }
+    }
+
+    private static Throwable decisive(List<Completion> completions) {
+        Throwable result = null;
+        for (Completion completion : completions) {
+            Throwable failure = completion.future().handle((ignored, error) -> error).join();
+            if (failure != null) {
+                result = decisive(result == null ? failure : result, failure);
+            }
+        }
+        return stop(result) != null || result instanceof CompletionException ? result : new CompletionException(result);
+    }
+
+    /**
+     * Returns the failure that decides how tracking ends the batch. Tracking can only stop at a message if everything
+     * before it is done, so any other failure comes first, and otherwise the earliest message at which it has to stop.
+     */
+    private static Throwable decisive(Throwable first, Throwable second) {
+        BatchProcessingException firstStop = stop(first);
+        BatchProcessingException secondStop = stop(second);
+        return firstStop == null ? first : secondStop == null ? second
+                : firstStop.getMessageIndex() <= secondStop.getMessageIndex() ? firstStop : secondStop;
+    }
+
+    private static BatchProcessingException stop(Throwable failure) {
+        return unwrapException(failure) instanceof BatchProcessingException stop && stop.getMessageIndex() != null
+                ? stop : null;
     }
 
     private record Completion(CompletableFuture<?> future, Runnable afterCompletion) {
