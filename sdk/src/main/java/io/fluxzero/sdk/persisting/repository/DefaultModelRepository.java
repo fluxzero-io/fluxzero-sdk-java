@@ -78,6 +78,7 @@ import io.fluxzero.sdk.modeling.GraphProjectionCompletion;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.ImmutableEntity;
 import io.fluxzero.sdk.modeling.ImmutableModelRoot;
+import io.fluxzero.sdk.modeling.ModelRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.modeling.Graphs;
@@ -2220,6 +2221,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             ModelCommitStep requestStep = revision.request();
             ModelUpdate resultStep = revision.result();
             ModelCommitTargetResult targetResult = revision.target();
+            if (result instanceof ModelRoot<?> cached && cached.sequenceNumber() < targetResult.getSequenceNumber() - 1) {
+                // Another application changed the Model in between. Its history is read from storage when needed.
+                result = null;
+            }
             result = ImmutableModelRoot.revision(
                     modelId, (Class<Object>) finalTransition.modelType(), entityId.name(), transition.after(),
                     entityHelper, serializer,

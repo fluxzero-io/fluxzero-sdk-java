@@ -36,12 +36,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -316,6 +318,19 @@ class ModelCommittedReadTest {
             other.apply(fc -> { Fluxzero.assertAndApply(new AddCard("second")); return null; });
             fixture.whenCommand(new LinkByRule("first", "second")).expectSuccessfulResult();
             assertEquals(1, links("first"));
+        }
+    }
+
+    /** The interceptor lets this command read the current state, although the cache holds an earlier one. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void theHistoryOfAModelIncludesWhatAnotherInstanceChanged(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        try (Fluxzero other = otherInstance()) {
+            other.apply(fc -> { Fluxzero.assertAndApply(new Link("first")); return null; });
+            fixture.givenCommands(new LinkByInterceptor("first", "first"))
+                    .whenApplying(fc -> Stream.iterate(Fluxzero.loadGraph("first", Card.class), Objects::nonNull, Graph::previous)
+                            .map(card -> card.get().links()).toList())
+                    .expectResult(List.of(2, 1, 0));
         }
     }
 
